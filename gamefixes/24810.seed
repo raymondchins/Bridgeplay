@@ -1,0 +1,13 @@
+# Command & Conquer 3: Kane's Wrath (24810): a profile for a new player.
+# Evidence: test runs on M4 Max, WineCX 11.17, 3840x1620 ultrawide. With no profile, or a profile
+# whose Options.ini lacks IdealStaticGameLOD, the game runs its first-start hardware check, which
+# sets 800x600 over -xres and -yres and switches the display to a mode the ultrawide shows black.
+# The check also ranked the M4 Max VeryLow. With IdealStaticGameLOD = UltraHigh the game applies
+# its UltraHigh preset instead, and a Mac's GPU is many times the 2008 high end it was made for.
+# directory.ini is the game's own encoding of "Profiles=Player" and "CurrentProfile=Player".
+[lf] AppData/Roaming/Command & Conquer 3 Kane's Wrath/Profiles/directory.ini
+|P_00r_00o_00f_00i_00l_00e_00s_00_3D_00P_00l_00a_00y_00e_00r_00
+|C_00u_00r_00r_00e_00n_00t_00P_00r_00o_00f_00i_00l_00e_00_3D_00P_00l_00a_00y_00e_00r_00
+|
+[crlf] AppData/Roaming/Command & Conquer 3 Kane's Wrath/Profiles/Player/Options.ini
+|IdealStaticGameLOD = UltraHigh

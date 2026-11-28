@@ -315,11 +315,12 @@ struct FreeEngineTests {
         let payload = work.appending(path: "payload")
         try touch(payload, "gamefixes/1245620.conf", "BACKEND=dxmt\n")
         try touch(payload, "gamefixes/42.conf", "BACKEND=dxvk\n")
+        try touch(payload, "gamefixes/42.seed", "[lf] a.ini\n|x\n")
         try touch(payload, "gamefixes/.gitkeep", "")
         try touch(payload, "gamefixes/README", "x")
 
         let located = try InstallPayload.locateGamefixes(in: payload)
-        #expect(located.map(\.lastPathComponent) == ["1245620.conf", "42.conf"])
+        #expect(located.map(\.lastPathComponent) == ["1245620.conf", "42.conf", "42.seed"])
 
         let support = work.appending(path: "support")
         let defaults = support.appending(path: "gamefixes-default")
@@ -333,7 +334,7 @@ struct FreeEngineTests {
         SteamInstaller.pruneGamefixes(keeping: located.map(\.lastPathComponent), in: defaults)
 
         let names = try FileManager.default.contentsOfDirectory(atPath: defaults.path(percentEncoded: false)).sorted()
-        #expect(names == ["1245620.conf", "42.conf"])
+        #expect(names == ["1245620.conf", "42.conf", "42.seed"])
         #expect(try String(contentsOf: defaults.appending(path: "42.conf"), encoding: .utf8) == "BACKEND=dxvk\n")
         #expect(FileManager.default.fileExists(atPath: support.appending(path: "gamefixes/mine.conf").path(percentEncoded: false)))
         #expect(SupportPaths.gamefixesDefault.lastPathComponent == "gamefixes-default")

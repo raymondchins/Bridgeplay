@@ -33,6 +33,7 @@ struct ComponentsPlacementTests {
             "cache/engines/dxmt.tar.gz": "dxmt",
             "config/gamefixes-default/default.conf": "SHIPPED=1\n",
             "config/gamefixes-default/448510.conf": "BACKEND=dxmt\n",
+            "config/gamefixes-default/448510.seed": "[lf] a.ini\n|x\n",
             "config/gamefixes-default/notes.txt": "not a conf",
             "config/gamecontrollerdb.txt": "# shipped\naaaa,Pad A,a:b0\nbbbb,Pad B,a:b1\n",
         ]
@@ -71,6 +72,7 @@ struct ComponentsPlacementTests {
         #expect(text(f.support.appending(path: "gptk/external/libd3dshared.dylib")) == "new gptk")
         #expect(text(f.caches.appending(path: "engines/dxmt.tar.gz")) == "dxmt")
         #expect(text(f.support.appending(path: "gamefixes-default/448510.conf")) == "BACKEND=dxmt\n")
+        #expect(text(f.support.appending(path: "gamefixes-default/448510.seed")) == "[lf] a.ini\n|x\n")
         #expect(!FileManager.default.fileExists(atPath: f.support.appending(path: "gamefixes-default/notes.txt").path))
         // The user's own default.conf is never written.
         #expect(!FileManager.default.fileExists(atPath: f.support.appending(path: "gamefixes/default.conf").path))

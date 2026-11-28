@@ -64,12 +64,12 @@ struct ComponentsPlacement {
             try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "cache").path, caches.path])
         }
 
-        // Per-game confs are Bridgeplay's shipped defaults. They go to gamefixes-default/,
+        // Per-game confs and seeds (files a game needs before its first start) are Bridgeplay's shipped defaults. They go to gamefixes-default/,
         // which the app owns and refreshes on every update; the user's gamefixes/ holds only
         // their overrides, and its default.conf is never written here.
         let defaults = source.appending(path: "config/gamefixes-default")
         let confs = (try? fm.contentsOfDirectory(at: defaults, includingPropertiesForKeys: nil)) ?? []
-        for conf in confs where conf.pathExtension == "conf" {
+        for conf in confs where ["conf", "seed"].contains(conf.pathExtension) {
             try fail("A game config could not be copied.") {
                 try Self.put(conf, at: support.appending(path: "gamefixes-default/\(conf.lastPathComponent)"))
             }

@@ -873,6 +873,67 @@ skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
 is "a kernel anti-cheat in the game folder keeps the launcher" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
 has "and names it" "the game needs it for Ricochet (randgrid.sys)" "$case_dir/log"
 
+new_case
+# system_profiler -json SPDisplaysDataType: a scaled 4K ultrawide as the main display, the
+# built-in panel second; "nomain" has no main display.
+fakebin="$work/fakebin"
+mkdir -p "$fakebin"
+cat > "$fakebin/system_profiler" <<'PROFILER'
+#!/bin/sh
+[ "$1 $2" = "-json SPDisplaysDataType" ] || exit 1
+[ "$FAKE_DISPLAYS" = none ] && { printf '{ "SPDisplaysDataType" : [ ] }\n'; exit 0; }
+main='"spdisplays_main" : "spdisplays_yes",'
+[ "$FAKE_DISPLAYS" = nomain ] && main=''
+cat <<JSON
+{
+  "SPDisplaysDataType" : [
+    {
+      "_name" : "Apple M4 Max",
+      "spdisplays_ndrvs" : [
+        {
+          "_name" : "Color LCD",
+          "_spdisplays_pixels" : "3024 x 1964",
+          "_spdisplays_resolution" : "1512 x 982 @ 120.00Hz",
+          "spdisplays_display_type" : "spdisplays_built-in-liquid-retina-xdr"
+        },
+        {
+          "_name" : "Ultrawide",
+          "_spdisplays_pixels" : "7680 x 3240",
+          "_spdisplays_resolution" : "3840 x 1620 @ 120.00Hz",
+          $main
+          "spdisplays_online" : "spdisplays_yes"
+        }
+      ]
+    }
+  ]
+}
+JSON
+PROFILER
+chmod +x "$fakebin/system_profiler"
+display_functions=$(sed -n '/^main_display_size() {$/,/^}$/p;/^fill_display_args() {$/,/^}$/p' "$SRC")
+fill() {
+	: > "$work/fill.log"
+	env -i PATH="$fakebin:$PATH" log="$work/fill.log" display_functions="$display_functions" "$@" \
+		sh -ec 'eval "$display_functions"; fill_display_args; printf "%s" "$gamefix_args"'
+}
+is "@DISPLAY_WIDTH@ and @DISPLAY_HEIGHT@ are the main display's size in points" \
+	"-xres 3840 -yres 1620 -win" "$(fill gamefix_args='-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@ -win')"
+has "and logged" "main display is 3840x1620, ARGS are -xres 3840 -yres 1620 -win" "$work/fill.log"
+is "and in pixels in Retina mode" "-w=7680 -h=3240" \
+	"$(fill NOTPROTON_RETINA=1 gamefix_args='-w=@DISPLAY_WIDTH@ -h=@DISPLAY_HEIGHT@')"
+is "ARGS without them are left alone" "-dx11 me@host" "$(fill FAKE_DISPLAYS=none gamefix_args='-dx11 me@host')"
+for displays in none nomain; do
+	is "with no main display ($displays) ARGS are dropped" "" \
+		"$(fill FAKE_DISPLAYS=$displays gamefix_args='-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@')"
+	has "and logged" "ARGS dropped, the main display's size is unknown" "$work/fill.log"
+done
+user_conf 'ARGS=-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "a conf accepts the placeholders" "-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@" "$(got gamefix_args)"
+fill_call=$(grep -n '^fill_display_args$' "$SRC" | cut -d: -f1)
+append_line=$(grep -n '^if \[ -n "\$gamefix_args" \]; then$' "$SRC" | cut -d: -f1)
+is "the run script fills them in just before it appends ARGS" "$((append_line - 1))" "${fill_call:-none}"
+
 echo "== RETINA"
 new_case
 full_engine
@@ -1840,6 +1901,338 @@ rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 has "an engine without rockstar-shim says so" "rockstar-shim: not in this engine" "$case_dir/log"
 case "$(got WINEDLLOVERRIDES)" in *version=*) v=yes ;; *) v=no ;; esac
 is "and adds no override" "no" "$v"
+
+echo "== seed"
+seed_functions=""
+for name in gameseed_log gameseed_path_ok gameseed_parse gameseed_target_state gameseed_write seed_game_files; do
+	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
+	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
+	seed_functions="$seed_functions
+$body"
+done
+shipped_seed="$(dirname "$0")/../../gamefixes/24810.seed"
+kw="AppData/Roaming/Command & Conquer 3 Kane's Wrath/Profiles"
+# A prefix with the steamuser profile, a support folder and a seed for app 4242 (SEED, or the shipped one).
+seed_case() {
+	seed_dir=$(mktemp -d "$work/seed.XXXXXX")
+	mkdir -p "$seed_dir/support/gamefixes-default" "$seed_dir/pfx/drive_c/users/steamuser/AppData/Roaming"
+	: > "$seed_dir/log"
+	if [ "$#" -eq 0 ]; then cp "$shipped_seed" "$seed_dir/support/gamefixes-default/4242.seed"
+	else printf '%s\n' "$@" > "$seed_dir/support/gamefixes-default/4242.seed"; fi
+}
+profile() { printf '%s' "$seed_dir/pfx/drive_c/users/steamuser/$1"; }
+# Runs seed_game_files with VERB (default the game launch) and prints the sentinels after it.
+seed_run() {
+	env -i PATH="${SEED_PATH:-}$PATH" seed_functions="$seed_functions" verb="${1:-waitforexitandrun}" app_id="${2-4242}" \
+		log="$seed_dir/log" np_support="$seed_dir/support" WINEPREFIX="$seed_dir/pfx" \
+		sh -ec 'path=P dir=D mode=M line=L tmp=T target=G kept=K seed=S seed_scratch=SC
+			eval "$seed_functions"; seed_game_files; echo "rc=$?"
+			echo "$path$dir$mode$line$tmp$target$kept$seed$seed_scratch"' > "$seed_dir/out" 2>&1 \
+		|| bad "seed_game_files ran to the end" "exit 0" "$(cat "$seed_dir/out")"
+}
+written() { find "$seed_dir/pfx/drive_c/users/steamuser" -type f | sed "s|$seed_dir/pfx/drive_c/users/steamuser/||" | LC_ALL=C sort | tr '\n' ';'; }
+hexof() { od -An -tx1 "$1" | tr -d ' \n'; }
+
+seed_case
+seed_run
+is "a new player gets the shipped profile" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+is "and directory.ini is the game's encoding, LF lines, a blank line at the end" \
+	"$(printf 'P_00r_00o_00f_00i_00l_00e_00s_00_3D_00P_00l_00a_00y_00e_00r_00\nC_00u_00r_00r_00e_00n_00t_00P_00r_00o_00f_00i_00l_00e_00_3D_00P_00l_00a_00y_00e_00r_00\n\n' | od -An -tx1 | tr -d ' \n')" \
+	"$(hexof "$(profile "$kw/directory.ini")")"
+is "and Options.ini is one CRLF line" "$(printf 'IdealStaticGameLOD = UltraHigh\r\n' | od -An -tx1 | tr -d ' \n')" \
+	"$(hexof "$(profile "$kw/Player/Options.ini")")"
+has "and the log names both" "gamefix: seed: wrote $kw/directory.ini" "$seed_dir/log"
+is "and writes directory.ini, the file that decides, last" "$kw/Player/Options.ini
+$kw/directory.ini" "$(sed -n 's/^gamefix: seed: wrote //p' "$seed_dir/log")"
+has "both" "gamefix: seed: wrote $kw/Player/Options.ini" "$seed_dir/log"
+is "and no variable of the launch changed" "rc=0
+PDMLTGKSSC" "$(cat "$seed_dir/out")"
+is "and no temporary file is left" "" "$(find "$seed_dir/pfx" -name '*.bridgeplay-seed.*')"
+
+seed_run
+has "a second launch finds the game's files and writes nothing" "the game's own $kw/directory.ini is there, nothing seeded" "$seed_dir/log"
+
+seed_case
+mkdir -p "$(profile "$kw")"; : > "$(profile "$kw/directory.ini")"
+seed_run
+is "an empty directory.ini, left by a first start that went black, is seeded over" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+if [ -s "$(profile "$kw/directory.ini")" ]; then ok "and now holds the profile"; else bad "and now holds the profile" "non-empty" "empty"; fi
+
+seed_case
+mkdir -p "$(profile "$kw/deteego")"; printf 'mine\n' > "$(profile "$kw/directory.ini")"
+seed_run
+is "a player's own directory.ini keeps the seed out entirely" "$kw/directory.ini;" "$(written)"
+is "and stays as it was" "mine" "$(cat "$(profile "$kw/directory.ini")")"
+has "and the log says why" "the game's own $kw/directory.ini is there, nothing seeded" "$seed_dir/log"
+
+seed_case
+mkdir -p "$(profile "$kw/Player")"; printf 'Resolution = 1 1\r\n' > "$(profile "$kw/Player/Options.ini")"
+seed_run
+is "a profile restored without directory.ini gets one (Steam Cloud keeps no directory.ini)" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+is "and its own Options.ini is kept" "$(printf 'Resolution = 1 1\r\n' | od -An -tx1 | tr -d ' \n')" \
+	"$(hexof "$(profile "$kw/Player/Options.ini")")"
+has "and the log says so" "kept the game's own $kw/Player/Options.ini" "$seed_dir/log"
+has "and names what it wrote" "wrote $kw/directory.ini" "$seed_dir/log"
+lacks "and does not claim to have written the kept one" "wrote $kw/Player/Options.ini" "$seed_dir/log"
+
+seed_case '[lf] first.ini' '|one' '[lf] second.ini' '|two' '[lf] third.ini' '|three'
+printf 'mine\n' > "$(profile second.ini)"
+seed_run
+is "only the first file decides: a later one with data is kept and the rest written" "first.ini;second.ini;third.ini;" "$(written)"
+is "and the kept one is unchanged" "mine" "$(cat "$(profile second.ini)")"
+is "and the others are seeded" "one three" "$(cat "$(profile first.ini)") $(cat "$(profile third.ini)")"
+
+seed_case '[lf] first.ini' '|one' '[lf] second.ini' '|two'
+printf 'mine\n' > "$(profile first.ini)"
+seed_run
+is "a first file with data keeps every later missing file out" "first.ini;" "$(written)"
+
+seed_case '[lf] first.ini' '|one' '[lf] second.ini' '|two'
+: > "$(profile first.ini)"; printf 'mine\n' > "$(profile second.ini)"
+seed_run
+is "an empty first file does not decide" "one" "$(cat "$(profile first.ini)")"
+is "while a later file with data is still kept" "mine" "$(cat "$(profile second.ini)")"
+
+seed_case
+seed_run run
+is "helpers seed nothing" "" "$(written)"
+seed_run waitforexitandrun 4243
+is "a game without a seed gets nothing" "" "$(written)"
+is "and no seed line in the log" "" "$(cat "$seed_dir/log")"
+seed_run waitforexitandrun ''
+is "nor does an empty app id" "" "$(written)"
+seed_run waitforexitandrun ../gamefixes-default/4242
+is "nor an app id that is a path to another seed" "" "$(written)"
+
+seed_case
+mkdir -p "$(profile "$kw")"; ln -s /nonexistent "$(profile "$kw/directory.ini")"
+seed_run
+is "a link in a target's place is never written, the other files still are" "$kw/Player/Options.ini;" "$(written)"
+has "and is logged" "$kw/directory.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+is "and the link is left alone" "/nonexistent" "$(readlink "$(profile "$kw/directory.ini")")"
+
+seed_case
+mkdir -p "$(profile "$kw/directory.ini")"
+seed_run
+is "so is a folder in a target's place" "$kw/Player/Options.ini;" "$(written)"
+has "and is logged" "$kw/directory.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+
+seed_case
+mkdir -p "$(profile "$kw")"; : > "$(profile "$kw/Player")"
+seed_run
+is "so is a file where a folder has to go" "$kw/Player;" "$(written)"
+has "and it is refused as unsafe, not tried" "$kw/Player/Options.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+
+seed_case
+mkdir -p "$seed_dir/outside" "$(profile "AppData/Roaming")"
+ln -s "$seed_dir/outside" "$(profile "AppData/Roaming/Command & Conquer 3 Kane's Wrath")"
+seed_run
+is "nothing is written through a folder that leads out of the profile" "" "$(find "$seed_dir/outside" -type f)"
+has "and each file is logged" "$kw/Player/Options.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+has "each" "$kw/directory.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+
+seed_case '[lf] first.ini' '|one' '[lf] Linked/second.ini' '|two' '[lf] third.ini' '|three'
+mkdir -p "$seed_dir/outside"; ln -s "$seed_dir/outside" "$(profile Linked)"
+seed_run
+is "an entry that leads out of the profile is skipped, the rest are written" "third.ini;" "$(written)"
+is "and nothing is written outside" "" "$(find "$seed_dir/outside" -type f)"
+has "and the first file waits, as after a failed write" "left first.ini out so the next launch tries again" "$seed_dir/log"
+rm "$(profile Linked)"
+seed_run
+is "a launch after the link is gone fills in the rest" "Linked/second.ini;first.ini;third.ini;" "$(written)"
+
+seed_case '[crlf] Documents/Command and Conquer Generals Data/Options.ini' '|IdealStaticGameLOD = High'
+mkdir -p "$seed_dir/macdocs"; rm -rf "$(profile Documents)"; ln -s "$seed_dir/macdocs" "$(profile Documents)"
+seed_run
+is "a Documents folder linked out to the Mac is never written to" "" "$(find "$seed_dir/macdocs" -type f)"
+has "and the log names the file" "Documents/Command and Conquer Generals Data/Options.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+if grep -q '^rc=0$' "$seed_dir/out"; then ok "and the launch goes on"; else bad "and the launch goes on" "rc=0" "$(cat "$seed_dir/out")"; fi
+
+seed_case
+mkdir -p "$(profile "Elsewhere")"
+ln -s "../../Elsewhere" "$(profile "AppData/Roaming/Command & Conquer 3 Kane's Wrath")"
+seed_run
+is "a link that stays inside the profile is followed" \
+	"Elsewhere/Profiles/Player/Options.ini;Elsewhere/Profiles/directory.ini;" "$(written)"
+
+seed_case
+mkdir -p "$(profile "$kw")"; chmod 555 "$(profile "$kw")"
+seed_run
+has "a folder it cannot write to is logged" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+has "and the first file is left out for the next launch" "left $kw/directory.ini out so the next launch tries again" "$seed_dir/log"
+if grep -q '^rc=0$' "$seed_dir/out"; then ok "and the launch goes on"; else bad "and the launch goes on" "rc=0" "$(cat "$seed_dir/out")"; fi
+is "and no temporary file is left" "" "$(find "$seed_dir/pfx" -name '*.bridgeplay-seed.*' 2>/dev/null)"
+chmod 755 "$(profile "$kw")"
+seed_run
+is "once the folder is writable, the next launch writes both" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+is "and writes the first file last" "$kw/Player/Options.ini
+$kw/directory.ini" "$(sed -n 's/^gamefix: seed: wrote //p' "$seed_dir/log")"
+
+seed_case
+mkdir -p "$work/failmv"
+printf '#!/bin/sh\nexit 1\n' > "$work/failmv/mv"; chmod +x "$work/failmv/mv"
+cp "$work/failmv/mv" "$work/failmv/ln"
+(SEED_PATH="$work/failmv:"; seed_run)
+has "a file that cannot be put in place is logged" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+is "and its temporary file is removed" "" "$(find "$seed_dir/pfx" -name '*.bridgeplay-seed.*')"
+is "and nothing is written, so the first file can't block a retry" "" "$(written)"
+seed_run
+is "the next launch, with mv working, writes both" "$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+
+seed_case
+mkdir -p "$work/latefile" "$(profile "$kw/Player")"
+# This ln first writes the target, as another writer between the check and the write would.
+printf '#!/bin/sh\nprintf "mine\\r\\n" > "$2"\nexec /bin/ln "$@"\n' > "$work/latefile/ln"; chmod +x "$work/latefile/ln"
+(SEED_PATH="$work/latefile:"; seed_run)
+is "a file that appears between the check and the write is never replaced" "mine" "$(tr -d '\r' < "$(profile "$kw/Player/Options.ini")")"
+has "and the write is logged as failed" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+has "and the first file waits" "left $kw/directory.ini out so the next launch tries again" "$seed_dir/log"
+is "and no temporary file is left" "" "$(find "$seed_dir/pfx" -name '*.bridgeplay-seed.*')"
+
+seed_case
+mkdir -p "$work/appears" "$(profile "$kw/Player")"
+# mktemp runs after the check and before the write: this one first restores the file, as Steam
+# Cloud would. The check saw it missing, so the write may only add it, never replace it.
+printf '#!/bin/sh\ncase "$1" in *Player/*) printf "restored\\r\\n" > "${1%%/*}/Options.ini" ;; esac\nexec /usr/bin/mktemp "$@"\n' > "$work/appears/mktemp"
+chmod +x "$work/appears/mktemp"
+(SEED_PATH="$work/appears:"; seed_run)
+is "a file restored after the check is never replaced" "restored" "$(tr -d '\r' < "$(profile "$kw/Player/Options.ini")")"
+has "and the write is logged as failed" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+
+seed_case
+mkdir -p "$(profile "$kw/Player")"; : > "$(profile "$kw/Player/Options.ini")"
+mkdir -p "$work/noln"; printf '#!/bin/sh\nexit 1\n' > "$work/noln/ln"; chmod +x "$work/noln/ln"
+(SEED_PATH="$work/noln:"; seed_run)
+is "an empty file is filled in with mv, not ln" "IdealStaticGameLOD = UltraHigh" "$(tr -d '\r' < "$(profile "$kw/Player/Options.ini")")"
+
+seed_case '[lf] first.ini' '|one' '[lf] sub/second.ini' '|two' '[lf] third.ini' '|three'
+mkdir -p "$(profile sub)"; chmod 555 "$(profile sub)"
+seed_run
+is "a later file that fails leaves the first one out but writes the rest" "third.ini;" "$(written)"
+has "and says so" "left first.ini out so the next launch tries again" "$seed_dir/log"
+chmod 755 "$(profile sub)"
+seed_run
+is "and the next launch fills in the rest" "first.ini;sub/second.ini;third.ini;" "$(written)"
+is "without touching what it wrote before" "three" "$(cat "$(profile third.ini)")"
+
+seed_case
+mkdir -p "$work/failmktemp"
+printf '#!/bin/sh\nexit 1\n' > "$work/failmktemp/mktemp"; chmod +x "$work/failmktemp/mktemp"
+(SEED_PATH="$work/failmktemp:"; seed_run)
+has "a temporary file that can't be made is logged" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+is "and nothing is written" "" "$(written)"
+if grep -q '^rc=0$' "$seed_dir/out"; then ok "and the launch goes on"; else bad "and the launch goes on" "rc=0" "$(cat "$seed_dir/out")"; fi
+
+seed_case
+mkdir -p "$(profile "$kw/Player")"
+outside_file=$(mktemp "$work/outside-seed.XXXXXX"); printf 'keep me\n' > "$outside_file"
+ln -s "$outside_file" "$(profile "$kw/Player/Options.ini.old")"
+seed_run
+is "a link beside the target is left alone" "keep me" "$(cat "$outside_file")"
+is "and the profile is seeded" "IdealStaticGameLOD = UltraHigh" "$(tr -d '\r' < "$(profile "$kw/Player/Options.ini")")"
+is "the temporary file is made by mktemp" "1" \
+	"$(sed -n '/^gameseed_write() {$/,/^}$/p' "$SRC" | grep -c 'gameseed_tmp=$(mktemp ')"
+
+seed_case
+(umask 022; seed_run)
+is "a written file gets the usual permissions, not mktemp's 0600" "644" \
+	"$(stat -f %Lp "$(profile "$kw/Player/Options.ini")")"
+
+seed_case
+rm -rf "$seed_dir/pfx/drive_c/users/steamuser"
+seed_run
+has "a prefix without steamuser is logged" "no steamuser profile, nothing seeded" "$seed_dir/log"
+
+seed_case
+mkdir -p "$seed_dir/elsewhere/AppData/Roaming"
+rm -rf "$seed_dir/pfx/drive_c/users/steamuser"; ln -s "$seed_dir/elsewhere" "$seed_dir/pfx/drive_c/users/steamuser"
+seed_run
+is "a steamuser linked out of the prefix gets nothing" "" "$(find "$seed_dir/elsewhere" -type f)"
+has "and says so" "the steamuser profile leads outside the prefix, nothing seeded" "$seed_dir/log"
+if grep -q '^rc=0$' "$seed_dir/out"; then ok "and the launch goes on"; else bad "and the launch goes on" "rc=0" "$(cat "$seed_dir/out")"; fi
+
+seed_case
+mkdir -p "$seed_dir/pfx/drive_c/users/crossover"
+mv "$seed_dir/pfx/drive_c/users/steamuser"/* "$seed_dir/pfx/drive_c/users/crossover/"
+rmdir "$seed_dir/pfx/drive_c/users/steamuser"; ln -s crossover "$seed_dir/pfx/drive_c/users/steamuser"
+seed_run
+is "a steamuser linked to another folder in the prefix is still seeded" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" \
+	"$(find "$seed_dir/pfx/drive_c/users/crossover" -type f | sed "s|$seed_dir/pfx/drive_c/users/crossover/||" | LC_ALL=C sort | tr '\n' ';')"
+
+seed_case
+printf '[lf] a/b.ini\r\n|one\r\n|two\r\n' > "$seed_dir/support/gamefixes-default/4242.seed"
+seed_run
+is "a seed saved with CRLF lines is read" "$(printf 'one\ntwo\n' | od -An -tx1 | tr -d ' \n')" "$(hexof "$(profile a/b.ini)")"
+
+seed_case '# just a comment' '' '[crlf] empty.ini'
+seed_run
+is "a file with no text lines is written empty" "empty.ini;" "$(written)"
+
+seed_case
+head -c 70000 /dev/zero | tr '\0' '#' >> "$seed_dir/support/gamefixes-default/4242.seed"
+seed_run
+is "a seed over 64 KiB is ignored" "" "$(written)"
+has "and logged" "is unreadable or over 64 KiB, ignored" "$seed_dir/log"
+
+long=$(printf '%01100d' 0)
+# bad_seed REASON LINE...: a seed with a valid file after LINE..., which must write nothing for REASON.
+bad_seed() {
+	reason=$1; shift
+	seed_case "$@" '[lf] good.ini' '|fine'
+	seed_run
+	is "a malformed seed writes nothing: $(printf '%s/' "$@" | tr '\n\t\033' '/>?' | cut -c1-40)" "" "$(written)"
+	has "and says why" "$reason" "$seed_dir/log"
+}
+for path in '/etc/x.ini' '../x.ini' 'a/../../x.ini' './x.ini' 'a/./x.ini' 'a/' 'a//b.ini' 'a\b.ini' '..' '.' 'a/..' 'a/.'; do
+	bad_seed "names an unsafe path, nothing seeded" "[lf] $path"
+done
+bad_seed "names an unsafe path, nothing seeded" '[lf] '
+bad_seed "names a.ini/b.ini inside another file's path, nothing seeded" '[lf] a.ini' '|x' '[lf] a.ini/b.ini' '|y'
+bad_seed "names a.ini inside another file's path, nothing seeded" '[lf] a.ini/b.ini' '|y' '[lf] a.ini' '|x'
+bad_seed "names options.ini twice, nothing seeded" '[lf] Options.ini' '|x' '[lf] options.ini' '|y'
+bad_seed "names a.ini/b.ini inside another file's path, nothing seeded" '[lf] A.ini' '|x' '[lf] a.ini/b.ini' '|y'
+seed_case '[lf] nested' '|n' '[lf] other.ini' '|o'
+seed_run
+is "a file named nested is an ordinary file" "nested;other.ini;" "$(written)"
+seed_case '[lf] a/x.ini' '|x' '[lf] a/xy.ini' '|y' '[lf] a.ini' '|z'
+seed_run
+is "files beside each other, or with a shared name start, still pass" "a.ini;a/x.ini;a/xy.ini;" "$(written)"
+bad_seed "has a control character" "$(printf '[lf] a\tb.ini')"
+bad_seed "has a control character" '[lf] x.ini' "$(printf '|a\033b')"
+bad_seed "is over 1024 characters" '[lf] x.ini' "|$long"
+bad_seed "names x.ini twice" '[lf] x.ini' '[crlf] x.ini'
+bad_seed "is text before any file" '|text before a file'
+for line in '[lf]x.ini' '[cr] x.ini' 'x.ini' ' [lf] x.ini' '; comment'; do
+	bad_seed "is not a file, a |text line or a comment" "$line"
+done
+seed_case '# only comments'
+seed_run
+is "a seed of only comments writes nothing" "" "$(written)"
+has "and says why" "names no files" "$seed_dir/log"
+seed_case '[lf] ok.ini' '|fine' '[lf] ../escape.ini' '|bad'
+seed_run
+is "one bad entry stops the good ones too" "" "$(written)"
+
+for shipped in "$(dirname "$0")"/../../gamefixes/*.seed; do
+	[ -f "$shipped" ] || continue
+	seed_case
+	cp "$shipped" "$seed_dir/support/gamefixes-default/4242.seed"
+	seed_run
+	want=$(sed -n 's/^\[c\{0,1\}r\{0,1\}lf\] //p' "$shipped" | LC_ALL=C sort | tr '\n' ';')
+	is "shipped ${shipped##*/} writes each of its files at its path in a new prefix" "$want" "$(written)"
+	is "and logs each" "$(grep -c '^\[c\{0,1\}r\{0,1\}lf\] ' "$shipped")" "$(grep -c 'gamefix: seed: wrote ' "$seed_dir/log")"
+	lacks "and refuses nothing" "nothing seeded" "$seed_dir/log"
+	lacks "and leaves nothing alone" "left alone" "$seed_dir/log"
+done
+
+seed_call=$(grep -n '^seed_game_files$' "$SRC" | cut -d: -f1)
+cwd_line=$(grep -n '^game_cwd=\${skip_cwd:-\$(pwd)}$' "$SRC" | cut -d: -f1)
+is "the run script seeds right after it notes the game's folder" "$((cwd_line + 1))" "${seed_call:-none}"
 
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"
