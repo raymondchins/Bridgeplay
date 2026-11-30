@@ -1073,6 +1073,14 @@ native-shim-tests:
 	@if [ ! -f native-shim/tests/run.sh ]; then $(call SKIP,native-shim-tests,native-shim/tests/run.sh); exit 0; fi; \
 	sh native-shim/tests/run.sh
 
+# hwgl-shim's WGL attribute rewrite at its longest list, under AddressSanitizer, which is
+# what catches a buffer that is too short.
+.PHONY: hwglcheck
+hwglcheck:
+	@mkdir -p build/hwglcheck && \
+	cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined hwgl-shim/attribcheck.c -o build/hwglcheck/attribcheck && \
+	build/hwglcheck/attribcheck && echo "==> hwglcheck: the attribute rewrite fits its buffer"
+
 # Inventory fixtures exercise modern and legacy Steam libraries offline.
 .PHONY: np-inventory-check benchcheck benchabcheck
 np-inventory-check:
@@ -1099,7 +1107,7 @@ CI_CHECKS := mincheck l10ncheck \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
 	activatecheck breakercheck clientgatecheck pauselistcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck \
-	seedcheck gamefixescheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck detourcheck compat-reported-check np-inventory-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests \
+	seedcheck gamefixescheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck detourcheck compat-reported-check np-inventory-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests hwglcheck \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a
