@@ -121,6 +121,17 @@ int main(void) {
                     (char *)"SDL_GAMECONTROLLER_IGNORE_DEVICES=0x045e/0x028e", NULL };
     survives(sdl, NULL, "other SDL lists stay");
 
+    char *libusb_user[] = { (char *)"SDL_HIDAPI_LIBUSB=0", (char *)"PATH=/bin", NULL };
+    unsetenv(NP_STEAM_LIBUSB_OVERRIDE);
+    survives(libusb_user, NULL, "a user-provided SDL_HIDAPI_LIBUSB passes through");
+
+    char *libusb_block[] = { (char *)"SDL_HIDAPI_LIBUSB=0",
+                             (char *)NP_STEAM_LIBUSB_OVERRIDE "=1",
+                             (char *)"PATH=/bin", NULL };
+    setenv(NP_STEAM_LIBUSB_OVERRIDE, "1", 1);
+    survives(libusb_block, once, "Bridgeplay's Steam-only USB override is stripped");
+    unsetenv(NP_STEAM_LIBUSB_OVERRIDE);
+
     if (failures) {
         printf("==> spawn env: %d check(s) failed\n", failures);
         return 1;

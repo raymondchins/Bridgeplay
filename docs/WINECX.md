@@ -112,6 +112,7 @@ lib/wine/x86_64-unix/winecoreaudio.so             11.17 only: render buffer (win
 lib/wine/{x86_64,i386}-windows/mmdevapi.dll       11.17 only: follows the system's default device, replacing the archive's (Default audio device)
 lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll       11.17 only (nvapi-shim/)
 lib/notproton-backends/rockstar-shim/x86_64-windows/{version,dxgx}.dll   11.17 only (rockstar-shim/)
+lib/notproton-backends/int2e-shim/x86_64-windows/version.dll         11.17 only (int2e-shim/)
 lib/notproton-backends/d3d12-stub/x86_64-windows/d3d12.dll         11.17 only (d3d12-stub/)
 lib/libSDL2-2.0.0.dylib                           SDL 2.32.10, x86_64, for winebus.so (Controllers)
 ```
@@ -157,14 +158,35 @@ SDL's bus then presents the pad as a gamepad (`is_gamepad 1`), the device XInput
 dyld resolves the leaf name through the caller's `LC_RPATH`s, and `winebus.so` carries
 `@loader_path/../../` (the CI adds it to every unix module), so the library sits in `lib/`.
 That `libSDL2-2.0.0.dylib` is SDL 2.32.10 (zlib license, `NOTICE`) with
-`winemac-patch/sdl2-iokit-gamepad-collection.patch`, signed ad hoc: a SwiftPM release build
+`winemac-patch/sdl2-iokit-gamepad-collection.patch` and
+`winemac-patch/sdl2-iousb-xinput.patch` (USB XInput `0xFF/0x5D/0x01` pads via IOKit
+`IOUSBLib`), signed ad hoc: a SwiftPM release build
 runs `strip` on every unsigned Mach-O resource, which would change its bytes and break the
-pin. To rebuild it, apply the patch to the release tarball (strip the `/private/tmp/...`
-prefix from its paths, `patch -p0`), then
-`cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSDL_STATIC=OFF -DSDL_TEST=OFF`,
-build, and `codesign -fs -`. The result exports the same 837 symbols and links the same
+pin. To rebuild it, first set `bridgeplay_repo` to the absolute path of your Bridgeplay
+checkout. From the extracted SDL 2.32.10 source root, run:
+
+```sh
+patch -p1 < "$bridgeplay_repo/winemac-patch/sdl2-iokit-gamepad-collection.patch"
+patch -p1 < "$bridgeplay_repo/winemac-patch/sdl2-iousb-xinput.patch"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSDL_STATIC=OFF -DSDL_TEST=OFF
+cmake --build build
+codesign -fs - build/libSDL2-2.0.0.dylib
+```
+
+The result exports the same 837 symbols and links the same
 frameworks as the 2.32.8 build it replaced. The PE half `winebus.sys` is unchanged: it starts the SDL bus
 either way, and only the unix half lacked it.
+
+Because Steam's `libSDL3` on macOS opens USB XInput interfaces (`0xFF/0x5D/0x01`) exclusively
+via `libusb` when attached, `notproton.dylib` supports an opt-in release switch: set
+`BRIDGEPLAY_RELEASE_XINPUT_USB=1` (or `NOTPROTON_RELEASE_XINPUT_USB=1`) or create the marker
+file `~/Library/Application Support/bridgeplay/release-xinput-usb`. A nonempty Bridgeplay
+variable takes precedence over the legacy variable. The marker enables release independently.
+The same opt-in enables the Wine SDL USB XInput driver. Set the variable in Steam’s startup
+environment or use the marker. Fully quit and relaunch Steam after changing either setting.
+The loader preserves any existing `SDL_HIDAPI_LIBUSB` value. Unset it or set it to `0` for
+release to take effect. The spawn hook removes Bridgeplay’s Steam-only override from child
+processes and forwards an independently configured SDL value.
 
 A per-device `Hidraw=1` under `HKLM\System\CurrentControlSet\Services\winebus\Devices\<vid>/<pid>`
 makes winebus take the raw IOHID device and ignore SDL's for that pad, so XInput loses it
@@ -527,13 +549,14 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `d3dx9_36-winecx-11.17-i386.dll` | `d3dx9-patch/` | `5eec69a49afa6debbc8e5020bab5f44e2d0c2897e393be40c33d9cbd766dd893` | `FreeEngineWinecx.v1117.d3dx` |
 | `version-rockstar-shim.dll` | `rockstar-shim/` | `deedb5d799330a3e274fe5cc7f569536280a2420543ef12145fcaa8fcbb7f6d4` | `FreeEngineWinecx.v1117.rockstar` |
 | `dxgi-dxvk-macos-1.10.3.dll` | DXVK-macOS v1.10.3-20230507 `x64/dxgi.dll`, unmodified | `e74f5c985fe98f38f1a096258ef35d62e03a64df7096837965c7383e3cfe153d` | `FreeEngineWinecx.v1117.rockstar` |
+| `version-int2e-shim.dll` | `int2e-shim/` | `8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be` | `FreeEngineWinecx.v1117.int2e` |
 | `d3d12-stub.dll` | `d3d12-stub/` | `d802d04ae9fb18a3dda90984bb11def0bda89b4d929b6297fe026b6cf883d1db` | `FreeEngineWinecx.v1117.dxmt` |
 | `winemac-winecx-11.17.so` | `winemac-patch/winecx-11.17-d3dmetal-retina.patch` | `aa192f846ad15d56de200fc92752eaf2d455700846ae2cf1ccc7b27b535f1c00` | `FreeEngineWinecx.v1117.macDriver` |
 | `winebus-winecx-11.17.so` | Controllers (SDL2 build) | `6223c035c824c90708abbc3e733f8d1d6ed6b8b4e9a3e1a5c813493ceba50473` | `FreeEngineWinecx.v1117.gamepad` |
 | `winebus-winecx-11.17.sys` | `winebus-patch/` | `da108d1c3788fa32807ef08c4d26d8a89812c230317ffa7ba5111e126bda607c` | `FreeEngineWinecx.v1117.gamepad` |
 | `winemac-winecx-11.15.so` | `winemac-patch/winecx-d3dmetal-retina.patch` | `76d8f93839386f37e8badf0c82bb31b5ead22ac580f17896f9d2a729af0fc147` | `FreeEngineWinecx.v1115.macDriver` |
 | `winebus-winecx-11.15.so` | Controllers (SDL2 build) | `1bc53184f5d026ab84a26cf6ef721348fc3b028c019ff969e69eb6cf9b9d1af9` | `FreeEngineWinecx.v1115.gamepad` |
-| `libSDL2-2.0.0.dylib` | SDL 2.32.10, `winemac-patch/sdl2-iokit-gamepad-collection.patch` | `aeeec088bf51f9eac0dbd8e26ae994c7b8568fb42fc676835d6dc2109fc559d1` | `FreeEngineWinecx` `sdl` (both releases) |
+| `libSDL2-2.0.0.dylib` | SDL 2.32.10, `winemac-patch/sdl2-iokit-gamepad-collection.patch`, `winemac-patch/sdl2-iousb-xinput.patch` | `80473a9522672afd69b8b68ce2305120b930084787c08a051b02809a2a0291d2` | `FreeEngineWinecx` `sdl` (both releases) |
 | `cabextract` | cabextract 1.12, `scripts/build-cabextract.sh` | `8c8f3b80ce8998b952df3638abcacd44161793646376fa549d9f33ab8aeea171` | `PrefixTools.cabextractSHA256`, `SignedPin` (Winetricks PATH, not laid into engines) |
 | `winemac-winehq-11.15.so` | `winemac-patch/dxmt_export.c` | `d95fe40b6321ba8a34933a6b394af6d75547220a7168896c357af3a32377b08f` | `FreeEngine` `macDriver` |
 | `detour2-41069.bin` | `ntdll-patch/build.sh` (41069) | `660ea7c935620e620a45a46e552c0a3de9292e031bf93ef676968154d45e78d5` | `NtdllPatcher.byBuild` |

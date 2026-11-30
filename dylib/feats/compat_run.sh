@@ -432,6 +432,13 @@ if [ "${NOTPROTON_RAW_CONTROLLERS:-1}" = "1" ]; then
   export NOTPROTON_RAW_CONTROLLERS SDL_GAMECONTROLLER_IGNORE_DEVICES
 fi
 
+# Use the same opt-in as Steam before the Wine SDL driver claims USB interfaces.
+SDL_JOYSTICK_IOUSBXINPUT=0
+if [ "${BRIDGEPLAY_RELEASE_XINPUT_USB:-${NOTPROTON_RELEASE_XINPUT_USB:-0}}" = 1 ] || [ -e "$np_support/release-xinput-usb" ]; then
+  SDL_JOYSTICK_IOUSBXINPUT=1
+fi
+export SDL_JOYSTICK_IOUSBXINPUT
+
 # SDL hands pads that macOS GameController.framework knows (GameSir G7 Pro over Bluetooth)
 # to its MFi driver, which finds nothing outside an app run loop such as winedevice.exe's,
 # so the pad never reached Wine. IOKit reads them instead.
@@ -560,6 +567,7 @@ gamefix_nvapi=""
 gamefix_dlss_fg=""
 gamefix_args=""
 gamefix_rockstar_shim=""
+gamefix_int2e_shim=""
 gamefix_anticheat=""
 gamefix_exe=""
 gamefix_exe_from=""
@@ -593,7 +601,7 @@ gamefix_reason() {
   case "$1" in
     BACKEND)
       case "$2" in dxmt|dxvk|wined3d|d3dmetal) ;; *) echo "not dxmt, dxvk, wined3d or d3dmetal" ;; esac ;;
-    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|FPS_LIMIT_OFF|SUSTAINED)
+    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|FPS_LIMIT_OFF|SUSTAINED|INT2E_SHIM)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     FRAMEGEN)
       # 1 is the 2x of the first release.
@@ -715,6 +723,7 @@ load_gamefixes() {
       NVAPI) gamefix_nvapi=$value; gamefix_log "NVAPI=$value from the $from conf" ;;
       DLSS_FG) gamefix_dlss_fg=$value; gamefix_log "DLSS_FG=$value from the $from conf" ;;
       ROCKSTAR_SHIM) gamefix_rockstar_shim=$value; gamefix_log "ROCKSTAR_SHIM=$value from the $from conf" ;;
+      INT2E_SHIM) gamefix_int2e_shim=$value; gamefix_log "INT2E_SHIM=$value from the $from conf" ;;
       # Read by kernel_anticheat_notice, never exported.
       ANTICHEAT) gamefix_anticheat=$value; gamefix_log "ANTICHEAT=$value from the $from conf" ;;
       # Read by launcher_skip, which the launch options can override.
@@ -1033,9 +1042,9 @@ managed_dlls() {
     printf '%s\n' dxgi d3d11 d3d10core
     ! d3dmetal_engine || printf '%s\n' d3d10 d3d12
     for dir in "$backend_root"/*/x86_64-windows "$backend_root"/*/i386-windows; do
-      # nvapi-shim, rockstar-shim and d3d12-stub are not Direct3D backends; their DLLs are
-      # handled with NVAPI, ROCKSTAR_SHIM and dxmt below.
-      case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
+      # nvapi-shim, rockstar-shim, int2e-shim, and d3d12-stub are not Direct3D backends; their DLLs are
+      # handled with NVAPI, ROCKSTAR_SHIM, INT2E_SHIM and dxmt below.
+      case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
       [ ! -d "$dir" ] || backend_dlls "$dir"
     done
   } | sort -u
@@ -1330,7 +1339,7 @@ restore_stock_dll() {
   ! cmp -s "$stock" "$3" || return 0
   # d3d12-stub counts here, so a stub the backend no longer wants goes back to Wine's d3d12.
   for theirs in "$backend_root"/*/"$1"/*.[dD][lL][lL]; do
-    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*) continue ;; esac
+    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*) continue ;; esac
     [ -f "$theirs" ] || continue
     base=${theirs##*/}
     [ "$(printf '%s' "${base%.*}" | tr '[:upper:]' '[:lower:]')" = "$2" ] || continue
@@ -1763,6 +1772,74 @@ stage_rockstar_shim() {
   if [ "$dxgi_wanted" = 1 ] && [ -n "$win64" ] && rockstar_shim_copy "$shim/dxgx.dll" "$win64/dxgi.dll"; then
     gamefix_dlloverrides="${gamefix_dlloverrides:+$gamefix_dlloverrides;}dxgi=n,b"
     graphics_log "rockstar-shim: DXVK's dxgi staged beside the game exe, dxgi=n,b"
+  fi
+}
+
+# Copies of int2e-shim's version.dll are recognized by the "int2e-shim: " tag.
+int2e_shim_copy() {
+  [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  { [ -f "$1" ] && cmp -s "$1" "$2"; } || LC_ALL=C grep -qaF 'int2e-shim: ' "$2"
+}
+
+# Stage int2e-shim as system32/version.dll (with version=n,b) when INT2E_SHIM=1, and
+# restore Wine's stock version.dll when disabled, skipped, or missing from the engine.
+stage_int2e_shim() {
+  [ "$verb" = waitforexitandrun ] && [ -n "$WINEPREFIX" ] || return 0
+  src="$backend_root/int2e-shim/x86_64-windows/version.dll"
+  stock="$CX_ROOT/lib/wine/x86_64-windows/version.dll"
+  dst="$WINEPREFIX/drive_c/windows/system32/version.dll"
+  # BRIDGEPLAY_INT2E_SHIM in launch options is mapped to NOTPROTON_INT2E_SHIM earlier in the script.
+  want_int2e=${NOTPROTON_INT2E_SHIM:-$gamefix_int2e_shim}
+
+  if [ "$gamefix_rockstar_shim" = 1 ]; then
+    if [ "$want_int2e" = 1 ]; then
+      graphics_log "int2e-shim: skipped because ROCKSTAR_SHIM=1"
+    fi
+    want_int2e=0
+  fi
+
+  if [ "$want_int2e" = 1 ] && [ ! -f "$src" ]; then
+    graphics_log "int2e-shim: not in this engine, skipping staging"
+    want_int2e=0
+  fi
+
+  if [ "$want_int2e" = 1 ] && { [ ! -f "$stock" ] || [ -L "$stock" ]; }; then
+    graphics_log "int2e-shim: cannot stage without a restorable stock version.dll"
+    return 0
+  fi
+
+  if [ "$want_int2e" = 1 ]; then
+    [ -d "${dst%/*}" ] || return 0
+    is_safe=0
+    if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
+      is_safe=1
+    elif int2e_shim_copy "$src" "$dst"; then
+      is_safe=1
+    elif [ -f "$dst" ] && [ ! -L "$dst" ]; then
+      if { [ -f "$stock" ] && cmp -s "$stock" "$dst"; } \
+        || [ "$(dd if="$dst" bs=1 skip=64 count=16 2>/dev/null)" = "Wine builtin DLL" ]; then
+        is_safe=1
+      fi
+    fi
+    if [ "$is_safe" != 1 ]; then
+      graphics_log "int2e-shim: system32/version.dll is not Wine's builtin, left alone"
+      return 0
+    fi
+    if stage_backend_file "$src" "$dst"; then
+      gamefix_dlloverrides="${gamefix_dlloverrides:+$gamefix_dlloverrides;}version=n,b"
+      graphics_log "int2e-shim: staged version.dll into system32, version=n,b"
+    else
+      graphics_log "int2e-shim: could not stage version.dll into system32"
+    fi
+  elif int2e_shim_copy "$src" "$dst"; then
+    # Keep the staged shim if stock restoration fails: system32 must always hold a version.dll.
+    if [ ! -f "$stock" ] || [ -L "$stock" ]; then
+      graphics_log "int2e-shim: no stock version.dll in this engine, the staged copy is left in system32"
+    elif stage_backend_file "$stock" "$dst"; then
+      graphics_log "int2e-shim: restored stock version.dll in system32"
+    else
+      graphics_log "int2e-shim: could not restore stock version.dll, the staged copy is left in system32"
+    fi
   fi
 }
 
@@ -4405,7 +4482,7 @@ case "$verb" in run|waitforexitandrun) [ "$np_full_launch" = 1 ] || np_warm=1 ;;
 # unset=<record>, the names a helper has that the record lacks.
 boot_env_awk='
 function boot(k) { return k ~ /^(SDL_|WINE|CX_|ROSETTA_|FEX_|DYLD_|D3DM_|DXMT_|DXVK_|VKD3D_|MVK_|MTL_|STAGING_|LC_)/ || k == "LANG" || k == "TZ" }
-function kept(k) { return k ~ /^(WINEPREFIX|WINELOADER|WINESERVER|WINEDLLPATH|WINEMSYNC|CX_ROOT|CX_HOME|CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG|SDL_GAMECONTROLLERCONFIG_FILE)$/ || k ~ /^DYLD_/ }
+function kept(k) { return k ~ /^(WINEPREFIX|WINELOADER|WINESERVER|WINEDLLPATH|WINEMSYNC|CX_ROOT|CX_HOME|CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG|SDL_GAMECONTROLLERCONFIG_FILE|SDL_JOYSTICK_IOUSBXINPUT)$/ || k ~ /^DYLD_/ }
 BEGIN {
   if (unset != "") {
     while ((getline l < unset) > 0) { n = l; sub(/=.*/, "", n); have[n] = 1 }
@@ -4424,7 +4501,7 @@ BEGIN {
 boot_mirror() {
   if [ -z "$np_mirror_file" ]; then "$@" 5>&- 7>&- 8>&- 9>&-; return; fi
   while IFS= read -r line; do
-    case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*) continue ;; esac
+    case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*|SDL_JOYSTICK_IOUSBXINPUT) continue ;; esac
     set -- "$line" "$@"
   done < "$np_mirror_file"
   # shellcheck disable=SC2013 # one variable name per line, which has no spaces
@@ -4665,6 +4742,7 @@ select_backend "$1"
 activate_backend || true
 record_backend || true
 stage_rockstar_shim || true
+stage_int2e_shim || true
 detect_mod_loaders "$1" || true
 fex_graphics_notice "$1" || true
 toolkit_graphics_notice "$1" || true
@@ -5320,7 +5398,7 @@ else
   echo "=== client staged no overlay renderer, overlay disabled ===" >> "$log" 2>&1 || true
 fi
 set -- --args "$shim_exe" "$@"
-for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG(_FILE)?|SDL_JOYSTICK_MFI|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX|Steam[A-Za-z0-9]*|(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|FEX_|MVK_|VKD3D_|STAGING_|MTL_|ROSETTA_)[A-Z0-9_]*|NOTPROTON_FRAMEGEN(_[A-Z]+)?|NOTPROTON_PERF_OVERLAY|NOTPROTON_BENCH|NOTPROTON_FPS_LIMIT(_OFF)?|NOTPROTON_SCALING_FILTER|NOTPROTON_SUSTAINED|NOTPROTON_QUICK_SETTINGS|NOTPROTON_NGX_SIGNER|NOTPROTON_NVAPI_DRIVER|NOTPROTON_DRIVER_VERSION|NOTPROTON_STDOUT_NULL|NOTPROTON_VSYNC|NOTPROTON_HIDE_WINE_EXPORTS|NOTPROTON_ROCKSTAR_DXGI|CX_ACTIVE_GRAPHICS_BACKEND)=.*/\1/p'); do
+for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG(_FILE)?|SDL_JOYSTICK_MFI|SDL_JOYSTICK_IOUSBXINPUT|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX|Steam[A-Za-z0-9]*|(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|FEX_|MVK_|VKD3D_|STAGING_|MTL_|ROSETTA_)[A-Z0-9_]*|NOTPROTON_FRAMEGEN(_[A-Z]+)?|NOTPROTON_PERF_OVERLAY|NOTPROTON_BENCH|NOTPROTON_FPS_LIMIT(_OFF)?|NOTPROTON_SCALING_FILTER|NOTPROTON_SUSTAINED|NOTPROTON_QUICK_SETTINGS|NOTPROTON_NGX_SIGNER|NOTPROTON_NVAPI_DRIVER|NOTPROTON_DRIVER_VERSION|NOTPROTON_STDOUT_NULL|NOTPROTON_VSYNC|NOTPROTON_HIDE_WINE_EXPORTS|NOTPROTON_ROCKSTAR_DXGI|CX_ACTIVE_GRAPHICS_BACKEND)=.*/\1/p'); do
   eval "value=\$$name"
   # shellcheck disable=SC2154 # eval assigns value on the line above
   set -- --env "$name=$value" "$@"
