@@ -1609,6 +1609,14 @@ has "ROCKSTAR_SHIM=1 logs skipped int2e-shim" \
 	"int2e-shim: skipped because ROCKSTAR_SHIM=1" "$case_dir/log"
 
 int2e_case
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+rm -f "$int2e_src"
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "switching to an engine without int2e-shim restores stock version.dll" "stock x86_64-windows version" \
+	"$(sys system32 version)"
+
+int2e_case
 printf 'custom native version\n' > "$case_dir/data/pfx/drive_c/windows/system32/version.dll"
 user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
 launch waitforexitandrun "$case_dir/game/game.exe"

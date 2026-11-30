@@ -94,6 +94,7 @@ is patched at setup with detours built from ntdll-patch/ (detour*.bin in the
 same folder). nvapi64-shim.dll is Bridgeplay's own code, built from nvapi-shim/.
 version-rockstar-shim.dll is Bridgeplay's own code, built from rockstar-shim/.
 version-int2e-shim.dll is Bridgeplay's own code, built from int2e-shim/.
+SHA-256: 8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be
 d3d12-stub.dll is Bridgeplay's own code, built from d3d12-stub/.
 dxgi-dxvk-macos-1.10.3.dll is x64/dxgi.dll from DXVK-macOS 1.10.3
 (dxvk-macOS-async-v1.10.3-20230507.tar.gz from

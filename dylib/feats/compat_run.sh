@@ -1257,11 +1257,12 @@ stage_int2e_shim() {
     want_int2e=0
   fi
 
+  if [ "$want_int2e" = 1 ] && [ ! -f "$src" ]; then
+    graphics_log "int2e-shim: not in this engine, skipping staging"
+    want_int2e=0
+  fi
+
   if [ "$want_int2e" = 1 ]; then
-    if [ ! -f "$src" ]; then
-      graphics_log "int2e-shim: not in this engine, INT2E_SHIM=1 does nothing"
-      return 0
-    fi
     [ -d "${dst%/*}" ] || return 0
     is_safe=0
     if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then

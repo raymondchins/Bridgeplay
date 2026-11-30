@@ -294,7 +294,7 @@ enum FreeEngineWinecx {
         int2e: [
             WinecxBundledFile(resource: "version-int2e-shim", ext: "dll",
                               path: "lib/notproton-backends/int2e-shim/x86_64-windows/version.dll",
-                              sha256: "df32e454c461aa17edda07a0a3117ff211762d35225e285a9954ce3998350ea4"),
+                              sha256: "8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be"),
         ],
         runner: RunnerBuild(
             bundleVersion: "winecx-11.17",

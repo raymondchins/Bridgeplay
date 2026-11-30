@@ -118,13 +118,13 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
     (void)reserved;
     if (reason == DLL_PROCESS_ATTACH)
     {
+        HMODULE pinned;
+
         DisableThreadLibraryCalls(inst);
-        /* A VEH is not detached on DLL unload; pin this module so the handler cannot dangle. */
-        {
-            HMODULE pinned;
-            GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
-                               (LPCWSTR)DllMain, &pinned);
-        }
+        /* The VEH remains registered for the lifetime of the process. */
+        if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
+                                (LPCWSTR)DllMain, &pinned))
+            return FALSE;
         g_stub_page = (unsigned char *)VirtualAlloc(
             NULL, MAX_STUBS * STUB_SIZE, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
         if (g_stub_page)
@@ -135,44 +135,6 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         }
     }
     return TRUE;
-}
-
-DWORD WINAPI shim_VerFindFileA(DWORD flags, LPCSTR file_name, LPCSTR win_dir, LPCSTR app_dir,
-                               LPSTR cur_dir, PUINT cur_dir_len, LPSTR dest_dir, PUINT dest_dir_len)
-{
-    (void)flags; (void)file_name; (void)win_dir; (void)app_dir;
-    if (cur_dir_len)
-    {
-        if (cur_dir && *cur_dir_len > 0)
-            cur_dir[0] = '\0';
-        *cur_dir_len = 0;
-    }
-    if (dest_dir_len)
-    {
-        if (dest_dir && *dest_dir_len > 0)
-            dest_dir[0] = '\0';
-        *dest_dir_len = 0;
-    }
-    return 0;
-}
-
-DWORD WINAPI shim_VerFindFileW(DWORD flags, LPCWSTR file_name, LPCWSTR win_dir, LPCWSTR app_dir,
-                               LPWSTR cur_dir, PUINT cur_dir_len, LPWSTR dest_dir, PUINT dest_dir_len)
-{
-    (void)flags; (void)file_name; (void)win_dir; (void)app_dir;
-    if (cur_dir_len)
-    {
-        if (cur_dir && *cur_dir_len > 0)
-            cur_dir[0] = L'\0';
-        *cur_dir_len = 0;
-    }
-    if (dest_dir_len)
-    {
-        if (dest_dir && *dest_dir_len > 0)
-            dest_dir[0] = L'\0';
-        *dest_dir_len = 0;
-    }
-    return 0;
 }
 
 DWORD WINAPI shim_VerInstallFileA(DWORD f, LPCSTR a, LPCSTR b, LPCSTR c, LPCSTR d, LPCSTR e, LPSTR g, PUINT h)
