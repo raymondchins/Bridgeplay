@@ -43,6 +43,7 @@ struct RootView: View {
 
     @Binding var pane: Pane
     var showsSetup = false
+    @State private var noticeHeight: CGFloat = 0
     @Environment(SystemStatus.self) private var status
     @Environment(PrefixesModel.self) private var prefixes
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -50,123 +51,128 @@ struct RootView: View {
     @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
+        splitView
+            .overlay(alignment: .top) { notices }
+            // While Report Your Games… is open, it presents the consent sheet itself.
+            .sheet(isPresented: Binding(get: { PlayReports.shared.consentRequest != nil && PlayReports.shared.bulk == nil },
+                                        set: { if !$0 { PlayReports.shared.consentRequest = nil } })) {
+                PlayReportConsent()
+            }
+            .sheet(isPresented: Binding(get: { PlayReports.shared.bulk != nil },
+                                        set: { if !$0 { PlayReports.shared.closeBulk() } })) {
+                BulkReportSheet()
+            }
+            .font(BP.sans(13))
+            .tint(BP.accent)
+            .preferredColorScheme(.dark)
+            // The window closed: a Later for the star card, which stays away this run.
+            .onDisappear { StarPrompt.shared.later() }
+    }
+
+    private var notices: some View {
         VStack(spacing: 0) {
-            // Above NavigationSplitView, not inside its detail column: NavigationSplitView
-            // mis-reconciles its two columns' geometry once the detail column's content has
-            // resized more than once after the initial layout pass, which a banner that
-            // only starts showing after launch (the patch check, a background update
-            // finishing) and then keeps changing (an update's progress stages) reliably
-            // triggers, shifting the whole window's content — sidebar included — off-screen.
-            // Living outside the split view entirely sidesteps that.
             if MigrationLaunch.shared.pending, MigrationLaunch.shared.failure == nil {
                 MigrationBanner()
             } else if let banner = status.patchBanner {
                 PatchBanner(banner: banner)
             }
             UpdateNotice(busy: status.isBusy || prefixes.isBusy)
+        }
+        .onGeometryChange(for: CGFloat.self, of: { $0.size.height }) { noticeHeight = $0 }
+    }
 
-            NavigationSplitView {
-                // Bridgeplay's own selection: near-white type on a hairline tile, not the
-                // system's accent fill or its grey inactive one.
-                // Plain buttons, not List rows: a table view takes the click first, which made
-                // a page change feel like it hadn't registered.
-                // No gaps between rows: each row's 2 pt margins are part of its click area
-                VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Pane.allCases) { item in
-                        SidebarItem(item: item, selected: pane == item) { pane = item }
-                    }
-                    Spacer(minLength: 0)
+    private var splitView: some View {
+        // Keep the split view at full window height so AppKit draws its titlebar
+        // background under the toolbar. Pad each pane by the overlay's measured height.
+        NavigationSplitView {
+            // Bridgeplay's own selection: near-white type on a hairline tile, not the
+            // system's accent fill or its grey inactive one.
+            // Plain buttons, not List rows: a table view takes the click first, which made
+            // a page change feel like it hadn't registered.
+            // No gaps between rows: each row's 2 pt margins are part of its click area
+            VStack(alignment: .leading, spacing: 0) {
+                ForEach(Pane.allCases) { item in
+                    SidebarItem(item: item, selected: pane == item) { pane = item }
                 }
-                // The click that brings the window forward also picks the page, as in a
-                // system sidebar, instead of only activating the window
-                .allowsWindowActivationEvents(true)
-                // 16 + the item's 10 puts the icons under the logo mark (leading 26)
-                .padding(.horizontal, 16)
-                .padding(.top, 4)
-                .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
-                // No background of its own: the sidebar floats as Liquid Glass over the
-                // window, which sets it apart from the opaque page (HIG: Sidebars)
-                .safeAreaInset(edge: .top, spacing: 0) {
-                    // The mark centred over the menu's icons, the wordmark over their labels
-                    // (SidebarItem: 16 inset + 10 padding, an 18 wide icon, 9 spacing)
-                    HStack(spacing: 9) {
-                        BridgeplayMark(size: 26, tile: false)
-                            .frame(width: 18)
-                        Text(verbatim: "Bridgeplay")
-                            .font(BP.display(14))
-                            .foregroundStyle(BP.fg)
-                        Spacer()
-                    }
-                    .padding(.leading, 26)
-                    .padding(.trailing, 12)
-                    .padding(.top, 6)
-                    .padding(.bottom, 10)
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    VStack(alignment: .leading, spacing: 10) {
-                        credits
-                        libraryCard
-                        Text(verbatim: ProductVersion.display)
-                            .font(BP.sans(11, .medium))
-                            .foregroundStyle(BP.fg3)
-                            .lineLimit(2)
-                            .frame(maxWidth: .infinity, alignment: .leading)
-                            .padding(.horizontal, 6)
-                    }
-                    .padding(.horizontal, 12)
-                    .padding(.bottom, 12)
-                }
-                .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
-            } detail: {
-                Group {
-                    switch pane {
-                    case .status: StatusView(openPane: { pane = $0 })
-                    case .games: GamesView()
-                    case .gameDefaults: GameDefaultsView()
-                    case .prefixes: PrefixesView()
-                    case .backups: BackupsView()
-                    case .guide: GuideView()
-                    }
-                }
-                .overlay(alignment: .bottomTrailing) {
-                    // Not over a play report question. StarPrompt.check waits for the scan that may raise one.
-                    let reports = PlayReports.shared
-                    let shows = StarPrompt.shared.pending && !reports.isAsking && !showsSetup && !MigrationLaunch.shared.pending
-                    ZStack {
-                        if shows {
-                            StarPromptCard()
-                                .padding(16)
-                                .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
-                        }
-                    }
-                    .animation(.spring(duration: 0.45, bounce: 0.18), value: shows)
-                }
-                .safeAreaInset(edge: .bottom, spacing: 0) {
-                    if let nudge = PlayReports.shared.nudge {
-                        PlayReportCard(nudge: nudge)
-                    } else if PlayReports.shared.thanking {
-                        PlayReportThanks()
-                    }
-                }
-                .scrollContentBackground(.hidden)
-                // The toolbar keeps the system's glass and scroll edge effect (HIG: Toolbars)
-                .background(BP.bg)
+                Spacer(minLength: 0)
             }
+            // The click that brings the window forward also picks the page, as in a
+            // system sidebar, instead of only activating the window
+            .allowsWindowActivationEvents(true)
+            // 16 + the item's 10 puts the icons under the logo mark (leading 26)
+            .padding(.horizontal, 16)
+            .padding(.top, 4)
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
+            // No background of its own: the sidebar floats as Liquid Glass over the
+            // window, which sets it apart from the opaque page (HIG: Sidebars)
+            .safeAreaInset(edge: .top, spacing: 0) {
+                // The mark centred over the menu's icons, the wordmark over their labels
+                // (SidebarItem: 16 inset + 10 padding, an 18 wide icon, 9 spacing)
+                HStack(spacing: 9) {
+                    BridgeplayMark(size: 26, tile: false)
+                        .frame(width: 18)
+                    Text(verbatim: "Bridgeplay")
+                        .font(BP.display(14))
+                        .foregroundStyle(BP.fg)
+                    Spacer()
+                }
+                .padding(.leading, 26)
+                .padding(.trailing, 12)
+                .padding(.top, 6)
+                .padding(.bottom, 10)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                VStack(alignment: .leading, spacing: 10) {
+                    credits
+                    libraryCard
+                    Text(verbatim: ProductVersion.display)
+                        .font(BP.sans(11, .medium))
+                        .foregroundStyle(BP.fg3)
+                        .lineLimit(2)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(.horizontal, 6)
+                }
+                .padding(.horizontal, 12)
+                .padding(.bottom, 12)
+            }
+            .padding(.top, noticeHeight)
+            .navigationSplitViewColumnWidth(min: 180, ideal: 200, max: 260)
+        } detail: {
+            Group {
+                switch pane {
+                case .status: StatusView(openPane: { pane = $0 })
+                case .games: GamesView()
+                case .gameDefaults: GameDefaultsView()
+                case .prefixes: PrefixesView()
+                case .backups: BackupsView()
+                case .guide: GuideView()
+                }
+            }
+            .overlay(alignment: .bottomTrailing) {
+                // Not over a play report question. StarPrompt.check waits for the scan that may raise one.
+                let reports = PlayReports.shared
+                let shows = StarPrompt.shared.pending && !reports.isAsking && !showsSetup && !MigrationLaunch.shared.pending
+                ZStack {
+                    if shows {
+                        StarPromptCard()
+                            .padding(16)
+                            .transition(reduceMotion ? .opacity : .move(edge: .bottom).combined(with: .opacity))
+                    }
+                }
+                .animation(.spring(duration: 0.45, bounce: 0.18), value: shows)
+            }
+            .safeAreaInset(edge: .bottom, spacing: 0) {
+                if let nudge = PlayReports.shared.nudge {
+                    PlayReportCard(nudge: nudge)
+                } else if PlayReports.shared.thanking {
+                    PlayReportThanks()
+                }
+            }
+            .scrollContentBackground(.hidden)
+            // The toolbar keeps the system's glass and scroll edge effect (HIG: Toolbars)
+            .background(BP.bg)
+            .padding(.top, noticeHeight)
         }
-        // While Report Your Games… is open, it presents the consent sheet itself.
-        .sheet(isPresented: Binding(get: { PlayReports.shared.consentRequest != nil && PlayReports.shared.bulk == nil },
-                                    set: { if !$0 { PlayReports.shared.consentRequest = nil } })) {
-            PlayReportConsent()
-        }
-        .sheet(isPresented: Binding(get: { PlayReports.shared.bulk != nil },
-                                    set: { if !$0 { PlayReports.shared.closeBulk() } })) {
-            BulkReportSheet()
-        }
-        .font(BP.sans(13))
-        .tint(BP.accent)
-        .preferredColorScheme(.dark)
-        // The window closed: a Later for the star card, which stays away this run.
-        .onDisappear { StarPrompt.shared.later() }
     }
 
     private var credits: some View {
