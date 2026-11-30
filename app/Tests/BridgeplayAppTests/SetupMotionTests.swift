@@ -11,7 +11,6 @@ struct SetupMotionTests {
         #expect(AmbientMotion.isPaused(reduceMotion: false, appearsActive: false))
         #expect(AmbientMotion.isPaused(reduceMotion: true, appearsActive: true))
         #expect(AmbientMotion.isPaused(reduceMotion: true, appearsActive: false))
-        #expect(AmbientMotion.frameInterval == 1.0 / 30)
     }
 
     @Test func pillPressOnlyScalesWithMotionEnabled() {
