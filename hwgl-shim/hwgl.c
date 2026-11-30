@@ -146,7 +146,7 @@ static HANDLE __stdcall hw_wglCreateContextAttribsARB(HANDLE dc, HANDLE share, c
 {
     int major = 1, minor = 0, flags = 0, profile = 0;
     int other[MAX_ATTRIB_PAIRS * 2], n_other = 0;
-    int out[MAX_ATTRIB_PAIRS * 2 + 1], n = 0;
+    int out[8 + sizeof(other) / sizeof(other[0]) + 1], n = 0;
 
     for (const int *a = attribs; a && a[0] && n_other < MAX_ATTRIB_PAIRS * 2 - 2; a += 2) {
         switch (a[0]) {

@@ -287,7 +287,7 @@ enum FreeEngineWinecx {
         hwgl: [
             WinecxBundledFile(resource: "opengl32-hwgl-shim", ext: "dll",
                               path: "lib/notproton-backends/hwgl-shim/i386-windows/opengl32.dll",
-                              sha256: "3c7ed667d8933954c407c1108bcaca6a29a07bd1e1089e8b1919bc41d72f0ab8"),
+                              sha256: "69a73538a053b9ef935004842635bc54b77a42312dffa1eb15783be09e9f5934"),
         ],
         // d3d12.dll: d3d12-stub/build.sh.
         dxmt: [
