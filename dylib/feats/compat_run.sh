@@ -560,6 +560,8 @@ gamefix_nvapi=""
 gamefix_dlss_fg=""
 gamefix_args=""
 gamefix_rockstar_shim=""
+gamefix_hwgl_shim=""
+gamefix_hwgl_dir=""
 gamefix_anticheat=""
 gamefix_exe=""
 gamefix_exe_from=""
@@ -593,7 +595,7 @@ gamefix_reason() {
   case "$1" in
     BACKEND)
       case "$2" in dxmt|dxvk|wined3d|d3dmetal) ;; *) echo "not dxmt, dxvk, wined3d or d3dmetal" ;; esac ;;
-    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|FPS_LIMIT_OFF|SUSTAINED)
+    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|HWGL_SHIM|FPS_LIMIT_OFF|SUSTAINED)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     FRAMEGEN)
       # 1 is the 2x of the first release.
@@ -636,6 +638,12 @@ gamefix_reason() {
     MTL_HUD_ENABLED|WINEDEBUG|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX) ;;
     ROSETTA_ADVERTISE_AVX)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
+    HWGL_SHIM_DIR)
+      # A folder inside the game's install folder.
+      case "$2" in
+        ''|/*|*/|*//*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) echo "not a relative folder" ;;
+        *[!A-Za-z0-9\ _+.,\(\)/-]*) echo "a character outside A-Za-z0-9 _+.,()/-" ;;
+      esac ;;
     MOD_LOADERS)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     DXMT_?*|DXVK_?*|MVK_?*|VKD3D_?*|D3DM_?*|STAGING_?*) ;;
@@ -715,6 +723,9 @@ load_gamefixes() {
       NVAPI) gamefix_nvapi=$value; gamefix_log "NVAPI=$value from the $from conf" ;;
       DLSS_FG) gamefix_dlss_fg=$value; gamefix_log "DLSS_FG=$value from the $from conf" ;;
       ROCKSTAR_SHIM) gamefix_rockstar_shim=$value; gamefix_log "ROCKSTAR_SHIM=$value from the $from conf" ;;
+      # Read by stage_hwgl_shim, never exported.
+      HWGL_SHIM) gamefix_hwgl_shim=$value; gamefix_log "HWGL_SHIM=$value from the $from conf" ;;
+      HWGL_SHIM_DIR) gamefix_hwgl_dir=$value; gamefix_log "HWGL_SHIM_DIR=$value from the $from conf" ;;
       # Read by kernel_anticheat_notice, never exported.
       ANTICHEAT) gamefix_anticheat=$value; gamefix_log "ANTICHEAT=$value from the $from conf" ;;
       # Read by launcher_skip, which the launch options can override.
@@ -1033,9 +1044,9 @@ managed_dlls() {
     printf '%s\n' dxgi d3d11 d3d10core
     ! d3dmetal_engine || printf '%s\n' d3d10 d3d12
     for dir in "$backend_root"/*/x86_64-windows "$backend_root"/*/i386-windows; do
-      # nvapi-shim, rockstar-shim and d3d12-stub are not Direct3D backends; their DLLs are
-      # handled with NVAPI, ROCKSTAR_SHIM and dxmt below.
-      case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
+      # nvapi-shim, rockstar-shim, hwgl-shim and d3d12-stub are not Direct3D backends; their
+      # DLLs are handled with NVAPI, ROCKSTAR_SHIM, HWGL_SHIM and dxmt below.
+      case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/hwgl-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
       [ ! -d "$dir" ] || backend_dlls "$dir"
     done
   } | sort -u
@@ -1330,7 +1341,7 @@ restore_stock_dll() {
   ! cmp -s "$stock" "$3" || return 0
   # d3d12-stub counts here, so a stub the backend no longer wants goes back to Wine's d3d12.
   for theirs in "$backend_root"/*/"$1"/*.[dD][lL][lL]; do
-    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*) continue ;; esac
+    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/hwgl-shim/*) continue ;; esac
     [ -f "$theirs" ] || continue
     base=${theirs##*/}
     [ "$(printf '%s' "${base%.*}" | tr '[:upper:]' '[:lower:]')" = "$2" ] || continue
@@ -1763,6 +1774,95 @@ stage_rockstar_shim() {
   if [ "$dxgi_wanted" = 1 ] && [ -n "$win64" ] && rockstar_shim_copy "$shim/dxgx.dll" "$win64/dxgi.dll"; then
     gamefix_dlloverrides="${gamefix_dlloverrides:+$gamefix_dlloverrides;}dxgi=n,b"
     graphics_log "rockstar-shim: DXVK's dxgi staged beside the game exe, dxgi=n,b"
+  fi
+}
+
+# A staged copy, from this engine's shim or another build's: every build carries the
+# "hwgl: " prefix of its log messages.
+hwgl_shim_copy() {
+  [ -f "$1" ] && [ ! -L "$1" ] && LC_ALL=C grep -qaF 'hwgl: ' "$1"
+}
+
+# OpenGL games that need a compatibility context (HWGL_SHIM=1, hwgl-shim/): a 32-bit
+# opengl32.dll goes beside the game's exe, in the game folder or HWGL_SHIM_DIR inside it,
+# with opengl32=n,b. An opengl32.dll already there is moved to opengl32.dll.bridgeplay-orig
+# first. Without the key, or on an engine without the shim, the staged copy is removed and
+# that file put back.
+stage_hwgl_shim() {
+  # Helpers (verb run) leave the game's files as they are.
+  [ "$verb" = waitforexitandrun ] || return 0
+  hwgl_game=${STEAM_COMPAT_INSTALL_PATH:-}
+  [ -n "$hwgl_game" ] && [ -d "$hwgl_game" ] || return 0
+  hwgl_src="$backend_root/hwgl-shim/i386-windows/opengl32.dll"
+  hwgl_dir="$hwgl_game${gamefix_hwgl_dir:+/$gamefix_hwgl_dir}"
+  hwgl_target="$hwgl_dir/opengl32.dll"
+  hwgl_saved="$hwgl_target.bridgeplay-orig"
+  hwgl_wanted=0
+  if [ "$gamefix_hwgl_shim" = 1 ]; then
+    if [ -f "$hwgl_src" ]; then
+      hwgl_wanted=1
+    else
+      graphics_log "hwgl-shim: not in this engine, HWGL_SHIM=1 does nothing"
+    fi
+  fi
+  # Nothing to stage and nothing of the shim's to take out.
+  [ "$hwgl_wanted" = 1 ] || [ -e "$hwgl_saved" ] || [ -L "$hwgl_saved" ] || hwgl_shim_copy "$hwgl_target" || return 0
+  # A link inside the game folder must not lead the copy out of it.
+  hwgl_root=$(cd "$hwgl_game" 2>/dev/null && pwd -P) || return 0
+  hwgl_real=$(cd "$hwgl_dir" 2>/dev/null && pwd -P) || hwgl_real=""
+  case "$hwgl_real/" in
+    "$hwgl_root/"*) ;;
+    *) graphics_log "hwgl-shim: $hwgl_dir is not a folder inside the game, left alone"
+      return 0 ;;
+  esac
+  # Launches that share the folder take turns, so one cannot undo another's move.
+  (
+    if rockstar_shim_lock_fd 7 "$hwgl_dir/.bridgeplay-hwgl-shim.lock"; then
+      rc=0
+      /usr/bin/lockf -s -t 30 7 || rc=$?
+      if [ "$rc" = 75 ]; then
+        graphics_log "hwgl-shim: another launch holds the lock on $hwgl_dir, left alone"
+        exit 0
+      fi
+    fi
+    if [ "$hwgl_wanted" = 1 ]; then
+      moved=0
+      if { [ -e "$hwgl_target" ] || [ -L "$hwgl_target" ]; } && ! hwgl_shim_copy "$hwgl_target"; then
+        if [ -e "$hwgl_saved" ] || [ -L "$hwgl_saved" ]; then
+          graphics_log "hwgl-shim: $hwgl_dir has its own opengl32.dll and an opengl32.dll.bridgeplay-orig, both left alone"
+          exit 0
+        fi
+        if ! mv "$hwgl_target" "$hwgl_saved" 2>> "$log"; then
+          graphics_log "hwgl-shim: could not set aside the opengl32.dll in $hwgl_dir, left alone"
+          exit 0
+        fi
+        moved=1
+        graphics_log "hwgl-shim: moved the opengl32.dll in $hwgl_dir to opengl32.dll.bridgeplay-orig"
+      fi
+      if stage_backend_file "$hwgl_src" "$hwgl_target"; then
+        # Other macOS users' launches read it too.
+        chmod a+r "$hwgl_target" 2>/dev/null || true
+      else
+        graphics_log "hwgl-shim: could not stage opengl32.dll into $hwgl_dir"
+        [ "$moved" = 0 ] || mv "$hwgl_saved" "$hwgl_target" 2>> "$log" || true
+      fi
+    else
+      if hwgl_shim_copy "$hwgl_target"; then
+        rm -f "$hwgl_target" 2>> "$log" && graphics_log "hwgl-shim: removed opengl32.dll from $hwgl_dir"
+      fi
+      if [ -e "$hwgl_saved" ] || [ -L "$hwgl_saved" ]; then
+        if [ -e "$hwgl_target" ] || [ -L "$hwgl_target" ]; then
+          graphics_log "hwgl-shim: $hwgl_dir has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
+        elif mv "$hwgl_saved" "$hwgl_target" 2>> "$log"; then
+          graphics_log "hwgl-shim: put the opengl32.dll in $hwgl_dir back"
+        fi
+      fi
+    fi
+  ) || true
+  # Native first only when the shim is really there: a user's own file is not ours to load.
+  if [ "$hwgl_wanted" = 1 ] && hwgl_shim_copy "$hwgl_target"; then
+    gamefix_dlloverrides="${gamefix_dlloverrides:+$gamefix_dlloverrides;}opengl32=n,b"
+    graphics_log "hwgl-shim: opengl32.dll beside the game exe, opengl32=n,b"
   fi
 }
 
@@ -4665,6 +4765,7 @@ select_backend "$1"
 activate_backend || true
 record_backend || true
 stage_rockstar_shim || true
+stage_hwgl_shim || true
 detect_mod_loaders "$1" || true
 fex_graphics_notice "$1" || true
 toolkit_graphics_notice "$1" || true

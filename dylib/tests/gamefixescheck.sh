@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim compose_dll_overrides; do
+	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_copy stage_hwgl_shim compose_dll_overrides; do
 	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -113,7 +113,7 @@ launch() {
 		sh -ec '
 			eval "$public_names"
 			eval "$functions"
-			gamefix_keys="" gamefix_backend="" gamefix_dlloverrides="" gamefix_msync="" gamefix_nvapi="" gamefix_dlss_fg="" gamefix_args="" gamefix_rockstar_shim="" gamefix_anticheat=""
+			gamefix_keys="" gamefix_backend="" gamefix_dlloverrides="" gamefix_msync="" gamefix_nvapi="" gamefix_dlss_fg="" gamefix_args="" gamefix_rockstar_shim="" gamefix_hwgl_shim="" gamefix_hwgl_dir="" gamefix_anticheat=""
 			backend_root="$CX_ROOT/lib/notproton-backends"
 			load_gamefixes || true
 			consume_sidebar_quick_settings || true
@@ -123,6 +123,7 @@ launch() {
 			activate_backend || true
 			record_backend || true
 			stage_rockstar_shim || true
+			stage_hwgl_shim || true
 			graphics_log "backend=$backend ($backend_from)"
 			compose_dll_overrides
 			eval "$bridge_line"
@@ -1319,6 +1320,85 @@ is "the run script never uses command exec" "0" \
 # The game, its env -i start and caffeinate outlive staging; holding fd 5 they would keep the
 # ROCKSTAR_SHIM in-use mark after the run script ends.
 is "the game's launch does not inherit the in-use mark" "3" "$(grep -c '>> "$log" 2>&1 5>&- &$' "$SRC" || true)"
+
+echo "== HWGL_SHIM stages hwgl-shim/ beside the game exe"
+hwgl_case() {
+	new_case
+	full_engine
+	engine hwgl-shim/i386-windows/opengl32.dll
+	hwgl_src="$case_dir/engine/lib/notproton-backends/hwgl-shim/i386-windows/opengl32.dll"
+	printf 'MZ this build hwgl: loaded\n' > "$hwgl_src"
+	exe_dir="$case_dir/game/Game RM/bin/Release"
+	mkdir -p "$exe_dir"
+}
+hwgl_launch() {
+	launch "$@" STEAM_COMPAT_INSTALL_PATH="$case_dir/game"
+}
+staged() { cmp -s "$hwgl_src" "$exe_dir/opengl32.dll" && echo yes || echo no; }
+there() { [ -e "$1" ] && echo yes || echo no; }
+hwgl_overridden() { case "$(got WINEDLLOVERRIDES)" in *'opengl32=n,b'*) echo yes ;; *) echo no ;; esac; }
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "opengl32.dll is staged in HWGL_SHIM_DIR" "yes" "$(staged)"
+is "and not in the game folder's root" "no" "$(there "$case_dir/game/opengl32.dll")"
+is "opengl32=n,b is added to the overrides" "yes" "$(hwgl_overridden)"
+is "no backup is made when the game had no opengl32.dll" "no" "$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
+is "system32 gets no opengl32.dll" "missing" "$(sys system32 opengl32)"
+user_conf 'HWGL_SHIM=0' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "with the key off the staged copy is removed" "no" "$(there "$exe_dir/opengl32.dll")"
+is "and opengl32 is not overridden" "no" "$(hwgl_overridden)"
+
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "an existing opengl32.dll is kept as .bridgeplay-orig" "a wrapper of its own" \
+	"$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)"
+is "and the shim takes its place" "yes" "$(staged)"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a second launch keeps the backup" "a wrapper of its own" "$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)"
+hwgl_launch run "$case_dir/game/game.exe"
+is "a helper leaves the staged copy" "yes" "$(staged)"
+user_conf 'HWGL_SHIM=0' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "with the key off the existing opengl32.dll is put back" "a wrapper of its own" "$(cat "$exe_dir/opengl32.dll")"
+is "and the backup is gone" "no" "$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
+
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+rm -rf "$case_dir/engine/lib/notproton-backends/hwgl-shim"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "on an engine without the shim the existing opengl32.dll is back" "a wrapper of its own" "$(cat "$exe_dir/opengl32.dll")"
+has "an engine without hwgl-shim says so" "hwgl-shim: not in this engine" "$case_dir/log"
+
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+printf 'an older backup\n' > "$exe_dir/opengl32.dll.bridgeplay-orig"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a file and a backup are both left alone" "a wrapper of its own|an older backup" \
+	"$(cat "$exe_dir/opengl32.dll")|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig")"
+is "and the user's file is not forced native" "no" "$(hwgl_overridden)"
+
+hwgl_case
+user_conf 'HWGL_SHIM=1'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "without HWGL_SHIM_DIR it goes in the game folder" "yes" "$(there "$case_dir/game/opengl32.dll")"
+
+hwgl_case
+mkdir -p "$case_dir/outside"
+ln -s "$case_dir/outside" "$case_dir/game/out"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=out'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a link out of the game folder gets nothing" "no" "$(there "$case_dir/outside/opengl32.dll")"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=../outside'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+has "a folder with .. is rejected" "rejected HWGL_SHIM_DIR: not a relative folder" "$case_dir/log"
 
 echo "== ROCKSTAR_SHIM stages rockstar-shim/ next to Social Club and the game"
 rockstar_case() {

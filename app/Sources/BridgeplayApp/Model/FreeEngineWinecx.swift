@@ -85,6 +85,9 @@ struct WinecxRelease: Sendable {
     // game for ROCKSTAR_SHIM=1 (GTA V Legacy), and DXVK's dxgi as dxgx.dll, which that shim
     // hands GTA5.exe on the dxvk backend. Empty where it is not shipped.
     let rockstar: [WinecxBundledFile]
+    // hwgl-shim/: a 32-bit opengl32.dll the run script stages beside the exe of an OpenGL game
+    // for HWGL_SHIM=1 (Homeworld Remastered). Empty where it is not shipped.
+    let hwgl: [WinecxBundledFile]
     // d3d12-stub/: a d3d12.dll that creates no device, which the run script stages for the
     // dxmt backend on a D3DMetal engine, so games that try D3D12 first fall back to D3D11
     // instead of crashing in Apple's d3d12 (#2513). Empty where it is not shipped.
@@ -95,7 +98,7 @@ struct WinecxRelease: Sendable {
     let ntdllPatches: [NtdllPatch]
 
     // The app's own files, every category above.
-    var bundled: [WinecxBundledFile] { gamepad + network + nvidia + audio + d3dx + loader + rockstar + dxmt }
+    var bundled: [WinecxBundledFile] { gamepad + network + nvidia + audio + d3dx + loader + rockstar + hwgl + dxmt }
 }
 
 enum FreeEngineWinecx {
@@ -280,6 +283,12 @@ enum FreeEngineWinecx {
                               path: "lib/notproton-backends/rockstar-shim/x86_64-windows/dxgx.dll",
                               sha256: "e74f5c985fe98f38f1a096258ef35d62e03a64df7096837965c7383e3cfe153d"),
         ],
+        // opengl32.dll: hwgl-shim/build.sh.
+        hwgl: [
+            WinecxBundledFile(resource: "opengl32-hwgl-shim", ext: "dll",
+                              path: "lib/notproton-backends/hwgl-shim/i386-windows/opengl32.dll",
+                              sha256: "3c7ed667d8933954c407c1108bcaca6a29a07bd1e1089e8b1919bc41d72f0ab8"),
+        ],
         // d3d12.dll: d3d12-stub/build.sh.
         dxmt: [
             WinecxBundledFile(resource: "d3d12-stub", ext: "dll",
@@ -378,6 +387,7 @@ enum FreeEngineWinecx {
         d3dx: [],
         loader: [],
         rockstar: [],
+        hwgl: [],
         dxmt: [],
         // The hash-pinned loader is what makes it free, so a CrossOver install can never be
         // taken for it.
