@@ -14,8 +14,8 @@ enum SignedPin {
         "8c8f3b80ce8998b952df3638abcacd44161793646376fa549d9f33ab8aeea171":
             "d8ac10ff9343a991c7a8d8de6f9576db29c0febe0a0f9ebc807c7a12cfd4d034",
         // libSDL2-2.0.0.dylib (includes IOKit IOUSBLib USB XInput driver)
-        "df93a3815290654a63e46077fde57b8eb7cc499fc005664efe611513e67623e7":
-            "55cc1938e91d81258aca31214a5b9f6157b5263afc1775a97d32d04649852bc6",
+        "8f2bc961a09421625974bbaf30e28900da6cee001c1189939585aa3b2bd6981f":
+            "2d77961c16b7d4607807ba750e511ec6d2da1ed80011839c34641c578f0d0dfb",
         // win32u-winecx-11.17.so
         "b012382d09b2ff1b3c0750d93867f72dd04a7c902bc4179be406b6c558ab162d":
             "656c033cb8aa1c8b55117d68047e0d4c39aa0be90db60f366d54a1059abb2988",

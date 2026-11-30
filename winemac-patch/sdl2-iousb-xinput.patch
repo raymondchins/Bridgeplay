@@ -24,10 +24,10 @@ index cabb69a..352a9e0 100644
  extern SDL_JoystickDriver SDL_HAIKU_JoystickDriver;
 diff --git a/src/joystick/darwin/SDL_iousbxinput.c b/src/joystick/darwin/SDL_iousbxinput.c
 new file mode 100644
-index 0000000..9761d94
+index 0000000..4b20a01
 --- /dev/null
 +++ b/src/joystick/darwin/SDL_iousbxinput.c
-@@ -0,0 +1,1110 @@
+@@ -0,0 +1,1180 @@
 +/*
 +  macOS SDL2 driver for USB XInput gamepads (0xFF/0x5D/0x01) over IOKit IOUSBLib.
 +  Allows XInput controllers/dongles (e.g. 8BitDo Ultimate 2C Wireless) to appear
@@ -101,6 +101,7 @@ index 0000000..9761d94
 +    uint8_t output[8];
 +    SDL_bool read_pending;
 +    SDL_bool write_pending;
++    SDL_bool rumble_active;
 +    IOReturn read_result;
 +    IOReturn write_result;
 +    SDL_bool led_pending;
@@ -400,39 +401,50 @@ index 0000000..9761d94
 +
 +/* A service can remain registered while the receiver sleeps. Retry until it opens
 +   or disappears, and publish a new instance only after releasing the old claim. */
-+static void retry_device(iousb_xinput_device *item, Uint32 now)
++static SDL_bool retry_device(iousb_xinput_device **link, Uint32 now)
 +{
++    iousb_xinput_device *item = *link;
 +    CFMutableDictionaryRef match;
 +    io_service_t active;
 +    IOUSBInterfaceInterface190 **intf;
 +
 +    if (!SDL_TICKS_PASSED(now, item->retry_at)) {
-+        return;
++        return SDL_FALSE;
 +    }
 +    item->retry_at = now + IOUSBXINPUT_RESCAN_INTERVAL_MS;
 +    match = IORegistryEntryIDMatching(item->registry_id);
 +    if (!match) {
-+        return;
++        return SDL_FALSE;
 +    }
 +    active = IOServiceGetMatchingService(kIOMainPortDefault, match);
 +    if (active == IO_OBJECT_NULL) {
 +        item->recovering = SDL_FALSE;
-+        return;
++        return SDL_FALSE;
 +    }
 +
 +    intf = open_interface(active);
 +    if (intf) {
++        iousb_xinput_device **tail;
 +        (*intf)->USBInterfaceClose(intf);
 +        (*intf)->Release(intf);
++        *link = item->next;
++        for (tail = &g_devices; *tail; tail = &(*tail)->next) {
++        }
++        item->next = NULL;
++        *tail = item;
++        item->player_index = -1;
 +        item->instance_id = SDL_GetNextJoystickInstanceID();
 +        item->removed = SDL_FALSE;
 +        item->recovering = SDL_FALSE;
 +        item->recovered = SDL_TRUE;
 +        SDL_PrivateJoystickAdded(item->instance_id);
++        IOObjectRelease(active);
++        return SDL_TRUE;
 +    } else {
 +        SDL_ClearError();
 +    }
 +    IOObjectRelease(active);
++    return SDL_FALSE;
 +}
 +
 +/* Dummy IOKit callback; iterators are drained synchronously in Init/Detect without a CFRunLoop */
@@ -536,8 +548,8 @@ index 0000000..9761d94
 +    /* Free removed device nodes from the list */
 +    while (*prev) {
 +        iousb_xinput_device *cur = *prev;
-+        if (cur->recovering) {
-+            retry_device(cur, SDL_GetTicks());
++        if (cur->removed && cur->recovering && retry_device(prev, SDL_GetTicks())) {
++            continue;
 +        }
 +        if (cur->removed && !cur->recovering) {
 +            *prev = cur->next;
@@ -636,6 +648,9 @@ index 0000000..9761d94
 +    (void)bytes_written;
 +    hw->write_pending = SDL_FALSE;
 +    hw->write_result = result;
++    if (result == kIOReturnSuccess && hw->output[0] == 0) {
++        hw->rumble_active = hw->output[3] || hw->output[4];
++    }
 +}
 +
 +static UInt32 take_output(struct joystick_hwdata *hw)
@@ -662,18 +677,26 @@ index 0000000..9761d94
 +}
 +
 +/* The monotonic clock advances through system sleep; the uptime clock pauses. */
-+static Sint64 sleep_offset(void)
++static Sint64 sleep_offset(SDL_bool baseline)
 +{
-+    Sint64 continuous = (Sint64)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
++    /* Overestimate the baseline and underestimate later samples. Scheduling gaps
++       can delay wake detection, but cannot turn an awake interval into sleep. */
++    Sint64 continuous;
++    if (baseline) {
++        Sint64 uptime = (Sint64)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++        return (Sint64)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - uptime;
++    }
++    continuous = (Sint64)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
 +    return continuous - (Sint64)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
 +}
 +
 +static void *transfer_thread_fn(void *arg)
 +{
 +    struct joystick_hwdata *hw = arg;
-+    Sint64 before_sleep = sleep_offset();
++    Sint64 before_sleep = sleep_offset(SDL_TRUE);
 +    Uint32 write_deadline = 0;
 +    SDL_bool write_expired = SDL_FALSE;
++    SDL_bool retry_stop = SDL_TRUE;
 +    UInt32 read_size = hw->in_max_packet;
 +    if (read_size == 0 || read_size > sizeof(hw->input)) {
 +        read_size = sizeof(hw->input);
@@ -681,7 +704,7 @@ index 0000000..9761d94
 +
 +    CFRunLoopAddSource(CFRunLoopGetCurrent(), hw->event_source, kCFRunLoopDefaultMode);
 +    while (!SDL_AtomicGet(&hw->stop_thread)) {
-+        if (sleep_offset() - before_sleep > 250000000) {
++        if (sleep_offset(SDL_FALSE) - before_sleep > 250000000) {
 +            break;
 +        }
 +
@@ -702,26 +725,71 @@ index 0000000..9761d94
 +            /* Interrupt transfers have no IOKit timeout. Cancel stuck output, keeping input alive. */
 +            (*hw->intf)->AbortPipe(hw->intf, hw->out_pipe);
 +            write_expired = SDL_TRUE;
-+            pthread_mutex_lock(&hw->lock);
-+            hw->output_available = SDL_FALSE;
-+            pthread_mutex_unlock(&hw->lock);
++            if (hw->output[0] == 0) {
++                pthread_mutex_lock(&hw->lock);
++                hw->output_available = SDL_FALSE;
++                pthread_mutex_unlock(&hw->lock);
++            }
 +        } else if (!hw->write_pending && hw->write_result == kIOReturnSuccess) {
 +            UInt32 size = take_output(hw);
 +            if (size) {
 +                hw->write_result = (*hw->intf)->WritePipeAsync(hw->intf, hw->out_pipe, hw->output, size, write_complete, hw);
 +                hw->write_pending = hw->write_result == kIOReturnSuccess;
++                write_expired = SDL_FALSE;
++                if (hw->output[0] == 0 && (hw->output[3] || hw->output[4])) {
++                    hw->rumble_active = SDL_TRUE;
++                    retry_stop = SDL_TRUE;
++                }
 +                write_deadline = SDL_GetTicks() + 500;
 +            }
 +        }
 +        if (hw->write_result != kIOReturnSuccess) {
-+            pthread_mutex_lock(&hw->lock);
-+            hw->output_available = SDL_FALSE;
-+            pthread_mutex_unlock(&hw->lock);
++            IOReturn result = hw->write_result;
 +            hw->write_result = kIOReturnSuccess;
++            if (result == kIOUSBPipeStalled) {
++                result = (*hw->intf)->ClearPipeStallBothEnds(hw->intf, hw->out_pipe);
++            }
++            if (hw->output[0] == 0) {
++                pthread_mutex_lock(&hw->lock);
++                if (hw->rumble_active && !hw->output[3] && !hw->output[4] && retry_stop &&
++                    (result == kIOReturnSuccess || result == kIOReturnAborted)) {
++                    retry_stop = SDL_FALSE;
++                    if (!hw->rumble_pending) {
++                        hw->rumble_low = hw->rumble_high = 0;
++                        hw->rumble_pending = SDL_TRUE;
++                    }
++                } else {
++                    hw->output_available = SDL_FALSE;
++                }
++                pthread_mutex_unlock(&hw->lock);
++            }
 +        }
 +
 +        if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true) == kCFRunLoopRunFinished) {
 +            break;
++        }
++    }
++
++    if (SDL_AtomicGet(&hw->stop_thread) && hw->rumble_active) {
++        Uint32 deadline = SDL_GetTicks() + 100;
++        SDL_bool sent_stop = SDL_FALSE;
++        while (!SDL_TICKS_PASSED(SDL_GetTicks(), deadline)) {
++            if (!hw->write_pending) {
++                if (sent_stop) {
++                    break;
++                }
++                SDL_zeroa(hw->output);
++                hw->output[1] = 0x08;
++                if ((*hw->intf)->WritePipeAsync(hw->intf, hw->out_pipe, hw->output,
++                                               sizeof(hw->output), write_complete, hw) != kIOReturnSuccess) {
++                    break;
++                }
++                hw->write_pending = SDL_TRUE;
++                sent_stop = SDL_TRUE;
++            }
++            if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true) == kCFRunLoopRunFinished) {
++                break;
++            }
 +        }
 +    }
 +
@@ -972,11 +1040,13 @@ index 0000000..9761d94
 +    if (!hw->axes_seeded) {
 +        /* Seed trigger rest position (-32768) through SDL's axis pipeline before the first
 +           device sample so held triggers cannot shift the zero point. */
-+        SDL_PrivateJoystickAxis(joystick, 2, -32768);
-+        SDL_PrivateJoystickAxis(joystick, 5, -32768);
-+        joystick->axes[2].has_second_value = SDL_TRUE;
-+        joystick->axes[5].has_second_value = SDL_TRUE;
++        const Uint8 triggers[] = { 2, 5 };
 +        hw->axes_seeded = SDL_TRUE;
++        for (i = 0; i < SDL_arraysize(triggers); ++i) {
++            SDL_JoystickAxisInfo *axis = &joystick->axes[triggers[i]];
++            axis->initial_value = axis->value = axis->zero = SDL_JOYSTICK_AXIS_MIN;
++            axis->has_initial_value = axis->has_second_value = SDL_TRUE;
++        }
 +    }
 +
 +    pthread_mutex_lock(&hw->lock);
