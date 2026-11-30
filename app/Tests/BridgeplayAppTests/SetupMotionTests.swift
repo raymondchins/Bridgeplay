@@ -6,10 +6,11 @@ import Testing
 
 @MainActor
 struct SetupMotionTests {
-    @Test(arguments: [false, true], [false, true])
-    func ambientMotion(reduceMotion: Bool, appearsActive: Bool) {
-        #expect(AmbientMotion.isPaused(reduceMotion: reduceMotion, appearsActive: appearsActive)
-                == (reduceMotion || !appearsActive))
+    @Test func ambientMotionRunsOnlyInAnActiveWindowWithMotionEnabled() {
+        #expect(!AmbientMotion.isPaused(reduceMotion: false, appearsActive: true))
+        #expect(AmbientMotion.isPaused(reduceMotion: false, appearsActive: false))
+        #expect(AmbientMotion.isPaused(reduceMotion: true, appearsActive: true))
+        #expect(AmbientMotion.isPaused(reduceMotion: true, appearsActive: false))
         #expect(AmbientMotion.frameInterval == 1.0 / 30)
     }
 

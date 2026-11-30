@@ -31,7 +31,7 @@ struct SetupAssistantView: View {
         if let onClose { onClose() } else { dismiss() }
     }
 
-    private static let pageSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    fileprivate static let pageSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
     static let rowSpring = Animation.spring(response: 0.32, dampingFraction: 0.8)
 
     static func pageAnimation(reduceMotion: Bool) -> Animation {
@@ -595,7 +595,7 @@ private struct StepBar: View {
                     .mask(segments { step in step.rawValue <= current.rawValue ? Color.white : Color.clear })
             }
             .frame(height: 3)
-            .animation(SetupAssistantView.pageAnimation(reduceMotion: reduceMotion), value: current)
+            .animation(reduceMotion ? nil : SetupAssistantView.pageSpring, value: current)
             HStack(spacing: 6) {
                 ForEach(steps) { step in
                     Text(step.title)

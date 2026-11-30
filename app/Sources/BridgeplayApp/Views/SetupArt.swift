@@ -17,7 +17,7 @@ struct SetupArt: View {
     var body: some View {
         let paused = AmbientMotion.isPaused(reduceMotion: reduceMotion, appearsActive: appearsActive)
         TimelineView(.animation(minimumInterval: AmbientMotion.frameInterval, paused: paused)) { context in
-            let t = paused ? 1.2 : context.date.timeIntervalSinceReferenceDate
+            let t = reduceMotion ? 1.2 : context.date.timeIntervalSinceReferenceDate
             ZStack {
                 Aurora(t: t, lean: Float(step.rawValue) / 4)
                 GridLines()
