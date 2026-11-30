@@ -34,6 +34,7 @@ public enum BP {
     public static let iridescentDiagonal = LinearGradient(colors: [violet, blue, pink], startPoint: .topLeading, endPoint: .bottomTrailing)
 
     public static let radius: CGFloat = 12
+    public static let rowRadius: CGFloat = 8
     // Every page: a 20 pt side margin (the grouped Form's own inset) and one column width
     public static let pageMargin: CGFloat = 20
     public static let pageWidth: CGFloat = 720
