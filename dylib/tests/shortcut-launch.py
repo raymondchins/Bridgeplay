@@ -29,7 +29,7 @@ with tempfile.TemporaryDirectory(prefix="np-iconmaker-") as temporary:
     assert not output.exists()
     assert not list(root.glob("*.iconset"))
 
-print("shortcut-launch: iconmaker converts a PNG and leaves no iconset for either input")
+print("shortcut-launch: iconmaker converts a PNG, cleans up its iconset, and rejects unreadable input")
 
 
 with tempfile.TemporaryDirectory(prefix="np-shortcut-icons-") as temporary:
