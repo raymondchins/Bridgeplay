@@ -987,6 +987,7 @@ app: stamp-check app-payload $(ICON_CAR)
 	cp "$(ICON_DIR)/Assets.car" "$(ICON_DIR)/$(ICON_NAME).icns" \
 		"$(APP_BUNDLE)/Contents/Resources/"
 	cp $(APP_LICENSES) "$(APP_BUNDLE)/Contents/Resources/"
+	cp hwgl-shim/LICENSE "$(APP_BUNDLE)/Contents/Resources/LICENSE.hwgl"
 	@missing=$$(cd "$(APP_PAYLOAD)" && find . -type f ! -name '.DS_Store' | sed 's|^\./||' \
 		| while read -r rel; do \
 			[ -s "$(CURDIR)/$(APP_BUNDLE_PAYLOAD)/$$rel" ] || echo "$$rel"; \
