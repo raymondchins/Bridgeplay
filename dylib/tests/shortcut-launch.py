@@ -1,9 +1,35 @@
+import base64
 import os
 from pathlib import Path
 import shutil
 import subprocess
 import sys
 import tempfile
+
+
+iconmaker = Path(sys.argv[1]).resolve()
+with tempfile.TemporaryDirectory(prefix="np-iconmaker-") as temporary:
+    root = Path(temporary)
+    png = root / "input.png"
+    # A self-contained 1x1 RGB PNG.
+    png.write_bytes(base64.b64decode(
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAIAAACQd1PeAAAADElEQVR4nGP476AAAAOhAWAv9IBkAAAAAElFTkSuQmCC"
+    ))
+    output = root / "output.icns"
+    subprocess.run([iconmaker, png, output], check=True, timeout=10)
+    assert output.read_bytes().startswith(b"icns")
+    assert not list(root.glob("*.iconset"))
+
+    unreadable = root / "unreadable.png"
+    unreadable.write_bytes(b"invalid image data")
+    output = root / "unreadable.icns"
+    result = subprocess.run([iconmaker, unreadable, output], capture_output=True, timeout=10)
+    assert result.returncode == 1, result.stderr
+    assert b"cannot read" in result.stderr, result.stderr
+    assert not output.exists()
+    assert not list(root.glob("*.iconset"))
+
+print("shortcut-launch: iconmaker converts a PNG and leaves no iconset for either input")
 
 
 with tempfile.TemporaryDirectory(prefix="np-shortcut-icons-") as temporary:
@@ -38,7 +64,7 @@ with tempfile.TemporaryDirectory(prefix="np-shortcut-icons-") as temporary:
     art.write_bytes(b"game art")
     stock = client / "steam.icns"
     stock.write_bytes(b"old icon")
-    env = dict(os.environ, HOME=str(root), REAL_ICONMAKER=str(Path(sys.argv[1]).resolve()))
+    env = dict(os.environ, HOME=str(root), REAL_ICONMAKER=str(iconmaker))
     for app_id in ("", "0", "01x", "1;2"):
         assert subprocess.run(["/bin/sh", "dylib/feats/compat_run.sh", "shortcut-icons", app_id, str(client)],
                                env=env, timeout=5).returncode == 1
