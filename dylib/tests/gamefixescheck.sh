@@ -1588,6 +1588,27 @@ is "without INT2E_SHIM stock version.dll is restored" "stock x86_64-windows vers
 	"$(sys system32 version)"
 
 int2e_case
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+rm -f "$case_dir/engine/lib/wine/x86_64-windows/version.dll"
+user_conf 'BACKEND=dxmt'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "without stock version.dll staged int2e-shim stays in system32" "yes" \
+	"$(cmp -s "$int2e_src" "$case_dir/data/pfx/drive_c/windows/system32/version.dll" && echo yes || echo no)"
+has "missing stock version.dll logs reason" \
+	"int2e-shim: no stock version.dll in this engine, the staged copy is left in system32" "$case_dir/log"
+
+int2e_case
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+user_conf 'BACKEND=dxmt' 'ROCKSTAR_SHIM=1' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "ROCKSTAR_SHIM=1 skips int2e-shim and restores stock version.dll" "stock x86_64-windows version" \
+	"$(sys system32 version)"
+has "ROCKSTAR_SHIM=1 logs skipped int2e-shim" \
+	"int2e-shim: skipped because ROCKSTAR_SHIM=1" "$case_dir/log"
+
+int2e_case
 printf 'custom native version\n' > "$case_dir/data/pfx/drive_c/windows/system32/version.dll"
 user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
 launch waitforexitandrun "$case_dir/game/game.exe"

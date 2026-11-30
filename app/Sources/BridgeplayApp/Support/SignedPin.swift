@@ -13,9 +13,9 @@ enum SignedPin {
         // cabextract (PrefixTools, for Winetricks)
         "8c8f3b80ce8998b952df3638abcacd44161793646376fa549d9f33ab8aeea171":
             "d8ac10ff9343a991c7a8d8de6f9576db29c0febe0a0f9ebc807c7a12cfd4d034",
-        // libSDL2-2.0.0.dylib (ditambah driver USB XInput IOKit IOUSBLib)
-        "a9ea6bdf384e5090d8478bf92b9f5637de0037aaaeb0183928d2fb48258e61e5":
-            "39978ee73e205fdf9c6a8daf6b0a61a535b29bd14b99b6c0eefbf9aa65993fa0",
+        // libSDL2-2.0.0.dylib (includes IOKit IOUSBLib USB XInput driver)
+        "da4682311af2d10c6c9f0dace8376242e6f381adf23bc059784b78c130905efb":
+            "d372639ffd1f13efa3ed18e8d69b60eda7c15d89c8d52dcbe2a62880fbb9b38b",
         // win32u-winecx-11.17.so
         "b012382d09b2ff1b3c0750d93867f72dd04a7c902bc4179be406b6c558ab162d":
             "656c033cb8aa1c8b55117d68047e0d4c39aa0be90db60f366d54a1059abb2988",

@@ -1234,27 +1234,30 @@ stage_rockstar_shim() {
   fi
 }
 
-# Salinan version.dll milik int2e-shim dikenali dari penanda "int2e-shim: ".
+# Copies of int2e-shim's version.dll are recognized by the "int2e-shim: " tag.
 int2e_shim_copy() {
   [ -f "$2" ] && [ ! -L "$2" ] || return 1
   { [ -f "$1" ] && cmp -s "$1" "$2"; } || LC_ALL=C grep -qaF 'int2e-shim: ' "$2"
 }
 
-# Memasang int2e-shim sebagai system32/version.dll (override version=n,b) bila INT2E_SHIM=1,
-# dan memulihkan version.dll bawaan Wine jika opsi dimatikan atau mesin tidak menyertakannya.
+# Stage int2e-shim as system32/version.dll (with version=n,b) when INT2E_SHIM=1, and
+# restore Wine's stock version.dll when disabled, skipped, or missing from the engine.
 stage_int2e_shim() {
   [ "$verb" = waitforexitandrun ] && [ -n "${WINEPREFIX:-}" ] || return 0
   src="$backend_root/int2e-shim/x86_64-windows/version.dll"
   stock="$CX_ROOT/lib/wine/x86_64-windows/version.dll"
   dst="$WINEPREFIX/drive_c/windows/system32/version.dll"
-  # BRIDGEPLAY_INT2E_SHIM di launch options dipetakan ke NOTPROTON_INT2E_SHIM di awal skrip.
+  # BRIDGEPLAY_INT2E_SHIM in launch options is mapped to NOTPROTON_INT2E_SHIM earlier in the script.
   want_int2e=${NOTPROTON_INT2E_SHIM:-$gamefix_int2e_shim}
 
-  if [ "$want_int2e" = 1 ]; then
-    if [ "$gamefix_rockstar_shim" = 1 ]; then
+  if [ "$gamefix_rockstar_shim" = 1 ]; then
+    if [ "$want_int2e" = 1 ]; then
       graphics_log "int2e-shim: skipped because ROCKSTAR_SHIM=1"
-      return 0
     fi
+    want_int2e=0
+  fi
+
+  if [ "$want_int2e" = 1 ]; then
     if [ ! -f "$src" ]; then
       graphics_log "int2e-shim: not in this engine, INT2E_SHIM=1 does nothing"
       return 0
@@ -1282,7 +1285,7 @@ stage_int2e_shim() {
       graphics_log "int2e-shim: could not stage version.dll into system32"
     fi
   elif int2e_shim_copy "$src" "$dst"; then
-    # Salinan shim dipertahankan bila pemulihan gagal: version.dll wajib ada di system32.
+    # Keep the staged shim if stock restoration fails: system32 must always hold a version.dll.
     if [ ! -f "$stock" ] || [ -L "$stock" ]; then
       graphics_log "int2e-shim: no stock version.dll in this engine, the staged copy is left in system32"
     elif stage_backend_file "$stock" "$dst"; then

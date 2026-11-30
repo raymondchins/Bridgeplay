@@ -121,7 +121,7 @@ int main(void) {
                     (char *)"SDL_GAMECONTROLLER_IGNORE_DEVICES=0x045e/0x028e", NULL };
     survives(sdl, NULL, "other SDL lists stay");
 
-    // Pastikan SDL_HIDAPI_LIBUSB ikut dihapus saat proses anak selain Steam dijalankan.
+    // Ensure SDL_HIDAPI_LIBUSB is stripped when spawning child processes outside Steam.
     char *libusb_block[] = { (char *)"SDL_HIDAPI_LIBUSB=0",
                              (char *)"PATH=/bin", NULL };
     survives(libusb_block, once, "SDL_HIDAPI_LIBUSB goes without the insert");

@@ -1,6 +1,6 @@
 #!/bin/sh
-# Kompilasi int2e-shim/version.dll (x86_64 PE tanpa penanda Wine builtin agar
-# dimuat sebagai native ketika diletakkan di system32 bersama override version=n,b).
+# Build int2e-shim/version.dll (an x86_64 PE without Wine's builtin marker so it
+# loads as native when placed in system32 with a version=n,b override).
 set -eu
 cd "$(dirname "$0")"
 

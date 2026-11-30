@@ -89,8 +89,8 @@ struct WinecxRelease: Sendable {
     // dxmt backend on a D3DMetal engine, so games that try D3D12 first fall back to D3D11
     // instead of crashing in Apple's d3d12 (#2513). Empty where it is not shipped.
     let dxmt: [WinecxBundledFile]
-    // int2e-shim/: version.dll proxy untuk INT2E_SHIM=1 (meneruskan syscall int 0x2e ke Wine).
-    // Kosong pada rilis yang tidak menyertakannya.
+    // int2e-shim/: version.dll proxy for INT2E_SHIM=1 (forwards int 0x2e syscalls to Wine).
+    // Empty on releases that do not ship it.
     let int2e: [WinecxBundledFile]
     // The runner build this release unpacks to, keyed by its pinned loader, and the ntdll
     // detours for it (NtdllPatcher.byBuild).
@@ -141,11 +141,11 @@ enum FreeEngineWinecx {
 
     // SDL 2.32.10 (zlib license, NOTICE) built x86_64 with winemac-patch/sdl2-iokit-gamepad-collection.patch
     // (pads whose gamepad is a secondary HID collection, e.g. GameSir G7 Pro over Bluetooth) and
-    // winemac-patch/sdl2-iousb-xinput.patch (dukungan kontroler/dongle USB XInput 0xFF/0x5D/0x01 via IOKit IOUSBLib),
+    // winemac-patch/sdl2-iousb-xinput.patch (USB XInput 0xFF/0x5D/0x01 controllers/dongles via IOKit IOUSBLib),
     // signed ad hoc, since a release build strips unsigned Mach-O resources and would break the pin.
     private static let sdl = WinecxBundledFile(
         resource: "libSDL2-2.0.0", ext: "dylib", path: "lib/libSDL2-2.0.0.dylib",
-        sha256: "a9ea6bdf384e5090d8478bf92b9f5637de0037aaaeb0183928d2fb48258e61e5")
+        sha256: "da4682311af2d10c6c9f0dace8376242e6f381adf23bc059784b78c130905efb")
 
     // runtime 4.7.3: winecx e0aa380 (Wine 11.17), built by winecx-gptk 0bf3eab, minos 26.0.
     // Over 4.5.125 it carries the later msync fixes, kernelbase's FlsGetValue2 for Unity
@@ -294,7 +294,7 @@ enum FreeEngineWinecx {
         int2e: [
             WinecxBundledFile(resource: "version-int2e-shim", ext: "dll",
                               path: "lib/notproton-backends/int2e-shim/x86_64-windows/version.dll",
-                              sha256: "78cfe78a53775c27ec5b7318567fe1da2031360cdd88850ef0b0cf8af091be2a"),
+                              sha256: "df32e454c461aa17edda07a0a3117ff211762d35225e285a9954ce3998350ea4"),
         ],
         runner: RunnerBuild(
             bundleVersion: "winecx-11.17",

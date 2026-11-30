@@ -1,12 +1,12 @@
 /*
- * Proxy version.dll untuk meneruskan instruksi syscall Windows `int 0x2e` (cd 2e)
- * ke `__wine_syscall_dispatcher` milik Wine di `[0x7ffe1000]`.
+ * Proxy version.dll that forwards Windows `int 0x2e` (cd 2e) syscalls to
+ * Wine's `__wine_syscall_dispatcher` at `[0x7ffe1000]`.
  *
- * Game yang memakai VMProtect (misalnya UnityPlayer.dll pada Car Parking Multiplayer 2)
- * mengeksekusi `cd 2e` secara langsung. Di macOS/Rosetta, hal itu memicu
- * EXCEPTION_ACCESS_VIOLATION (ExceptionInformation = {0, ~0}) dan crash 0xc0000142.
- * VEH ini mengalihkan `int 0x2e` ke stub kecil yang memanggil dispatcher Wine lalu
- * melompat kembali ke `rip + 2`.
+ * Games protected by VMProtect (such as UnityPlayer.dll in Car Parking Multiplayer 2)
+ * execute `cd 2e` directly. On macOS/Rosetta, that raises EXCEPTION_ACCESS_VIOLATION
+ * (ExceptionInformation = {0, ~0}) and crashes with 0xc0000142.
+ * This VEH redirects `int 0x2e` to a tiny stub that invokes Wine's dispatcher and
+ * jumps back to `rip + 2`.
  */
 #include <windows.h>
 
@@ -17,6 +17,7 @@ static unsigned char *g_stub_page;
 static ULONG64 g_stub_rips[MAX_STUBS];
 static LONG g_stub_count;
 static volatile LONG g_lock;
+static volatile LONG g_stub_overflow_logged;
 
 static void lock_acquire(void)
 {
@@ -30,13 +31,13 @@ static void lock_release(void)
 }
 
 /*
- * Tata letak stub per-callsite (32 byte):
- * +0x00: eb 09                   jmp short +0x0b  (tujuan setelah dispatcher menyesuaikan rip)
+ * Per-callsite stub layout (32 bytes):
+ * +0x00: eb 09                   jmp short +0x0b  (target after dispatcher adjusts rip)
  * +0x02: 90 90                   nop; nop
- * +0x04: ff 14 25 00 10 fe 7f    call qword ptr [0x7ffe1000]  <-- entry point dari VEH
- *                                Push (stub + 0x0b); __wine_syscall_dispatcher mengurangi rip
- *                                sebesar 0x0b sehingga kembali ke stub + 0x00 dengan rsp utuh.
- * +0x0b: ff 25 00 00 00 00       jmp qword ptr [rip + 0]      (lompat ke alamat 64-bit di +0x11)
+ * +0x04: ff 14 25 00 10 fe 7f    call qword ptr [0x7ffe1000]  <-- VEH entry point
+ *                                Pushes (stub + 0x0b); __wine_syscall_dispatcher subtracts
+ *                                0x0b from rip and returns to stub + 0x00 with rsp intact.
+ * +0x0b: ff 25 00 00 00 00       jmp qword ptr [rip + 0]      (jump to 64-bit target at +0x11)
  * +0x11: <uint64_t orig_rip + 2>
  */
 static ULONG64 get_or_make_stub(ULONG64 orig_rip)
@@ -55,9 +56,16 @@ static ULONG64 get_or_make_stub(ULONG64 orig_rip)
             return (ULONG64)(g_stub_page + (SIZE_T)i * STUB_SIZE + 0x04);
         }
     }
-    if (n >= MAX_STUBS || !g_stub_page)
+    if (!g_stub_page)
     {
         lock_release();
+        return 0;
+    }
+    if (n >= MAX_STUBS)
+    {
+        lock_release();
+        if (_InterlockedCompareExchange(&g_stub_overflow_logged, 1, 0) == 0)
+            OutputDebugStringA("int2e-shim: MAX_STUBS reached, cannot allocate stub\n");
         return 0;
     }
 
@@ -111,7 +119,7 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
     if (reason == DLL_PROCESS_ATTACH)
     {
         DisableThreadLibraryCalls(inst);
-        /* VEH tidak otomatis terlepas saat DLL di-unload; pin modul agar handler tidak menunjuk memori bebas. */
+        /* A VEH is not detached on DLL unload; pin this module so the handler cannot dangle. */
         {
             HMODULE pinned;
             GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_PIN | GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS,
@@ -122,22 +130,48 @@ BOOL WINAPI DllMain(HINSTANCE inst, DWORD reason, LPVOID reserved)
         if (g_stub_page)
         {
             AddVectoredExceptionHandler(1, veh_int2e);
-            /* Penanda "int2e-shim: " juga dipakai compat_run.sh untuk mengenali DLL ini. */
+            /* Keep the "int2e-shim: " prefix intact: compat_run.sh checks for it to recognize this DLL. */
             OutputDebugStringA("int2e-shim: VEH int 0x2e -> __wine_syscall_dispatcher active\n");
         }
     }
     return TRUE;
 }
 
-DWORD WINAPI shim_VerFindFileA(DWORD f, LPCSTR a, LPCSTR b, LPCSTR c, LPSTR d, PUINT e, LPSTR g, PUINT h)
+DWORD WINAPI shim_VerFindFileA(DWORD flags, LPCSTR file_name, LPCSTR win_dir, LPCSTR app_dir,
+                               LPSTR cur_dir, PUINT cur_dir_len, LPSTR dest_dir, PUINT dest_dir_len)
 {
-    (void)f; (void)a; (void)b; (void)c; (void)d; (void)e; (void)g; (void)h;
+    (void)flags; (void)file_name; (void)win_dir; (void)app_dir;
+    if (cur_dir_len)
+    {
+        if (cur_dir && *cur_dir_len > 0)
+            cur_dir[0] = '\0';
+        *cur_dir_len = 0;
+    }
+    if (dest_dir_len)
+    {
+        if (dest_dir && *dest_dir_len > 0)
+            dest_dir[0] = '\0';
+        *dest_dir_len = 0;
+    }
     return 0;
 }
 
-DWORD WINAPI shim_VerFindFileW(DWORD f, LPCWSTR a, LPCWSTR b, LPCWSTR c, LPWSTR d, PUINT e, LPWSTR g, PUINT h)
+DWORD WINAPI shim_VerFindFileW(DWORD flags, LPCWSTR file_name, LPCWSTR win_dir, LPCWSTR app_dir,
+                               LPWSTR cur_dir, PUINT cur_dir_len, LPWSTR dest_dir, PUINT dest_dir_len)
 {
-    (void)f; (void)a; (void)b; (void)c; (void)d; (void)e; (void)g; (void)h;
+    (void)flags; (void)file_name; (void)win_dir; (void)app_dir;
+    if (cur_dir_len)
+    {
+        if (cur_dir && *cur_dir_len > 0)
+            cur_dir[0] = L'\0';
+        *cur_dir_len = 0;
+    }
+    if (dest_dir_len)
+    {
+        if (dest_dir && *dest_dir_len > 0)
+            dest_dir[0] = L'\0';
+        *dest_dir_len = 0;
+    }
     return 0;
 }
 

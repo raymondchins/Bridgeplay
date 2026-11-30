@@ -314,7 +314,7 @@ struct FreeEngineWinecxTests {
         }
     }
 
-    // int2e-shim: 11.17 menyertakan proxy version.dll untuk game yang mengeksekusi int 0x2e langsung.
+    // int2e-shim: 11.17 ships a version.dll proxy for games that execute int 0x2e directly.
     @Test("int2e-shim ships with the app and is pinned for 11.17",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func int2eShim(id: String) throws {
