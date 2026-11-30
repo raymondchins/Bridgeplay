@@ -31,8 +31,18 @@ struct SetupAssistantView: View {
         if let onClose { onClose() } else { dismiss() }
     }
 
-    static let pageSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
+    private static let pageSpring = Animation.spring(response: 0.42, dampingFraction: 0.86)
     static let rowSpring = Animation.spring(response: 0.32, dampingFraction: 0.8)
+
+    static func pageAnimation(reduceMotion: Bool) -> Animation {
+        reduceMotion ? .easeOut(duration: 0.2) : pageSpring
+    }
+
+    static func rowAnimation(reduceMotion: Bool) -> Animation? {
+        reduceMotion ? nil : rowSpring
+    }
+
+    private var rowAnimation: Animation? { Self.rowAnimation(reduceMotion: reduceMotion) }
 
     var body: some View {
         HStack(spacing: 0) {
@@ -47,7 +57,7 @@ struct SetupAssistantView: View {
                     .padding(22)
                 }
                 .frame(width: 240)
-                .animation(Self.pageSpring, value: model.step)
+                .animation(Self.pageAnimation(reduceMotion: reduceMotion), value: model.step)
             Rectangle().fill(BP.line).frame(width: 1)
             main
         }
@@ -57,6 +67,9 @@ struct SetupAssistantView: View {
         .environment(\.colorScheme, .dark)
         .tint(BP.accent)
         .task(id: model.step) { await wave() }
+        .onChange(of: reduceMotion) {
+            if reduceMotion, fixedReveal == nil { revealed = .max }
+        }
         .task { await model.locateSteam(status) }
         // Space freed or Steam moved while Setup was in the background.
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
@@ -132,15 +145,16 @@ struct SetupAssistantView: View {
         revealed = 0
         try? await Task.sleep(for: .milliseconds(260))
         for index in 1...5 {
-            withAnimation(Self.rowSpring) { revealed = index }
+            guard !Task.isCancelled, revealed != .max else { return }
+            withAnimation(rowAnimation) { revealed = index }
             try? await Task.sleep(for: .milliseconds(210))
         }
-        revealed = .max
+        if !Task.isCancelled { revealed = .max }
     }
 
     private func go(forward: Bool, _ change: () -> Void) {
         self.forward = forward
-        withAnimation(reduceMotion ? .easeOut(duration: 0.2) : Self.pageSpring, change)
+        withAnimation(Self.pageAnimation(reduceMotion: reduceMotion), change)
     }
 
     // One row of the wave: pending rows keep their title and show a spinner in place of the
@@ -157,7 +171,7 @@ struct SetupAssistantView: View {
             shown.trailing = nil
         }
         return WizardRow(row: shown, pending: pending)
-            .animation(Self.rowSpring, value: pending)
+            .animation(rowAnimation, value: pending)
     }
 
     @ViewBuilder
@@ -369,18 +383,18 @@ struct SetupAssistantView: View {
                 WizardRow(row: StatusRow(title: task.title, value: value(of: task), tone: tone(of: task),
                                          action: report(task)),
                           pending: task.state == .running)
-                    .animation(Self.rowSpring, value: task.state)
+                    .animation(rowAnimation, value: task.state)
             }
         }
         let done = model.tasks.filter { $0.state == .done }.count
         HStack(spacing: 12) {
             GradientProgress(fraction: Double(done) / Double(max(model.tasks.count, 1)))
-                .animation(Self.rowSpring, value: done)
+                .animation(rowAnimation, value: done)
             Text("\(done) of \(model.tasks.count)")
                 .font(BP.sans(12, .medium))
                 .monospacedDigit()
                 .contentTransition(.numericText(value: Double(done)))
-                .animation(Self.rowSpring, value: done)
+                .animation(rowAnimation, value: done)
                 .foregroundStyle(BP.fg3)
         }
         .padding(.horizontal, 2)
@@ -570,6 +584,7 @@ struct SetupAssistantView: View {
 // One continuous gradient across the five segments, revealed up to the current step.
 private struct StepBar: View {
     let current: SetupAssistant.Step
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
     private let steps = SetupAssistant.Step.allCases
 
     var body: some View {
@@ -580,7 +595,7 @@ private struct StepBar: View {
                     .mask(segments { step in step.rawValue <= current.rawValue ? Color.white : Color.clear })
             }
             .frame(height: 3)
-            .animation(SetupAssistantView.pageSpring, value: current)
+            .animation(SetupAssistantView.pageAnimation(reduceMotion: reduceMotion), value: current)
             HStack(spacing: 6) {
                 ForEach(steps) { step in
                     Text(step.title)

@@ -12,10 +12,12 @@ struct SetupArt: View {
     var running = false
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.appearsActive) private var appearsActive
 
     var body: some View {
-        TimelineView(.animation(paused: reduceMotion)) { context in
-            let t = reduceMotion ? 1.2 : context.date.timeIntervalSinceReferenceDate
+        let paused = AmbientMotion.isPaused(reduceMotion: reduceMotion, appearsActive: appearsActive)
+        TimelineView(.animation(minimumInterval: AmbientMotion.frameInterval, paused: paused)) { context in
+            let t = paused ? 1.2 : context.date.timeIntervalSinceReferenceDate
             ZStack {
                 Aurora(t: t, lean: Float(step.rawValue) / 4)
                 GridLines()
@@ -23,8 +25,9 @@ struct SetupArt: View {
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
                     .padding(.bottom, 70)
                     .id(step)
-                    .transition(.asymmetric(insertion: .scale(scale: 0.9).combined(with: .opacity),
-                                            removal: .opacity))
+                    .transition(reduceMotion ? .opacity : .asymmetric(
+                        insertion: .scale(scale: 0.9).combined(with: .opacity), removal: .opacity
+                    ))
                 VStack(alignment: .leading, spacing: 2) {
                     Spacer()
                     Text("Windows games.")
@@ -49,7 +52,7 @@ struct SetupArt: View {
         case .mac: GameWall(t: t)
         case .graphics: HUDArt(t: t)
         case .steam: SteamArt(t: t)
-        case .finish: LightUpArt(t: t, progress: progress, running: running)
+        case .finish: LightUpArt(t: t, progress: progress, running: running, reduceMotion: reduceMotion)
         case .done: DoneArt(t: t)
         }
     }
@@ -464,6 +467,7 @@ private struct LightUpArt: View {
     let t: Double
     let progress: Double
     let running: Bool
+    let reduceMotion: Bool
     @State private var covers = GameCovers.shared
 
     private let columns = 4
@@ -532,7 +536,7 @@ private struct LightUpArt: View {
         .overlay(RoundedRectangle(cornerRadius: 6, style: .continuous)
             .strokeBorder(on ? AnyShapeStyle(BP.iridescentDiagonal) : AnyShapeStyle(Color.white.opacity(0.06)), lineWidth: on ? 1.2 : 1))
         .shadow(color: on ? BP.violet.opacity(0.35) : .clear, radius: 10)
-        .scaleEffect(on ? 1 : 0.96)
+        .scaleEffect(on || reduceMotion ? 1 : 0.96)
     }
 }
 

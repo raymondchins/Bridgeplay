@@ -153,8 +153,7 @@ There are no spacing tokens. Pick from the values in use.
 | Skeleton shimmer | linear 1.4 s | `Skeleton.swift` |
 
 - New motion: under `accessibilityReduceMotion`, fades only; shimmer, aurora and art stop.
-- New ambient motion pauses when `appearsActive` is false, as the aurora does. Some older
-  motion doesn't follow these two yet (see Known gaps).
+- Ambient motion pauses when `appearsActive` is false.
 - Nothing animates in the game.
 
 ## Icons
@@ -347,8 +346,6 @@ Inconsistencies in today's UI. Don't copy them. Fix each in its own PR and remov
 | 14 | Failures titled "Failed" or "Something went wrong"; red in the app, orange in the installer | Status, Setup Assistant, installer |
 | 15 | "Thanks!", "Prefix rebuild failed!", five "Please", one "couldn't" | `Localizable.xcstrings`, `webpatch.c` |
 | 16 | The installer's first step is a lone spinner | `InstallerView` |
-| 17 | Under Reduce Motion, the pill press still scales, and the wizard's art and step bar still use their scale and spring | `PillButtonStyle`, `SetupArt`, `StepBar` |
-| 18 | The Setup Assistant art and the skeleton shimmer keep running while the window is inactive | `SetupArt`, `Skeleton.swift` |
 | 19 | The Setup Assistant and installer still draw the wordmark in the gradient, beside the tiled mark | `SetupAssistantView`, `InstallerView` |
 | 20 | No spacing tokens | All views |
 
