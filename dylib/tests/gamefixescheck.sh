@@ -1950,6 +1950,13 @@ has "ROCKSTAR_SHIM=1 logs skipped int2e-shim" \
 	"int2e-shim: skipped because ROCKSTAR_SHIM=1" "$case_dir/log"
 
 int2e_case
+rm -f "$case_dir/engine/lib/wine/x86_64-windows/version.dll"
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "int2e-shim requires a restorable stock copy before staging" "stock x86_64-windows version" \
+	"$(sys system32 version)"
+
+int2e_case
 user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
 launch waitforexitandrun "$case_dir/game/game.exe"
 rm -f "$int2e_src"

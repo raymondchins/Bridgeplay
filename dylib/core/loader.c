@@ -348,8 +348,13 @@ static void maybe_release_xinput_usb(void) {
 
     // Opt-in: prevent Steam's libSDL3 from exclusively claiming USB XInput interfaces
     // (0xFF/0x5D/0x01) via libusb so Wine/SDL2 can open XInput dongles on macOS.
-    if (setenv("SDL_HIDAPI_LIBUSB", "0", 0) == 0)
-        NP_LOG("np_init: releasing USB XInput interfaces from Steam libusb (SDL_HIDAPI_LIBUSB=0)");
+    if (setenv(NP_STEAM_LIBUSB_OVERRIDE, "1", 1) != 0)
+        return;
+    if (setenv("SDL_HIDAPI_LIBUSB", "0", 0) != 0) {
+        unsetenv(NP_STEAM_LIBUSB_OVERRIDE);
+        return;
+    }
+    NP_LOG("np_init: releasing USB XInput interfaces from Steam libusb (SDL_HIDAPI_LIBUSB=0)");
 }
 
 __attribute__((constructor))
@@ -372,7 +377,6 @@ static void np_init(void) {
     np_log_init();
 
     clear_relaunch_markers();
-    maybe_release_xinput_usb();
 
     NP_LOG("np_init: loaded into %s (pid %d) Bridgeplay %s (%d), NotProton %s",
            pn, getpid(), BRIDGEPLAY_VERSION, BRIDGEPLAY_BUILD, NOTPROTON_VERSION);
@@ -389,6 +393,7 @@ static void np_init(void) {
     // before that occurs.
     np_compat_ensure_tool_manifest();
     np_hooks_spawn_install();
+    maybe_release_xinput_usb();
     np_hooks_activate_install();
 
     if (pthread_create(&g_install, NULL, install_thread, NULL) == 0)

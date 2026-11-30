@@ -24,10 +24,10 @@ index cabb69a..352a9e0 100644
  extern SDL_JoystickDriver SDL_HAIKU_JoystickDriver;
 diff --git a/src/joystick/darwin/SDL_iousbxinput.c b/src/joystick/darwin/SDL_iousbxinput.c
 new file mode 100644
-index 0000000..610846a
+index 0000000..c240794
 --- /dev/null
 +++ b/src/joystick/darwin/SDL_iousbxinput.c
-@@ -0,0 +1,983 @@
+@@ -0,0 +1,1066 @@
 +/*
 +  macOS SDL2 driver for USB XInput gamepads (0xFF/0x5D/0x01) over IOKit IOUSBLib.
 +  Allows XInput controllers/dongles (e.g. 8BitDo Ultimate 2C Wireless) to appear
@@ -39,6 +39,7 @@ index 0000000..610846a
 +
 +#include "SDL_atomic.h"
 +#include "SDL_events.h"
++#include "SDL_hints.h"
 +#include "SDL_joystick.h"
 +#include "SDL_timer.h"
 +#include "../SDL_sysjoystick.h"
@@ -63,7 +64,6 @@ index 0000000..610846a
 +#define IOUSBXINPUT_QUEUE_LEN 32
 +#define IOUSBXINPUT_REPORT_LEN 20
 +#define IOUSBXINPUT_RESCAN_INTERVAL_MS 500
-+#define IOUSBXINPUT_RESCAN_WINDOW_MS 15000
 +
 +typedef struct iousb_xinput_device
 +{
@@ -78,8 +78,9 @@ index 0000000..610846a
 +    SDL_JoystickGUID guid;
 +    SDL_JoystickID instance_id;
 +    io_service_t service;
-+    io_object_t termination_notif;
 +    SDL_bool removed;
++    SDL_bool recovering;
++    Uint32 retry_at;
 +    struct joystick_hwdata *hwdata;
 +    struct iousb_xinput_device *next;
 +} iousb_xinput_device;
@@ -92,6 +93,15 @@ index 0000000..610846a
 +    uint8_t out_pipe;
 +    uint16_t in_max_packet;
 +    pthread_t thread;
++    pthread_t writer;
++    pthread_cond_t output_ready;
++    SDL_bool writer_started;
++    SDL_atomic_t writer_done;
++    SDL_bool led_pending;
++    SDL_bool rumble_pending;
++    uint8_t led;
++    uint8_t rumble_low;
++    uint8_t rumble_high;
 +    pthread_mutex_t lock;
 +    int thread_started;
 +    SDL_atomic_t stop_thread;   /* set by Close, read by reader thread */
@@ -109,9 +119,6 @@ index 0000000..610846a
 +static io_iterator_t g_terminated_iter = IO_OBJECT_NULL;
 +static iousb_xinput_device *g_devices = NULL;
 +static SDL_bool g_initialized = SDL_FALSE;
-+static SDL_bool g_needs_rescan = SDL_FALSE;
-+static Uint32 g_rescan_deadline = 0;
-+static Uint32 g_last_rescan_ticks = 0;
 +
 +/* Read an integer property directly from an IOKit registry entry */
 +static int get_int_prop_self(io_registry_entry_t entry, CFStringRef key, int *out)
@@ -182,10 +189,6 @@ index 0000000..610846a
 +        item->hwdata->removed = SDL_TRUE;
 +        item->hwdata = NULL;
 +    }
-+    if (item->termination_notif != IO_OBJECT_NULL) {
-+        IOObjectRelease(item->termination_notif);
-+        item->termination_notif = IO_OBJECT_NULL;
-+    }
 +    if (item->service != IO_OBJECT_NULL) {
 +        IOObjectRelease(item->service);
 +        item->service = IO_OBJECT_NULL;
@@ -210,7 +213,7 @@ index 0000000..610846a
 +    return NULL;
 +}
 +
-+static SDL_bool add_device_from_service(io_service_t service)
++static SDL_bool add_device_from_service(io_service_t service, const iousb_xinput_device *retry)
 +{
 +    uint64_t reg_id = 0;
 +    int vid = 0, pid = 0, ver = 0, loc = 0;
@@ -229,7 +232,7 @@ index 0000000..610846a
 +
 +    /* Deduplicate against already registered active entries */
 +    for (cur = g_devices; cur; cur = cur->next) {
-+        if (!cur->removed && cur->registry_id == reg_id) {
++        if (cur != retry && (!cur->removed || cur->recovering) && cur->registry_id == reg_id) {
 +            return SDL_FALSE;
 +        }
 +    }
@@ -297,6 +300,8 @@ index 0000000..610846a
 +    return SDL_TRUE;
 +}
 +
++static void close_interface(struct joystick_hwdata *hw);
++
 +/* Mark a device as removed and notify SDL (must run on the SDL thread) */
 +static void mark_device_removed(iousb_xinput_device *cur)
 +{
@@ -307,6 +312,7 @@ index 0000000..610846a
 +        cur->hwdata->removed = SDL_TRUE;
 +        cur->hwdata->item = NULL;
 +        pthread_mutex_unlock(&cur->hwdata->lock);
++        close_interface(cur->hwdata);
 +        cur->hwdata = NULL;
 +    }
 +    SDL_PrivateJoystickRemoved(removed_id);
@@ -323,8 +329,11 @@ index 0000000..610846a
 +            if (IORegistryEntryGetRegistryEntryID(service, &reg_id) == KERN_SUCCESS) {
 +                iousb_xinput_device *cur;
 +                for (cur = g_devices; cur; cur = cur->next) {
-+                    if (!cur->removed && cur->registry_id == reg_id) {
-+                        mark_device_removed(cur);
++                    if (cur->registry_id == reg_id) {
++                        cur->recovering = SDL_FALSE;
++                        if (!cur->removed) {
++                            mark_device_removed(cur);
++                        }
 +                    }
 +                }
 +            }
@@ -334,34 +343,89 @@ index 0000000..610846a
 +
 +    if (g_added_iter != IO_OBJECT_NULL) {
 +        while ((service = IOIteratorNext(g_added_iter)) != IO_OBJECT_NULL) {
-+            add_device_from_service(service);
++            uint64_t reg_id;
++            if (IORegistryEntryGetRegistryEntryID(service, &reg_id) == KERN_SUCCESS) {
++                CFMutableDictionaryRef match = IORegistryEntryIDMatching(reg_id);
++                if (match) {
++                    io_service_t active = IOServiceGetMatchingService(kIOMainPortDefault, match);
++                    if (active != IO_OBJECT_NULL) {
++                        add_device_from_service(active, NULL);
++                        IOObjectRelease(active);
++                    }
++                }
++            }
 +            IOObjectRelease(service);
 +        }
 +    }
 +}
 +
-+/* Re-enumerate existing USB interfaces after sleep/wake when IOKit does not re-emit FirstMatch */
-+static SDL_bool rescan_usb_interfaces(void)
++static IOUSBInterfaceInterface190 **open_interface(io_service_t service)
 +{
-+    CFMutableDictionaryRef matching = IOServiceMatching(kIOUSBInterfaceClassName);
-+    io_iterator_t iter = IO_OBJECT_NULL;
-+    io_service_t service;
-+    SDL_bool added = SDL_FALSE;
++    IOCFPlugInInterface **plug = NULL;
++    IOUSBInterfaceInterface190 **intf = NULL;
++    SInt32 score = 0;
++    kern_return_t kr;
++    HRESULT hr;
++    IOReturn ur;
 +
-+    if (!matching) {
-+        return SDL_FALSE;
++    kr = IOCreatePlugInInterfaceForService(
++        service, kIOUSBInterfaceUserClientTypeID, kIOCFPlugInInterfaceID, &plug, &score);
++    if (kr != kIOReturnSuccess || !plug) {
++        SDL_SetError("Failed to create IOCFPlugIn for USB XInput (0x%x)", kr);
++        return NULL;
 +    }
-+    if (IOServiceGetMatchingServices(kIOMainPortDefault, matching, &iter) != KERN_SUCCESS || iter == IO_OBJECT_NULL) {
-+        return SDL_FALSE;
++
++    hr = (*plug)->QueryInterface(
++        plug, CFUUIDGetUUIDBytes(kIOUSBInterfaceInterfaceID190), (LPVOID *)&intf);
++    (*plug)->Release(plug);
++    if (hr != S_OK || !intf) {
++        SDL_SetError("Failed to obtain IOUSBInterfaceInterface190 (0x%x)", (unsigned)hr);
++        return NULL;
 +    }
-+    while ((service = IOIteratorNext(iter)) != IO_OBJECT_NULL) {
-+        if (add_device_from_service(service)) {
-+            added = SDL_TRUE;
++
++    ur = (*intf)->USBInterfaceOpen(intf);
++    if (ur != kIOReturnSuccess) {
++        (*intf)->Release(intf);
++        SDL_SetError("Failed to open USB XInput interface exclusively (0x%x)", ur);
++        return NULL;
++    }
++
++    return intf;
++}
++
++/* A service can remain registered while the receiver sleeps. Retry until it opens
++   or disappears, and publish a new instance only after releasing the old claim. */
++static void retry_device(iousb_xinput_device *item, Uint32 now)
++{
++    CFMutableDictionaryRef match;
++    io_service_t active;
++    IOUSBInterfaceInterface190 **intf;
++
++    if (!SDL_TICKS_PASSED(now, item->retry_at)) {
++        return;
++    }
++    item->retry_at = now + IOUSBXINPUT_RESCAN_INTERVAL_MS;
++    match = IORegistryEntryIDMatching(item->registry_id);
++    if (!match) {
++        return;
++    }
++    active = IOServiceGetMatchingService(kIOMainPortDefault, match);
++    if (active == IO_OBJECT_NULL) {
++        item->recovering = SDL_FALSE;
++        return;
++    }
++
++    intf = open_interface(active);
++    if (intf) {
++        (*intf)->USBInterfaceClose(intf);
++        (*intf)->Release(intf);
++        if (add_device_from_service(active, item)) {
++            item->recovering = SDL_FALSE;
 +        }
-+        IOObjectRelease(service);
++    } else {
++        SDL_ClearError();
 +    }
-+    IOObjectRelease(iter);
-+    return added;
++    IOObjectRelease(active);
 +}
 +
 +/* Dummy IOKit callback; iterators are drained synchronously in Init/Detect without a CFRunLoop */
@@ -377,7 +441,7 @@ index 0000000..610846a
 +    CFMutableDictionaryRef matching_rem;
 +    kern_return_t kr;
 +
-+    if (g_initialized) {
++    if (g_initialized || !SDL_GetHintBoolean("SDL_JOYSTICK_IOUSBXINPUT", SDL_FALSE)) {
 +        return 0;
 +    }
 +
@@ -452,10 +516,8 @@ index 0000000..610846a
 +                pthread_mutex_unlock(&dev->hwdata->lock);
 +                if (dead) {
 +                    mark_device_removed(dev);
-+                    /* Trigger bounded rescan in case the interface stayed attached across sleep/wake */
-+                    g_needs_rescan = SDL_TRUE;
-+                    g_last_rescan_ticks = 0;
-+                    g_rescan_deadline = SDL_GetTicks() + IOUSBXINPUT_RESCAN_WINDOW_MS;
++                    dev->recovering = SDL_TRUE;
++                    dev->retry_at = SDL_GetTicks();
 +                }
 +            }
 +        }
@@ -464,7 +526,10 @@ index 0000000..610846a
 +    /* Free removed device nodes from the list */
 +    while (*prev) {
 +        iousb_xinput_device *cur = *prev;
-+        if (cur->removed) {
++        if (cur->recovering) {
++            retry_device(cur, SDL_GetTicks());
++        }
++        if (cur->removed && !cur->recovering) {
 +            *prev = cur->next;
 +            free_device_item(cur);
 +        } else {
@@ -472,16 +537,6 @@ index 0000000..610846a
 +        }
 +    }
 +
-+    if (g_needs_rescan) {
-+        Uint32 now = SDL_GetTicks();
-+        if (g_last_rescan_ticks == 0 || SDL_TICKS_PASSED(now, g_last_rescan_ticks + IOUSBXINPUT_RESCAN_INTERVAL_MS)) {
-+            SDL_bool added = rescan_usb_interfaces();
-+            g_last_rescan_ticks = now ? now : 1;
-+            if (added || SDL_TICKS_PASSED(now, g_rescan_deadline)) {
-+                g_needs_rescan = SDL_FALSE;
-+            }
-+        }
-+    }
 +}
 +
 +static const char *IOUSBXINPUT_JoystickGetDeviceName(int device_index)
@@ -508,16 +563,50 @@ index 0000000..610846a
 +    return item ? item->player_index : -1;
 +}
 +
-+static void send_player_led(IOUSBInterfaceInterface190 **intf, uint8_t out_pipe, int player_index)
++static void queue_player_led(struct joystick_hwdata *hw, int player_index)
 +{
-+    uint8_t cmd[3];
-+    if (!intf || !out_pipe) {
-+        return;
++    pthread_mutex_lock(&hw->lock);
++    hw->led = (uint8_t)(0x06 + (player_index >= 0 ? player_index % 4 : 0));
++    hw->led_pending = SDL_TRUE;
++    pthread_cond_signal(&hw->output_ready);
++    pthread_mutex_unlock(&hw->lock);
++}
++
++/* Interrupt OUT transfers can block. Keep them off SDL's joystick thread. */
++static void *writer_thread_fn(void *arg)
++{
++    struct joystick_hwdata *hw = (struct joystick_hwdata *)arg;
++
++    pthread_mutex_lock(&hw->lock);
++    while (!SDL_AtomicGet(&hw->stop_thread)) {
++        uint8_t packet[8];
++        UInt32 size;
++
++        if (!hw->led_pending && !hw->rumble_pending) {
++            pthread_cond_wait(&hw->output_ready, &hw->lock);
++            continue;
++        }
++        SDL_zeroa(packet);
++        if (hw->led_pending) {
++            packet[0] = 0x01;
++            packet[1] = 0x03;
++            packet[2] = hw->led;
++            size = 3;
++            hw->led_pending = SDL_FALSE;
++        } else {
++            packet[1] = 0x08;
++            packet[3] = hw->rumble_low;
++            packet[4] = hw->rumble_high;
++            size = sizeof(packet);
++            hw->rumble_pending = SDL_FALSE;
++        }
++        pthread_mutex_unlock(&hw->lock);
++        (*hw->intf)->WritePipe(hw->intf, hw->out_pipe, packet, size);
++        pthread_mutex_lock(&hw->lock);
 +    }
-+    cmd[0] = 0x01;
-+    cmd[1] = 0x03;
-+    cmd[2] = (uint8_t)(0x06 + (player_index >= 0 ? (player_index % 4) : 0));
-+    (*intf)->WritePipe(intf, out_pipe, cmd, sizeof(cmd));
++    pthread_mutex_unlock(&hw->lock);
++    SDL_AtomicSet(&hw->writer_done, 1);
++    return NULL;
 +}
 +
 +static void IOUSBXINPUT_JoystickSetDevicePlayerIndex(int device_index, int player_index)
@@ -527,8 +616,8 @@ index 0000000..610846a
 +        return;
 +    }
 +    item->player_index = player_index;
-+    if (item->hwdata && item->hwdata->intf && item->hwdata->out_pipe) {
-+        send_player_led(item->hwdata->intf, item->hwdata->out_pipe, player_index);
++    if (item->hwdata && item->hwdata->writer_started) {
++        queue_player_led(item->hwdata, player_index);
 +    }
 +}
 +
@@ -595,12 +684,7 @@ index 0000000..610846a
 +static int IOUSBXINPUT_JoystickOpen(SDL_Joystick *joystick, int device_index)
 +{
 +    iousb_xinput_device *item = get_active_item(device_index);
-+    IOCFPlugInInterface **plug = NULL;
 +    IOUSBInterfaceInterface190 **intf = NULL;
-+    SInt32 score = 0;
-+    kern_return_t kr;
-+    HRESULT hr;
-+    IOReturn ur;
 +    UInt8 num_endpoints = 0;
 +    UInt8 in_pipe = 0, out_pipe = 0;
 +    UInt16 in_max = 0;
@@ -610,23 +694,9 @@ index 0000000..610846a
 +        return SDL_SetError("USB XInput device is not available");
 +    }
 +
-+    kr = IOCreatePlugInInterfaceForService(
-+        item->service, kIOUSBInterfaceUserClientTypeID, kIOCFPlugInInterfaceID, &plug, &score);
-+    if (kr != kIOReturnSuccess || !plug) {
-+        return SDL_SetError("Failed to create IOCFPlugIn for USB XInput (0x%x)", kr);
-+    }
-+
-+    hr = (*plug)->QueryInterface(
-+        plug, CFUUIDGetUUIDBytes(kIOUSBInterfaceInterfaceID190), (LPVOID *)&intf);
-+    (*plug)->Release(plug);
-+    if (hr != S_OK || !intf) {
-+        return SDL_SetError("Failed to obtain IOUSBInterfaceInterface190 (0x%x)", (unsigned)hr);
-+    }
-+
-+    ur = (*intf)->USBInterfaceOpen(intf);
-+    if (ur != kIOReturnSuccess) {
-+        (*intf)->Release(intf);
-+        return SDL_SetError("Failed to open USB XInput interface exclusively (0x%x)", ur);
++    intf = open_interface(item->service);
++    if (!intf) {
++        return -1;
 +    }
 +
 +    if ((*intf)->GetNumEndpoints(intf, &num_endpoints) != kIOReturnSuccess) {
@@ -664,6 +734,7 @@ index 0000000..610846a
 +    }
 +
 +    pthread_mutex_init(&hw->lock, NULL);
++    pthread_cond_init(&hw->output_ready, NULL);
 +    hw->item = item;
 +    hw->intf = intf;
 +    hw->in_pipe = in_pipe;
@@ -677,11 +748,11 @@ index 0000000..610846a
 +    joystick->epowerlevel = SDL_JOYSTICK_POWER_UNKNOWN;
 +
 +    item->hwdata = hw;
-+    send_player_led(intf, out_pipe, item->player_index);
 +
 +    if (pthread_create(&hw->thread, NULL, reader_thread_fn, hw) != 0) {
 +        item->hwdata = NULL;
 +        joystick->hwdata = NULL;
++        pthread_cond_destroy(&hw->output_ready);
 +        pthread_mutex_destroy(&hw->lock);
 +        SDL_free(hw);
 +        (*intf)->USBInterfaceClose(intf);
@@ -689,6 +760,10 @@ index 0000000..610846a
 +        return SDL_SetError("Failed to create USB XInput reader thread");
 +    }
 +    hw->thread_started = 1;
++    if (out_pipe && pthread_create(&hw->writer, NULL, writer_thread_fn, hw) == 0) {
++        hw->writer_started = SDL_TRUE;
++        queue_player_led(hw, item->player_index);
++    }
 +
 +    return 0;
 +}
@@ -696,33 +771,25 @@ index 0000000..610846a
 +static int IOUSBXINPUT_JoystickRumble(SDL_Joystick *joystick, Uint16 low_frequency_rumble, Uint16 high_frequency_rumble)
 +{
 +    struct joystick_hwdata *hw = joystick->hwdata;
-+    uint8_t packet[8];
-+    IOReturn kr;
-+    SDL_bool is_removed = SDL_TRUE;
 +
-+    if (hw) {
-+        pthread_mutex_lock(&hw->lock);
-+        is_removed = hw->removed;
-+        pthread_mutex_unlock(&hw->lock);
-+    }
-+    if (!hw || is_removed || !hw->intf) {
++    if (!hw) {
 +        return SDL_SetError("Rumble failed: device is not connected");
 +    }
-+    if (!hw->out_pipe) {
++
++    pthread_mutex_lock(&hw->lock);
++    if (hw->removed) {
++        pthread_mutex_unlock(&hw->lock);
++        return SDL_SetError("Rumble failed: device is not connected");
++    }
++    if (!hw->writer_started) {
++        pthread_mutex_unlock(&hw->lock);
 +        return SDL_Unsupported();
 +    }
-+
-+    SDL_zeroa(packet);
-+    packet[0] = 0x00;
-+    packet[1] = 0x08;
-+    packet[2] = 0x00;
-+    packet[3] = (uint8_t)(low_frequency_rumble >> 8);
-+    packet[4] = (uint8_t)(high_frequency_rumble >> 8);
-+
-+    kr = (*hw->intf)->WritePipe(hw->intf, hw->out_pipe, packet, sizeof(packet));
-+    if (kr != kIOReturnSuccess) {
-+        return SDL_SetError("Failed to send USB rumble packet (0x%x)", kr);
-+    }
++    hw->rumble_low = (uint8_t)(low_frequency_rumble >> 8);
++    hw->rumble_high = (uint8_t)(high_frequency_rumble >> 8);
++    hw->rumble_pending = SDL_TRUE;
++    pthread_cond_signal(&hw->output_ready);
++    pthread_mutex_unlock(&hw->lock);
 +    return 0;
 +}
 +
@@ -743,7 +810,7 @@ index 0000000..610846a
 +        is_removed = hw->removed;
 +        pthread_mutex_unlock(&hw->lock);
 +    }
-+    if (hw && !is_removed && hw->out_pipe) {
++    if (hw && !is_removed && hw->writer_started) {
 +        return SDL_JOYCAP_RUMBLE;
 +    }
 +    return 0;
@@ -847,6 +914,8 @@ index 0000000..610846a
 +           device sample so held triggers cannot shift the zero point. */
 +        SDL_PrivateJoystickAxis(joystick, 2, -32768);
 +        SDL_PrivateJoystickAxis(joystick, 5, -32768);
++        joystick->axes[2].has_second_value = SDL_TRUE;
++        joystick->axes[5].has_second_value = SDL_TRUE;
 +        hw->axes_seeded = SDL_TRUE;
 +    }
 +
@@ -867,6 +936,42 @@ index 0000000..610846a
 +    }
 +}
 +
++static void close_interface(struct joystick_hwdata *hw)
++{
++    if (!hw->intf) {
++        return;
++    }
++
++    pthread_mutex_lock(&hw->lock);
++    SDL_AtomicSet(&hw->stop_thread, 1);
++    pthread_cond_signal(&hw->output_ready);
++    pthread_mutex_unlock(&hw->lock);
++
++    /* A transfer can start after the stop check, so keep aborting until both workers exit. */
++    while ((hw->thread_started && !SDL_AtomicGet(&hw->reader_done)) ||
++           (hw->writer_started && !SDL_AtomicGet(&hw->writer_done))) {
++        if (hw->thread_started && !SDL_AtomicGet(&hw->reader_done)) {
++            (*hw->intf)->AbortPipe(hw->intf, hw->in_pipe);
++        }
++        if (hw->writer_started && !SDL_AtomicGet(&hw->writer_done)) {
++            (*hw->intf)->AbortPipe(hw->intf, hw->out_pipe);
++        }
++        usleep(1000);
++    }
++    if (hw->thread_started) {
++        pthread_join(hw->thread, NULL);
++        hw->thread_started = 0;
++    }
++    if (hw->writer_started) {
++        pthread_join(hw->writer, NULL);
++        hw->writer_started = SDL_FALSE;
++    }
++
++    (*hw->intf)->USBInterfaceClose(hw->intf);
++    (*hw->intf)->Release(hw->intf);
++    hw->intf = NULL;
++}
++
 +static void IOUSBXINPUT_JoystickClose(SDL_Joystick *joystick)
 +{
 +    struct joystick_hwdata *hw = joystick->hwdata;
@@ -880,27 +985,8 @@ index 0000000..610846a
 +        hw->item = NULL;
 +    }
 +
-+    SDL_AtomicSet(&hw->stop_thread, 1);
-+    if (hw->intf && hw->out_pipe) {
-+        (*hw->intf)->AbortPipe(hw->intf, hw->out_pipe);
-+    }
-+    if (hw->thread_started) {
-+        /* AbortPipe only cancels in-flight transfers; loop until the reader thread exits in case
-+           another ReadPipe began after stop_thread was raised. */
-+        while (!SDL_AtomicGet(&hw->reader_done)) {
-+            if (hw->intf && hw->in_pipe) {
-+                (*hw->intf)->AbortPipe(hw->intf, hw->in_pipe);
-+            }
-+            usleep(1000);
-+        }
-+        pthread_join(hw->thread, NULL);
-+        hw->thread_started = 0;
-+    }
-+    if (hw->intf) {
-+        (*hw->intf)->USBInterfaceClose(hw->intf);
-+        (*hw->intf)->Release(hw->intf);
-+        hw->intf = NULL;
-+    }
++    close_interface(hw);
++    pthread_cond_destroy(&hw->output_ready);
 +    pthread_mutex_destroy(&hw->lock);
 +    SDL_free(hw);
 +}
@@ -925,9 +1011,6 @@ index 0000000..610846a
 +        IONotificationPortDestroy(g_notif_port);
 +        g_notif_port = NULL;
 +    }
-+    g_needs_rescan = SDL_FALSE;
-+    g_rescan_deadline = 0;
-+    g_last_rescan_ticks = 0;
 +    g_initialized = SDL_FALSE;
 +}
 +
