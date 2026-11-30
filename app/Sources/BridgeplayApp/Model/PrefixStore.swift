@@ -1,5 +1,6 @@
 // Logic for Prefix menu, not great, could use some improvements
 
+import Darwin
 import Foundation
 
 struct SteamLibrary: Sendable, Hashable {
@@ -390,14 +391,11 @@ enum PrefixStore {
     static var serverRoot: URL { URL(filePath: "/tmp/.wine-\(getuid())") }
 
     static func serverDirectory(of prefix: WinePrefix, root: URL = serverRoot) -> URL? {
-        guard
-            let attributes = try? FileManager.default.attributesOfItem(
-                atPath: prefix.pfx.path(percentEncoded: false)
-            ),
-            let device = attributes[.systemNumber] as? Int,
-            let inode = attributes[.systemFileNumber] as? Int
-        else { return nil }
+        var info = stat()
+        guard stat(prefix.pfx.path(percentEncoded: false), &info) == 0 else { return nil }
 
+        let device = UInt64(UInt32(bitPattern: info.st_dev))
+        let inode = UInt64(info.st_ino)
         return root.appending(
             path: "server-\(String(device, radix: 16))-\(String(inode, radix: 16))")
     }
