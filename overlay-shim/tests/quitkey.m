@@ -78,16 +78,17 @@ int main(void)
 			{"Command-Shift-Q", 10, 12, command | (1UL << 17), NO},
 			{"Command-Option-Q", 10, 12, command | (1UL << 19), NO},
 			{"Command-Control-Q", 10, 12, command | (1UL << 18), NO},
+			{"Command-Q with Caps Lock", 10, 12, command | (1UL << 16), YES},
 		};
 		const struct {
 			const char *value;
 			BOOL enabled;
-		} settings[] = {{"0", NO}, {"1", YES}, {NULL, YES}};
+		} settings[] = {{"1", YES}, {"0", NO}, {NULL, YES}, {"", YES}};
 		FakeEvent *event = [[FakeEvent new] autorelease];
 		next_send_event = forward_event;
 		for (size_t i = 0; i < sizeof(settings) / sizeof(settings[0]); i++) {
 			const char *value = settings[i].value;
-			const char *label = value ?: "unset";
+			const char *label = value ? (*value ? value : "empty") : "unset";
 			int rc = value ? setenv("BRIDGEPLAY_COMMAND_Q", value, 1) :
 			                 unsetenv("BRIDGEPLAY_COMMAND_Q");
 			CHECK(rc == 0, "setting BRIDGEPLAY_COMMAND_Q to %s failed", label);
@@ -107,6 +108,9 @@ int main(void)
 				      "BRIDGEPLAY_COMMAND_Q=%s, %s: expected %s (quits=%u, forwards=%u)",
 				      label, events[j].label, should_quit ? "quit" : "forward", quits, forwards);
 			}
+			quits = forwards = 0;
+			hook_send_event(nil, @selector(sendEvent:), nil);
+			CHECK(quits == 0 && forwards == 1, "BRIDGEPLAY_COMMAND_Q=%s: expected nil event to forward", label);
 		}
 	}
 	puts("Command-Q handling passed");
