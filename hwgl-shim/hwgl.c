@@ -34,7 +34,6 @@
 #define WGL_CONTEXT_CORE_PROFILE_BIT_ARB 0x0001
 
 #define MAX_ATTRIB_PAIRS 32
-#define EXT_BUF_SIZE 32768
 
 typedef void *HANDLE;
 typedef void *PROC;
@@ -43,6 +42,11 @@ __declspec(dllimport) HANDLE __stdcall LoadLibraryA(const char *name);
 __declspec(dllimport) PROC __stdcall GetProcAddress(HANDLE module, const char *name);
 __declspec(dllimport) unsigned __stdcall GetSystemDirectoryA(char *buf, unsigned size);
 __declspec(dllimport) void __stdcall OutputDebugStringA(const char *msg);
+__declspec(dllimport) HANDLE __stdcall GetProcessHeap(void);
+__declspec(dllimport) void *__stdcall HeapAlloc(HANDLE, unsigned, unsigned);
+__declspec(dllimport) int __stdcall HeapFree(HANDLE, unsigned, void *);
+__declspec(dllimport) void __stdcall AcquireSRWLockExclusive(void **);
+__declspec(dllimport) void __stdcall ReleaseSRWLockExclusive(void **);
 
 /* Filled by the generated stubs.S. */
 extern PROC real_fns[];
@@ -61,8 +65,13 @@ static void (__stdcall *real_glGetIntegerv)(unsigned, int *);
 static HANDLE (__stdcall *real_wglCreateContext)(HANDLE);
 static HANDLE (__stdcall *real_wglCreateContextAttribsARB)(HANDLE, HANDLE, const int *);
 
-static char ext_buf[EXT_BUF_SIZE];
-static int ext_built;
+struct extension_cache {
+    HANDLE context;
+    struct extension_cache *next;
+    char extensions[1];
+};
+static struct extension_cache *extension_caches;
+static void *extension_lock;
 
 int _fltused;
 
@@ -222,31 +231,69 @@ PROC __stdcall hw_wglGetProcAddress(const char *name)
     return real_wglGetProcAddress(name);
 }
 
+/* Keep each result until its context is deleted, as required for glGetString pointers. */
+int __stdcall hw_wglDeleteContext(HANDLE context)
+{
+    AcquireSRWLockExclusive(&extension_lock);
+    int deleted = real_wglDeleteContext(context);
+    if (deleted) {
+        struct extension_cache **entry = &extension_caches;
+        while (*entry) {
+            if ((*entry)->context == context) {
+                struct extension_cache *old = *entry;
+                *entry = old->next;
+                HeapFree(GetProcessHeap(), 0, old);
+                break;
+            }
+            entry = &(*entry)->next;
+        }
+    }
+    ReleaseSRWLockExclusive(&extension_lock);
+    return deleted;
+}
+
 /* Extra: core contexts have no GL_EXTENSIONS string; build one from glGetStringi. */
 const unsigned char *__stdcall hw_glGetString(unsigned name)
 {
     const unsigned char *s = real_glGetString(name);
     if (s || name != GL_EXTENSIONS) return s;
 
-    if (!ext_built) {
-        const unsigned char *(__stdcall *getstringi)(unsigned, unsigned) = real_wglGetProcAddress("glGetStringi");
+    HANDLE context = real_wglGetCurrentContext();
+    if (!context) return 0;
+    const unsigned char *(__stdcall *getstringi)(unsigned, unsigned) = real_wglGetProcAddress("glGetStringi");
+    if (!getstringi) return 0;
+    real_glGetError(); /* clear the GL_INVALID_ENUM the failed query raised */
+
+    AcquireSRWLockExclusive(&extension_lock);
+    struct extension_cache *entry = extension_caches;
+    while (entry && entry->context != context) entry = entry->next;
+    if (!entry) {
         int count = 0;
-        unsigned n = 0;
-        if (!getstringi) return 0;
-        real_glGetError(); /* clear the GL_INVALID_ENUM the failed query raised */
+        unsigned size = 1;
         real_glGetIntegerv(GL_NUM_EXTENSIONS, &count);
         for (int i = 0; i < count; i++) {
             const unsigned char *ext = getstringi(GL_EXTENSIONS, i);
             if (!ext) continue;
             unsigned len = str_len((const char *)ext);
-            if (n + len + 2 >= EXT_BUF_SIZE) break;
-            for (unsigned j = 0; j < len; j++) ext_buf[n++] = ext[j];
-            ext_buf[n++] = ' ';
+            if (len >= ~0u - size - sizeof(*entry)) { size = 0; break; }
+            size += len + 1;
         }
-        ext_buf[n] = 0;
-        ext_built = 1;
-    } else {
-        real_glGetError();
+        entry = size ? HeapAlloc(GetProcessHeap(), 0, sizeof(*entry) + size) : 0;
+        if (entry) {
+            unsigned n = 0;
+            for (int i = 0; i < count; i++) {
+                const unsigned char *ext = getstringi(GL_EXTENSIONS, i);
+                if (!ext) continue;
+                if (n) entry->extensions[n++] = ' ';
+                while (*ext) entry->extensions[n++] = *ext++;
+            }
+            entry->extensions[n] = 0;
+            entry->context = context;
+            entry->next = extension_caches;
+            extension_caches = entry;
+        }
     }
-    return (const unsigned char *)ext_buf;
+    s = entry ? (const unsigned char *)entry->extensions : 0;
+    ReleaseSRWLockExclusive(&extension_lock);
+    return s;
 }

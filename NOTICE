@@ -96,7 +96,7 @@ version-rockstar-shim.dll is Bridgeplay's own code, built from rockstar-shim/.
 opengl32-hwgl-shim.dll is hwgl by Ishayu
 (https://github.com/Ishayu/homeworld-remastered-macos-fix, commit 9507114), MIT
 license (Copyright (c) 2026 Ishayu; hwgl-shim/LICENSE), built from hwgl-shim/,
-sha256 69a73538a053b9ef935004842635bc54b77a42312dffa1eb15783be09e9f5934.
+sha256 72c43a7332c57ba7f803b37a9f39b681b5be346d314c81eec01e23fabb5b7b0b.
 d3d12-stub.dll is Bridgeplay's own code, built from d3d12-stub/.
 dxgi-dxvk-macos-1.10.3.dll is x64/dxgi.dll from DXVK-macOS 1.10.3
 (dxvk-macOS-async-v1.10.3-20230507.tar.gz from

@@ -11,6 +11,11 @@ HANDLE LoadLibraryA(const char *name) { (void)name; return 0; }
 PROC GetProcAddress(HANDLE module, const char *name) { (void)module; (void)name; return 0; }
 unsigned GetSystemDirectoryA(char *buf, unsigned size) { (void)buf; (void)size; return 0; }
 void OutputDebugStringA(const char *msg) { (void)msg; }
+HANDLE GetProcessHeap(void) { assert(0); return 0; }
+void *HeapAlloc(HANDLE heap, unsigned flags, unsigned size) { (void)heap; (void)flags; (void)size; assert(0); return 0; }
+int HeapFree(HANDLE heap, unsigned flags, void *ptr) { (void)heap; (void)flags; (void)ptr; assert(0); return 0; }
+void AcquireSRWLockExclusive(void **lock) { (void)lock; assert(0); }
+void ReleaseSRWLockExclusive(void **lock) { (void)lock; assert(0); }
 
 static HANDLE check_attributes(HANDLE dc, HANDLE share, const int *attrs)
 {

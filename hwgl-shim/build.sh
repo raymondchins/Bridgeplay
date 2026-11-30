@@ -20,6 +20,11 @@ LoadLibraryA@4
 GetProcAddress@8
 GetSystemDirectoryA@8
 OutputDebugStringA@4
+GetProcessHeap@0
+HeapAlloc@12
+HeapFree@12
+AcquireSRWLockExclusive@4
+ReleaseSRWLockExclusive@4
 DEF
 "$LLVM/llvm-dlltool" -m i386 -k -d "$out/kernel32.def" -l "$out/kernel32.lib"
 

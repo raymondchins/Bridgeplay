@@ -10,6 +10,7 @@ from pathlib import Path
 
 # export name -> stdcall-decorated C symbol in hwgl.c
 OVERRIDES = {
+    "wglDeleteContext": "_hw_wglDeleteContext@4",
     "wglCreateContext": "_hw_wglCreateContext@4",
     "wglGetProcAddress": "_hw_wglGetProcAddress@4",
     "glGetString": "_hw_glGetString@4",
