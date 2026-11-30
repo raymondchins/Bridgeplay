@@ -39,7 +39,11 @@ struct InstallerView: View {
                                         Text(failure).font(BP.sans(12)).foregroundStyle(BP.fg2)
                                             .textSelection(.enabled)
                                     }
-                                } icon: { Image(systemName: "exclamationmark.circle").foregroundStyle(BP.orange) }
+                                } icon: {
+                                    Image(systemName: "exclamationmark.circle")
+                                        .foregroundStyle(BP.red)
+                                        .accessibilityHidden(true)
+                                }
                                 .padding(16).frame(maxWidth: .infinity, alignment: .leading)
                             }
                         }
@@ -70,8 +74,8 @@ struct InstallerView: View {
             ? tr("Apple's Game Porting Toolkit and Bridgeplay's graphics layers, checked against Bridgeplay's signature. Setup adds the WineCX engine later.")
             : tr("Only the application is downloaded here. Its signature is checked before installation.")
         case .installing: model.settingUp
-            ? tr("Installing Steam, Apple's graphics, the engine and the default settings. Please keep the installer open.")
-            : tr("Verifying and replacing the application. Please keep the installer open.")
+            ? tr("Installing Steam, Apple's graphics, the engine and the default settings. Keep the installer open.")
+            : tr("Verifying and replacing the application. Keep the installer open.")
         case .done: tr("Open Bridgeplay to finish setup: Rosetta, Steam sign-in and a couple of standard macOS prompts.")
         case .failed: tr("Review the details below, then try again. The installer does not remove your game data.")
         }
@@ -199,6 +203,7 @@ struct InstallerView: View {
     private func row(_ label: String, value: String, icon: String) -> some View {
         HStack(alignment: .top, spacing: 12) {
             Image(systemName: icon).foregroundStyle(BP.blue).frame(width: 20)
+                .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(label).font(BP.sans(13, .semibold))
                 Text(value).font(BP.sans(12)).foregroundStyle(BP.fg2).textSelection(.enabled)
