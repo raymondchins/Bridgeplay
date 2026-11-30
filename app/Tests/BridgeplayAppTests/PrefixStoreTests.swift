@@ -682,7 +682,7 @@ struct PrefixStoreTests {
         let prefix = try prefix(in: dir)
         var info = stat()
         try #require(stat(prefix.pfx.path(percentEncoded: false), &info) == 0)
-        let name = String(format: "server-%llx-%llx", UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino))
+        let name = String(format: "server-%llx-%llx", UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino))
 
         #expect(PrefixStore.serverDirectory(of: prefix)?.lastPathComponent == name)
         #expect(PrefixStore.serverRoot.path(percentEncoded: false) == "/tmp/.wine-\(getuid())")
@@ -699,7 +699,7 @@ struct PrefixStoreTests {
 
         var info = stat()
         try #require(stat(target.path(percentEncoded: false), &info) == 0)
-        let name = String(format: "server-%llx-%llx", UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino))
+        let name = String(format: "server-%llx-%llx", UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino))
         let root = dir.appending(path: "wine-sockets")
         let socket = root.appending(path: name)
         try FileManager.default.createDirectory(at: socket, withIntermediateDirectories: true)
@@ -707,6 +707,12 @@ struct PrefixStoreTests {
 
         #expect(PrefixStore.serverDirectory(of: prefix, root: root) == socket)
         #expect(PrefixStore.isInUse(prefix, root: root, lsof: lsof))
+    }
+
+    @Test("The server folder name preserves high device and inode bits")
+    func serverDirectoryNamePreservesHighBits() {
+        #expect(PrefixStore.serverDirectoryName(device: .min, inode: .max)
+                == "server-ffffffff80000000-ffffffffffffffff")
     }
 
     // Every one of these used to answer that the prefix was free, which is the answer that
