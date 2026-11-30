@@ -24,10 +24,10 @@ index cabb69a..352a9e0 100644
  extern SDL_JoystickDriver SDL_HAIKU_JoystickDriver;
 diff --git a/src/joystick/darwin/SDL_iousbxinput.c b/src/joystick/darwin/SDL_iousbxinput.c
 new file mode 100644
-index 0000000..4b20a01
+index 0000000..9a19304
 --- /dev/null
 +++ b/src/joystick/darwin/SDL_iousbxinput.c
-@@ -0,0 +1,1180 @@
+@@ -0,0 +1,1184 @@
 +/*
 +  macOS SDL2 driver for USB XInput gamepads (0xFF/0x5D/0x01) over IOKit IOUSBLib.
 +  Allows XInput controllers/dongles (e.g. 8BitDo Ultimate 2C Wireless) to appear
@@ -365,7 +365,7 @@ index 0000000..4b20a01
 +    }
 +}
 +
-+static IOUSBInterfaceInterface190 **open_interface(io_service_t service)
++static IOUSBInterfaceInterface190 **open_interface(io_service_t service, SDL_bool *busy)
 +{
 +    IOCFPlugInInterface **plug = NULL;
 +    IOUSBInterfaceInterface190 **intf = NULL;
@@ -391,6 +391,9 @@ index 0000000..4b20a01
 +
 +    ur = (*intf)->USBInterfaceOpen(intf);
 +    if (ur != kIOReturnSuccess) {
++        if (busy) {
++            *busy = ur == kIOReturnExclusiveAccess;
++        }
 +        (*intf)->Release(intf);
 +        SDL_SetError("Failed to open USB XInput interface exclusively (0x%x)", ur);
 +        return NULL;
@@ -422,7 +425,7 @@ index 0000000..4b20a01
 +        return SDL_FALSE;
 +    }
 +
-+    intf = open_interface(active);
++    intf = open_interface(active, NULL);
 +    if (intf) {
 +        iousb_xinput_device **tail;
 +        (*intf)->USBInterfaceClose(intf);
@@ -804,6 +807,7 @@ index 0000000..4b20a01
 +{
 +    iousb_xinput_device *item = get_active_item(device_index);
 +    IOUSBInterfaceInterface190 **intf = NULL;
++    SDL_bool busy = SDL_FALSE;
 +    UInt8 num_endpoints = 0;
 +    UInt8 in_pipe = 0, out_pipe = 0;
 +    UInt16 in_max = 0;
@@ -813,9 +817,9 @@ index 0000000..4b20a01
 +        return SDL_SetError("USB XInput device is not available");
 +    }
 +
-+    intf = open_interface(item->service);
++    intf = open_interface(item->service, &busy);
 +    if (!intf) {
-+        item->recovering = item->recovered;
++        item->recovering = busy || item->recovered;
 +        return -1;
 +    }
 +
