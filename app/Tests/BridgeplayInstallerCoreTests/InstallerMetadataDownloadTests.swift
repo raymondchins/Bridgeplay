@@ -45,6 +45,21 @@ struct InstallerMetadataDownloadTests {
         }
     }
 
+    @Test func preservesSwiftTaskCancellation() async throws {
+        let session = session()
+        defer { session.invalidateAndCancel() }
+        let defaults = try #require(UserDefaults(suiteName: UUID().uuidString))
+        await Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            await #expect(throws: CancellationError.self) {
+                _ = try await InstallerRelease.latest(session: session)
+            }
+            await #expect(throws: CancellationError.self) {
+                _ = try await InstallerComponents.latest(session: session, defaults: defaults)
+            }
+        }.value
+    }
+
     @Test func reportsAppcastStreamFailureAsNetworkFailure() async {
         let session = session()
         defer { session.invalidateAndCancel() }

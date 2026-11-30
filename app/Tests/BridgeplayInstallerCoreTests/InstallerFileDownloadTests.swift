@@ -117,6 +117,7 @@ struct InstallerFileDownloadTests {
         await #expect(throws: CocoaError.self) {
             _ = try await InstallerFileDownload.run(request, total: Int64(body.count), temporaryDirectory: missingDirectory) { _ in }
         }
+        #expect(server.lock.withLock { server.requests.count } == 1)
     }
 
     @Test(arguments: ["nanM", "infG", "1e308G", "8589934592G", "-1k", "-1", "9223372036854775808"])

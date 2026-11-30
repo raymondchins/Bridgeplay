@@ -135,6 +135,7 @@ public struct InstallerRelease: Sendable, Equatable {
         request.timeoutInterval = 30
         var data = Data()
         do {
+            try Task.checkCancellation()
             let (bytes, response) = try await session.bytes(for: request)
             guard let http = response as? HTTPURLResponse, http.statusCode == 200,
                   let finalURL = http.url, Self.isGitHubResponseURL(finalURL) else {

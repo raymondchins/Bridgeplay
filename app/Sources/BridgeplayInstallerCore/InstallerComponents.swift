@@ -65,6 +65,7 @@ public struct InstallerComponents: Sendable, Equatable {
         request.timeoutInterval = 30
         let data: Data, response: URLResponse
         do {
+            try Task.checkCancellation()
             (data, response) = try await session.data(for: request)
             try Task.checkCancellation()
         } catch is CancellationError {
