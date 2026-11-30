@@ -24,8 +24,14 @@ public struct InstallerDownloadProgress: Sendable, Equatable {
 
     private static func curlBytes(_ text: Substring) -> Int64? {
         let units: [Character: Double] = ["k": 1024, "M": 1_048_576, "G": 1_073_741_824]
-        if let unit = text.last.flatMap({ units[$0] }), let value = Double(text.dropLast()) { return Int64(value * unit) }
-        return Int64(text)
+        if let unit = text.last.flatMap({ units[$0] }) {
+            guard let value = Double(text.dropLast()) else { return nil }
+            let bytes = value * unit
+            guard bytes.isFinite, bytes >= 0, bytes < Double(Int64.max) else { return nil }
+            return Int64(bytes)
+        }
+        guard let bytes = Int64(text), bytes >= 0 else { return nil }
+        return bytes
     }
 }
 
@@ -127,21 +133,26 @@ public struct InstallerRelease: Sendable, Equatable {
         guard Self.isAppcastURL(appcastURL) else { throw InstallerError.invalidRelease }
         var request = URLRequest(url: appcastURL)
         request.timeoutInterval = 30
-        let bytes: URLSession.AsyncBytes
-        let response: URLResponse
+        var data = Data()
         do {
-            (bytes, response) = try await session.bytes(for: request)
+            let (bytes, response) = try await session.bytes(for: request)
+            guard let http = response as? HTTPURLResponse, http.statusCode == 200,
+                  let finalURL = http.url, Self.isGitHubResponseURL(finalURL) else {
+                throw InstallerError.invalidRelease
+            }
+            for try await byte in bytes {
+                guard data.count < 256_000 else { throw InstallerError.invalidRelease }
+                data.append(byte)
+            }
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch let error as InstallerError {
+            throw error
         } catch {
             throw InstallerError.networkFailure(error.localizedDescription)
-        }
-        guard let http = response as? HTTPURLResponse, http.statusCode == 200,
-              let finalURL = http.url, Self.isGitHubResponseURL(finalURL) else {
-            throw InstallerError.invalidRelease
-        }
-        var data = Data()
-        for try await byte in bytes {
-            guard data.count < 256_000 else { throw InstallerError.invalidRelease }
-            data.append(byte)
         }
         return try parse(appcast: data)
     }
