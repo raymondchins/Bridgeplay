@@ -145,7 +145,7 @@ enum FreeEngineWinecx {
     // signed ad hoc, since a release build strips unsigned Mach-O resources and would break the pin.
     private static let sdl = WinecxBundledFile(
         resource: "libSDL2-2.0.0", ext: "dylib", path: "lib/libSDL2-2.0.0.dylib",
-        sha256: "639f074081b38dfc05e8e71a43bebd7a0f9d84830d07f95635e9dcecc3240223")
+        sha256: "33e23c96f005cf36a1e9afa4f636db587b779ddb0e9d330ef1f1a61519a757bf")
 
     // runtime 4.7.3: winecx e0aa380 (Wine 11.17), built by winecx-gptk 0bf3eab, minos 26.0.
     // Over 4.5.125 it carries the later msync fixes, kernelbase's FlsGetValue2 for Unity

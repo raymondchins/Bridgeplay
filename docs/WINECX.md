@@ -181,12 +181,12 @@ Because Steam's `libSDL3` on macOS opens USB XInput interfaces (`0xFF/0x5D/0x01`
 via `libusb` when attached, `notproton.dylib` supports an opt-in release switch: set
 `BRIDGEPLAY_RELEASE_XINPUT_USB=1` (or `NOTPROTON_RELEASE_XINPUT_USB=1`) or create the marker
 file `~/Library/Application Support/bridgeplay/release-xinput-usb`. A nonempty Bridgeplay
-variable takes precedence over the legacy variable. The marker enables release independently. The same opt-in enables the Wine SDL USB
-XInput driver. Set the variable in Steam’s startup environment or use the marker. Fully
-quit and relaunch Steam after changing either setting.
+variable takes precedence over the legacy variable. The marker enables release independently.
+The same opt-in enables the Wine SDL USB XInput driver. Set the variable in Steam’s startup
+environment or use the marker. Fully quit and relaunch Steam after changing either setting.
 The loader preserves any existing `SDL_HIDAPI_LIBUSB` value. Unset it or set it to `0` for
-release to take effect. The spawn hook removes Bridgeplay’s Steam-only override from child processes,
-while forwarding an independently configured SDL value.
+release to take effect. The spawn hook removes Bridgeplay’s Steam-only override from child
+processes and forwards an independently configured SDL value.
 
 A per-device `Hidraw=1` under `HKLM\System\CurrentControlSet\Services\winebus\Devices\<vid>/<pid>`
 makes winebus take the raw IOHID device and ignore SDL's for that pad, so XInput loses it
@@ -556,7 +556,7 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `winebus-winecx-11.17.sys` | `winebus-patch/` | `da108d1c3788fa32807ef08c4d26d8a89812c230317ffa7ba5111e126bda607c` | `FreeEngineWinecx.v1117.gamepad` |
 | `winemac-winecx-11.15.so` | `winemac-patch/winecx-d3dmetal-retina.patch` | `76d8f93839386f37e8badf0c82bb31b5ead22ac580f17896f9d2a729af0fc147` | `FreeEngineWinecx.v1115.macDriver` |
 | `winebus-winecx-11.15.so` | Controllers (SDL2 build) | `1bc53184f5d026ab84a26cf6ef721348fc3b028c019ff969e69eb6cf9b9d1af9` | `FreeEngineWinecx.v1115.gamepad` |
-| `libSDL2-2.0.0.dylib` | SDL 2.32.10, `winemac-patch/sdl2-iokit-gamepad-collection.patch`, `winemac-patch/sdl2-iousb-xinput.patch` | `639f074081b38dfc05e8e71a43bebd7a0f9d84830d07f95635e9dcecc3240223` | `FreeEngineWinecx` `sdl` (both releases) |
+| `libSDL2-2.0.0.dylib` | SDL 2.32.10, `winemac-patch/sdl2-iokit-gamepad-collection.patch`, `winemac-patch/sdl2-iousb-xinput.patch` | `33e23c96f005cf36a1e9afa4f636db587b779ddb0e9d330ef1f1a61519a757bf` | `FreeEngineWinecx` `sdl` (both releases) |
 | `cabextract` | cabextract 1.12, `scripts/build-cabextract.sh` | `8c8f3b80ce8998b952df3638abcacd44161793646376fa549d9f33ab8aeea171` | `PrefixTools.cabextractSHA256`, `SignedPin` (Winetricks PATH, not laid into engines) |
 | `winemac-winehq-11.15.so` | `winemac-patch/dxmt_export.c` | `d95fe40b6321ba8a34933a6b394af6d75547220a7168896c357af3a32377b08f` | `FreeEngine` `macDriver` |
 | `detour2-41069.bin` | `ntdll-patch/build.sh` (41069) | `660ea7c935620e620a45a46e552c0a3de9292e031bf93ef676968154d45e78d5` | `NtdllPatcher.byBuild` |

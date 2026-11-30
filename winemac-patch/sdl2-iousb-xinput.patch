@@ -24,10 +24,10 @@ index cabb69a..352a9e0 100644
  extern SDL_JoystickDriver SDL_HAIKU_JoystickDriver;
 diff --git a/src/joystick/darwin/SDL_iousbxinput.c b/src/joystick/darwin/SDL_iousbxinput.c
 new file mode 100644
-index 0000000..51cf6de
+index 0000000..a852040
 --- /dev/null
 +++ b/src/joystick/darwin/SDL_iousbxinput.c
-@@ -0,0 +1,1073 @@
+@@ -0,0 +1,1077 @@
 +/*
 +  macOS SDL2 driver for USB XInput gamepads (0xFF/0x5D/0x01) over IOKit IOUSBLib.
 +  Allows XInput controllers/dongles (e.g. 8BitDo Ultimate 2C Wireless) to appear
@@ -120,6 +120,7 @@ index 0000000..51cf6de
 +static io_iterator_t g_terminated_iter = IO_OBJECT_NULL;
 +static iousb_xinput_device *g_devices = NULL;
 +static SDL_bool g_initialized = SDL_FALSE;
++static SDL_bool g_detecting = SDL_FALSE;
 +
 +/* Read an integer property directly from an IOKit registry entry */
 +static int get_int_prop_self(io_registry_entry_t entry, CFStringRef key, int *out)
@@ -483,8 +484,8 @@ index 0000000..51cf6de
 +        return SDL_SetError("Failed to register IOUSBInterface removal notification");
 +    }
 +
-+    g_initialized = SDL_TRUE;
 +    drain_hotplug_queues();
++    g_initialized = SDL_TRUE;
 +    return 0;
 +}
 +
@@ -503,9 +504,11 @@ index 0000000..51cf6de
 +static void IOUSBXINPUT_JoystickDetect(void)
 +{
 +    iousb_xinput_device **prev = &g_devices;
-+    if (!g_initialized) {
++    if (!g_initialized || g_detecting) {
 +        return;
 +    }
++    /* SDL event watchers can re-enter joystick detection while we hold list cursors. */
++    g_detecting = SDL_TRUE;
 +    drain_hotplug_queues();
 +
 +    /* Devices whose reader thread hit a permanent USB error are marked removed */
@@ -540,6 +543,7 @@ index 0000000..51cf6de
 +            prev = &cur->next;
 +        }
 +    }
++    g_detecting = SDL_FALSE;
 +}
 +
 +static const char *IOUSBXINPUT_JoystickGetDeviceName(int device_index)
