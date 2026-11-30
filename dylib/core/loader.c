@@ -271,7 +271,7 @@ static void maybe_release_xinput_usb(void) {
         }
     }
 
-    if (!opt_in)
+    if (!opt_in || getenv("SDL_HIDAPI_LIBUSB"))
         return;
 
     // Opt-in: prevent Steam's libSDL3 from exclusively claiming USB XInput interfaces

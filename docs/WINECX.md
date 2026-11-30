@@ -160,20 +160,29 @@ That `libSDL2-2.0.0.dylib` is SDL 2.32.10 (zlib license, `NOTICE`) with
 `winemac-patch/sdl2-iousb-xinput.patch` (USB XInput `0xFF/0x5D/0x01` pads via IOKit
 `IOUSBLib`), signed ad hoc: a SwiftPM release build
 runs `strip` on every unsigned Mach-O resource, which would change its bytes and break the
-pin. To rebuild it, apply both patches in order from the SDL source root of the release
-tarball (`patch -p1 < <bridgeplay-repo>/winemac-patch/sdl2-iokit-gamepad-collection.patch`,
-then `patch -p1 < <bridgeplay-repo>/winemac-patch/sdl2-iousb-xinput.patch`), then
-`cmake -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSDL_STATIC=OFF -DSDL_TEST=OFF`,
-build, and `codesign -fs -`. The result exports the same 837 symbols and links the same
+pin. To rebuild it, first set `bridgeplay_repo` to the absolute path of your Bridgeplay
+checkout. From the extracted SDL 2.32.10 source root, run:
+
+```sh
+patch -p1 < "$bridgeplay_repo/winemac-patch/sdl2-iokit-gamepad-collection.patch"
+patch -p1 < "$bridgeplay_repo/winemac-patch/sdl2-iousb-xinput.patch"
+cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSDL_STATIC=OFF -DSDL_TEST=OFF
+cmake --build build
+codesign -fs - build/libSDL2-2.0.0.dylib
+```
+
+The result exports the same 837 symbols and links the same
 frameworks as the 2.32.8 build it replaced. The PE half `winebus.sys` is unchanged: it starts the SDL bus
 either way, and only the unix half lacked it.
 
 Because Steam's `libSDL3` on macOS opens USB XInput interfaces (`0xFF/0x5D/0x01`) exclusively
 via `libusb` when attached, `notproton.dylib` supports an opt-in release switch: set
 `BRIDGEPLAY_RELEASE_XINPUT_USB=1` (or `NOTPROTON_RELEASE_XINPUT_USB=1`) or create the marker
-file `~/Library/Application Support/bridgeplay/release-xinput-usb`. When enabled, Steam
-starts with `SDL_HIDAPI_LIBUSB=0` while `hook_spawn` strips `SDL_HIDAPI_LIBUSB` from child
-processes so spawned games and tools keep their normal `libusb` behavior.
+file `~/Library/Application Support/bridgeplay/release-xinput-usb`. A nonempty Bridgeplay
+variable takes precedence over the legacy variable. The marker enables release independently.
+The loader preserves any existing `SDL_HIDAPI_LIBUSB` value. Unset it or set it to `0` for
+release to take effect. The spawn hook filters `SDL_HIDAPI_LIBUSB` from child processes
+regardless of the opt-in setting.
 
 A per-device `Hidraw=1` under `HKLM\System\CurrentControlSet\Services\winebus\Devices\<vid>/<pid>`
 makes winebus take the raw IOHID device and ignore SDL's for that pad, so XInput loses it
