@@ -21,9 +21,10 @@
 // its own and no change of focus. BRIDGEPLAY_QUICK_SETTINGS=0 turns it off.
 
 #import <pwd.h>
-#include "battery-gauge.h"
 #import <fcntl.h>
 #import <sys/stat.h>
+
+#import "battery-gauge.h"
 
 // The frame rate limit is a value and a switch: the slider sets frames per second from 15 to
 // the display's rate, and Enable frame limit applies it; switched off, the slider keeps its place.
