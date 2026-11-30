@@ -16,10 +16,18 @@ export to Wine's `opengl32.dll` and changes three things:
 - `glGetString(GL_EXTENSIONS)`: built from `glGetStringi` when the driver returns NULL.
 
 The run script copies it beside the game's exe (`HWGL_SHIM_DIR` inside the install folder),
-never into `system32`, and adds `opengl32=n,b`. An `opengl32.dll` already there is moved to
-`opengl32.dll.bridgeplay-orig` and put back when the key is off or the engine has no shim.
-The run script knows a staged copy by the `hwgl: ` prefix of its log messages, so keep that
-string in every build.
+never into `system32`, and adds `opengl32=n,b`. An existing lowercase `opengl32.dll`
+with different contents is moved to
+`opengl32.dll.bridgeplay-orig` and put back when the key is off, the engine has no shim or
+`HWGL_SHIM_DIR` names another folder. Per-folder `.bridgeplay-hwgl-shim.*.record` files in
+the install folder track the relative folder and hashes of staged copies, so a player's own `opengl32.dll` is never
+taken for one. An untracked DLL with identical contents or a differently cased name
+is left in place. A launch holds an in-use mark until it exits, so other launches sharing
+the installation can reuse the same copy and defer replacement or cleanup. Recovery
+records for unavailable folders or backups blocked by a newer DLL stay for a later launch.
+
+`make hwglcheck` runs `attribcheck.c`, the attribute rewrite at its longest list under
+AddressSanitizer.
 
 ## Build
 
