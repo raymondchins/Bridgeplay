@@ -17,3 +17,45 @@ xcrun swiftc -swift-version 6 \
     -o "$work_dir/native-installer-core-smoke"
 
 "$work_dir/native-installer-core-smoke" "$work_dir/fixtures"
+
+python3 - "$repo_root" <<'PY'
+import json
+from pathlib import Path
+import re
+import sys
+
+sources = Path(sys.argv[1]) / "app/Sources"
+installer = sources / "BridgeplayInstaller"
+view = (installer / "InstallerView.swift").read_text()
+catalog = json.loads((installer / "Resources/Localization/Localizable.xcstrings").read_text())
+strings = catalog["strings"]
+
+
+def translation(key, locale):
+    return strings[key]["localizations"][locale]["stringUnit"]["value"]
+
+
+assert translation("Bridgeplay Installer", "zh-Hans") == "Bridgeplay 安装器"
+
+detail = view.split("private var detail:", 1)[1].split("private var rail:", 1)[0]
+installing = detail.split("case .installing:", 1)[1].split("case .done:", 1)[0]
+messages = re.findall(r'tr\("([^"]+)"\)', installing)
+assert len(messages) == 2, "Expected progress copy for setup and app replacement"
+for message in messages:
+    assert message.endswith("Keep the installer open.") and "Please" not in message, message
+    for locale, instruction in (
+        ("it", ". Lascia aperto il programma di installazione."),
+        ("ru", ". Оставьте установщик открытым."),
+        ("zh-Hans", "。保持安装器打开。"),
+    ):
+        assert translation(message, locale).endswith(instruction), (message, locale)
+
+# Check the SwiftUI modifiers on the images so adjacent text stays accessible.
+assert re.search(r'Image\(systemName: "exclamationmark\.circle"\)\s*'
+                 r'\.foregroundStyle\(BP\.red\)\s*\.accessibilityHidden\(true\)', view)
+assert re.search(r'Image\(systemName: icon\)[^\n]*\s*\.accessibilityHidden\(true\)', view)
+theme = (sources / "BridgeplayUI/BridgeplayTheme.swift").read_text()
+mark = theme.split("public struct BridgeplayMark:", 1)[1].split("public struct GlassMark:", 1)[0]
+assert ".accessibilityHidden(true)" in mark
+print("Installer UI regression checks passed.")
+PY

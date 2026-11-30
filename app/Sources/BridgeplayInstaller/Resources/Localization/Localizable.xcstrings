@@ -170,7 +170,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Program Installer Bridgeplay"
+            "value" : "Bridgeplay 安装器"
           }
         }
       }
@@ -798,24 +798,24 @@
         }
       }
     },
-    "Installing Steam, Apple's graphics, the engine and the default settings. Please keep the installer open." : {
+    "Installing Steam, Apple's graphics, the engine and the default settings. Keep the installer open." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Installazione di Steam, della grafica di Apple, del motore e delle impostazioni predefinite. Tieni aperto il programma di installazione."
+            "value" : "Installazione di Steam, della grafica di Apple, del motore e delle impostazioni predefinite. Lascia aperto il programma di installazione."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Установка Steam, графики Apple, движка и настроек по умолчанию. Не закрывайте установщик."
+            "value" : "Установка Steam, графики Apple, движка и настроек по умолчанию. Оставьте установщик открытым."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在安装 Steam、Apple 图形组件、引擎和默认设置。请保持安装程序打开。"
+            "value" : "正在安装 Steam、Apple 图形组件、引擎和默认设置。保持安装器打开。"
           }
         }
       }
@@ -1584,24 +1584,24 @@
         }
       }
     },
-    "Verifying and replacing the application. Please keep the installer open." : {
+    "Verifying and replacing the application. Keep the installer open." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verifica e sostituzione dell'applicazione. Tieni aperto il programma di installazione."
+            "value" : "Verifica e sostituzione dell'applicazione. Lascia aperto il programma di installazione."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Проверка и замена приложения. Не закрывайте установщик."
+            "value" : "Проверка и замена приложения. Оставьте установщик открытым."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在验证并替换应用程序。请保持安装器打开。"
+            "value" : "正在验证并替换应用程序。保持安装器打开。"
           }
         }
       }
