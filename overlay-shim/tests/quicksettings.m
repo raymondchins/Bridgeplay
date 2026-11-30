@@ -151,17 +151,24 @@ static int child(const char *path, const char *mode, const char *home)
 	for (int i = 0; i < 3; i++) {
 		CHECK(set("BRIDGEPLAY_PERF_OVERLAY", overlay_levels[i]), "%s was refused", overlay_levels[i]);
 		CHECK(present_for(layer, 1.2) > 0, "no frames presented with %s", overlay_levels[i]);
-		[[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
+		double deadline = CACurrentMediaTime() + 2.0;
+		BOOL updated = NO;
+		do {
+			NSArray<CALayer *> *layers = layer.sublayers;
+			if (layers.count == 1 && layers[0].contents != nil && !layers[0].hidden) {
+				sizes[i] = layers[0].bounds.size;
+				updated = i == 0 ||
+				          (i == 1 && sizes[i].width > sizes[0].width) ||
+				          (i == 2 && sizes[i].height > sizes[1].height);
+			}
+			if (!updated)
+				[[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+		} while (!updated && CACurrentMediaTime() < deadline);
+		CHECK(updated, "the visible card did not update for %s", overlay_levels[i]);
 		hud(&level, NULL, &attached, NULL, NULL, NULL);
 		CHECK(level == i + 1 && attached == 1, "the overlay level %d attached %d after %s",
 		      level, attached, overlay_levels[i]);
-		CHECK(layer.sublayers.count == 1, "expected one overlay layer with %s", overlay_levels[i]);
-		CALayer *card = layer.sublayers[0];
-		CHECK(card.contents != nil && !card.hidden, "no visible card with %s", overlay_levels[i]);
-		sizes[i] = card.bounds.size;
 	}
-	CHECK(sizes[1].width > sizes[0].width, "Summary did not widen the FPS card");
-	CHECK(sizes[2].height > sizes[1].height, "Detailed did not increase the card height");
 	CHECK(set("BRIDGEPLAY_PERF_OVERLAY", "0"), "overlay Off was refused");
 	hud(&level, NULL, NULL, NULL, NULL, NULL);
 	CHECK(level == 0, "the overlay level stayed %d after Off", level);
