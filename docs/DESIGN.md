@@ -107,7 +107,7 @@ There are no spacing tokens. Pick from the values in use.
 | Radius | Where |
 |---|---|
 | 12 (`BP.radius`) | Cards, heroes, the detailed overlay, quick settings cards |
-| 8 | Sidebar item, focused row, one-line overlay, graph well |
+| 8 (`BP.rowRadius` for status washes) | Sidebar item, focused row, one-line overlay, graph well, status wash |
 | 7 | 24 pt badge, 32 pt game icon, segmented control |
 | Capsule | Buttons, chips, switches, slider knobs, progress |
 
@@ -335,13 +335,11 @@ Inconsistencies in today's UI. Don't copy them. Fix each in its own PR and remov
 | 2 | A second banner style: `.bar` material, system type and orange | `PatchBanner`, play report bars |
 | 3 | Two progress styles: the gradient bar in the app, the system bar in the installer | `GradientProgress`, `InstallerView` |
 | 4 | Section headers styled on Game Defaults, system on Status | `GameDefaultsView`, `StatusView` |
-| 5 | `StatusRow` uses `.secondary` and `.callout`, not tokens | `StatusView` |
 | 6 | Step bar written twice; the installer's differs | `StepBar`, `InstallerView.steps` |
 | 7 | Hero frame written twice | `StatusHero`, `DefaultsHero` |
 | 8 | Sheet titles 15 and 17 | `WhatsNewSheet`, report sheets |
-| 9 | Off-scale: 12.5, 15, 19 pt; a radius 6 that is not continuous | `GuideView`, `InstallerView`, `RowWash` |
+| 9 | Off-scale: 12.5, 15, 19 pt | `GuideView`, `InstallerView` |
 | 10 | Mixed case: "Has issues" beside "Smooth"; "Last used" beside "Private Size"; "Enable frame limit" instead of "Enable Frame Limit" | `PlayReportCard`, `PrefixesView`, `webpatch.c`, `GuideView` |
-| 11 | Engine rows are not localized ("Download & Set Up", "Rescan") | `StatusView.crossOverSection` |
 | 12 | Languages: app 4; Steam tab 3; game English; `Install.command` Indonesian | `webpatch.c`, `sidebar.m`, `installer/` |
 | 14 | Failures titled "Failed" or "Something went wrong"; red in the app, orange in the installer | Status, Setup Assistant, installer |
 | 15 | "Thanks!", "Prefix rebuild failed!", five "Please", one "couldn't" | `Localizable.xcstrings`, `webpatch.c` |

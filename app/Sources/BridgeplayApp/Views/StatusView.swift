@@ -83,13 +83,14 @@ struct StatusRow: View {
                         .tracking(-0.1)
                     if let value {
                         Text(value)
-                            .foregroundStyle(.secondary)
+                            .font(BP.sans(12))
+                            .foregroundStyle(BP.fg2)
                             .contentTransition(.opacity)
                     }
                     if let detail {
                         Text(detail)
-                            .font(.callout)
-                            .foregroundStyle(.secondary)
+                            .font(BP.sans(12))
+                            .foregroundStyle(BP.fg2)
                             .textSelection(.enabled)
                     }
                 }
@@ -100,8 +101,9 @@ struct StatusRow: View {
             }
             if let trailing {
                 Text(trailing)
+                    .font(BP.sans(12))
                     .monospacedDigit()
-                    .foregroundStyle(.secondary)
+                    .foregroundStyle(BP.fg2)
                     .multilineTextAlignment(.trailing)
                     .padding(.trailing, action == nil && menu.isEmpty ? 0 : 8)
             }
@@ -804,7 +806,7 @@ struct StatusView: View {
         .help(row.install?.bundle.plainPath ?? "")
         .background {
             if isCrossOver { RowWash.crossOver }
-            RowWash(fill: Color.accentColor.opacity(0.2), opacity: highlighted ? 1 : 0)
+            RowWash(fill: BP.accent.opacity(0.2), opacity: highlighted ? 1 : 0)
         }
         .animation(.easeInOut(duration: 0.3), value: highlighted)
         .id(row.id)
@@ -1044,7 +1046,7 @@ private struct RowWash<Fill: ShapeStyle>: View {
     var opacity: Double
 
     var body: some View {
-        RoundedRectangle(cornerRadius: 6)
+        RoundedRectangle(cornerRadius: BP.rowRadius, style: .continuous)
             .fill(fill)
             .opacity(opacity)
             .padding(-6)
