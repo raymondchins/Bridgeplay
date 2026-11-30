@@ -83,7 +83,7 @@ static const char *scalefilter_state(double *scale); // scalefilter.m
 
 static void perfhud_note_frame(id layer)
 {
-	if (ph_level == ph_off || fg_internal || layer == nil)
+	if (atomic_load(&ph_level) == ph_off || fg_internal || layer == nil)
 		return;
 
 	double now = CACurrentMediaTime();
@@ -808,9 +808,9 @@ static CGSize ph_draw_detailed(CGContextRef ctx, const struct ph_sample *s, doub
 	return CGSizeMake(w, y + bottom);
 }
 
-static CGSize ph_draw(CGContextRef ctx, const struct ph_sample *s, double h_box)
+static CGSize ph_draw(CGContextRef ctx, const struct ph_sample *s, int level, double h_box)
 {
-	switch (ph_level) {
+	switch (level) {
 	case ph_summary:
 		return ph_draw_summary(ctx, s, h_box);
 	case ph_detailed:
@@ -820,10 +820,10 @@ static CGSize ph_draw(CGContextRef ctx, const struct ph_sample *s, double h_box)
 	}
 }
 
-static CGImageRef ph_render(const struct ph_sample *s, double scale, CGSize *size_out)
+static CGImageRef ph_render(const struct ph_sample *s, int level, double scale, CGSize *size_out)
 {
 	ph_style_load();
-	CGSize size = ph_draw(NULL, s, 0);
+	CGSize size = ph_draw(NULL, s, level, 0);
 	size.width = ceil(size.width);
 	size.height = ceil(size.height);
 	size_t pw = (size_t)ceil(size.width * scale), phh = (size_t)ceil(size.height * scale);
@@ -835,8 +835,8 @@ static CGImageRef ph_render(const struct ph_sample *s, double scale, CGSize *siz
 		return NULL;
 	CGContextScaleCTM(ctx, scale, scale);
 	CGContextSetShouldSmoothFonts(ctx, false);
-	ph_surface(ctx, size.width, size.height, ph_level == ph_detailed ? 12 : 8);
-	ph_draw(ctx, s, size.height);
+	ph_surface(ctx, size.width, size.height, level == ph_detailed ? 12 : 8);
+	ph_draw(ctx, s, level, size.height);
 	CGImageRef image = CGBitmapContextCreateImage(ctx);
 	CGContextRelease(ctx);
 	*size_out = size;
@@ -977,7 +977,8 @@ static void perfhud_tick(void)
 	ph_tick_time = now;
 	ph_tick_written = written;
 	// Turned off from the quick settings: the counts above stay current for when it comes back
-	if (atomic_load(&ph_level) == ph_off) {
+	int level = atomic_load(&ph_level);
+	if (level == ph_off) {
 		[host release];
 		dispatch_async(dispatch_get_main_queue(), ^{
 			ph_layer.hidden = YES;
@@ -1000,7 +1001,7 @@ static void perfhud_tick(void)
 		return;
 	double scale = atomic_load(&ph_scale);
 	CGSize size;
-	CGImageRef image = ph_render(&s, scale, &size);
+	CGImageRef image = ph_render(&s, level, scale, &size);
 	if (image == NULL) {
 		[host release];
 		return;
@@ -1022,7 +1023,7 @@ static void perfhud_start(void)
 		}
 	});
 	dispatch_resume(ph_timer);
-	shim_log("overlay_shim perfhud: first frame, overlay running (%s)\n", ph_level_names[ph_level]);
+	shim_log("overlay_shim perfhud: first frame, overlay running (%s)\n", ph_level_names[atomic_load(&ph_level)]);
 }
 
 // Reads the setting; returns whether the overlay is on for this process.
@@ -1050,13 +1051,13 @@ static int perfhud_init(void)
 
 	if (ph_hud_locked) {
 		shim_log("overlay_shim perfhud: the Metal HUD is on, it shows instead of the %s overlay\n",
-		         ph_level_names[ph_level]);
+		         ph_level_names[atomic_load(&ph_level)]);
 		ph_level = ph_off;
 		return 0;
 	}
 
 	shim_log("overlay_shim perfhud: %s overlay on, waiting for the game's first frame\n",
-	         ph_level_names[ph_level]);
+	         ph_level_names[atomic_load(&ph_level)]);
 	return 1;
 }
 
@@ -1080,7 +1081,7 @@ __attribute__((visibility("default"))) void np_perfhud_probe(int *level, int *fr
                                                              double *fps, int *cpu, int *gpu)
 {
 	if (level != NULL)
-		*level = ph_level;
+		*level = atomic_load(&ph_level);
 	if (frames != NULL) {
 		os_unfair_lock_lock(&ph_lock);
 		*frames = (int)ph_frames;
