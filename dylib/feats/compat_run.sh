@@ -1784,7 +1784,7 @@ int2e_shim_copy() {
 # Stage int2e-shim as system32/version.dll (with version=n,b) when INT2E_SHIM=1, and
 # restore Wine's stock version.dll when disabled, skipped, or missing from the engine.
 stage_int2e_shim() {
-  [ "$verb" = waitforexitandrun ] && [ -n "${WINEPREFIX:-}" ] || return 0
+  [ "$verb" = waitforexitandrun ] && [ -n "$WINEPREFIX" ] || return 0
   src="$backend_root/int2e-shim/x86_64-windows/version.dll"
   stock="$CX_ROOT/lib/wine/x86_64-windows/version.dll"
   dst="$WINEPREFIX/drive_c/windows/system32/version.dll"
