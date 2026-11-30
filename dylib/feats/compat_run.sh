@@ -4482,7 +4482,7 @@ case "$verb" in run|waitforexitandrun) [ "$np_full_launch" = 1 ] || np_warm=1 ;;
 # unset=<record>, the names a helper has that the record lacks.
 boot_env_awk='
 function boot(k) { return k ~ /^(SDL_|WINE|CX_|ROSETTA_|FEX_|DYLD_|D3DM_|DXMT_|DXVK_|VKD3D_|MVK_|MTL_|STAGING_|LC_)/ || k == "LANG" || k == "TZ" }
-function kept(k) { return k ~ /^(WINEPREFIX|WINELOADER|WINESERVER|WINEDLLPATH|WINEMSYNC|CX_ROOT|CX_HOME|CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG|SDL_GAMECONTROLLERCONFIG_FILE)$/ || k ~ /^DYLD_/ }
+function kept(k) { return k ~ /^(WINEPREFIX|WINELOADER|WINESERVER|WINEDLLPATH|WINEMSYNC|CX_ROOT|CX_HOME|CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG|SDL_GAMECONTROLLERCONFIG_FILE|SDL_JOYSTICK_IOUSBXINPUT)$/ || k ~ /^DYLD_/ }
 BEGIN {
   if (unset != "") {
     while ((getline l < unset) > 0) { n = l; sub(/=.*/, "", n); have[n] = 1 }
@@ -4501,7 +4501,7 @@ BEGIN {
 boot_mirror() {
   if [ -z "$np_mirror_file" ]; then "$@" 5>&- 7>&- 8>&- 9>&-; return; fi
   while IFS= read -r line; do
-    case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*) continue ;; esac
+    case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*|SDL_JOYSTICK_IOUSBXINPUT) continue ;; esac
     set -- "$line" "$@"
   done < "$np_mirror_file"
   # shellcheck disable=SC2013 # one variable name per line, which has no spaces

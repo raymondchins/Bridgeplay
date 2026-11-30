@@ -24,10 +24,10 @@ index cabb69a..352a9e0 100644
  extern SDL_JoystickDriver SDL_HAIKU_JoystickDriver;
 diff --git a/src/joystick/darwin/SDL_iousbxinput.c b/src/joystick/darwin/SDL_iousbxinput.c
 new file mode 100644
-index 0000000..a852040
+index 0000000..9761d94
 --- /dev/null
 +++ b/src/joystick/darwin/SDL_iousbxinput.c
-@@ -0,0 +1,1077 @@
+@@ -0,0 +1,1110 @@
 +/*
 +  macOS SDL2 driver for USB XInput gamepads (0xFF/0x5D/0x01) over IOKit IOUSBLib.
 +  Allows XInput controllers/dongles (e.g. 8BitDo Ultimate 2C Wireless) to appear
@@ -55,7 +55,7 @@ index 0000000..a852040
 +#include <stdio.h>
 +#include <stdlib.h>
 +#include <string.h>
-+#include <unistd.h>
++#include <time.h>
 +
 +#ifndef kIOMainPortDefault
 +#define kIOMainPortDefault kIOMasterPortDefault
@@ -94,19 +94,22 @@ index 0000000..a852040
 +    uint8_t out_pipe;
 +    uint16_t in_max_packet;
 +    pthread_t thread;
-+    pthread_t writer;
-+    pthread_cond_t output_ready;
-+    SDL_bool writer_started;
-+    SDL_atomic_t writer_done;
++    CFRunLoopSourceRef event_source;
++    SDL_bool output_available;
++    /* Accessed only by the transfer thread and its run-loop callbacks. */
++    uint8_t input[64];
++    uint8_t output[8];
++    SDL_bool read_pending;
++    SDL_bool write_pending;
++    IOReturn read_result;
++    IOReturn write_result;
 +    SDL_bool led_pending;
 +    SDL_bool rumble_pending;
 +    uint8_t led;
 +    uint8_t rumble_low;
 +    uint8_t rumble_high;
 +    pthread_mutex_t lock;
-+    int thread_started;
 +    SDL_atomic_t stop_thread;   /* set by Close, read by reader thread */
-+    SDL_atomic_t reader_done;   /* set by reader thread before exiting */
 +    SDL_bool removed;
 +    SDL_bool axes_seeded;
 +    /* Bounded report queue so brief button transitions are preserved between SDL polls */
@@ -575,45 +578,7 @@ index 0000000..a852040
 +    pthread_mutex_lock(&hw->lock);
 +    hw->led = (uint8_t)(0x06 + (player_index >= 0 ? player_index % 4 : 0));
 +    hw->led_pending = SDL_TRUE;
-+    pthread_cond_signal(&hw->output_ready);
 +    pthread_mutex_unlock(&hw->lock);
-+}
-+
-+/* Interrupt OUT transfers can block. Keep them off SDL's joystick thread. */
-+static void *writer_thread_fn(void *arg)
-+{
-+    struct joystick_hwdata *hw = (struct joystick_hwdata *)arg;
-+
-+    pthread_mutex_lock(&hw->lock);
-+    while (!SDL_AtomicGet(&hw->stop_thread)) {
-+        uint8_t packet[8];
-+        UInt32 size;
-+
-+        if (!hw->led_pending && !hw->rumble_pending) {
-+            pthread_cond_wait(&hw->output_ready, &hw->lock);
-+            continue;
-+        }
-+        SDL_zeroa(packet);
-+        if (hw->led_pending) {
-+            packet[0] = 0x01;
-+            packet[1] = 0x03;
-+            packet[2] = hw->led;
-+            size = 3;
-+            hw->led_pending = SDL_FALSE;
-+        } else {
-+            packet[1] = 0x08;
-+            packet[3] = hw->rumble_low;
-+            packet[4] = hw->rumble_high;
-+            size = sizeof(packet);
-+            hw->rumble_pending = SDL_FALSE;
-+        }
-+        pthread_mutex_unlock(&hw->lock);
-+        (*hw->intf)->WritePipe(hw->intf, hw->out_pipe, packet, size);
-+        pthread_mutex_lock(&hw->lock);
-+    }
-+    pthread_mutex_unlock(&hw->lock);
-+    SDL_AtomicSet(&hw->writer_done, 1);
-+    return NULL;
 +}
 +
 +static void IOUSBXINPUT_JoystickSetDevicePlayerIndex(int device_index, int player_index)
@@ -623,7 +588,7 @@ index 0000000..a852040
 +        return;
 +    }
 +    item->player_index = player_index;
-+    if (item->hwdata && item->hwdata->writer_started) {
++    if (item->hwdata && item->hwdata->out_pipe) {
 +        queue_player_led(item->hwdata, player_index);
 +    }
 +}
@@ -645,46 +610,125 @@ index 0000000..a852040
 +    return item ? item->instance_id : 0;
 +}
 +
-+/* Blocking USB interrupt reader thread so the SDL polling loop stays non-blocking */
-+static void *reader_thread_fn(void *arg)
++static void read_complete(void *context, IOReturn result, void *bytes_read)
 +{
-+    struct joystick_hwdata *hw = (struct joystick_hwdata *)arg;
-+    uint8_t buf[64];
++    struct joystick_hwdata *hw = context;
 +
++    hw->read_pending = SDL_FALSE;
++    hw->read_result = result;
++    if (result != kIOReturnSuccess || (uintptr_t)bytes_read < IOUSBXINPUT_REPORT_LEN || hw->input[0] != 0) {
++        return;
++    }
++
++    pthread_mutex_lock(&hw->lock);
++    if (hw->q_count == IOUSBXINPUT_QUEUE_LEN) {
++        hw->q_head = (hw->q_head + 1) % IOUSBXINPUT_QUEUE_LEN;
++        hw->q_count--;
++    }
++    SDL_memcpy(hw->queue[(hw->q_head + hw->q_count) % IOUSBXINPUT_QUEUE_LEN], hw->input, IOUSBXINPUT_REPORT_LEN);
++    hw->q_count++;
++    pthread_mutex_unlock(&hw->lock);
++}
++
++static void write_complete(void *context, IOReturn result, void *bytes_written)
++{
++    struct joystick_hwdata *hw = context;
++    (void)bytes_written;
++    hw->write_pending = SDL_FALSE;
++    hw->write_result = result;
++}
++
++static UInt32 take_output(struct joystick_hwdata *hw)
++{
++    UInt32 size = 0;
++
++    pthread_mutex_lock(&hw->lock);
++    if (hw->output_available && hw->led_pending) {
++        hw->output[0] = 0x01;
++        hw->output[1] = 0x03;
++        hw->output[2] = hw->led;
++        size = 3;
++        hw->led_pending = SDL_FALSE;
++    } else if (hw->output_available && hw->rumble_pending) {
++        SDL_zeroa(hw->output);
++        hw->output[1] = 0x08;
++        hw->output[3] = hw->rumble_low;
++        hw->output[4] = hw->rumble_high;
++        size = sizeof(hw->output);
++        hw->rumble_pending = SDL_FALSE;
++    }
++    pthread_mutex_unlock(&hw->lock);
++    return size;
++}
++
++/* The monotonic clock advances through system sleep; the uptime clock pauses. */
++static Sint64 sleep_offset(void)
++{
++    Sint64 continuous = (Sint64)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
++    return continuous - (Sint64)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++}
++
++static void *transfer_thread_fn(void *arg)
++{
++    struct joystick_hwdata *hw = arg;
++    Sint64 before_sleep = sleep_offset();
++    Uint32 write_deadline = 0;
++    SDL_bool write_expired = SDL_FALSE;
++    UInt32 read_size = hw->in_max_packet;
++    if (read_size == 0 || read_size > sizeof(hw->input)) {
++        read_size = sizeof(hw->input);
++    }
++
++    CFRunLoopAddSource(CFRunLoopGetCurrent(), hw->event_source, kCFRunLoopDefaultMode);
 +    while (!SDL_AtomicGet(&hw->stop_thread)) {
-+        UInt32 size = hw->in_max_packet;
-+        IOReturn kr;
-+        if (size == 0 || size > sizeof(buf)) {
-+            size = sizeof(buf);
-+        }
-+        kr = (*hw->intf)->ReadPipe(hw->intf, hw->in_pipe, buf, &size);
-+        if (SDL_AtomicGet(&hw->stop_thread)) {
++        if (sleep_offset() - before_sleep > 250000000) {
 +            break;
 +        }
-+        if (kr == kIOReturnSuccess) {
-+            if (size >= IOUSBXINPUT_REPORT_LEN && buf[0] == 0x00) {
-+                pthread_mutex_lock(&hw->lock);
-+                if (hw->q_count == IOUSBXINPUT_QUEUE_LEN) {
-+                    /* Queue full: drop the oldest report */
-+                    hw->q_head = (hw->q_head + 1) % IOUSBXINPUT_QUEUE_LEN;
-+                    hw->q_count--;
-+                }
-+                memcpy(hw->queue[(hw->q_head + hw->q_count) % IOUSBXINPUT_QUEUE_LEN], buf, IOUSBXINPUT_REPORT_LEN);
-+                hw->q_count++;
-+                pthread_mutex_unlock(&hw->lock);
++
++        if (!hw->read_pending) {
++            if (hw->read_result == kIOReturnSuccess) {
++                hw->read_result = (*hw->intf)->ReadPipeAsync(hw->intf, hw->in_pipe, hw->input, read_size, read_complete, hw);
++                hw->read_pending = hw->read_result == kIOReturnSuccess;
 +            }
-+        } else if (kr == kIOReturnAborted || kr == kIOReturnNoDevice || kr == kIOReturnNotResponding || kr == kIOReturnNotOpen) {
-+            /* Permanent error: Detect() will mark the device removed so SDL detaches it */
++            if (hw->read_result != kIOReturnSuccess) {
++                if (hw->read_result == kIOUSBPipeStalled) {
++                    (*hw->intf)->ClearPipeStallBothEnds(hw->intf, hw->in_pipe);
++                }
++                break;
++            }
++        }
++
++        if (hw->write_pending && !write_expired && SDL_TICKS_PASSED(SDL_GetTicks(), write_deadline)) {
++            /* Interrupt transfers have no IOKit timeout. Cancel stuck output, keeping input alive. */
++            (*hw->intf)->AbortPipe(hw->intf, hw->out_pipe);
++            write_expired = SDL_TRUE;
 +            pthread_mutex_lock(&hw->lock);
-+            hw->removed = SDL_TRUE;
++            hw->output_available = SDL_FALSE;
 +            pthread_mutex_unlock(&hw->lock);
++        } else if (!hw->write_pending && hw->write_result == kIOReturnSuccess) {
++            UInt32 size = take_output(hw);
++            if (size) {
++                hw->write_result = (*hw->intf)->WritePipeAsync(hw->intf, hw->out_pipe, hw->output, size, write_complete, hw);
++                hw->write_pending = hw->write_result == kIOReturnSuccess;
++                write_deadline = SDL_GetTicks() + 500;
++            }
++        }
++        if (hw->write_result != kIOReturnSuccess) {
++            pthread_mutex_lock(&hw->lock);
++            hw->output_available = SDL_FALSE;
++            pthread_mutex_unlock(&hw->lock);
++            hw->write_result = kIOReturnSuccess;
++        }
++
++        if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true) == kCFRunLoopRunFinished) {
 +            break;
-+        } else {
-+            /* Avoid spinning at 100% CPU on transient transfer errors */
-+            usleep(5000);
 +        }
 +    }
-+    SDL_AtomicSet(&hw->reader_done, 1);
++
++    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), hw->event_source, kCFRunLoopDefaultMode);
++    pthread_mutex_lock(&hw->lock);
++    hw->removed = SDL_TRUE;
++    pthread_mutex_unlock(&hw->lock);
 +    return NULL;
 +}
 +
@@ -743,12 +787,20 @@ index 0000000..a852040
 +        return SDL_OutOfMemory();
 +    }
 +
++    if ((*intf)->CreateInterfaceAsyncEventSource(intf, &hw->event_source) != kIOReturnSuccess) {
++        (*intf)->USBInterfaceClose(intf);
++        (*intf)->Release(intf);
++        SDL_free(hw);
++        item->recovering = item->recovered;
++        return SDL_SetError("Failed to create USB XInput transfer event source");
++    }
++
 +    pthread_mutex_init(&hw->lock, NULL);
-+    pthread_cond_init(&hw->output_ready, NULL);
 +    hw->item = item;
 +    hw->intf = intf;
 +    hw->in_pipe = in_pipe;
 +    hw->out_pipe = out_pipe;
++    hw->output_available = out_pipe != 0;
 +    hw->in_max_packet = in_max;
 +
 +    joystick->hwdata = hw;
@@ -759,20 +811,18 @@ index 0000000..a852040
 +
 +    item->hwdata = hw;
 +
-+    if (pthread_create(&hw->thread, NULL, reader_thread_fn, hw) != 0) {
++    if (pthread_create(&hw->thread, NULL, transfer_thread_fn, hw) != 0) {
 +        item->hwdata = NULL;
 +        joystick->hwdata = NULL;
-+        pthread_cond_destroy(&hw->output_ready);
++        CFRelease(hw->event_source);
 +        pthread_mutex_destroy(&hw->lock);
 +        SDL_free(hw);
 +        (*intf)->USBInterfaceClose(intf);
 +        (*intf)->Release(intf);
-+        return SDL_SetError("Failed to create USB XInput reader thread");
++        return SDL_SetError("Failed to create USB XInput transfer thread");
 +    }
 +    item->recovering = SDL_FALSE;
-+    hw->thread_started = 1;
-+    if (out_pipe && pthread_create(&hw->writer, NULL, writer_thread_fn, hw) == 0) {
-+        hw->writer_started = SDL_TRUE;
++    if (out_pipe) {
 +        queue_player_led(hw, item->player_index);
 +    }
 +
@@ -792,14 +842,13 @@ index 0000000..a852040
 +        pthread_mutex_unlock(&hw->lock);
 +        return SDL_SetError("Rumble failed: device is not connected");
 +    }
-+    if (!hw->writer_started) {
++    if (!hw->output_available) {
 +        pthread_mutex_unlock(&hw->lock);
 +        return SDL_Unsupported();
 +    }
 +    hw->rumble_low = (uint8_t)(low_frequency_rumble >> 8);
 +    hw->rumble_high = (uint8_t)(high_frequency_rumble >> 8);
 +    hw->rumble_pending = SDL_TRUE;
-+    pthread_cond_signal(&hw->output_ready);
 +    pthread_mutex_unlock(&hw->lock);
 +    return 0;
 +}
@@ -818,10 +867,10 @@ index 0000000..a852040
 +    SDL_bool is_removed = SDL_TRUE;
 +    if (hw) {
 +        pthread_mutex_lock(&hw->lock);
-+        is_removed = hw->removed;
++        is_removed = hw->removed || !hw->output_available;
 +        pthread_mutex_unlock(&hw->lock);
 +    }
-+    if (hw && !is_removed && hw->writer_started) {
++    if (!is_removed) {
 +        return SDL_JOYCAP_RUMBLE;
 +    }
 +    return 0;
@@ -953,31 +1002,16 @@ index 0000000..a852040
 +        return;
 +    }
 +
-+    pthread_mutex_lock(&hw->lock);
 +    SDL_AtomicSet(&hw->stop_thread, 1);
-+    pthread_cond_signal(&hw->output_ready);
-+    pthread_mutex_unlock(&hw->lock);
-+
-+    /* A transfer can start after the stop check, so keep aborting until both workers exit. */
-+    while ((hw->thread_started && !SDL_AtomicGet(&hw->reader_done)) ||
-+           (hw->writer_started && !SDL_AtomicGet(&hw->writer_done))) {
-+        if (hw->thread_started && !SDL_AtomicGet(&hw->reader_done)) {
-+            (*hw->intf)->AbortPipe(hw->intf, hw->in_pipe);
-+        }
-+        if (hw->writer_started && !SDL_AtomicGet(&hw->writer_done)) {
-+            (*hw->intf)->AbortPipe(hw->intf, hw->out_pipe);
-+        }
-+        usleep(1000);
++    pthread_join(hw->thread, NULL);
++    if (hw->read_pending) {
++        (*hw->intf)->AbortPipe(hw->intf, hw->in_pipe);
 +    }
-+    if (hw->thread_started) {
-+        pthread_join(hw->thread, NULL);
-+        hw->thread_started = 0;
++    if (hw->write_pending) {
++        (*hw->intf)->AbortPipe(hw->intf, hw->out_pipe);
 +    }
-+    if (hw->writer_started) {
-+        pthread_join(hw->writer, NULL);
-+        hw->writer_started = SDL_FALSE;
-+    }
-+
++    CFRunLoopSourceInvalidate(hw->event_source);
++    CFRelease(hw->event_source);
 +    (*hw->intf)->USBInterfaceClose(hw->intf);
 +    (*hw->intf)->Release(hw->intf);
 +    hw->intf = NULL;
@@ -997,7 +1031,6 @@ index 0000000..a852040
 +    }
 +
 +    close_interface(hw);
-+    pthread_cond_destroy(&hw->output_ready);
 +    pthread_mutex_destroy(&hw->lock);
 +    SDL_free(hw);
 +}
