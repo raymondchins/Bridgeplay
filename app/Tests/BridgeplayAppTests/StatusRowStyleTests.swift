@@ -29,10 +29,10 @@ struct StatusRowStyleTests {
 
     @Test func engineWashesUseBrandAccentAndContinuousCorners() throws {
         let source = try statusViewSource()
-        let engineRow = try declaration("struct StatusView: View {", in: source)
+        let statusView = try declaration("struct StatusView: View {", in: source)
         let wash = try declaration("private struct RowWash<", in: source)
-        #expect(engineRow.contains("RowWash(fill: BP.accent.opacity(0.2)"))
-        #expect(!engineRow.contains("RowWash(fill: Color.accentColor"))
+        #expect(statusView.contains("RowWash(fill: BP.accent.opacity(0.2)"))
+        #expect(!statusView.contains("RowWash(fill: Color.accentColor"))
         #expect(wash.contains("RoundedRectangle(cornerRadius: BP.rowRadius, style: .continuous)"))
     }
 }
