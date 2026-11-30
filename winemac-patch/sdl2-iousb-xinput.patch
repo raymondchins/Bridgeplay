@@ -24,10 +24,10 @@ index cabb69a..352a9e0 100644
  extern SDL_JoystickDriver SDL_HAIKU_JoystickDriver;
 diff --git a/src/joystick/darwin/SDL_iousbxinput.c b/src/joystick/darwin/SDL_iousbxinput.c
 new file mode 100644
-index 0000000..c240794
+index 0000000..51cf6de
 --- /dev/null
 +++ b/src/joystick/darwin/SDL_iousbxinput.c
-@@ -0,0 +1,1066 @@
+@@ -0,0 +1,1073 @@
 +/*
 +  macOS SDL2 driver for USB XInput gamepads (0xFF/0x5D/0x01) over IOKit IOUSBLib.
 +  Allows XInput controllers/dongles (e.g. 8BitDo Ultimate 2C Wireless) to appear
@@ -80,6 +80,7 @@ index 0000000..c240794
 +    io_service_t service;
 +    SDL_bool removed;
 +    SDL_bool recovering;
++    SDL_bool recovered;
 +    Uint32 retry_at;
 +    struct joystick_hwdata *hwdata;
 +    struct iousb_xinput_device *next;
@@ -213,7 +214,7 @@ index 0000000..c240794
 +    return NULL;
 +}
 +
-+static SDL_bool add_device_from_service(io_service_t service, const iousb_xinput_device *retry)
++static SDL_bool add_device_from_service(io_service_t service)
 +{
 +    uint64_t reg_id = 0;
 +    int vid = 0, pid = 0, ver = 0, loc = 0;
@@ -232,7 +233,7 @@ index 0000000..c240794
 +
 +    /* Deduplicate against already registered active entries */
 +    for (cur = g_devices; cur; cur = cur->next) {
-+        if (cur != retry && (!cur->removed || cur->recovering) && cur->registry_id == reg_id) {
++        if ((!cur->removed || cur->recovering) && cur->registry_id == reg_id) {
 +            return SDL_FALSE;
 +        }
 +    }
@@ -349,7 +350,7 @@ index 0000000..c240794
 +                if (match) {
 +                    io_service_t active = IOServiceGetMatchingService(kIOMainPortDefault, match);
 +                    if (active != IO_OBJECT_NULL) {
-+                        add_device_from_service(active, NULL);
++                        add_device_from_service(active);
 +                        IOObjectRelease(active);
 +                    }
 +                }
@@ -419,9 +420,11 @@ index 0000000..c240794
 +    if (intf) {
 +        (*intf)->USBInterfaceClose(intf);
 +        (*intf)->Release(intf);
-+        if (add_device_from_service(active, item)) {
-+            item->recovering = SDL_FALSE;
-+        }
++        item->instance_id = SDL_GetNextJoystickInstanceID();
++        item->removed = SDL_FALSE;
++        item->recovering = SDL_FALSE;
++        item->recovered = SDL_TRUE;
++        SDL_PrivateJoystickAdded(item->instance_id);
 +    } else {
 +        SDL_ClearError();
 +    }
@@ -509,16 +512,17 @@ index 0000000..c240794
 +    {
 +        iousb_xinput_device *dev;
 +        for (dev = g_devices; dev; dev = dev->next) {
-+            if (!dev->removed && dev->hwdata) {
-+                SDL_bool dead;
++            if (dev->removed) {
++                continue;
++            }
++            if (dev->hwdata) {
 +                pthread_mutex_lock(&dev->hwdata->lock);
-+                dead = dev->hwdata->removed;
++                dev->recovering = dev->hwdata->removed;
 +                pthread_mutex_unlock(&dev->hwdata->lock);
-+                if (dead) {
-+                    mark_device_removed(dev);
-+                    dev->recovering = SDL_TRUE;
-+                    dev->retry_at = SDL_GetTicks();
-+                }
++            }
++            if (dev->recovering) {
++                mark_device_removed(dev);
++                dev->retry_at = SDL_GetTicks() + IOUSBXINPUT_RESCAN_INTERVAL_MS;
 +            }
 +        }
 +    }
@@ -536,7 +540,6 @@ index 0000000..c240794
 +            prev = &cur->next;
 +        }
 +    }
-+
 +}
 +
 +static const char *IOUSBXINPUT_JoystickGetDeviceName(int device_index)
@@ -696,12 +699,14 @@ index 0000000..c240794
 +
 +    intf = open_interface(item->service);
 +    if (!intf) {
++        item->recovering = item->recovered;
 +        return -1;
 +    }
 +
 +    if ((*intf)->GetNumEndpoints(intf, &num_endpoints) != kIOReturnSuccess) {
 +        (*intf)->USBInterfaceClose(intf);
 +        (*intf)->Release(intf);
++        item->recovering = item->recovered;
 +        return SDL_SetError("Failed to read USB XInput endpoint count");
 +    }
 +
@@ -723,6 +728,7 @@ index 0000000..c240794
 +    if (!in_pipe) {
 +        (*intf)->USBInterfaceClose(intf);
 +        (*intf)->Release(intf);
++        item->recovering = item->recovered;
 +        return SDL_SetError("Interrupt IN endpoint not found on USB XInput device");
 +    }
 +
@@ -759,6 +765,7 @@ index 0000000..c240794
 +        (*intf)->Release(intf);
 +        return SDL_SetError("Failed to create USB XInput reader thread");
 +    }
++    item->recovering = SDL_FALSE;
 +    hw->thread_started = 1;
 +    if (out_pipe && pthread_create(&hw->writer, NULL, writer_thread_fn, hw) == 0) {
 +        hw->writer_started = SDL_TRUE;

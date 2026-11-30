@@ -277,7 +277,7 @@ in winebus.so (docs/WINECX.md):
       https://github.com/libsdl-org/SDL/tree/release-2.32.10, built x86_64 with
       winemac-patch/sdl2-iokit-gamepad-collection.patch and
       winemac-patch/sdl2-iousb-xinput.patch, and signed ad hoc.
-      SHA-256: 85130d7ba26aafca581a6ec147ae0ecd67ac17d924b3a86dc1e182ef22845a15
+      SHA-256: 639f074081b38dfc05e8e71a43bebd7a0f9d84830d07f95635e9dcecc3240223
       Copyright (C) 1997-2025 Sam Lantinga <slouken@libsdl.org>.
       zlib license, https://github.com/libsdl-org/SDL/blob/release-2.32.10/LICENSE.txt
 
