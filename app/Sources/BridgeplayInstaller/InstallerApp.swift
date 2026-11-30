@@ -26,7 +26,7 @@ struct BridgeplayInstallerApp: App {
     @State private var model = InstallerModel()
 
     var body: some Scene {
-        Window("Bridgeplay Installer", id: "installer") {
+        Window(tr("Bridgeplay Installer"), id: "installer") {
             InstallerView(model: model)
                 .onAppear { delegate.model = model }
                 .task { await model.check() }
