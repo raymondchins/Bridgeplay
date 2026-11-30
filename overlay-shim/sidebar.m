@@ -21,6 +21,7 @@
 // its own and no change of focus. BRIDGEPLAY_QUICK_SETTINGS=0 turns it off.
 
 #import <pwd.h>
+#include "battery-gauge.h"
 #import <fcntl.h>
 #import <sys/stat.h>
 
@@ -837,6 +838,7 @@ static void sb_draw(CGContextRef ctx, double w, double h)
 	double watts = ph_power();
 	char text[64], state[48] = "";
 	if (battery >= 0) {
+		battery = sb_battery_percent(battery);
 		if (on_ac == 1)
 			snprintf(state, sizeof(state), "%s", charging == 1 ? "charging" : "on power");
 		else if (minutes > 0)
@@ -852,12 +854,14 @@ static void sb_draw(CGContextRef ctx, double w, double h)
 		// A thin gauge on the control grey; amber only when the battery is low and draining
 		CGRect track = sb_rect(h, sb_pad, sb_power_bar, w - 2 * sb_pad, 4);
 		sb_fill_round(ctx, track, 2, PH_RGB(PH_CONTROL, 1));
-		int low = battery <= 20 && on_ac != 1;
-		CGRect fill = sb_rect(h, sb_pad, sb_power_bar, (w - 2 * sb_pad) * battery / 100.0, 4);
-		if (low)
-			sb_fill_round(ctx, fill, 2, PH_RGB(PH_ORANGE, 1));
-		else
-			sb_fill_round_color(ctx, fill, 2, PH_FG3);
+		double fill_w, radius;
+		if (sb_battery_fill(track.size.width, battery, &fill_w, &radius)) {
+			CGRect fill = sb_rect(h, sb_pad, sb_power_bar, fill_w, 4);
+			if (battery <= 20 && on_ac != 1)
+				sb_fill_round(ctx, fill, radius, PH_RGB(PH_ORANGE, 1));
+			else
+				sb_fill_round_color(ctx, fill, radius, PH_FG3);
+		}
 	} else if (watts > 0) {
 		snprintf(text, sizeof(text), "%.1f W", watts);
 		ph_text(ctx, h, sb_pad, ph_centred(sb_power_mid, sb_f.value), "Power drawn", sb_f.value, PH_FG2, 0);
