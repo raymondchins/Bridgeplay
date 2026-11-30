@@ -46,6 +46,10 @@ struct StatusSnapshot: Sendable {
     var currentFreeEngines: Set<String> = []
     // The Game Porting Toolkit folder linked into the WineCX engine, when one is.
     var gptkSource: String?
+    // This macOS user's Steam, the one the health files and Pause belong to.
+    var steamRunningHere = false
+    var health: HealthReading = .none
+    var recentLaunches: [LastLaunch] = []
 
     static func capture(bundledVersion: String) -> StatusSnapshot {
         let installs = CrossOverSource.discover()
@@ -57,9 +61,12 @@ struct StatusSnapshot: Sendable {
         let runner = RunnerStore.state()
         let installed = RunnerStore.installedBuilds()
         let engines = FreeEngineStatus.capture(installs)
+        let steam = SteamBundle.deployment(bundledVersion: bundledVersion)
+        var deployed: String?
+        if case .installed(let version) = steam { deployed = version }
 
         return StatusSnapshot(
-            steam: SteamBundle.deployment(bundledVersion: bundledVersion),
+            steam: steam,
             steamRunning: SteamBundle.isRunning,
             updateBlocked: UpdateBlock.isPresent(),
             crossOver: installs,
@@ -71,7 +78,10 @@ struct StatusSnapshot: Sendable {
             damagedRunners: RunnerStore.damagedClones(),
             installContent: DeploymentContent.current(version: bundledVersion),
             currentFreeEngines: engines.current,
-            gptkSource: engines.gptkSource
+            gptkSource: engines.gptkSource,
+            steamRunningHere: SteamBundle.isRunningForThisUser,
+            health: SteamHealthStore.read(installedPatch: SteamHealthStore.patchBuild(deployed: deployed)),
+            recentLaunches: LastLaunch.scan()
         )
     }
 }
@@ -131,14 +141,28 @@ final class SystemStatus {
     @ObservationIgnored private var highlightReset: Task<Void, Never>?
     private(set) var failure: String?
     private(set) var failureRemedy: Remedy?
+    // Bumped by every failure set, so a view can tell whether its own action failed.
+    @ObservationIgnored private(set) var failureCount = 0
+    // Leftover Wine processes behind the failure, which Status offers to stop before it tries
+    // the run again (#4777).
+    private(set) var leftoverRunner: RunnerActivity?
+    @ObservationIgnored private var leftoverRetry: (@MainActor () async -> Void)?
+    // Prefixes of games Steam uninstalled, which Status offers to move to the Trash
+    private(set) var leftoverPrefixes: [LeftoverPrefix] = []
 
     private var runInFlight = false
     // Tests replace the refresh so a run does not modify the real Steam/support folders
     // if run on an actual user's machine.
     @ObservationIgnored var refreshAfterRun: @MainActor (SystemStatus) async -> Void = { await $0.refresh() }
     private var checkingLicense = false
+    // Setup's downloads, which run outside perform: busy, so no other action starts before
+    // Setup's own steps do.
+    var setupDownloading = false
+    // Runs perform started. A caller compares it before and after its call to tell a run that
+    // happened from one refused because another was in flight.
+    @ObservationIgnored private(set) var runsStarted = 0
 
-    var isBusy: Bool { activity != nil || runInFlight || checkingLicense }
+    var isBusy: Bool { activity != nil || runInFlight || checkingLicense || setupDownloading || trashingLeftovers }
     var isIdle: Bool { !isBusy && !isRefreshing }
     // A pending 3.0 folder move blocks every install: anything written now would land in
     // the new folders before the old ones are moved in.
@@ -152,7 +176,8 @@ final class SystemStatus {
         case installUnlicensed
         case toolUnlicensed
         case removeBuild
-        case removeEverything
+        case stopLeftovers
+        case trashLeftoverPrefixes
 
         var id: Self { self }
     }
@@ -196,18 +221,47 @@ final class SystemStatus {
 
     func setFailure(_ message: String) {
         failure = message
+        failureCount &+= 1
         failureRemedy = nil
+        clearLeftovers()
     }
 
     func setFailure(_ error: Error) {
         let report = FailureReport([error])
         failure = report?.message
         failureRemedy = report?.remedy
+        failureCount &+= 1
+        clearLeftovers()
     }
 
     func clearFailure() {
         failure = nil
         failureRemedy = nil
+        clearLeftovers()
+    }
+
+    private func clearLeftovers() {
+        leftoverRunner = nil
+        leftoverRetry = nil
+    }
+
+    // Only leftovers with Steam closed: stopping Wine under an open Steam can take a game with it.
+    private func offerStoppingLeftovers(_ error: Error, retry: (@MainActor () async -> Void)?) async {
+        guard let retry, let busy = (error as? StepFailure)?.busyRunner, busy.isLeftover else { return }
+        let steamOpen = await Task.detached(priority: .utility) { SteamBundle.isRunning }.value
+        guard !steamOpen, failure != nil else { return }
+        leftoverRunner = busy
+        leftoverRetry = retry
+    }
+
+    func stopLeftoversAndRetry() async {
+        guard let retry = leftoverRetry, let confirmed = leftoverRunner else { return }
+        await perform(from: RunnerInstaller.stopStep) { _ in
+            try await Task.detached(priority: .userInitiated) { try RunnerInstaller.stopLeftovers(confirmed) }.value
+            return nil
+        }
+        guard failure == nil else { return }
+        await retry()
     }
 
     var usableCrossOver: CrossOverInstall? {
@@ -374,8 +428,12 @@ final class SystemStatus {
         panel.directoryURL = current.deletingLastPathComponent()
 
         guard panel.runModal() == .OK, let url = panel.url else { return }
-        let picked = URL(filePath: url.path)
+        await useSteam(URL(filePath: url.path))
+    }
 
+    // Also what Setup calls for a Steam it found, or installed, outside /Applications.
+    func useSteam(_ picked: URL) async {
+        let current = SupportPaths.Steam.app
         clearFailure()
         outcome = nil
 
@@ -452,14 +510,28 @@ final class SystemStatus {
 
     // The caller holds the installation lock while reading the installed tools and config.vdf.
     nonisolated private static func followDefaultTool() -> SteamDefaultTool.FollowResult {
+        let installed = CompatToolList.installed().map(\.name)
+        let successors: SteamDefaultTool.FollowResult
         do {
-            let result = try SteamDefaultTool.followSuccessors(installed: CompatToolList.installed().map(\.name))
-            if result == .updated {
+            successors = try SteamDefaultTool.followSuccessors(installed: installed)
+            if successors == .updated {
                 AppLog.note("default tool: pointed Steam's compatibility tool choices at the installed successor")
             }
-            return result
         } catch {
             AppLog.note("default tool: could not follow the updated engine: \(error.localizedDescription)")
+            return .failed
+        }
+        guard successors != .steamRunning else { return successors }
+        do {
+            let winecx = try SteamDefaultTool.followCurrentWinecx(
+                current: FreeEngineWinecx.currentTool, older: FreeEngineWinecx.olderTools,
+                previous: FreeEngineWinecx.previousTool, installed: installed)
+            if winecx == .updated {
+                AppLog.note("default tool: moved Steam's default to \(FreeEngineWinecx.currentTool ?? "?")")
+            }
+            return winecx == .unchanged ? successors : winecx
+        } catch {
+            AppLog.note("default tool: could not move the default to the current WineCX: \(error.localizedDescription)")
             return .failed
         }
     }
@@ -499,6 +571,7 @@ final class SystemStatus {
     func perform(
         from first: String,
         holdBack: (Error) -> Bool = { _ in false },
+        retryAfterStoppingLeftovers retry: (@MainActor () async -> Void)? = nil,
         _ body: (_ progress: @escaping @Sendable (String) -> Void) async throws -> String?
     ) async {
         guard !runInFlight else {
@@ -506,6 +579,7 @@ final class SystemStatus {
             return
         }
         runInFlight = true
+        runsStarted += 1
         defer { runInFlight = false }
 
         clearFailure()
@@ -523,6 +597,7 @@ final class SystemStatus {
             AppLog.note("run failed, trying again: \(error.localizedDescription)")
         } catch {
             record(error)
+            await offerStoppingLeftovers(error, retry: retry)
         }
 
         await refreshAfterRun(self)
@@ -595,19 +670,48 @@ final class SystemStatus {
     static let rescanStep = "Look for the Game Porting Toolkit"
 
     // Looks for a Game Porting Toolkit again and links or unlinks it in the WineCX engine
-    // and in the runner copied from it, so both always carry the same Direct3D.
+    // and in the runner copied from it, so both always carry the same Direct3D. With none on
+    // this Mac, Apple's .dmg in Downloads is copied in first. Prefixes and saves are not touched.
     func rescanGameportingToolkit() async {
         guard canInstall else { return }
+        // The toolkit is copied into the support folder, which the 3.0 move has to find untouched.
+        let mayImport = MigrationLaunch.shared.refusal == nil
         await perform(from: Self.rescanStep) { _ in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             try await requireInstallableContent()
-            let found = await Task.detached(priority: .userInitiated) {
-                Self.relinkGameportingToolkit()
+            let added = await Task.detached(priority: .userInitiated) {
+                Self.addGameportingToolkit(downloads: { mayImport ? GPTKImport.candidates() : [] })
             }.value
-            return found.map { "Game Porting Toolkit linked from \($0)." }
+            if let failure = added.failure { AppLog.note("status: toolkit import failed: \(failure)") }
+            return added.linked.map { "Game Porting Toolkit linked from \($0)." }
+                ?? added.failure.map { String(localized: "The Game Porting Toolkit wasn't added. \($0)") }
                 ?? "Game Porting Toolkit not found."
         }
+    }
+
+    struct ToolkitAdded: Equatable { var linked: String?; var imported: URL?; var failure: String? }
+
+    // Adding the toolkit to an engine set up without it: copy Apple's image in when there is
+    // no toolkit yet, then relink the installed trees in place. A failed copy still relinks,
+    // so the engine matches whatever toolkit is on disk.
+    nonisolated static func addGameportingToolkit(
+        located: () -> WinecxD3DMetal.Payload? = { WinecxD3DMetal.locate() },
+        downloads: () -> [URL] = { GPTKImport.candidates() },
+        importImage: (URL) throws -> WinecxD3DMetal.Payload = { try GPTKImport.importImage($0) },
+        relink: () -> String? = { SystemStatus.relinkGameportingToolkit() }
+    ) -> ToolkitAdded {
+        var added = ToolkitAdded()
+        if located() == nil, let image = downloads().first {
+            do {
+                _ = try importImage(image)
+                added.imported = image
+            } catch {
+                added.failure = error.localizedDescription
+            }
+        }
+        added.linked = relink()
+        return added
     }
 
     nonisolated static func relinkGameportingToolkit(
@@ -680,7 +784,10 @@ final class SystemStatus {
             return
         }
         sealWarning = nil
-        await perform(from: InstallPhase.checkingPayload.label, holdBack: holdBack) { progress in
+        var retry: (@MainActor () async -> Void)?
+        if !unattended { retry = { @MainActor in await self.installIntoSteam() } }
+        await perform(from: InstallPhase.checkingPayload.label, holdBack: holdBack,
+                      retryAfterStoppingLeftovers: retry) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             let stopClient = unattended ? SteamInstaller.leaveTheClient : SteamInstaller.stopTheClient
@@ -727,6 +834,7 @@ final class SystemStatus {
             try await Task.detached(priority: .userInitiated) {
                 try SteamInstaller.finish(result)
             }.value
+            await SteamRepair.keepForOffline { progress($0.label) }
 
             // Set last, so a step that fails above is not read as a finished install.
             sealWarning = result.sealWarning
@@ -955,7 +1063,8 @@ final class SystemStatus {
     }
 
     func repairSteam() async {
-        await perform(from: RepairPhase.checking.label) { progress in
+        await perform(from: RepairPhase.checking.label,
+                      retryAfterStoppingLeftovers: { await self.repairSteam() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             let result = try await SteamRepair.run(report: { progress($0.label) })
@@ -984,10 +1093,43 @@ final class SystemStatus {
         }
     }
 
-    func removeEverything() async {
-        await perform(from: UninstallPhase.stoppingClient.label) { progress in
+    // Remove Everything: the plan sheet first, then the checklist sheet.
+    var uninstallPlan: UninstallPlan?
+    var uninstallChecklist: UninstallChecklist?
+    var isPlanningUninstall = false
+
+    func planUninstall() async {
+        guard !isPlanningUninstall else { return }
+        isPlanningUninstall = true
+        defer { isPlanningUninstall = false }
+        uninstallChecklist = nil
+        uninstallPlan = await Task.detached(priority: .userInitiated) {
+            UninstallPlan.make(paths: .live)
+        }.value
+    }
+
+    func verifyUninstall() async {
+        guard uninstallChecklist != nil else { return }
+        let verification = await Task.detached(priority: .userInitiated) {
+            UninstallVerification.run(paths: .live)
+        }.value
+        uninstallChecklist?.verification = verification
+    }
+
+    func removeEverything(plan: UninstallPlan, trashing: Set<String>) async {
+        uninstallPlan = nil
+        let picked = plan.prefixes.map(\.prefix).filter { trashing.contains($0.id) }
+        await perform(from: UninstallPhase.stoppingClient.label,
+                      retryAfterStoppingLeftovers: { await self.removeEverything(plan: plan, trashing: trashing) }) { progress in
             defaultToolRetryPending = false
-            let result = try await Uninstall.run(leftovers: .live) { progress($0.label) }
+            let result = try await Uninstall.run(leftovers: .live, report: { progress($0.label) }, trashPrefixes: picked)
+            let paths = UninstallPaths.live
+            let checklist = await Task.detached(priority: .userInitiated) {
+                UninstallChecklist.make(plan: plan, outcome: result, paths: paths,
+                                        verification: .run(paths: paths))
+            }.value
+            AppLog.note("uninstall: verify \(checklist.verification.passed ? "passed" : "failed")")
+            uninstallChecklist = checklist
 
             let summary = result.partialRemoval ?? (result.steamNeedsRedownload
                 ? String(localized: "Bridgeplay has been removed. Steam could not be restored. Reinstall Steam from steampowered.com before using it again.")
@@ -1009,6 +1151,112 @@ final class SystemStatus {
         if !captured.installContent.blocksInstallation { CJKFonts.fetchIfNeeded() }
         await refreshSigningIdentity()
         await refreshRunnerStorage(cleanTemplates: !captured.installContent.blocksInstallation)
+        await refreshLeftoverPrefixes()
+    }
+
+    func refreshLeftoverPrefixes() async {
+        let found = await Task.detached(priority: .utility) { LeftoverPrefixes.load() }.value
+        // A Keep made while this scan ran still holds
+        let kept = LeftoverPrefixes.kept()
+        leftoverPrefixes = found.filter { !kept.contains($0.id) }
+    }
+
+    // What the dialog names, so a scan that ends while it's open can't add to it
+    @ObservationIgnored private var leftoversToTrash: [LeftoverPrefix] = []
+    private(set) var trashingLeftovers = false
+
+    func askToTrashLeftoverPrefixes() {
+        leftoversToTrash = leftoverPrefixes
+        pendingConfirmation = .trashLeftoverPrefixes
+    }
+
+    // Only to the Trash: a prefix can hold a game's only saves.
+    func trashLeftoverPrefixes() async {
+        guard !trashingLeftovers else { return }
+        let items = leftoversToTrash
+        leftoversToTrash = []
+        trashingLeftovers = true
+        defer { trashingLeftovers = false }
+        let errors = await Task.detached(priority: .userInitiated) { () -> [Error] in
+            // A game reinstalled since the scan keeps its prefix
+            guard let still = LeftoverPrefixes.currentIDs() else {
+                AppLog.note("leftover prefix: libraryfolders.vdf unreadable, nothing moved")
+                return [StepFailure(
+                    step: String(localized: "Move to Trash"),
+                    detail: String(localized: "Steam's library list couldn't be read, so nothing was moved."))]
+            }
+            return items.compactMap { item -> Error? in
+                guard still.contains(item.id) else {
+                    AppLog.note("leftover prefix: \(item.prefix.appID) is installed again, kept")
+                    return nil
+                }
+                do {
+                    try PrefixTools.delete(item.prefix)
+                    AppLog.note("leftover prefix: moved \(item.prefix.root.path(percentEncoded: false)) to the Trash")
+                    return nil
+                } catch {
+                    return error
+                }
+            }
+        }.value
+        if let error = errors.first { setFailure(error) }
+        await refreshLeftoverPrefixes()
+    }
+
+    func keepLeftoverPrefixes() {
+        LeftoverPrefixes.keep(leftoverPrefixes.map(\.id))
+        let ids = leftoverPrefixes.map(\.prefix.appID).joined(separator: " ")
+        AppLog.note("leftover prefix: kept \(ids)")
+        leftoverPrefixes = []
+    }
+
+    // The hero's Steam state and the last-launch card only: no engine or Steam bundle checks.
+    func refreshHealth() async {
+        guard let current = snapshot else { return }
+        var deployed: String?
+        if case .installed(let version) = current.steam { deployed = version }
+        let patch = SteamHealthStore.patchBuild(deployed: deployed)
+        let (health, runningHere, launches) = await Task.detached(priority: .userInitiated) {
+            (SteamHealthStore.read(installedPatch: patch), SteamBundle.isRunningForThisUser, LastLaunch.scan())
+        }.value
+        snapshot?.health = health
+        snapshot?.steamRunningHere = runningHere
+        snapshot?.recentLaunches = launches
+        // A game uninstalled in Steam while Bridgeplay was in the background
+        await refreshLeftoverPrefixes()
+    }
+
+    func openSteam() {
+        NSWorkspace.shared.open(SupportPaths.Steam.app)
+    }
+
+    // Writes only the paused file in the support folder; Steam reads it at its next start.
+    func setSteamPaused(_ paused: Bool) async {
+        do {
+            try SteamHealthStore.setPaused(paused)
+            AppLog.note(paused ? "steam: paused at the next start" : "steam: resumed at the next start")
+        } catch {
+            setFailure(error)
+        }
+        await refreshHealth()
+    }
+
+    // After the breaker tripped. Only with this user's Steam closed: a running Steam still
+    // holds its boot record.
+    func tryAgainInSteam() async {
+        let running = await Task.detached(priority: .userInitiated) { SteamBundle.isRunningForThisUser }.value
+        if running {
+            setFailure(String(localized: "Quit Steam first, then choose Try Again."))
+            await refreshHealth()
+            return
+        }
+        do {
+            try SteamHealthStore.clearStrikes()
+            AppLog.note("steam: breaker strikes cleared by Try Again")
+        } catch {
+            setFailure(error)
+        }
+        await refreshHealth()
     }
 
     private(set) var runnerSizes: [String: Int64] = [:]

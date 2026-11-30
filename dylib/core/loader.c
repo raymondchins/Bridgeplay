@@ -5,7 +5,9 @@
 #include "../resolver/resolver.h"
 #include "../resolver/sigdb.h"
 #include "../core/macho.h"
+#include "../core/clientgate.h"
 #include "../hooks/hooks.h"
+#include "../feats/breaker.h"
 #include "../feats/compat.h"
 #include "../feats/input_access.h"
 
@@ -18,6 +20,7 @@
 #include <dirent.h>
 #include <mach-o/dyld.h>
 #include <crt_externs.h>
+#include <dlfcn.h>
 #include <libgen.h>
 
 #define STEAMCLIENT_DYLIB "steamclient.dylib"
@@ -107,6 +110,11 @@ static pthread_t g_install;
 static int       g_install_started;
 static int       g_active;
 
+// Kept from the steamclient install for the steamui one, which the loader thread runs.
+static np_sigdb_t g_sigdb;
+static int        g_sigdb_loaded;
+static int        g_client_ready;
+
 static void install_steamui(np_sigdb_t *sigdb) {
     int required = np_required_for_module(sigdb, STEAMUI_DYLIB);
     if (required == 0) {
@@ -126,6 +134,7 @@ static void install_steamui(np_sigdb_t *sigdb) {
     np_resolve_result_t resolved = {0};
     int count = np_resolve_signatures(mh, slide, sigdb, STEAMUI_DYLIB, &resolved);
     NP_LOG("install_thread: %s signatures %d/%d resolved", STEAMUI_DYLIB, count, required);
+    np_health_signatures(count, required);
 
     if (count < required)
         NP_WARN("install_thread: %s %d/%d signatures resolved; the hooks that did "
@@ -137,9 +146,13 @@ static void install_steamui(np_sigdb_t *sigdb) {
 
     NP_LOG("install_thread: %s ready, %d/%d hooks installed",
            STEAMUI_DYLIB, installed, total);
+    np_health_hooks(installed, total);
+    np_health_flush();
 
     np_free_resolution(&resolved);
 }
+
+static void install_steamclient(const struct mach_header_64 *mh, intptr_t slide);
 
 static void *install_thread(void *unused) {
     (void)unused;
@@ -156,14 +169,68 @@ static void *install_thread(void *unused) {
         return NULL;
     }
 
-    np_input_access_check();
+    np_breaker_client_seen();
+    if (np_gate_run(mh, slide, install_steamclient, WAIT_TIMEOUT_MS))
+        NP_LOG("install_thread: steamclient hooks installed from the loader thread");
+    if (np_gate_state() != NP_GATE_DONE) {
+        // Another thread's install: the steamui hooks, the profile and the healthy timer
+        // still wait on it, so this thread keeps waiting.
+        NP_ERR("install_thread: the steamclient install did not finish in %d ms, still "
+               "waiting for it", WAIT_TIMEOUT_MS);
+        np_gate_wait_done();
+        NP_LOG("install_thread: the steamclient install finished late");
+    }
 
+    np_input_access_check();
+    if (g_client_ready)
+        install_steamui(&g_sigdb);
+    if (g_sigdb_loaded)
+        np_free_profile(&g_sigdb);
+    np_breaker_arm_healthy();
+    return NULL;
+}
+
+// Steam reaches steamclient.dylib only through symbols it looks up after loading it, so the
+// first lookup once the image is mapped installs the hooks (or waits for the loader thread
+// doing it) before any client code runs.
+static void install_on_lookup(const char *symbol) {
+    const struct mach_header_64 *mh = NULL;
+    intptr_t slide = 0;
+    if (np_find_image(STEAMCLIENT_DYLIB, &mh, &slide) != 0)
+        return;
+    np_breaker_client_seen();
+    if (np_gate_run(mh, slide, install_steamclient, 5000))
+        NP_LOG("install: steamclient hooks installed before Steam's lookup of %s",
+               symbol ? symbol : "(null)");
+}
+
+// A tail call, so dlsym sees Steam's return address: RTLD_NEXT and RTLD_SELF resolve
+// relative to the caller.
+static void *np_dlsym(void *handle, const char *symbol) {
+    if (g_active && np_gate_state() != NP_GATE_DONE)
+        install_on_lookup(symbol);
+    __attribute__((musttail)) return dlsym(handle, symbol);
+}
+
+#define DYLD_INTERPOSE(_replacement, _replacee) \
+    __attribute__((used)) static struct { \
+        const void *replacement; \
+        const void *replacee; \
+    } _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = { \
+        (const void *)(uintptr_t)&_replacement, \
+        (const void *)(uintptr_t)&_replacee \
+    }
+
+DYLD_INTERPOSE(np_dlsym, dlsym);
+
+static void install_steamclient(const struct mach_header_64 *mh, intptr_t slide) {
     uintptr_t text_base = 0;
     size_t text_size = 0;
 
     if (np_find_segment(mh, slide, "__TEXT", &text_base, &text_size) != 0) {
         NP_ERR("install_thread: no __TEXT segment in %s", STEAMCLIENT_DYLIB);
-        return NULL;
+        np_health_flush();
+        return;
     }
 
     NP_LOG("install_thread: %s __TEXT @ 0x%lx (%zu bytes) slide=0x%lx",
@@ -177,8 +244,10 @@ static void *install_thread(void *unused) {
 
     if (np_load_profile(sig_path, &sigdb) != 0) {
         NP_ERR("install_thread: cannot load signature database from %s", sig_path);
-        return NULL;
+        np_health_flush();
+        return;
     }
+    np_health_sigdb(sigdb.steam_build);
 
     np_resolve_result_t resolved = {0};
 
@@ -186,6 +255,7 @@ static void *install_thread(void *unused) {
                                                &resolved);
     int required = np_required_for_module(&sigdb, STEAMCLIENT_DYLIB);
     NP_LOG("install_thread: signatures %d/%d resolved", resolved_count, required);
+    np_health_signatures(resolved_count, required);
 
     // Safety feature :)
     if (resolved_count < required) {
@@ -194,7 +264,8 @@ static void *install_thread(void *unused) {
                resolved_count, required);
         np_free_resolution(&resolved);
         np_free_profile(&sigdb);
-        return NULL;
+        np_health_flush();
+        return;
     }
 
     np_hooks_launch_install(mh, slide);
@@ -203,6 +274,9 @@ static void *install_thread(void *unused) {
     int installed = np_hooks_install_all(mh, slide, &resolved, &total);
 
     NP_LOG("install_thread: ready, %d/%d hooks installed", installed, total);
+    np_health_hooks(installed, total);
+    np_health_layout(np_compat_layout_known());
+    np_health_flush();
 
     if (installed == 0)
         NP_WARN("install_thread: no hooks installed, check the signature database");
@@ -212,11 +286,9 @@ static void *install_thread(void *unused) {
 
     np_free_resolution(&resolved);
 
-    install_steamui(&sigdb);
-
-    np_free_profile(&sigdb);
-
-    return NULL;
+    g_sigdb = sigdb;
+    g_sigdb_loaded = 1;
+    g_client_ready = 1;
 }
 
 static void np_log_platform_overrides(void) {
@@ -287,6 +359,10 @@ static void np_init(void) {
         return;
     if (is_main_helper(pn)) {
         np_log_attach();
+        if (np_breaker_mode() != NP_MODE_ACTIVE) {
+            np_breaker_drop_insert();
+            return;
+        }
         np_hooks_spawn_install();
         return;
     }
@@ -294,13 +370,18 @@ static void np_init(void) {
         return;
 
     np_log_init();
-    g_active = 1;
 
     clear_relaunch_markers();
     maybe_release_xinput_usb();
 
     NP_LOG("np_init: loaded into %s (pid %d) Bridgeplay %s (%d), NotProton %s",
            pn, getpid(), BRIDGEPLAY_VERSION, BRIDGEPLAY_BUILD, NOTPROTON_VERSION);
+
+    // Passive and paused starts install nothing; the client and its children start
+    // without the insert.
+    if (np_breaker_start() != NP_MODE_ACTIVE)
+        return;
+    g_active = 1;
 
     np_log_platform_overrides();
     np_compat_export_tools_path();
@@ -326,5 +407,6 @@ static void np_fini(void) {
         pthread_join(g_install, NULL);
     }
 
+    np_breaker_exit();
     NP_LOG("np_fini: unloading, hooks left in place for the OS to reclaim");
 }

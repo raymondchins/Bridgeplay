@@ -133,6 +133,42 @@ struct InstallerServiceTests {
         #expect(try installer.state(for: offered) == .upToDate(build: 44, version: "0.7.0"))
     }
 
+    @Test(arguments: [false, true])
+    func updatesResolvedDestinationAfterParentSymlinkMoves(decoyExists: Bool) throws {
+        let root = try temporaryDirectory()
+        let fileManager = FileManager.default
+        defer { try? fileManager.removeItem(at: root) }
+        let parent = root.appending(path: "Applications", directoryHint: .isDirectory)
+        let target = parent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
+        try writeSignedApp(at: target, version: "3.4.1", build: "34")
+        let otherParent = root.appending(path: "OtherApplications", directoryHint: .isDirectory)
+        try fileManager.createDirectory(at: otherParent, withIntermediateDirectories: true)
+        let decoy = otherParent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
+        if decoyExists { try writeApp(at: decoy, version: "3.6.0", build: "36") }
+
+        let aliasParent = root.appending(path: "Alias", directoryHint: .isDirectory)
+        try fileManager.createSymbolicLink(at: aliasParent, withDestinationURL: parent)
+        let destination = aliasParent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
+        let (release, archive) = try makeSignedArchive(
+            in: root, build: "35", version: "3.5.0", key: Curve25519.Signing.PrivateKey()
+        )
+        let installer = service(at: destination, gate: {
+            try FileManager.default.removeItem(at: aliasParent)
+            try FileManager.default.createSymbolicLink(at: aliasParent, withDestinationURL: otherParent)
+        })
+
+        try installer.install(release: release, archive: archive)
+
+        let backup = parent.appending(path: ".Bridgeplay.app.previous")
+        #expect(try installedBuild(at: target) == "35")
+        #expect(try installedBuild(at: backup) == "34")
+        if decoyExists {
+            #expect(try installedBuild(at: decoy) == "36")
+        } else {
+            #expect(!fileManager.fileExists(atPath: decoy.path))
+        }
+    }
+
     @Test func treatsSameBuildAndVersionAsCurrent() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
@@ -513,6 +549,57 @@ struct InstallerServiceTests {
         #expect(InstallerService.blocksInstall("/Users/a/Library/Caches/com.bridgeplay.Bridgeplay/org.sparkle-project.Sparkle/Launcher/X/Autoupdate"))
         #expect(!InstallerService.blocksInstall("/Applications/OpenUsage.app/Contents/Frameworks/Sparkle.framework/Versions/B/Autoupdate"))
         #expect(!InstallerService.blocksInstall("/Applications/Bridgeplay.app/Contents/MacOS/Helper"))
+    }
+
+    @Test func idleBackgroundCheckDoesNotBlockInstall() {
+        let app = "/Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp"
+        #expect(!InstallerService.blocksInstall(app, arguments: { ["BridgeplayApp", "--background-check"] }))
+        #expect(InstallerService.blocksInstall(app, arguments: { ["BridgeplayApp"] }))
+        #expect(InstallerService.blocksInstall(app, arguments: { [app, "--install-into-steam", "--unattended"] }))
+        #expect(InstallerService.blocksInstall(app, arguments: { ["BridgeplayApp", "--background-check", "x"] }))
+        #expect(InstallerService.blocksInstall(app, arguments: { nil }))
+    }
+
+    @Test func readsProcessArguments() {
+        var buffer = withUnsafeBytes(of: Int32(2)) { Array($0) }
+        buffer += Array("/x/BridgeplayApp".utf8) + [0, 0, 0, 0]
+        buffer += Array("BridgeplayApp".utf8) + [0] + Array("--background-check".utf8) + [0]
+        buffer += Array("HOME=/Users/a".utf8) + [0]
+        #expect(InstallerService.parseProcessArguments(buffer) == ["BridgeplayApp", "--background-check"])
+        #expect(InstallerService.parseProcessArguments(Array(buffer.prefix(30))) == nil)
+        #expect(InstallerService.arguments(of: getpid())?.first == CommandLine.arguments.first)
+    }
+
+    @Test func installWaitsForTheBackgroundChecksInstall() throws {
+        let root = try temporaryDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let app = root.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
+        guard case .held(let shared) = AppInUseLock.take(appBundle: app) else {
+            Issue.record("The background check's lock was not taken.")
+            return
+        }
+        do {
+            _ = try InstallLock(parent: root)
+            Issue.record("The installer took its lock while the background check was installing.")
+        } catch InstallerError.installLocked {
+        } catch { Issue.record("Expected installLocked, received \(error).") }
+        guard case .held(let second) = AppInUseLock.take(appBundle: app) else {
+            Issue.record("A second shared holder was refused.")
+            return
+        }
+        second.release()
+        shared.release()
+        let exclusive = try InstallLock(parent: root)
+        guard case .updating = AppInUseLock.take(appBundle: app) else {
+            Issue.record("The background check did not see the update in progress.")
+            return
+        }
+        exclusive.release()
+        guard case .held(let after) = AppInUseLock.take(appBundle: app) else {
+            Issue.record("The lock was not free after the update.")
+            return
+        }
+        after.release()
     }
 
     @Test func logRedactsHomeDirectory() {

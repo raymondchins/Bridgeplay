@@ -259,7 +259,15 @@ struct PrefixStoreTests {
         #expect(PrefixStore.directoryBytes(source, metric: .allocated) >= 4 << 20)
 
         try FileManager.default.removeItem(at: source)
-        #expect(PrefixStore.directoryBytes(clone) >= 4 << 20)
+        // APFS moves the shared extents to the clone's private count a moment after the delete,
+        // later on a busy Mac, so the size is read until it shows up (5 s at most).
+        var size = PrefixStore.directoryBytes(clone)
+        let deadline = Date().addingTimeInterval(5)
+        while size < 4 << 20, Date() < deadline {
+            Thread.sleep(forTimeInterval: 0.05)
+            size = PrefixStore.directoryBytes(clone)
+        }
+        #expect(size >= 4 << 20)
     }
 
     @Test("A symlink passed as the size root is not traversed")
@@ -308,7 +316,7 @@ struct PrefixStoreTests {
         try #require(flock(fd, LOCK_EX | LOCK_NB) == 0)
 
         #expect(PrefixStore.isInUse(prefix, root: root))
-        let deletion = try #require(throws: StepFailure.self) { try PrefixTools.delete(prefix) }
+        let deletion = try #require(throws: StepFailure.self) { try PrefixTools.delete(prefix, trash: { _ in Issue.record("reached the Trash") }) }
         #expect(deletion.detail.contains("is running"))
         let rebuild = try #require(throws: StepFailure.self) {
             try PrefixTools.recreate(prefix, runner: dir.appending(path: "runner"))
@@ -674,10 +682,37 @@ struct PrefixStoreTests {
         let prefix = try prefix(in: dir)
         var info = stat()
         try #require(stat(prefix.pfx.path(percentEncoded: false), &info) == 0)
-        let name = String(format: "server-%llx-%llx", UInt64(UInt32(bitPattern: info.st_dev)), UInt64(info.st_ino))
+        let name = String(format: "server-%llx-%llx", UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino))
 
         #expect(PrefixStore.serverDirectory(of: prefix)?.lastPathComponent == name)
         #expect(PrefixStore.serverRoot.path(percentEncoded: false) == "/tmp/.wine-\(getuid())")
+    }
+
+    @Test("A symlinked prefix uses its target's wineserver directory")
+    func symlinkedPrefixIsInUse() throws {
+        let dir = try scratchDirectory("pfx")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let prefix = try prefix(in: dir)
+        let target = dir.appending(path: "linked prefix")
+        try FileManager.default.moveItem(at: prefix.pfx, to: target)
+        try FileManager.default.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+
+        var info = stat()
+        try #require(stat(target.path(percentEncoded: false), &info) == 0)
+        let name = String(format: "server-%llx-%llx", UInt64(bitPattern: Int64(info.st_dev)), UInt64(info.st_ino))
+        let root = dir.appending(path: "wine-sockets")
+        let socket = root.appending(path: name)
+        try FileManager.default.createDirectory(at: socket, withIntermediateDirectories: true)
+        let lsof = try stubLsof(in: dir, body: "echo 123")
+
+        #expect(PrefixStore.serverDirectory(of: prefix, root: root) == socket)
+        #expect(PrefixStore.isInUse(prefix, root: root, lsof: lsof))
+    }
+
+    @Test("The server folder name preserves high device and inode bits")
+    func serverDirectoryNamePreservesHighBits() {
+        #expect(PrefixStore.serverDirectoryName(device: .min, inode: .max)
+                == "server-ffffffff80000000-ffffffffffffffff")
     }
 
     // Every one of these used to answer that the prefix was free, which is the answer that

@@ -37,7 +37,7 @@ enum InstallPayload {
     static func locateGamefixes(in root: URL) throws -> [URL] {
         ((try? FileManager.default.contentsOfDirectory(
             at: root.appending(path: "gamefixes"), includingPropertiesForKeys: nil
-        )) ?? []).filter { $0.pathExtension == "conf" }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+        )) ?? []).filter { ["conf", "seed"].contains($0.pathExtension) }.sorted { $0.lastPathComponent < $1.lastPathComponent }
     }
 
     static func locate(root: URL) throws -> Located {

@@ -64,8 +64,17 @@ public struct InstallerComponents: Sendable, Equatable {
         var request = URLRequest(url: signatureURL)
         request.timeoutInterval = 30
         let data: Data, response: URLResponse
-        do { (data, response) = try await session.data(for: request) }
-        catch { throw InstallerError.networkFailure(error.localizedDescription) }
+        do {
+            try Task.checkCancellation()
+            (data, response) = try await session.data(for: request)
+            try Task.checkCancellation()
+        } catch is CancellationError {
+            throw CancellationError()
+        } catch let error as URLError where error.code == .cancelled {
+            throw CancellationError()
+        } catch {
+            throw InstallerError.networkFailure(error.localizedDescription)
+        }
         guard let http = response as? HTTPURLResponse, http.statusCode == 200, data.count < 1024,
               let text = String(data: data, encoding: .utf8) else { throw InstallerError.invalidRelease }
         return try InstallerComponents(signatureFile: text)
@@ -123,18 +132,47 @@ public struct InstallerComponents: Sendable, Equatable {
     /// Unpack the verified archive and put Steam, GPTK, the engine archives and the configs in
     /// place (ComponentsPlacement). `status` gets each step as it starts; `log` gets the
     /// underlying reason when a step fails.
-    public static func install(archive: URL, work: URL, status: @escaping @Sendable (String) -> Void = { _ in },
+    /// `addsSteam` false leaves Steam to the caller: the app's Setup, which finds a Steam outside
+    /// /Applications and installs it in ~/Applications for an account that can't write /Applications.
+    /// A zip without the toolkit, or with one that fails Apple's checks, still places the rest;
+    /// the result says what happened to the toolkit.
+    @discardableResult
+    public static func install(archive: URL, work: URL, addsSteam: Bool = true, status: @escaping @Sendable (String) -> Void = { _ in },
                                download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in },
-                               log: @escaping @Sendable (String) -> Void = { InstallerLog.write($0) }) throws {
+                               log: @escaping @Sendable (String) -> Void = { InstallerLog.write($0) }) throws -> ComponentsToolkit {
         let unpacked = work.appending(path: "components")
         try? FileManager.default.removeItem(at: unpacked)
         try FileManager.default.createDirectory(at: unpacked, withIntermediateDirectories: true)
         try run("/usr/bin/ditto", ["-x", "-k", archive.path, unpacked.path])
-        let source = unpacked.appending(path: "Bridgeplay")
-        try verifyAppleSigned(gptk: source.appending(path: "gptk"))
-        var placement = ComponentsPlacement(source: source)
+        var placement = ComponentsPlacement(source: unpacked.appending(path: "Bridgeplay"))
         placement.log = log
+        placement.addsSteam = addsSteam
+        return try place(placement, status: status, download: download)
+    }
+
+    /// Decides on the toolkit, then places everything else whatever that decision was.
+    static func place(_ placement: ComponentsPlacement, check: (URL) -> Bool = { appleSigned($0) },
+                      status: @escaping @Sendable (String) -> Void = { _ in },
+                      download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws -> ComponentsToolkit {
+        var placement = placement
+        let toolkit = toolkit(in: placement.source.appending(path: "gptk"), check: check)
+        if toolkit != .placed { placement.log("Game Porting Toolkit left out: \(toolkit)") }
+        placement.placesToolkit = toolkit == .placed
         try placement.place(status: status, download: download)
+        return toolkit
+    }
+
+    /// Apple's files are placed only whole, unmodified and with Apple's licence beside them.
+    static func toolkit(in gptk: URL, check: (URL) -> Bool) -> ComponentsToolkit {
+        let fm = FileManager.default
+        guard fm.fileExists(atPath: gptk.path) else { return .notInDownload }
+        guard fm.fileExists(atPath: gptk.appending(path: "License.rtf").path) else {
+            return .refused("Apple's licence file is missing.")
+        }
+        do { try verifyAppleSigned(gptk: gptk, check: check) }
+        catch InstallerError.componentsFailure(let reason) { return .refused(reason) }
+        catch { return .refused(error.localizedDescription) }
+        return .placed
     }
 
     /// GPTK ships unmodified: D3DMetal.framework and every other Mach-O file must carry Apple's
@@ -202,6 +240,15 @@ public struct InstallerComponents: Sendable, Equatable {
     }
 }
 
+/// What a components zip did about Apple's Game Porting Toolkit.
+public enum ComponentsToolkit: Sendable, Equatable {
+    case placed
+    /// The zip carries none (scripts/package-installer.sh --no-gptk).
+    case notInDownload
+    /// It failed Apple's signature or licence check, so it was left out.
+    case refused(String)
+}
+
 /// Pauses and resumes the installer's running download. A suspended task sends nothing and
 /// times nothing out; if the server drops the idle connection, the resume picks it up again.
 public final class InstallerDownloadControl: @unchecked Sendable {
@@ -248,10 +295,12 @@ final class InstallerFileDownload: NSObject, URLSessionDownloadDelegate, @unchec
     private let progress: @Sendable (InstallerDownloadProgress) -> Void
     private let lock = NSLock()
     private var continuation: CheckedContinuation<(URL, URLResponse), Error>?
-    private var saved: URL?
+    private var saved: Result<URL, Error>?
+    private let temporaryDirectory: URL
 
-    private init(total: Int64, progress: @escaping @Sendable (InstallerDownloadProgress) -> Void) {
+    private init(total: Int64, temporaryDirectory: URL, progress: @escaping @Sendable (InstallerDownloadProgress) -> Void) {
         self.total = total
+        self.temporaryDirectory = temporaryDirectory
         self.progress = progress
     }
 
@@ -262,11 +311,13 @@ final class InstallerFileDownload: NSObject, URLSessionDownloadDelegate, @unchec
     /// A dropped connection resumes where it stopped (#143: 500 MB restarted from zero on each
     /// try). A resume the server refuses (an expired download link) starts over.
     static func run(_ request: URLRequest, total: Int64, attempts: Int = 4, control: InstallerDownloadControl? = nil,
+                    temporaryDirectory: URL = FileManager.default.temporaryDirectory,
                     progress: @escaping @Sendable (InstallerDownloadProgress) -> Void) async throws -> (URL, URLResponse) {
         var resumeData: Data?
         for attempt in 1... {
             do {
-                let (file, response) = try await once(request, resumeData: resumeData, total: total, control: control, progress: progress)
+                let (file, response) = try await once(request, resumeData: resumeData, total: total, control: control,
+                                                      temporaryDirectory: temporaryDirectory, progress: progress)
                 let status = (response as? HTTPURLResponse)?.statusCode
                 if resumeData != nil, status != 200, status != 206, attempt < attempts {
                     try? FileManager.default.removeItem(at: file)
@@ -285,8 +336,8 @@ final class InstallerFileDownload: NSObject, URLSessionDownloadDelegate, @unchec
     }
 
     private static func once(_ request: URLRequest, resumeData: Data?, total: Int64, control: InstallerDownloadControl?,
-                             progress: @escaping @Sendable (InstallerDownloadProgress) -> Void) async throws -> (URL, URLResponse) {
-        let delegate = InstallerFileDownload(total: total, progress: progress)
+                             temporaryDirectory: URL, progress: @escaping @Sendable (InstallerDownloadProgress) -> Void) async throws -> (URL, URLResponse) {
+        let delegate = InstallerFileDownload(total: total, temporaryDirectory: temporaryDirectory, progress: progress)
         let session = URLSession(configuration: .ephemeral, delegate: delegate, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         defer { control?.detach() }
@@ -305,22 +356,28 @@ final class InstallerFileDownload: NSObject, URLSessionDownloadDelegate, @unchec
     }
 
     func urlSession(_ session: URLSession, downloadTask: URLSessionDownloadTask, didFinishDownloadingTo location: URL) {
-        let keep = FileManager.default.temporaryDirectory.appending(path: "bridgeplay-download-\(UUID().uuidString)")
-        try? FileManager.default.moveItem(at: location, to: keep)
-        lock.withLock { saved = keep }
+        let keep = temporaryDirectory.appending(path: "bridgeplay-download-\(UUID().uuidString)")
+        let result = Result {
+            try FileManager.default.moveItem(at: location, to: keep)
+            return keep
+        }
+        lock.withLock { saved = result }
     }
 
     func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: Error?) {
-        let (continuation, file) = lock.withLock { () -> (CheckedContinuation<(URL, URLResponse), Error>?, URL?) in
+        let (continuation, saved) = lock.withLock { () -> (CheckedContinuation<(URL, URLResponse), Error>?, Result<URL, Error>?) in
             defer { self.continuation = nil }
             return (self.continuation, saved)
         }
         if let error {
-            if let file { try? FileManager.default.removeItem(at: file) }
+            if case .success(let file) = saved { try? FileManager.default.removeItem(at: file) }
             continuation?.resume(throwing: (error as? URLError)?.code == .cancelled ? CancellationError() : error)
-        } else if let file, let response = task.response {
+        } else if case .failure(let moveError) = saved {
+            continuation?.resume(throwing: moveError)
+        } else if case .success(let file) = saved, let response = task.response {
             continuation?.resume(returning: (file, response))
         } else {
+            if case .success(let file) = saved { try? FileManager.default.removeItem(at: file) }
             continuation?.resume(throwing: URLError(.cannotCreateFile))
         }
     }

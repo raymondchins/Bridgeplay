@@ -530,6 +530,54 @@ static void enabled_cases(void) {
     check(np_compat_probe_enabled_off(0) == 0, "no function is refused");
 }
 
+// The manager's switch getter: slot 0 of the one primary vtable holding BIsEnabled, and only
+// when it reads the flag the BIsEnabled probe found. Steam builds every installed app's
+// system configuration through it before anything else turns the layer on (Update Required).
+static void switch_getter_cases(void) {
+    const uint32_t ret = 0xD65F03C0u;
+    uint32_t getter[2] = { 0x39400000u | (0x810u << 10), ret };
+
+    g_enabled_probed = 0;
+    g_enabled_off = 0x810;
+    check(!np_compat_is_flag_getter(getter), "an unprobed flag offset swaps nothing");
+
+    for (int i = 0; i < CODE_WORDS; i++) code[i] = NOP;
+    code[0] = mov_x0(21);
+    code[1] = ldrb(21, 0x810, 8);
+    check(np_compat_probe_enabled_off((uintptr_t)code) == 1, "the flag at 0x810 probes clean");
+    check(np_compat_is_flag_getter(getter), "LDRB W0,[X0,#flag]; RET is the switch getter");
+    uint32_t other[2] = { 0x39400000u | (0x800u << 10), ret };
+    check(!np_compat_is_flag_getter(other), "a getter of another byte is refused");
+    uint32_t no_ret[2] = { getter[0], NOP };
+    check(!np_compat_is_flag_getter(no_ret), "a longer body is refused");
+    uint32_t wrong_reg[2] = { getter[0] | 1u, ret };
+    check(!np_compat_is_flag_getter(wrong_reg), "a load into another register is refused");
+
+    const uintptr_t text = 0x100000;
+    const size_t text_size = 0x10000;
+    const uint64_t method = text + 0x200, info = 0x900000;
+    uint64_t vt[] = { 0x5, 0, info, text + 0x10, text + 0x20, text + 0x30, method,
+                      text + 0x40, 0 };
+    check(np_compat_vtable_slot0(vt, sizeof vt / sizeof *vt, method, text, text_size) == 3,
+          "slot 0 follows the offset-to-top and the type info");
+    check(np_compat_vtable_slot0(vt, sizeof vt / sizeof *vt, text + 0x999, text, text_size) == -1,
+          "a method no vtable holds finds nothing");
+
+    uint64_t secondary[] = { 0x5, (uint64_t)-8, info, text + 0x10, method };
+    check(np_compat_vtable_slot0(secondary, 5, method, text, text_size) == -1,
+          "a secondary vtable (nonzero offset-to-top) is refused");
+
+    uint64_t twice[] = { 0, info, text + 0x10, method, 0, info + 8, text + 0x50, method };
+    check(np_compat_vtable_slot0(twice, 8, method, text, text_size) == -1,
+          "two vtables holding the method are refused rather than guessed between");
+
+    uint64_t at_start[] = { text + 0x10, method };
+    check(np_compat_vtable_slot0(at_start, 2, method, text, text_size) == -1,
+          "a run of code pointers with no header is refused");
+    g_enabled_probed = 0;
+    g_enabled_off = COMPAT_MANAGER_ENABLED_OFF;
+}
+
 // A manager holding `count` entries, the one at `named_slot` carrying the tool name.
 static uint8_t manager[0x400];
 static uint8_t entries[(COMPAT_MANAGER_TOOLS_HEADROOM + 64) * (COMPAT_TOOL_STRIDE + 64)];
@@ -816,6 +864,7 @@ static void stale_tool_cases(void) {
 
     put(current, "flavor", "rosetta\n");
     put(current, "run", "#!/bin/sh\n# bridgeplay CrossOver compatibility tool shim\n");
+    put(current, "bridgeplay-alerts.tsv", "key\ten\n");
     put(renamed, "flavor", "rosetta\n");
     put(renamed, "run", "#!/bin/sh\n# notproton CrossOver compatibility tool shim\n");
     put(legacy, "run", "#!/bin/sh\n# notproton CrossOver compatibility tool shim\nset -e\n");
@@ -1119,6 +1168,135 @@ static void shortcut_exe_cases(void) {
     free_world(&w);
 }
 
+// A manager big enough for the enabled flag and the logon flag right after it.
+static uint8_t platform_mgr[0x1000];
+static int checks_run, overrides_dropped, logon_launches, check_after_drop;
+static uint32_t last_checked;
+
+static uint32_t stub_app_platforms(void *mgr, uint32_t appid) {
+    (void)mgr;
+    if (appid >= 1000) return 0;
+    return appid >= 500 ? COMPAT_PLATFORM_WINDOWS | COMPAT_PLATFORM_MACOS : COMPAT_PLATFORM_WINDOWS;
+}
+
+static void stub_set_override(void *mgr, uint32_t appid, const char *from, const char *to) {
+    (void)mgr;
+    if (!from[0] && !to[0]) { overrides_dropped++; last_checked = appid; }
+}
+
+static void stub_check(void *mgr, uint32_t appid) {
+    if (last_checked == appid) check_after_drop++;
+    checks_run++;
+    // The real check asks BIsCompatibilityToolEnabled about the app, through the hook.
+    np_compat_note_app(mgr, appid);
+}
+
+static void stub_launch_logon(void *mgr) {
+    logon_launches++;
+    ((uint8_t *)mgr)[0x811] = 1;
+}
+
+static void reset_platform_state(void) {
+    memset(g_platform_seen, 0, sizeof g_platform_seen);
+    g_platform_seen_count = g_platform_queued = 0;
+    atomic_store(&g_platform_mgr, NULL);
+    atomic_store(&g_platform_mode, PLATFORM_UNDECIDED);
+    memset(platform_mgr, 0, sizeof platform_mgr);
+    checks_run = overrides_dropped = logon_launches = check_after_drop = 0;
+    last_checked = 0;
+}
+
+static void platform_cases(void) {
+    g_enabled_off = 0x810;
+    np_compat_set_valid_platforms_fn((uintptr_t)stub_app_platforms);
+
+    for (int i = 0; i < CODE_WORDS; i++) code[i] = NOP;
+    code[0] = 0xA9BE4FF4u;                          // stp x20, x19, [sp, #-0x20]!
+    code[1] = 0x52800028u;                          // mov w8, #1
+    code[2] = 0x39000000u | (0x20u << 10) | 8;      // strb w8, [x0, #0x20]
+    np_compat_set_platform_fns((uintptr_t)stub_check, (uintptr_t)stub_set_override,
+                               (uintptr_t)code);
+    reset_platform_state();
+    np_compat_note_app(platform_mgr, 1);
+    check(g_platform_queued == 0, "a logon flag store too early in the object turns the catch-up off");
+
+    code[2] = 0x39000000u | (0x811u << 10) | 31;    // strb wzr, [x0, #0x811]
+    check(probe_logon_flag((uintptr_t)code) == 0, "a store of zero is not the logon flag");
+    code[2] = 0x39000000u | (0x811u << 10) | (1u << 5) | 8;  // strb w8, [x1, #0x811]
+    check(probe_logon_flag((uintptr_t)code) == 0, "a store through another register is not it");
+
+    code[2] = 0x39000000u | (0x811u << 10) | 8;     // strb w8, [x0, #0x811]
+    np_compat_set_platform_fns((uintptr_t)stub_check, (uintptr_t)stub_set_override,
+                               (uintptr_t)code);
+    check(g_logon_flag_off == 0x811, "the logon flag is read from the job's first store");
+    np_compat_set_platform_fns((uintptr_t)stub_check, (uintptr_t)stub_set_override,
+                               (uintptr_t)stub_launch_logon);
+    g_logon_flag_off = 0x811;
+
+    // A client whose logon job ran is left alone.
+    reset_platform_state();
+    platform_mgr[0x810] = 1;
+    platform_mgr[0x811] = 1;
+    np_compat_note_app(platform_mgr, 1);
+    check(np_compat_platform_catch_up() == 0 && logon_launches == 0,
+          "a client that ran its logon compat job gets no catch-up");
+    check(np_compat_check_noted_apps() == 0 && checks_run == 0,
+          "a client that ran its logon compat job has nothing checked");
+    np_compat_note_app(platform_mgr, 2);
+    check(g_platform_queued == 1, "nothing is queued once the client is known to be fine");
+
+    // The layer is still off at the first look: the hooks never forced it, so no catch-up.
+    reset_platform_state();
+    np_compat_note_app(platform_mgr, 1);
+    check(np_compat_platform_catch_up() == 0 && logon_launches == 0,
+          "a client whose layer is off gets no catch-up");
+
+    // Without SetAppPlatformOverride the catch-up stays off altogether.
+    reset_platform_state();
+    platform_mgr[0x810] = 1;
+    g_set_platform_override = NULL;
+    np_compat_note_app(platform_mgr, 1);
+    check(g_platform_queued == 0 && np_compat_platform_catch_up() == 0,
+          "a missing function turns the catch-up off");
+    g_set_platform_override = stub_set_override;
+
+    // One that logged on with the layer off.
+    reset_platform_state();
+    platform_mgr[0x810] = 1;
+    check(np_compat_platform_catch_up() == 0, "no catch-up before any manager is seen");
+    np_compat_note_app(platform_mgr, 1);
+    np_compat_note_app(platform_mgr, 1);
+    np_compat_note_app(platform_mgr, 600);
+    np_compat_note_app(platform_mgr, 2000);
+    check(g_platform_queued == 1, "only a Windows-only app is queued, and once");
+    check(np_compat_platform_catch_up() == 1 && logon_launches == 1,
+          "a client that skipped its logon compat job has it launched");
+    check(np_compat_platform_catch_up() == 0 && logon_launches == 1, "the job is launched once");
+    uint32_t installed[] = { 2, 3, 1, 600 };
+    np_compat_note_apps(installed, 4);
+    check(g_platform_queued == 3, "installed Windows-only apps join the queue");
+    check(np_compat_check_noted_apps() == 3 && checks_run == 3 && overrides_dropped == 3,
+          "every queued app has its override dropped and is checked");
+    check(check_after_drop == 3, "each check follows the drop of that app's override");
+    check(g_platform_queued == 0, "an app the check asks about is not queued again");
+    check(np_compat_check_noted_apps() == 0, "an empty queue checks nothing");
+
+    // The batch limit spreads a big library over several jobs.
+    reset_platform_state();
+    platform_mgr[0x810] = 1;
+    np_compat_note_app(platform_mgr, 1);
+    np_compat_platform_catch_up();
+    for (uint32_t id = 10; id < 10 + NP_COMPAT_PLATFORM_CHECK_BATCH + 5; id++)
+        np_compat_note_app(platform_mgr, id);
+    check(np_compat_check_noted_apps() == NP_COMPAT_PLATFORM_CHECK_BATCH,
+          "one job checks at most a batch");
+    check(np_compat_check_noted_apps() == 6, "the next job checks the rest");
+
+    reset_platform_state();
+    g_enabled_off = COMPAT_MANAGER_ENABLED_OFF;
+    g_get_valid_platforms = NULL;
+}
+
 int main(void) {
     confirm_layout();   // the reference layout, unless a case says otherwise
     concurrent_fallback_cases();
@@ -1126,12 +1304,14 @@ int main(void) {
     head_cases();
     oslist_cases();
     enabled_cases();
+    switch_getter_cases();
     manager_cases();
     registration_cases();
     tool_list_cases();
     tool_launch_cases();
     stale_tool_cases();
     installed_fn_cases();
+    platform_cases();
     shortcut_probe_cases();
     shortcut_exe_cases();
 

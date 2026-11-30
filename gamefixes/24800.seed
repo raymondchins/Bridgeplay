@@ -1,0 +1,13 @@
+# Command & Conquer: Red Alert 3 - Uprising (24800): a profile for a new player, as for Red Alert 3.
+# Evidence: test run on M4 Max, WineCX 11.17, 3840x1620 ultrawide. A first start left an empty
+# directory.ini and no profile and quit after 21 s; with this seed the game started full-screen on
+# UltraHigh and the campaign played. Its install script names the folder "Red Alert 3 Uprising".
+# The reasons are those in gamefixes/24810.seed: without IdealStaticGameLOD the first-start
+# hardware check sets 800x600 over -xres and -yres and ranks the Mac VeryLow.
+# directory.ini is the game's own encoding of "Profiles=Player" and "CurrentProfile=Player".
+[lf] AppData/Roaming/Red Alert 3 Uprising/Profiles/directory.ini
+|P_00r_00o_00f_00i_00l_00e_00s_00_3D_00P_00l_00a_00y_00e_00r_00
+|C_00u_00r_00r_00e_00n_00t_00P_00r_00o_00f_00i_00l_00e_00_3D_00P_00l_00a_00y_00e_00r_00
+|
+[crlf] AppData/Roaming/Red Alert 3 Uprising/Profiles/Player/Options.ini
+|IdealStaticGameLOD = UltraHigh

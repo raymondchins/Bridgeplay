@@ -8,10 +8,17 @@ enum Launch {
         if CommandLine.arguments.dropFirst().first == LaunchProgressCommand.flag {
             LaunchProgressCommand.run(Array(CommandLine.arguments.dropFirst(2)))
         }
+        if CommandLine.arguments.dropFirst().first == LaunchEndedCommand.flag {
+            // Out of Steam's process group, which Steam may stop with the game.
+            _ = setsid()
+            LaunchEndedCommand.run(Array(CommandLine.arguments.dropFirst(2)))
+        }
         let rebuilding = CommandLine.arguments.dropFirst().first == RebuildPrefixCommand.flag
         // Out of the launching process group, so stopping the game in Steam cannot take
         // the rebuild with it.
         if rebuilding { _ = setsid() }
+        // Read only: before the 3.0.0 move and the log, which would write the support folder.
+        if let flag = UninstallCheckCommand.requested { UninstallCheckCommand.run(flag) }
         // Before anything opens the support folder: the 3.0.0 move needs the old one intact.
         MainActor.assumeIsolated { MigrationLaunch.shared.runAtLaunch() }
         #if DEBUG
@@ -23,6 +30,8 @@ enum Launch {
         // The command line paths log as well, so a scripted run leaves the same trail.
         AppLog.start()
         MainActor.assumeIsolated { MigrationLaunch.shared.logLaunchResult() }
+        // The login agent (Settings › Check Steam in the Background): no window, no Dock icon.
+        if CommandLine.arguments.dropFirst().first == BackgroundAgent.flag { BackgroundAgent.run() }
         if rebuilding {
             AppLog.note("command line: \(RebuildPrefixCommand.flag)")
             refuseWhileMigrating()

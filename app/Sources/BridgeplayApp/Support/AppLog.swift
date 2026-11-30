@@ -11,6 +11,10 @@ enum AppLog {
     private static let queue = DispatchQueue(label: "bridgeplay.applog")
 
     private nonisolated(unsafe) static var isOn = false
+    // Off after Remove Everything: a log line must not bring the removed folder back.
+    private nonisolated(unsafe) static var makesFolder = true
+
+    static func stopMakingFolder() { queue.sync { makesFolder = false } }
 
     static func start() {
         queue.async {
@@ -37,6 +41,9 @@ enum AppLog {
             "state steam=\(describe(snapshot.steam))",
             "state steamRunning=\(snapshot.steamRunning) updatesBlocked=\(snapshot.updateBlocked)",
             "state runner=\(describe(snapshot.runner))",
+            "state steamHealth=\(snapshot.health.freshness) mode=\(snapshot.health.health?.mode.rawValue ?? "none") "
+                + "strikes=\(snapshot.health.health?.strikes ?? snapshot.health.bootStrikes ?? 0) paused=\(snapshot.health.paused) "
+                + "steamBuild=\(snapshot.health.health?.steamBuild ?? "none")",
             "state installContent=\(snapshot.installContent)",
         ]
 
@@ -101,6 +108,7 @@ enum AppLog {
     private static func append(_ line: String) {
         guard isOn else { return }
         let fm = FileManager.default
+        guard makesFolder || fm.fileExists(atPath: SupportPaths.support.path(percentEncoded: false)) else { return }
         try? fm.createDirectory(at: SupportPaths.support, withIntermediateDirectories: true)
 
         let path = file.path(percentEncoded: false)

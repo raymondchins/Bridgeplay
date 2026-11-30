@@ -9,12 +9,14 @@ struct InstallerFileDownloadTests {
     /// connection drops; later ones honour `Range: bytes=N-`.
     final class DroppingServer: @unchecked Sendable {
         let body: Data
+        let dropsFirstRequest: Bool
         let listener: NWListener
         let lock = NSLock()
         var requests: [String] = []
 
-        init(body: Data) throws {
+        init(body: Data, dropsFirstRequest: Bool = true) throws {
             self.body = body
+            self.dropsFirstRequest = dropsFirstRequest
             listener = try NWListener(using: .tcp, on: .any)
             listener.newConnectionHandler = { [self] connection in
                 connection.start(queue: .global())
@@ -36,7 +38,7 @@ struct InstallerFileDownloadTests {
         }
 
         private func answer(_ request: String, on connection: NWConnection) {
-            let first = lock.withLock { requests.append(request); return requests.count == 1 }
+            let drop = lock.withLock { requests.append(request); return dropsFirstRequest && requests.count == 1 }
             let range = request.split(separator: "\r\n")
                 .first { $0.lowercased().hasPrefix("range: bytes=") }
                 .flatMap { Int($0.dropFirst("range: bytes=".count).split(separator: "-").first ?? "") }
@@ -46,9 +48,9 @@ struct InstallerFileDownloadTests {
             head += "Content-Length: \(body.count - from)\r\nAccept-Ranges: bytes\r\nETag: \"fixed\"\r\n"
             head += "Last-Modified: Wed, 21 Oct 2026 07:28:00 GMT\r\nConnection: close\r\n\r\n"
             let rest = body[from...]
-            let sent = first ? rest.prefix(rest.count / 2) : rest
+            let sent = drop ? rest.prefix(rest.count / 2) : rest
             connection.send(content: Data(head.utf8) + sent, completion: .contentProcessed { _ in
-                if first {
+                if drop {
                     // Give the client time to write the first half before the connection drops.
                     DispatchQueue.global().asyncAfter(deadline: .now() + 0.5) { connection.cancel() }
                 } else {
@@ -103,6 +105,29 @@ struct InstallerFileDownloadTests {
         defer { try? FileManager.default.removeItem(at: file) }
         #expect(try Data(contentsOf: file) == body)
         #expect(!control.isPaused)
+    }
+
+    @Test func reportsTemporaryFileMoveFailure() async throws {
+        let body = Data("download".utf8)
+        let server = try DroppingServer(body: body, dropsFirstRequest: false)
+        defer { server.listener.cancel() }
+        let port = try await server.start()
+        let request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/archive")!)
+        let missingDirectory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        await #expect(throws: CocoaError.self) {
+            _ = try await InstallerFileDownload.run(request, total: Int64(body.count), temporaryDirectory: missingDirectory) { _ in }
+        }
+        #expect(server.lock.withLock { server.requests.count } == 1)
+    }
+
+    @Test(arguments: ["nanM", "infG", "1e308G", "8589934592G", "-1k", "-1", "9223372036854775808"])
+    func rejectsInvalidCurlBytes(_ field: String) {
+        #expect(InstallerDownloadProgress(curlMeter: "1 \(field) 1 1 0 0 0 0 --:--:-- --:--:-- --:--:-- 0") == nil)
+    }
+
+    @Test func acceptsLargestIntegerCurlBytes() {
+        let meter = InstallerDownloadProgress(curlMeter: "1 \(Int64.max) 1 1 0 0 0 0 --:--:-- --:--:-- --:--:-- 0")
+        #expect(meter?.total == Int64.max)
     }
 
     @Test("Only failures a release swap can cause are retried")

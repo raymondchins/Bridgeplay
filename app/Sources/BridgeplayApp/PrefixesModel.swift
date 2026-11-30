@@ -10,6 +10,7 @@ final class PrefixesModel {
 
     private(set) var prefixes: [WinePrefix] = []
     private(set) var usage: [String: PrefixUsage] = [:]
+    private(set) var shaderCaches: [String: ShaderCacheUsage] = [:]
     private(set) var isLoading = false
     private(set) var records: [String: PrefixBuildRecord] = [:]
     private(set) var tools: [InstalledTool] = []
@@ -22,6 +23,14 @@ final class PrefixesModel {
     }
 
     private(set) var currentTools: [String: InstalledTool] = [:]
+
+    // The engine that last ran the prefix, named as the Games table names a launch's engine
+    // ("WineCX 11.17 Rosetta"); Steam's tool name only for a build Bridgeplay doesn't know.
+    func lastEngine(_ prefix: WinePrefix) -> String? {
+        if let tool = currentTools[prefix.id] { return SupportedRunners.engineName(build: tool.build, display: tool.display) }
+        guard let record = records[prefix.id] else { return nil }
+        return SupportedRunners.engineName(build: record.build, display: record.display)
+    }
 
     func lastTool(_ prefix: WinePrefix) -> String? {
         if let tool = currentTools[prefix.id] { return tool.display }
@@ -49,6 +58,14 @@ final class PrefixesModel {
         case rebuild([WinePrefix], InstalledTool)
         case backUp([WinePrefix])
         case deleteBackups([PrefixBackup])
+        // A move to the Trash failed for these, so nothing of theirs was deleted.
+        case deletePermanently([WinePrefix], [PrefixBackup])
+        case restore(PrefixBackup)
+        case clearShaderCache([WinePrefix])
+    }
+
+    func backups(of prefix: WinePrefix) -> [PrefixBackup] {
+        backups.filter { $0.prefix.id == prefix.id }
     }
 
     var selectedPrefix: WinePrefix? {
@@ -64,6 +81,8 @@ final class PrefixesModel {
     private let installedTools: @Sendable () -> [InstalledTool]
     private let rebuild: @Sendable (WinePrefix, InstalledTool, Bool) throws -> URL?
     private let makeBackup: @Sendable (WinePrefix) throws -> URL
+    private let trash: PrefixTools.Trash
+    private let caches: URL?
 
     init(
         libraries: @escaping @Sendable () -> [SteamLibrary] = { PrefixStore.libraries() },
@@ -73,8 +92,12 @@ final class PrefixesModel {
         },
         makeBackup: @escaping @Sendable (WinePrefix) throws -> URL = {
             try PrefixTools.backUp($0)
-        }
+        },
+        trash: @escaping PrefixTools.Trash = PrefixTools.systemTrash,
+        caches: URL? = ShaderCache.userCaches
     ) {
+        self.trash = trash
+        self.caches = caches
         self.libraries = libraries
         self.installedTools = installedTools
         self.rebuild = rebuild
@@ -89,10 +112,13 @@ final class PrefixesModel {
         defer { if run == loadGeneration { isLoading = false } }
 
         let roots = libraries()
-        let found = await Task.detached { PrefixStore.all(libraries: roots) }.value
+        let (found, parked) = await Task.detached {
+            (PrefixStore.all(libraries: roots), PrefixStore.backupOnly(libraries: roots))
+        }.value
         guard run == loadGeneration else { return }
         prefixes = found
         usage = usage.filter { id, _ in found.contains { $0.id == id } }
+        shaderCaches = shaderCaches.filter { id, _ in found.contains { $0.id == id } }
         let listTools = installedTools
         let resolved = await Task.detached {
             let tools = listTools()
@@ -114,8 +140,9 @@ final class PrefixesModel {
         (tools, records, stale, currentTools) = resolved
         selection = selection.filter { id in found.contains { $0.id == id } }
 
+        // A prefix that is gone still lists its backups, so Restore can bring it back.
         var kept: [PrefixBackup] = []
-        for prefix in found {
+        for prefix in found + parked {
             let details = await Task.detached { PrefixStore.backupDetails(of: prefix) }.value
             guard run == loadGeneration else { return }
             kept.append(contentsOf: details)
@@ -130,6 +157,13 @@ final class PrefixesModel {
             let measured = await Task.detached { PrefixStore.usage(of: prefix) }.value
             guard run == loadGeneration else { return }
             usage[prefix.id] = measured
+        }
+
+        let caches = caches
+        for prefix in found {
+            let measured = await Task.detached { ShaderCache.usage(of: prefix, caches: caches) }.value
+            guard run == loadGeneration else { return }
+            shaderCaches[prefix.id] = measured
         }
     }
 
@@ -153,12 +187,79 @@ final class PrefixesModel {
     }
 
     func delete(_ targets: [WinePrefix]) async {
-        await eachInTurn(targets, { try PrefixTools.delete($0) }) { deleted in
-            if deleted.count == 1 {
-                return String(localized: "Deleted the prefix for \(deleted[0].prefix.title). Steam will make a new prefix if the game is launched again.")
+        let trash = trash
+        let done = await eachInTurn(targets, { prefix -> Bool in
+            do {
+                try PrefixTools.delete(prefix, trash: trash)
+                return true
+            } catch is TrashUnavailable {
+                return false
             }
-            guard deleted.count > 1 else { return nil }
-            return String(localized: "Deleted \(deleted.count) prefixes. Steam will make a new prefix if a game is launched again.")
+        }) { done in
+            let trashed = done.filter(\.made)
+            if trashed.count == 1 {
+                return String(localized: "Moved prefix for \(trashed[0].prefix.title) to Trash.")
+            }
+            guard trashed.count > 1 else { return nil }
+            return String(localized: "Moved \(trashed.count) prefixes to Trash.")
+        }
+        let kept = done.filter { !$0.made }.map(\.prefix)
+        if !kept.isEmpty { pendingConfirmation = .deletePermanently(kept, []) }
+    }
+
+    // What the no-Trash dialog frees: the prefixes with their backups, nil while unmeasured.
+    func permanentBytes(_ prefixes: [WinePrefix], _ backups: [PrefixBackup]) -> Int64? {
+        var total = backups.reduce(into: Int64(0)) { $0 += $1.bytes }
+        for prefix in prefixes {
+            guard let bytes = usage[prefix.id]?.bytes else { return nil }
+            total += bytes + backupsBytes(of: prefix)
+        }
+        return total
+    }
+
+    private func backupsBytes(of prefix: WinePrefix) -> Int64 {
+        backups(of: prefix).reduce(into: Int64(0)) { $0 += $1.bytes }
+    }
+
+    // Only from the no-Trash dialog, after the user chose Delete Permanently.
+    func deletePermanently(_ prefixes: [WinePrefix], _ targets: [PrefixBackup]) async {
+        if !prefixes.isEmpty {
+            await eachInTurn(prefixes, { try PrefixTools.deletePermanently($0) }) { deleted in
+                if deleted.count == 1 {
+                    return String(localized: "Deleted prefix for \(deleted[0].prefix.title).")
+                }
+                guard deleted.count > 1 else { return nil }
+                return String(localized: "Deleted \(deleted.count) prefixes.")
+            }
+        }
+        if !targets.isEmpty {
+            await removeBackups(targets, permanently: true)
+        }
+    }
+
+    func restore(_ backup: PrefixBackup) async {
+        await eachInTurn([backup.prefix], { _ in try PrefixTools.restore(backup) }) { done in
+            guard !done.isEmpty else { return nil }
+            return String(localized: "Restored \(backup.title). Old data is a new backup.")
+        }
+    }
+
+    func shaderCacheBytes(_ targets: [WinePrefix]) -> Int64 {
+        ShaderCacheUsage.totalBytes(targets.compactMap { shaderCaches[$0.id] })
+    }
+
+    func clearShaderCaches(_ targets: [WinePrefix]) async {
+        let measured = shaderCaches
+        let caches = caches
+        let chosen = targets.filter { !(measured[$0.id]?.isEmpty ?? true) }
+        await eachInTurn(chosen, { prefix in
+            try ShaderCache.clear(prefix, folders: measured[prefix.id]?.folders ?? [], caches: caches)
+        }) { cleared in
+            if cleared.count == 1 {
+                return String(localized: "Cleared shader cache for \(cleared[0].prefix.title).")
+            }
+            guard cleared.count > 1 else { return nil }
+            return String(localized: "Cleared \(cleared.count) shader caches.")
         }
     }
 
@@ -166,8 +267,21 @@ final class PrefixesModel {
         await eachInTurn(targets, makeBackup) { saved in
             guard let first = saved.first else { return nil }
             guard saved.count == 1 else { return String(localized: "Backed up \(saved.count) prefixes.") }
-            return String(localized: "Backed up the prefix for \(first.prefix.title).")
+            return String(localized: "Backed up \(first.prefix.title).")
         }
+    }
+
+    // Rebuild Prefix… on the Status page's last-launch card: the Prefixes page then asks as
+    // it does for its own Rebuild, with the game selected.
+    func askRebuild(_ prefix: WinePrefix) async {
+        let listTools = installedTools
+        let tool = await Task.detached { () -> InstalledTool? in
+            let tools = listTools()
+            return PrefixTools.tool(for: prefix, among: tools) ?? tools.first
+        }.value
+        guard let tool, !isBusy else { return }
+        selection = [prefix.id]
+        pendingConfirmation = .rebuild([prefix], tool)
     }
 
     @discardableResult
@@ -183,12 +297,12 @@ final class PrefixesModel {
             let kept = rebuilt.compactMap(\.made)
             if rebuilt.count == 1 {
                 let title = rebuilt[0].prefix.title
-                guard let backup = kept.first else { return String(localized: "Rebuilt the prefix for \(title).") }
-                return String(localized: "Rebuilt the prefix for \(title). The original is at \(backup.path(percentEncoded: false)). Check that your save is present in the game, then delete the backup to save space.")
+                guard let backup = kept.first else { return String(localized: "Rebuilt \(title).") }
+                return String(localized: "Rebuilt \(title). Check your save, then delete the backup at \(backup.path(percentEncoded: false)).")
             }
             guard rebuilt.count > 1 else { return nil }
             guard !kept.isEmpty else { return String(localized: "Rebuilt \(rebuilt.count) prefixes.") }
-            return String(localized: "Rebuilt \(rebuilt.count) prefixes. Each original is kept beside the game's prefix. Check that your saves are present in the games, then delete the backups to save space.")
+            return String(localized: "Rebuilt \(rebuilt.count) prefixes. Check your saves, then delete the backups.")
         }
     }
 
@@ -202,39 +316,63 @@ final class PrefixesModel {
     }
 
     func deleteBackups(_ targets: [PrefixBackup]) async {
+        await removeBackups(targets, permanently: false)
+    }
+
+    private func removeBackups(_ targets: [PrefixBackup], permanently: Bool) async {
         guard !targets.isEmpty else { return }
         forgetOutcome()
         isLoading = true
 
         var cleared: [PrefixBackup] = []
+        var noTrash: [PrefixBackup] = []
         var refused: [Error] = []
+        let trash = trash
         for backup in targets {
             do {
-                try await Task.detached { try PrefixTools.deleteBackup(backup.url) }.value
+                try await Task.detached {
+                    if permanently {
+                        try PrefixTools.deleteBackupPermanently(backup.url)
+                    } else {
+                        try PrefixTools.deleteBackup(backup.url, trash: trash)
+                    }
+                }.value
                 cleared.append(backup)
+            } catch is TrashUnavailable {
+                noTrash.append(backup)
             } catch {
                 refused.append(error)
             }
         }
 
-        outcome = clearedSentence(cleared)
+        outcome = clearedSentence(cleared, permanently: permanently)
         report = FailureReport(refused)
         let gone = Set(cleared.map(\.id))
         backups.removeAll { gone.contains($0.id) }
         isLoading = false
         await load()
+        if !noTrash.isEmpty { pendingConfirmation = .deletePermanently([], noTrash) }
     }
 
-    private func clearedSentence(_ cleared: [PrefixBackup]) -> String? {
+    private func clearedSentence(_ cleared: [PrefixBackup], permanently: Bool) -> String? {
         guard !cleared.isEmpty else { return nil }
         let games = Set(cleared.map(\.prefix.id)).count
+        if permanently {
+            if cleared.count == 1 {
+                return String(localized: "Deleted backup for \(cleared[0].title).")
+            }
+            if games == 1 {
+                return String(localized: "Deleted \(cleared.count) backups for \(cleared[0].title).")
+            }
+            return String(localized: "Deleted \(cleared.count) backups.")
+        }
         if cleared.count == 1 {
-            return String(localized: "Deleted the backup for \(cleared[0].title).")
+            return String(localized: "Moved backup for \(cleared[0].title) to Trash.")
         }
         if games == 1 {
-            return String(localized: "Deleted \(cleared.count) backups for \(cleared[0].title).")
+            return String(localized: "Moved \(cleared.count) backups for \(cleared[0].title) to Trash.")
         }
-        return String(localized: "Deleted \(cleared.count) backups across \(games) prefixes.")
+        return String(localized: "Moved \(cleared.count) backups to Trash.")
     }
 
     private typealias Step<Made> = (prefix: WinePrefix, made: Made)

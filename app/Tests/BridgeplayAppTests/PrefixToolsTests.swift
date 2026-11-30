@@ -175,10 +175,12 @@ struct PrefixToolsTests {
 
     @Test("Every tool is offered under the name the loader resolves")
     func toolNamesAreBare() {
-        #expect(WineTool.allCases.map(\.rawValue) == ["winecfg", "regedit", "taskmgr"])
+        #expect(WineTool.allCases.map(\.arguments) == [
+            ["winecfg"], ["regedit"], ["taskmgr"], ["control", "joy.cpl"],
+        ])
         for tool in WineTool.allCases {
-            #expect(!tool.rawValue.contains("/"), "\(tool) would not resolve as a builtin")
-            #expect(!tool.rawValue.hasSuffix(".exe"))
+            #expect(!tool.arguments[0].contains("/"), "\(tool) would not resolve as a builtin")
+            #expect(!tool.arguments[0].hasSuffix(".exe"))
             #expect(!tool.label.isEmpty)
         }
     }
@@ -600,7 +602,7 @@ struct PrefixToolsTests {
     func alertTextIsArguments() throws {
         let source = try Self.compatSource()
         let helper = try #require(source.range(of: "show_alert() {\n"))
-        let script = try #require(source.range(of: #"osascript - "$1" "$2" >/dev/null 2>&1 <<'APPLESCRIPT' || true"#))
+        let script = try #require(source.range(of: #"osascript - "$sa_title" "$sa_body" >/dev/null 2>&1 <<'APPLESCRIPT' || true"#))
         let alert = try #require(source.range(of: "display alert (item 1 of argv) message (item 2 of argv) as critical"))
         #expect(helper.upperBound < script.lowerBound)
         #expect(script.upperBound < alert.lowerBound)
@@ -631,11 +633,16 @@ struct PrefixToolsTests {
 
         let calls = source.ranges(of: "  show_alert \"")
         #expect(!calls.isEmpty)
+        // Every alert ends the launch; an np_outcome= line for the outcome record may come first.
         for call in calls {
-            let rest = source[call.upperBound...]
-            let line = try #require(rest.firstIndex(of: "\n"))
-            let next = rest[rest.index(after: line)...].prefix { $0 != "\n" }
-            #expect(next.trimmingCharacters(in: .whitespaces) == "exit 1")
+            var rest = source[call.upperBound...]
+            var next = ""
+            repeat {
+                let line = try #require(rest.firstIndex(of: "\n"))
+                rest = rest[rest.index(after: line)...]
+                next = rest.prefix { $0 != "\n" }.trimmingCharacters(in: .whitespaces)
+            } while next.hasPrefix("np_outcome=")
+            #expect(next == "exit 1")
         }
     }
 
@@ -1896,7 +1903,7 @@ struct PrefixToolsTests {
         #expect(PrefixStore.backups(of: prefix).isEmpty)
     }
 
-    @Test("Deleting a backup takes that one and leaves the live prefix")
+    @Test("Deleting a backup permanently takes that one and leaves the live prefix")
     func deleteBackupsClearsThemAll() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appending(path: "np-clear-\(UUID().uuidString)")
@@ -1914,18 +1921,18 @@ struct PrefixToolsTests {
         let kept = PrefixStore.backups(of: prefix)
         #expect(kept.count == 2)
 
-        try PrefixTools.deleteBackup(kept[0])
+        try PrefixTools.deleteBackupPermanently(kept[0])
 
         #expect(PrefixStore.backups(of: prefix).map(\.lastPathComponent)
             == ["pfx.previous-20260102-133000"])
         #expect(fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false)))
 
-        try PrefixTools.deleteBackup(kept[1])
+        try PrefixTools.deleteBackupPermanently(kept[1])
         #expect(PrefixStore.backups(of: prefix).isEmpty)
         #expect(fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false)))
     }
 
-    @Test("Deleting takes the whole compatdata entry, not just the prefix inside it")
+    @Test("Deleting permanently takes the whole compatdata entry, not just the prefix inside it")
     func deleteRemovesTheEntry() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "np-del-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1936,7 +1943,7 @@ struct PrefixToolsTests {
         try Data("log".utf8).write(to: entry.appending(path: "bridgeplay-run.log"))
 
         let prefix = try #require(PrefixStore.all(libraries: [library]).first)
-        try PrefixTools.delete(prefix)
+        try PrefixTools.deletePermanently(prefix)
 
         #expect(!FileManager.default.fileExists(atPath: entry.path(percentEncoded: false)))
         // The compatdata directory itself belongs to Steam and stays.

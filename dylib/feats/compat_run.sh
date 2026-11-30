@@ -58,6 +58,27 @@ read_app_meta() {
   fi
 }
 
+fetch_client_icon() {
+  url="https://shared.fastly.steamstatic.com/community_assets/images/apps/$app_id/$meta_clienticon.ico"
+  code=$(curl -fsL --connect-timeout 5 --max-time 20 -w '%{http_code}' -o "$ico.new.$$" "$url" 2>>"$log")
+  magic=$(od -An -tx1 -N4 "$ico.new.$$" 2>/dev/null | tr -d ' \n')
+  if [ "$magic" = "00000100" ]; then
+    mv -f "$ico.new.$$" "$ico"
+    echo "fetched client icon $meta_clienticon" >> "$log" 2>&1 || true
+  else
+    rm -f "$ico.new.$$"
+    if [ "$code" = "404" ]; then
+      : > "$absent"
+      echo "no client icon published for $meta_clienticon" >> "$log" 2>&1 || true
+    else
+      : > "$failed"
+      echo "client icon fetch for $meta_clienticon failed (http ${code:-none}), will retry in an hour" >> "$log" 2>&1 || true
+    fi
+  fi
+}
+
+# With icon_fetch_bg=1 (a game launch) the download runs beside the launch, which uses other art
+# until a later launch finds the icon cached, so an offline Mac does not wait up to 20 s.
 resolve_icon() {
   set +e
   art_dir="$client_root/appcache/librarycache/$app_id"
@@ -67,25 +88,17 @@ resolve_icon() {
     ico="$icon_root/clienticon-$meta_clienticon.ico"
     absent="$icon_root/clienticon-$meta_clienticon.absent"
     failed="$icon_root/clienticon-$meta_clienticon.failed"
+    fetching="$icon_root/clienticon-$meta_clienticon.fetching"
     find "$icon_root" -maxdepth 1 -name 'clienticon-*'   ! -name "clienticon-$meta_clienticon.*" -delete 2>/dev/null || true
     find "$absent" -mtime +14 -delete 2>/dev/null || true
     find "$failed" -mmin +60 -delete 2>/dev/null || true
+    find "$fetching" -mmin +2 -delete 2>/dev/null || true
     if [ ! -s "$ico" ] && [ ! -f "$absent" ] && [ ! -f "$failed" ]; then
-      url="https://shared.fastly.steamstatic.com/community_assets/images/apps/$app_id/$meta_clienticon.ico"
-      code=$(curl -fsL --connect-timeout 5 --max-time 20 -w '%{http_code}' -o "$ico.new" "$url" 2>>"$log")
-      magic=$(od -An -tx1 -N4 "$ico.new" 2>/dev/null | tr -d ' \n')
-      if [ "$magic" = "00000100" ]; then
-        mv -f "$ico.new" "$ico"
-        echo "fetched client icon $meta_clienticon" >> "$log" 2>&1 || true
-      else
-        rm -f "$ico.new"
-        if [ "$code" = "404" ]; then
-          : > "$absent"
-          echo "no client icon published for $meta_clienticon" >> "$log" 2>&1 || true
-        else
-          : > "$failed"
-          echo "client icon fetch for $meta_clienticon failed (http ${code:-none}), will retry in an hour" >> "$log" 2>&1 || true
-        fi
+      if [ "${icon_fetch_bg:-0}" != 1 ]; then
+        fetch_client_icon
+      elif (set -C; : > "$fetching") 2>/dev/null; then
+        (fetch_client_icon; rm -f "$fetching") < /dev/null > /dev/null 2>&1 5>&- 7>&- 8>&- 9>&- &
+        echo "client icon $meta_clienticon is downloading beside the launch, a later launch uses it" >> "$log" 2>&1 || true
       fi
     fi
     [ -s "$ico" ] && art="$ico"
@@ -148,6 +161,7 @@ case "$verb" in
     target=""
     read_app_meta
     resolve_icon && "$iconmaker" --shortcuts "$app_id" "$icon_cache" "$2/steam.icns" >> "$log" 2>&1 || true
+    [ ! -x "$iconmaker" ] || "$iconmaker" --games-category "$app_id" >> "$log" 2>&1 || true
     exit 0
     ;;
 esac
@@ -212,14 +226,43 @@ else
   export ROSETTA_ADVERTISE_AVX="${ROSETTA_ADVERTISE_AVX:-1}"
 fi
 
-# Keeps Wine from inheriting the prefix and template locks (fd 8 and 9).
+# Keeps Wine from inheriting the prefix and template locks (fd 8 and 9). A redirection on a
+# shell function makes /bin/sh (bash 3.2) keep a copy of the fd, at 10 or above, open in every
+# program the function starts, so boot_client closes the locks on its own programs instead.
 without_lock_fds() {
-  "$@" 8>&- 9>&-
+  if [ "$1" = boot_client ]; then "$@"; else "$@" 8>&- 9>&-; fi
 }
 
 # If two WINEDLLPATH directories have the same DLL, Wine uses the one listed first.
 export WINEDLLPATH="$CX_ROOT/lib/wine/x86_64-windows:$wine_unix${WINEDLLPATH:+:$WINEDLLPATH}"
 export PATH="$CX_ROOT/bin:$PATH"
+
+# Milliseconds since 1970 in np_ms, for the step times. /bin/date has %N on macOS 27; without
+# it perl, then whole seconds.
+np_clock=seconds
+np_ms=$(/bin/date +%s%N 2>/dev/null) || np_ms=""
+case "$np_ms" in
+  *[!0-9]*|'') [ ! -x /usr/bin/perl ] || ! /usr/bin/perl -MTime::HiRes -e 1 2>/dev/null || np_clock=perl-hires ;;
+  *) [ "${#np_ms}" -lt 19 ] || np_clock=date-ns ;;
+esac
+np_now_ms() {
+  case "$np_clock" in
+    date-ns) np_ms=$(/bin/date +%s%N 2>/dev/null) || np_ms=""; np_ms=${np_ms%??????} ;;
+    perl-hires) np_ms=$(/usr/bin/perl -MTime::HiRes=time -e 'printf "%d", time * 1000' 2>/dev/null) || np_ms="" ;;
+    *) np_ms=$(date +%s 2>/dev/null)000 ;;
+  esac
+  # Never anything set -e or the arithmetic could stop the launch on.
+  case "$np_ms" in ''|*[!0-9]*) np_ms=${np_t0:-0} ;; esac
+}
+# Milliseconds as seconds with three decimals, in np_sec.
+np_seconds() {
+  [ "$1" -ge 0 ] || set -- 0
+  np_sec=$(($1 % 1000))
+  case "$np_sec" in [0-9]) np_sec=00$np_sec ;; [0-9][0-9]) np_sec=0$np_sec ;; esac
+  np_sec="$(($1 / 1000)).$np_sec"
+}
+np_now_ms
+np_t0=$np_ms
 
 if [ -n "$STEAM_COMPAT_DATA_PATH" ]; then
   log="$STEAM_COMPAT_DATA_PATH/bridgeplay-run.log"
@@ -230,6 +273,7 @@ fi
   && : > "$log" || true
 {
   echo "=== bridgeplay run $(date) ==="
+  echo "time: steps are seconds since this run started (clock: $np_clock)"
   echo "verb=$verb"
   echo "args:"; for a in "$@"; do printf '  [%s]\n' "$a"; done
   echo "cwd=$(pwd)"
@@ -277,13 +321,88 @@ heal_wine_tmp() {
 }
 heal_wine_tmp /tmp
 
-stage_step="startup"
+# The step the launch is on, for the abort line, logged with its time.
+mark() {
+  stage_step=$1
+  np_now_ms
+  np_seconds $((np_ms - np_t0))
+  echo "time: $1 at ${np_sec}s" >> "$log" 2>&1 || true
+}
+
+# The Steam client's build and branch at this launch, for play reports, read as the dylib's
+# np_steam_build and np_steam_channel read them: the newest .installed package whose manifest
+# names a version, and package/beta. Both empty when Steam's package folder is not there.
+steam_facts() {
+  steam_build="" steam_channel=""
+  sf_pkg="$HOME/Library/Application Support/Steam/Steam.AppBundle/Steam/Contents/MacOS/package"
+  [ -d "$sf_pkg" ] || return 0
+  # shellcheck disable=SC2012 # ls -t is sh's only order by time; Steam's package names are plain
+  steam_build=$(ls -t "$sf_pkg" 2>/dev/null | while IFS= read -r sf_name; do
+    case "$sf_name" in (*.installed) ;; (*) continue ;; esac
+    [ -f "$sf_pkg/$sf_name" ] || continue
+    sf_build=$(sed -n 's/^[[:space:]]*"version"[[:space:]]*"\([0-9]*\)".*/\1/p' \
+      "$sf_pkg/${sf_name%.installed}.manifest" 2>/dev/null | head -n 1)
+    case "$sf_build" in (''|*[!0-9]*) continue ;; esac
+    [ "${#sf_build}" -ge 6 ] && [ "${#sf_build}" -le 12 ] || continue
+    printf '%s\n' "$sf_build"
+    break
+  done)
+  steam_channel=stable
+  if [ -f "$sf_pkg/beta" ]; then
+    sf_beta=$(head -c 256 "$sf_pkg/beta" 2>/dev/null | tr -d ' \t\r\n') || sf_beta=""
+    case "$sf_beta" in
+      '') ;;
+      *[!A-Za-z0-9_.-]*) steam_channel=unknown ;;
+      *) if [ "${#sf_beta}" -le 63 ]; then steam_channel=$sf_beta; else steam_channel=unknown; fi ;;
+    esac
+  fi
+}
+steam_facts
+
+# How the last game launch ended, for Bridgeplay's Status page: KEY=VALUE lines, written aside
+# and renamed over. code is one word from the list in docs/DEVELOPING.md, never a sentence.
+# Arguments: code, game exit status (empty when it never ran), seconds it ran, who stopped it
+# (steam, game or unknown), seconds to its first window (empty when the launch panel watched
+# and saw none, - when nothing watched, which leaves the key out).
+write_last_launch() {
+  [ "$verb" = waitforexitandrun ] && [ -n "$STEAM_COMPAT_DATA_PATH" ] || return 0
+  ll_file="$STEAM_COMPAT_DATA_PATH/bridgeplay-last-launch"
+  rm -f "$ll_file.new" 2>/dev/null || true
+  ll_window="window=$5
+"
+  [ "$5" != - ] || ll_window=""
+  # The Steam this launch ran under; a report sent days later must not name a newer one.
+  ll_steam=""
+  [ -z "${steam_build:-}" ] || ll_steam="steam_build=$steam_build
+"
+  [ -z "${steam_channel:-}" ] || ll_steam="${ll_steam}steam_channel=$steam_channel
+"
+  if ! { printf 'version=1\ncode=%s\nexit=%s\nseconds=%s\nstopped=%s\nbackend=%s\nengine=%s\n%s%sended=%s\n' \
+      "$1" "$2" "$3" "$4" "${backend:-}" "${np_build:-}" "$ll_steam" "$ll_window" "$(date +%s)" > "$ll_file.new" \
+    && mv -f "$ll_file.new" "$ll_file"; } 2>/dev/null; then
+    rm -f "$ll_file.new" 2>/dev/null || true
+    echo "=== could not record the outcome in $ll_file ===" >> "$log" 2>&1 || true
+  fi
+}
+
+# Set before an exit that has its own outcome code.
+np_outcome=""
+mark startup
 # shellcheck disable=SC2329 # the trap below invokes this
 report_early_exit() {
   status=$?
-  [ "$status" = 0 ] && return 0
-  echo "=== aborted during $stage_step (exit $status) before launch ===" \
-    >> "$log" 2>&1 || true
+  # A signal (Steam's Stop) reaches this with status 0, as does only the anti-cheat
+  # prompt's exit, which sets its outcome. One the seed's traps caught carries its status.
+  if [ "$status" != 0 ] && [ "${np_signalled:-0}" != 1 ]; then
+    echo "=== aborted during $stage_step (exit $status) before launch ===" \
+      >> "$log" 2>&1 || true
+    write_last_launch "${np_outcome:-aborted}" "" 0 unknown -
+  elif [ -z "$np_outcome" ]; then
+    echo "=== stopped during $stage_step before launch ===" >> "$log" 2>&1 || true
+    write_last_launch aborted "" 0 steam -
+  else
+    write_last_launch "$np_outcome" "" 0 unknown -
+  fi
 }
 trap report_early_exit EXIT
 
@@ -372,6 +491,62 @@ $pad_maps"
 }
 np_pad_mappings
 
+# The pads attached at launch, for "controller not detected" reports: vendor:product,
+# transport and whether a gamecontrollerdb file maps it (SDL's built-in list may know pads
+# these files don't). A USB XInput pad has no HID interface on macOS, and Steam's SDL can
+# hold it exclusively (#4934). Read-only, in the background; no names or serials.
+np_pad_report() {
+  pad_ioreg=${np_ioreg:-/usr/sbin/ioreg}
+  pads=$({ "$pad_ioreg" -r -c IOHIDDevice -d 1 -w 0; echo '#usb'; "$pad_ioreg" -r -c IOUSBHostDevice -d 2 -w 0; } 2>/dev/null \
+    | awk '
+      function flush() {
+        u = p["PrimaryUsage"]
+        if (!usb && p["PrimaryUsagePage"] == 1 && (u == 4 || u == 5 || u == 8))
+          printf "hid %04x:%04x %s\n", p["VendorID"], p["ProductID"], (p["Transport"] == "" ? "?" : p["Transport"])
+        if (usb && cls == "IOUSBHostInterface" && p["bInterfaceClass"] == 255 \
+            && ((p["bInterfaceSubClass"] == 93 && p["bInterfaceProtocol"] == 1) \
+              || (p["bInterfaceSubClass"] == 71 && p["bInterfaceProtocol"] == 208))) {
+          v = ("idVendor" in p) ? p["idVendor"] : dv
+          d = ("idProduct" in p) ? p["idProduct"] : dp
+          printf "xinput %04x:%04x %s\n", v, d, (p["UsbExclusiveOwner"] != "" ? p["UsbExclusiveOwner"] : downer)
+        }
+        split("", p)
+      }
+      /^#usb$/ { flush(); usb = 1; cls = ""; next }
+      /\+-o / {
+        flush(); cls = $0; sub(/.*<class /, "", cls); sub(/,.*/, "", cls)
+        if (cls == "IOUSBHostDevice") { dv = ""; dp = ""; downer = "" }
+        next
+      }
+      /^[ |]*"[A-Za-z]+" = / {
+        key = $0; sub(/^[ |]*"/, "", key); sub(/".*/, "", key)
+        val = $0; sub(/^[^=]*= /, "", val); gsub(/"/, "", val)
+        p[key] = val
+        if (cls == "IOUSBHostDevice") {
+          if (key == "idVendor") dv = val
+          else if (key == "idProduct") dp = val
+          else if (key == "UsbExclusiveOwner") downer = val
+        }
+      }
+      END { flush() }' | awk '!seen[$1 " " $2]++')
+  [ -n "$pads" ] || { echo "controllers: no gamepad attached at launch"; return 0; }
+  printf '%s\n' "$pads" | while read -r kind id rest; do
+    v=${id%:*}; d=${id#*:}
+    le=$(printf '%s' "$v$d" | sed 's/^\(..\)\(..\)\(..\)\(..\)$/\2\10000\4\3/')
+    map="none in Bridgeplay's files"
+    for f in "$np_support/gamecontrollerdb.txt" "$np_support/gamecontrollerdb.merged.txt"; do
+      [ -f "$f" ] && LC_ALL=C cut -c9-20 "$f" | tr 'A-F' 'a-f' | grep -qx "$le" && { map=${f##*/}; break; }
+    done
+    case "$kind" in
+      hid) echo "controllers: pad $id over $rest, mapping: $map" ;;
+      xinput) echo "controllers: pad $id is USB XInput, which has no HID interface on macOS${rest:+; held exclusively by $rest}" ;;
+    esac
+  done
+}
+if [ "$verb" = waitforexitandrun ]; then
+  np_pad_report < /dev/null >> "$log" 2>&1 7>&- 8>&- 9>&- &
+fi
+
 # Settings for every game, then per-game fixes, the later file winning per key: the shipped
 # gamefixes-default/default.conf, the user's gamefixes/default.conf (Game Defaults in the
 # app), the shipped gamefixes-default/<appid>.conf, then the user's gamefixes/<appid>.conf.
@@ -386,6 +561,9 @@ gamefix_dlss_fg=""
 gamefix_args=""
 gamefix_rockstar_shim=""
 gamefix_int2e_shim=""
+gamefix_anticheat=""
+gamefix_exe=""
+gamefix_exe_from=""
 
 gamefix_log() {
   echo "gamefix: $*" >> "$log" 2>&1 || true
@@ -416,7 +594,7 @@ gamefix_reason() {
   case "$1" in
     BACKEND)
       case "$2" in dxmt|dxvk|wined3d|d3dmetal) ;; *) echo "not dxmt, dxvk, wined3d or d3dmetal" ;; esac ;;
-    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|INT2E_SHIM|FPS_LIMIT_OFF)
+    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|FPS_LIMIT_OFF|SUSTAINED|INT2E_SHIM)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     FRAMEGEN)
       # 1 is the 2x of the first release.
@@ -438,12 +616,33 @@ gamefix_reason() {
     DLLOVERRIDES)
       valid_dll_overrides "$2" || echo "not Wine override syntax" ;;
     ARGS)
-      # Space-separated arguments, each of A-Za-z0-9_+./:=,- only, so none can glob or quote.
-      case "$2" in *[!A-Za-z0-9_+./:=,\ -]*) echo "an argument with characters outside A-Za-z0-9_+./:=,-" ;; esac ;;
+      # Space-separated arguments, each of A-Za-z0-9_+./:=,@- only, so none can glob or quote.
+      case "$2" in *[!A-Za-z0-9_+./:=,@\ -]*) echo "an argument with characters outside A-Za-z0-9_+./:=,@-" ;; esac ;;
+    EXE)
+      # A path inside the game folder, / between folders; 0 starts what Steam starts.
+      case "$2" in
+        0) ;;
+        /*|*\\*|.|..|./*|../*|*/.|*/..|*/./*|*/../*|*//*|*/) echo "not a path inside the game folder" ;;
+        *[!A-Za-z0-9\ _+.,\(\)/-]*) echo "a character outside A-Za-z0-9 _+.,()/-" ;;
+        *.[eE][xX][eE]) ;;
+        *) echo "not an .exe" ;;
+      esac ;;
+    EXE_FROM)
+      case "$2" in
+        */*|*\\*|.*) echo "not a file name" ;;
+        *[!A-Za-z0-9\ _+.,\(\)-]*) echo "a character outside A-Za-z0-9 _+.,()-" ;;
+        *.[eE][xX][eE]) ;;
+        *) echo "not an .exe" ;;
+      esac ;;
     MTL_HUD_ENABLED|WINEDEBUG|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX) ;;
     ROSETTA_ADVERTISE_AVX)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
+    MOD_LOADERS)
+      case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     DXMT_?*|DXVK_?*|MVK_?*|VKD3D_?*|D3DM_?*|STAGING_?*) ;;
+    ANTICHEAT)
+      case "$2" in eac|battleye|ricochet|vanguard|ace|xigncode3|nprotect|javelin|denuvo|other) ;;
+        *) echo "not eac, battleye, ricochet, vanguard, ace, xigncode3, nprotect, javelin, denuvo or other" ;; esac ;;
     *) echo "not on the allow-list" ;;
   esac
 }
@@ -472,7 +671,7 @@ gamefix_read() {
     fi
     # The keys that set a BRIDGEPLAY_ variable also take its full name: BRIDGEPLAY_RETINA=1 is RETINA=1.
     case "$key" in
-      BRIDGEPLAY_STDOUT_NULL|BRIDGEPLAY_VSYNC|BRIDGEPLAY_GAME_MODE|BRIDGEPLAY_HIDE_WINE_EXPORTS|BRIDGEPLAY_RETINA|BRIDGEPLAY_FRAMEGEN|BRIDGEPLAY_FRAMEGEN_?*|BRIDGEPLAY_PERF_OVERLAY|BRIDGEPLAY_FPS_LIMIT|BRIDGEPLAY_FPS_LIMIT_OFF|BRIDGEPLAY_SCALING_FILTER)
+      BRIDGEPLAY_STDOUT_NULL|BRIDGEPLAY_VSYNC|BRIDGEPLAY_GAME_MODE|BRIDGEPLAY_HIDE_WINE_EXPORTS|BRIDGEPLAY_NVAPI|BRIDGEPLAY_RETINA|BRIDGEPLAY_FRAMEGEN|BRIDGEPLAY_FRAMEGEN_?*|BRIDGEPLAY_PERF_OVERLAY|BRIDGEPLAY_FPS_LIMIT|BRIDGEPLAY_FPS_LIMIT_OFF|BRIDGEPLAY_SCALING_FILTER|BRIDGEPLAY_SUSTAINED|BRIDGEPLAY_EXE|BRIDGEPLAY_EXE_FROM)
         key=${key#BRIDGEPLAY_} ;;
     esac
     value=${line#*=}
@@ -518,6 +717,11 @@ load_gamefixes() {
       DLSS_FG) gamefix_dlss_fg=$value; gamefix_log "DLSS_FG=$value from the $from conf" ;;
       ROCKSTAR_SHIM) gamefix_rockstar_shim=$value; gamefix_log "ROCKSTAR_SHIM=$value from the $from conf" ;;
       INT2E_SHIM) gamefix_int2e_shim=$value; gamefix_log "INT2E_SHIM=$value from the $from conf" ;;
+      # Read by kernel_anticheat_notice, never exported.
+      ANTICHEAT) gamefix_anticheat=$value; gamefix_log "ANTICHEAT=$value from the $from conf" ;;
+      # Read by launcher_skip, which the launch options can override.
+      EXE) gamefix_exe=$value; gamefix_log "EXE=$value from the $from conf" ;;
+      EXE_FROM) gamefix_exe_from=$value; gamefix_log "EXE_FROM=$value from the $from conf" ;;
       STDOUT_NULL) gamefix_apply_env NOTPROTON_STDOUT_NULL "$value" "$from" ;;
       VSYNC) gamefix_apply_env NOTPROTON_VSYNC "$value" "$from" ;;
       GAME_MODE) gamefix_apply_env NOTPROTON_GAME_MODE "$value" "$from" ;;
@@ -532,11 +736,244 @@ load_gamefixes() {
       RETINA) gamefix_apply_env NOTPROTON_RETINA "$value" "$from" ;;
       # Steam reads SteamDeck in mixed case, which a conf key cannot spell.
       STEAMDECK) gamefix_apply_env SteamDeck "$value" "$from" ;;
-      FRAMEGEN|FRAMEGEN_QUALITY|FRAMEGEN_UI|FRAMEGEN_FALLBACK|FRAMEGEN_ENGINE|PERF_OVERLAY|FPS_LIMIT|FPS_LIMIT_OFF|SCALING_FILTER)
+      MOD_LOADERS) gamefix_apply_env NOTPROTON_MOD_LOADERS "$value" "$from" ;;
+      FRAMEGEN|FRAMEGEN_QUALITY|FRAMEGEN_UI|FRAMEGEN_FALLBACK|FRAMEGEN_ENGINE|PERF_OVERLAY|FPS_LIMIT|FPS_LIMIT_OFF|SCALING_FILTER|SUSTAINED)
         gamefix_apply_env "NOTPROTON_$key" "$value" "$from" ;;
       *) gamefix_apply_env "$key" "$value" "$from" ;;
     esac
   done
+  # Report an NVIDIA GPU in Steam Properties writes BRIDGEPLAY_NVAPI, which wins over every conf.
+  case "${NOTPROTON_NVAPI-}" in
+    '') ;;
+    0|1) gamefix_nvapi=$NOTPROTON_NVAPI; gamefix_log "NVAPI=$NOTPROTON_NVAPI from the launch options" ;;
+    *) gamefix_log "BRIDGEPLAY_NVAPI in the launch options ignored: not 0 or 1" ;;
+  esac
+}
+
+# Prints the main display's size as "width height", nothing when system_profiler does not
+# say: points, or pixels in Retina mode, the sizes Wine lists as the desktop. Its pixels are
+# NSScreen's backing size, the displays field of compatibility reports (GameReport.swift).
+# A full-screen game opens on the main display.
+main_display_size() {
+  if [ "$NOTPROTON_RETINA" = "1" ]; then size_key=_spdisplays_pixels; else size_key=_spdisplays_resolution; fi
+  system_profiler -json SPDisplaysDataType 2>/dev/null | awk -v key="\"$size_key\"" '
+    $1 == "\"_name\"" { size = ""; main = 0 }
+    $1 == key { v = $0; sub(/^[^:]*:[^0-9]*/, "", v); split(v, n, /[^0-9]+/); size = n[1] " " n[2] }
+    $1 == "\"spdisplays_main\"" && $3 ~ /spdisplays_yes/ { main = 1 }
+    main && size != "" { print size; exit }'
+}
+
+# ARGS=-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@ runs a game at the desktop size, so Wine
+# never switches the display to a mode the screen may not show.
+fill_display_args() {
+  case "$gamefix_args" in *@DISPLAY_WIDTH@* | *@DISPLAY_HEIGHT@*) ;; *) return 0 ;; esac
+  size=$(main_display_size) || size=""
+  case "$size" in
+    [1-9]*' '[1-9]*) case "$size" in *[!0-9\ ]*) size="" ;; esac ;;
+    *) size="" ;;
+  esac
+  if [ -z "$size" ]; then
+    echo "gamefix: ARGS dropped, the main display's size is unknown" >> "$log" 2>&1 || true
+    gamefix_args=""
+    return 0
+  fi
+  gamefix_args=$(printf '%s\n' "$gamefix_args" | sed "s/@DISPLAY_WIDTH@/${size% *}/g; s/@DISPLAY_HEIGHT@/${size#* }/g")
+  echo "gamefix: main display is ${size% *}x${size#* }, ARGS are $gamefix_args" >> "$log" 2>&1 || true
+}
+
+# gamefixes-default/<appid>.seed holds files a game needs before its first start, such as a
+# settings file it would otherwise create with values that break it. It is data, never shell
+# code: "[lf] path" or "[crlf] path" starts a file, a path under drive_c/users/steamuser, and
+# each "|text" line after it is one line of that file. "#" lines and blank lines are skipped.
+# The first file decides: if it holds data the player has their own setup and nothing is written.
+# Otherwise each file that is missing or empty is written and each one with data is kept, so a
+# profile Steam Cloud restored without the file that lists it still starts. A player's data is
+# never replaced; one malformed line or unsafe target and nothing is written.
+gameseed_log() {
+  echo "gamefix: seed: $*" >> "$log" 2>&1 || true
+}
+
+gameseed_path_ok() {
+  case "$1" in
+    '' | /* | */ | *//* | *\\* | . | .. | ./* | ../* | */. | */.. | */./* | */../*) return 1 ;;
+    *[[:cntrl:]]*) return 1 ;;
+  esac
+  [ "${#1}" -le 400 ]
+}
+
+# Parses the seed into "$gameseed_list" (one "mode<TAB>path" per file). Returns 1 on any fault.
+gameseed_parse() {
+  gameseed_list="" gameseed_lclist=""
+  gameseed_in_file=0
+  gameseed_lineno=0
+  gameseed_tab=$(printf '\t')
+  while IFS= read -r gameseed_line || [ -n "$gameseed_line" ]; do
+    gameseed_lineno=$((gameseed_lineno + 1))
+    case "$gameseed_line" in *"$(printf '\r')") gameseed_line=${gameseed_line%?} ;; esac
+    case "$gameseed_line" in
+      '' | '#'*) continue ;;
+      *[[:cntrl:]]*) gameseed_log "line $gameseed_lineno has a control character, nothing seeded"; return 1 ;;
+      '|'*)
+        if [ "$gameseed_in_file" -eq 0 ]; then gameseed_log "line $gameseed_lineno is text before any file, nothing seeded"; return 1; fi
+        [ "${#gameseed_line}" -le 1025 ] || { gameseed_log "line $gameseed_lineno is over 1024 characters, nothing seeded"; return 1; } ;;
+      '[lf] '* | '[crlf] '*)
+        gameseed_mode=${gameseed_line%%]*}; gameseed_mode=${gameseed_mode#[}
+        gameseed_path=${gameseed_line#*] }
+        if ! gameseed_path_ok "$gameseed_path"; then gameseed_log "line $gameseed_lineno names an unsafe path, nothing seeded"; return 1; fi
+        # Names that differ only in case are one file on a case-insensitive volume.
+        gameseed_lc=$(printf '%s' "$gameseed_path" | tr '[:upper:]' '[:lower:]')
+        case "
+$gameseed_lclist" in *"
+$gameseed_lc
+"*) gameseed_log "line $gameseed_lineno names $gameseed_path twice, nothing seeded"; return 1 ;; esac
+        # A path can't be both a file and another path's folder.
+        while IFS= read -r gameseed_other; do
+          [ -n "$gameseed_other" ] || continue
+          gameseed_nested=0
+          case "$gameseed_lc/" in "$gameseed_other/"*) gameseed_nested=1 ;; esac
+          case "$gameseed_other/" in "$gameseed_lc/"*) gameseed_nested=1 ;; esac
+          if [ "$gameseed_nested" -eq 1 ]; then
+            gameseed_log "line $gameseed_lineno names $gameseed_path inside another file's path, nothing seeded"; return 1
+          fi
+        done <<EOF
+$gameseed_lclist
+EOF
+        gameseed_lclist="$gameseed_lclist$gameseed_lc
+"
+        gameseed_list="$gameseed_list$gameseed_mode$gameseed_tab$gameseed_path
+"
+        gameseed_in_file=1 ;;
+      *) gameseed_log "line $gameseed_lineno is not a file, a |text line or a comment, nothing seeded"; return 1 ;;
+    esac
+  done < "$1"
+  [ -n "$gameseed_list" ] || { gameseed_log "names no files"; return 1; }
+}
+
+# The deepest existing folder above $1 must resolve inside the profile, and $1 itself must be
+# missing or an empty regular file that is not a link.
+gameseed_target_state() {
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then echo unsafe; return 0; fi
+  gameseed_dir=${1%/*}
+  while [ ! -d "$gameseed_dir" ]; do
+    if [ -e "$gameseed_dir" ] || [ -L "$gameseed_dir" ]; then echo unsafe; return 0; fi
+    gameseed_dir=${gameseed_dir%/*}
+  done
+  gameseed_real=$(cd -P "$gameseed_dir" 2>/dev/null && pwd -P) || { echo unsafe; return 0; }
+  case "$gameseed_real/" in "$gameseed_root_real"/*) ;; *) echo unsafe; return 0 ;; esac
+  if [ -s "$1" ]; then echo kept; elif [ -e "$1" ]; then echo empty; else echo free; fi
+}
+
+gameseed_write() {
+  gameseed_mode=$1 gameseed_path=$2 gameseed_target=$3
+  gameseed_how=missing
+  case "
+$gameseed_empty" in *"
+$gameseed_path
+"*) gameseed_how=empty ;; esac
+  mkdir -p "${gameseed_target%/*}" || return 1
+  # mktemp makes a new file and never follows a name that is already there.
+  gameseed_tmp=$(mktemp "${gameseed_target%/*}/.bridgeplay-seed.XXXXXX" 2>/dev/null) || return 1
+  if chmod "$(printf '%o' $((0666 & ~$(umask))))" "$gameseed_tmp" && awk -v want="$gameseed_path" -v crlf="$([ "$gameseed_mode" = crlf ] && echo 1)" '
+    { sub(/\r$/, "") }
+    /^\[(lf|crlf)\] / { on = (substr($0, index($0, "] ") + 2) == want); next }
+    on && /^\|/ { printf "%s%s", substr($0, 2), (crlf ? "\r\n" : "\n") }' "$4" > "$gameseed_tmp"; then
+    if [ "$gameseed_how" = empty ]; then
+      # The check saw an empty file: it holds nothing to lose, the game hasn't started yet
+      # and Steam runs one copy of it.
+      mv -f "$gameseed_tmp" "$gameseed_target" && return 0
+    elif ln "$gameseed_tmp" "$gameseed_target" 2>/dev/null; then
+      # A hard link fails instead of replacing a file that appeared since the check.
+      rm -f "$gameseed_tmp"; return 0
+    fi
+  fi
+  rm -f "$gameseed_tmp"
+  return 1
+}
+
+seed_game_files() {
+  [ "$verb" = waitforexitandrun ] || return 0
+  case "$app_id" in '' | 0 | *[!0-9]*) return 0 ;; esac
+  gameseed_file="$np_support/gamefixes-default/$app_id.seed"
+  [ -f "$gameseed_file" ] || return 0
+  if [ ! -r "$gameseed_file" ] || [ "$(stat -f %z "$gameseed_file" 2>/dev/null || echo 0)" -gt 65536 ]; then
+    gameseed_log "$gameseed_file is unreadable or over 64 KiB, ignored"; return 0
+  fi
+  gameseed_root="$WINEPREFIX/drive_c/users/steamuser"
+  gameseed_root_real=$(cd -P "$gameseed_root" 2>/dev/null && pwd -P) || { gameseed_log "no steamuser profile, nothing seeded"; return 0; }
+  # A steamuser that is itself a link must still land inside the prefix.
+  gameseed_prefix_real=$(cd -P "$WINEPREFIX" 2>/dev/null && pwd -P) || return 0
+  case "$gameseed_root_real/" in
+    "$gameseed_prefix_real"/*) ;;
+    *) gameseed_log "the steamuser profile leads outside the prefix, nothing seeded"; return 0 ;;
+  esac
+  gameseed_parse "$gameseed_file" || return 0
+  gameseed_tab=$(printf '\t')
+  gameseed_first=1
+  gameseed_kept="" gameseed_unsafe="" gameseed_empty=""
+  while IFS="$gameseed_tab" read -r gameseed_mode gameseed_path; do
+    [ -n "$gameseed_path" ] || continue
+    case "$(gameseed_target_state "$gameseed_root/$gameseed_path")" in
+      unsafe)
+        # Never written through; the other files still are.
+        gameseed_log "$gameseed_path is a link, a folder or outside the profile, left alone"
+        gameseed_unsafe="$gameseed_unsafe$gameseed_path
+" ;;
+      empty) gameseed_empty="$gameseed_empty$gameseed_path
+" ;;
+      kept)
+        if [ "$gameseed_first" -eq 1 ]; then
+          gameseed_log "the game's own $gameseed_path is there, nothing seeded"
+          return 0
+        fi
+        gameseed_kept="$gameseed_kept$gameseed_path
+" ;;
+    esac
+    gameseed_first=0
+  done <<EOF
+$gameseed_list
+EOF
+  # The first file is written last and only when every other file is in place, so a failed
+  # write leaves it missing and the next launch tries again.
+  gameseed_head="" gameseed_failed=""
+  while IFS="$gameseed_tab" read -r gameseed_mode gameseed_path; do
+    [ -n "$gameseed_path" ] || continue
+    if [ -z "$gameseed_head" ]; then
+      gameseed_head="$gameseed_mode$gameseed_tab$gameseed_path"; continue
+    fi
+    case "
+$gameseed_kept" in
+      *"
+$gameseed_path
+"*) gameseed_log "kept the game's own $gameseed_path"; continue ;;
+    esac
+    case "
+$gameseed_unsafe" in
+      *"
+$gameseed_path
+"*) gameseed_failed=$gameseed_path; continue ;;
+    esac
+    if gameseed_write "$gameseed_mode" "$gameseed_path" "$gameseed_root/$gameseed_path" "$gameseed_file"; then
+      gameseed_log "wrote $gameseed_path"
+    else
+      gameseed_log "could not write $gameseed_path"; gameseed_failed=$gameseed_path
+    fi
+  done <<EOF
+$gameseed_list
+EOF
+  gameseed_mode=${gameseed_head%%"$gameseed_tab"*} gameseed_path=${gameseed_head#*"$gameseed_tab"}
+  case "
+$gameseed_unsafe" in
+    *"
+$gameseed_path
+"*) return 0 ;;
+  esac
+  if [ -n "$gameseed_failed" ]; then
+    gameseed_log "left $gameseed_path out so the next launch tries again"
+  elif gameseed_write "$gameseed_mode" "$gameseed_path" "$gameseed_root/$gameseed_path" "$gameseed_file"; then
+    gameseed_log "wrote $gameseed_path"
+  else
+    gameseed_log "could not write $gameseed_path"
+  fi
 }
 
 # Launch options > gamefix MSYNC > an engine with msync > the prefix's last choice > off.
@@ -673,7 +1110,31 @@ pe_rva_offset() {
 # A game whose exe imports d3d12.dll is D3D12, which needs Wine's own dxgi (vkd3d), since
 # DXMT's dxgi refuses swap chains for devices it did not make. Only the static import
 # table counts, and anything that does not parse as a PE detects nothing.
+# Whether the game's exe imports d3d12.dll, worked out once per exe: per run, and with launch
+# stamps across launches.
 imports_d3d12() {
+  pe_key="$1 $(stat -f '%d:%i:%z:%Fm:%Fc' "$1" 2>/dev/null)"
+  if [ -n "${np_pe_result:-}" ] && [ "$pe_key" = "${np_pe_key:-}" ]; then
+    return "$np_pe_result"
+  fi
+  pe_result=1
+  if [ "${np_stamps_ready:-0}" = 1 ]; then
+    stamp_key "$pe_key"
+    if stamp_hit "pe-$verb" 0; then
+      pe_result=0
+    elif ! stamp_hit "pe-$verb" 1; then
+      ! pe_imports_d3d12 "$1" || pe_result=0
+      stamp_put "pe-$verb" "$pe_result"
+    fi
+  else
+    ! pe_imports_d3d12 "$1" || pe_result=0
+  fi
+  np_pe_key=$pe_key
+  np_pe_result=$pe_result
+  return "$pe_result"
+}
+
+pe_imports_d3d12() {
   pe=$1
   [ -f "$pe" ] || return 1
   pe_size=$(stat -f %z "$pe" 2>/dev/null) || return 1
@@ -772,6 +1233,12 @@ select_backend() {
     backend_from=default
   fi
   backend=$wanted
+  # A conf Bridgeplay ships names a backend for the engines that have it (BACKEND=wined3d for
+  # the ones without D3DMetal), so on another engine the next one is the plan, not a fallback.
+  shipped_choice=""
+  case "$backend_from" in "BACKEND in the default conf"|"BACKEND in the shipped-global conf")
+    shipped_choice=${gamefix_from_BACKEND} ;;
+  esac
   while ! backend_available "$backend"; do
     case "$backend" in
       d3dmetal) why="no d3dmetal.enabled marker"; next=dxmt ;;
@@ -781,8 +1248,14 @@ select_backend() {
         why="no x86_64 DLLs in notproton-backends/$backend"
         if d3dmetal_engine; then next=d3dmetal; else next=wined3d; fi ;;
     esac
-    graphics_log "$backend is not available ($why), falling back to $next"
-    backend_from="$backend_from, fell back from $backend"
+    if [ -n "$shipped_choice" ]; then
+      graphics_log "the $shipped_choice conf's BACKEND=$backend is for engines that have it, this one does not ($why), so the game runs on $next"
+      backend_from="the $shipped_choice conf's BACKEND=$backend is for other engines"
+      shipped_choice=""
+    else
+      graphics_log "$backend is not available ($why), falling back to $next"
+      backend_from="$backend_from, fell back from $backend"
+    fi
     backend=$next
   done
   # A game whose exe imports d3d12.dll is a D3D12 game.
@@ -791,6 +1264,41 @@ select_backend() {
     backend_from="$backend_from, moved to d3dmetal because the game imports d3d12.dll"
     backend=d3dmetal
   fi
+}
+
+# Wine through FEX has no D3DMetal and no Direct3D 12 (its DXMT is Direct3D 10 and 11). A game
+# that needs either is told so once per prefix and build, in a notification beside the launch,
+# and the log says it every launch. The Rosetta tool of the same CrossOver has both.
+fex_graphics_notice() {
+  [ "${wine_unix##*/}" = aarch64-unix ] && [ "$verb" = waitforexitandrun ] || return 0
+  if imports_d3d12 "$1"; then
+    graphics_log "the game imports d3d12.dll, and Wine through FEX has no Direct3D 12 yet, so it may quit or stay black"
+    fex_title="This game needs Direct3D 12"
+    fex_body="FEX can't run it. Pick this CrossOver's Rosetta tool in Steam."
+  else
+    case " $np_dropped " in *" CX_GRAPHICS_BACKEND=d3dmetal "*) ;; *) return 0 ;; esac
+    graphics_log "D3DMetal was asked for, and Wine through FEX has none, so the engine picks the graphics"
+    fex_title="D3DMetal is off on FEX"
+    fex_body="To use it, pick this CrossOver's Rosetta tool in Steam."
+  fi
+  fex_mark="$STEAM_COMPAT_DATA_PATH/bridgeplay-fex-noticed"
+  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ "$(sed -n 1p "$fex_mark" 2>/dev/null)" != "$np_build" ] || return 0
+  printf '%s\n' "$np_build" > "$fex_mark" 2>/dev/null || true
+  notify_user "$fex_title" "$fex_body"
+}
+
+# WineCX without Apple's Game Porting Toolkit runs a Direct3D 12 game on Wine's own Direct3D 12,
+# which few games get far on. It is told once per prefix and build where to get the toolkit;
+# adding it later relinks the engine in place. CrossOver (no notproton-backends) has its own.
+toolkit_graphics_notice() {
+  [ "$verb" = waitforexitandrun ] && [ "${wine_unix##*/}" != aarch64-unix ] || return 0
+  [ "$backend" = wined3d ] && [ -d "$backend_root" ] && ! d3dmetal_engine || return 0
+  imports_d3d12 "$1" || return 0
+  graphics_log "the game imports d3d12.dll and this engine has no Game Porting Toolkit, so it runs on Wine's own Direct3D 12"
+  toolkit_mark="$STEAM_COMPAT_DATA_PATH/bridgeplay-toolkit-noticed"
+  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ "$(sed -n 1p "$toolkit_mark" 2>/dev/null)" != "$np_build" ] || return 0
+  printf '%s\n' "$np_build" > "$toolkit_mark" 2>/dev/null || true
+  notify_user "This game uses DirectX 12" "Get Apple's Game Porting Toolkit, then click Rescan in Bridgeplay's Status."
 }
 
 # Returns 0 when the destination already matches or was replaced.
@@ -838,6 +1346,18 @@ restore_stock_dll() {
 
 # Copies the chosen backend's DLLs into the prefix and sets them native, and sets every
 # other DLL a backend could have left there builtin.
+# Every file the staging below reads or writes, and what it chose.
+backend_inputs() {
+  printf '%s\n' "$backend $backend_root $d3d12_stub" "$managed" "$shipped"
+  ! d3dmetal_engine || echo d3dmetal
+  for name in $managed; do
+    stat -f '%N %d:%i:%z:%Fm:%Fc' "$WINEPREFIX/drive_c/windows/system32/$name.dll" \
+      "$WINEPREFIX/drive_c/windows/syswow64/$name.dll" "$CX_ROOT/lib/wine/x86_64-windows/$name.dll" \
+      "$CX_ROOT/lib/wine/i386-windows/$name.dll" 2>/dev/null || echo "$name -"
+  done
+  [ ! -d "$backend_root" ] || find "$backend_root" \( -type f -o -type l \) -exec stat -f '%N %d:%i:%z:%Fm:%Fc' {} + 2>/dev/null | LC_ALL=C sort
+}
+
 activate_backend() {
   backend_overrides=""
   [ "$backend" != dxmt-builtin ] || return 0
@@ -858,7 +1378,17 @@ activate_backend() {
     fi
   fi
   staging_failed=0
+  backend_warned=0
+  backend_stamped=0
+  if [ "${np_stamps_ready:-0}" = 1 ]; then
+    stamp_key "$(backend_inputs)"
+    if stamp_hit backend; then
+      backend_stamped=1
+      graphics_log "$backend DLLs in the prefix unchanged since the last good launch, not staged again"
+    fi
+  fi
   for pair in x86_64-windows:system32 i386-windows:syswow64; do
+    [ "$backend_stamped" = 0 ] || break
     arch=${pair%%:*}
     dir="$WINEPREFIX/drive_c/windows/${pair##*:}"
     [ -n "$WINEPREFIX" ] && [ -d "$dir" ] || continue
@@ -878,17 +1408,17 @@ activate_backend() {
           fi ;;
         *)
           restore_stock_dll "$arch" "$name" "$dir/$name.dll" \
-            || graphics_log "could not restore Wine's $arch/$name.dll in the prefix" ;;
+            || { backend_warned=1; graphics_log "could not restore Wine's $arch/$name.dll in the prefix"; } ;;
       esac
     done
   done
   # d3d12 is managed only on a D3DMetal engine, so a stub left from before the engine's
   # D3DMetal was unlinked goes back to Wine's copy here.
   stub="$backend_root/d3d12-stub/x86_64-windows/d3d12.dll"
-  if ! d3dmetal_engine && [ -n "$WINEPREFIX" ] && [ -f "$stub" ] \
+  if [ "$backend_stamped" = 0 ] && ! d3dmetal_engine && [ -n "$WINEPREFIX" ] && [ -f "$stub" ] \
     && cmp -s "$stub" "$WINEPREFIX/drive_c/windows/system32/d3d12.dll"; then
     restore_stock_dll x86_64-windows d3d12 "$WINEPREFIX/drive_c/windows/system32/d3d12.dll" \
-      || graphics_log "could not restore Wine's x86_64-windows/d3d12.dll in the prefix"
+      || { backend_warned=1; graphics_log "could not restore Wine's x86_64-windows/d3d12.dll in the prefix"; }
   fi
   if [ "$staging_failed" -eq 1 ]; then
     if d3dmetal_engine; then next=d3dmetal; else next=wined3d; fi
@@ -897,6 +1427,10 @@ activate_backend() {
     backend_from="$backend_from, fell back after staging failed"
     activate_backend
     return
+  fi
+  if [ "$backend_stamped" = 0 ] && [ "$backend_warned" = 0 ] && [ "${np_stamps_ready:-0}" = 1 ]; then
+    stamp_key "$(backend_inputs)"
+    stamp_put backend
   fi
   native=""
   builtin=""
@@ -1312,6 +1846,95 @@ record_backend() {
   fi
 }
 
+# The files (f) and folders (d) in folder $1, lowercased, one "f name" or "d name" per line.
+ml_list() {
+  for ml_entry in "$1"/*; do
+    if [ -f "$ml_entry" ]; then printf 'f %s\n' "${ml_entry##*/}"
+    elif [ -d "$ml_entry" ]; then printf 'd %s\n' "${ml_entry##*/}"
+    fi
+  done | tr '[:upper:]' '[:lower:]'
+}
+
+# Whether ml_list's listing in ml_names has a file (f) or folder (d) named $2, in any case.
+ml_is() {
+  case "$ml_names" in *"
+$1 $2
+"*) return 0 ;; esac
+  return 1
+}
+
+# A mod loader is a proxy DLL beside the game that Wine passes over for its own builtin. A
+# proxy gets n,b only beside its loader's own files, so a DLL the game ships stays as it is.
+# dxgi and d3d11 belong to the backend and are never touched. Names match in any case, as
+# Windows does, so WinHttp.dll and bepinex/ count on a case-sensitive volume too. One listing
+# of the folder and, when a proxy is there, one glob for .asi files per folder.
+mod_loader_dir() {
+  ml_found=""
+  ml_names="
+$(ml_list "$1")
+"
+  for ml_name in winhttp version dinput8; do
+    case " $ml_seen " in *" $ml_name "*) continue ;; esac
+    if ml_is f "$ml_name.dll"; then ml_found="$ml_found $ml_name"; fi
+  done
+  [ -n "$ml_found" ] || return 0
+  ml_asi=0
+  for ml_dir in "$1" "$1"/[sS][cC][rR][iI][pP][tT][sS] "$1"/[pP][lL][uU][gG][iI][nN][sS]; do
+    for ml_file in "$ml_dir"/*.[aA][sS][iI]; do
+      if [ -f "$ml_file" ]; then ml_asi=1; break 2; fi
+    done
+  done
+  ml_any=0
+  for ml_name in $ml_found; do
+    ml_loader=""
+    case $ml_name in
+      winhttp|version)
+        if ml_is d bepinex; then ml_loader=BepInEx
+        elif ml_is f doorstop_config.ini; then ml_loader="Unity Doorstop"
+        elif ml_is d melonloader; then ml_loader=MelonLoader
+        fi ;;
+      dinput8)
+        if ml_is f scripthookv.dll || ml_is f scripthookrdr2.dll; then ml_loader="Script Hook"; fi ;;
+    esac
+    [ -n "$ml_loader" ] || [ "$ml_asi" = 0 ] || ml_loader="an ASI loader"
+    if [ -z "$ml_loader" ]; then
+      gamefix_log "mod loader: $ml_name.dll in $1 matches no known loader, left to Wine's default"
+      continue
+    fi
+    ml_seen="$ml_seen $ml_name" ml_any=1
+    case ";$gamefix_dlloverrides;" in
+      *[\;,]"$ml_name"[=,]*)
+        gamefix_log "mod loader: $ml_loader in $1, $ml_name already set by DLLOVERRIDES or a shim"
+        continue ;;
+    esac
+    ml_overrides="${ml_overrides:+$ml_overrides;}$ml_name=n,b"
+    gamefix_log "mod loader: $ml_loader in $1, $ml_name=n,b"
+  done
+  [ "$ml_any" = 1 ] || return 0
+  for ml_name in dxgi d3d11; do
+    ! ml_is f "$ml_name.dll" || gamefix_log "mod loader: $ml_name.dll in $1 left to the ${backend:-engine} backend"
+  done
+}
+
+# Before the conf's DLLOVERRIDES, so a conf and the launch options still win per DLL.
+# BRIDGEPLAY_MOD_LOADERS=0 or MOD_LOADERS=0 in a conf turns it off.
+detect_mod_loaders() {
+  [ "$verb" = waitforexitandrun ] && [ -f "$1" ] || return 0
+  case "$1" in */*) ;; *) return 0 ;; esac
+  if [ "${NOTPROTON_MOD_LOADERS:-1}" = 0 ]; then
+    gamefix_log "mod loader: detection off (MOD_LOADERS=0)"
+    return 0
+  fi
+  ml_seen="" ml_overrides=""
+  mod_loader_dir "${1%/*}"
+  # A launcher in the install folder starting a game below it: the folder itself too.
+  if [ -n "${STEAM_COMPAT_INSTALL_PATH:-}" ] && [ "$STEAM_COMPAT_INSTALL_PATH" != "${1%/*}" ] \
+    && [ -d "$STEAM_COMPAT_INSTALL_PATH" ]; then
+    mod_loader_dir "$STEAM_COMPAT_INSTALL_PATH"
+  fi
+  [ -z "$ml_overrides" ] || gamefix_dlloverrides="$ml_overrides${gamefix_dlloverrides:+;$gamefix_dlloverrides}"
+}
+
 # Last entry wins: backend, then the gamefix conf, then the launch options.
 compose_dll_overrides() {
   composed=$backend_overrides
@@ -1444,15 +2067,78 @@ preview_name() {
 running_name() {
   run_name=$1
   case "$run_name" in *" - Rosetta" | *" - FEX") run_name=${run_name% - *} ;; esac
-  printf '%s, running through %s' "$(preview_name "$run_name")" "$2"
+  alert_text "{1}, running through {2}" "$(preview_name "$run_name")" "$2"
+}
+
+# The player's language for alerts: Bridgeplay's own language setting, else the Mac's first
+# language the alerts have, else English, as the app picks its own. Asked once per launch.
+alert_language() {
+  [ -z "${np_alert_lang:-}" ] || return 0
+  np_alert_lang=en
+  for al_domain in com.bridgeplay.Bridgeplay -g; do
+    al_pick=$(defaults read "$al_domain" AppleLanguages 2>/dev/null 7>&- 8>&- 9>&- |
+      tr -d ' \t",()' | tr '[:upper:]_' '[:lower:]-' | while IFS= read -r al_line; do
+        case "$al_line" in
+          (en | en-*) echo en ;;
+          (it | it-*) echo it ;;
+          (ru | ru-*) echo ru ;;
+          (zh-hans | zh-hans-* | zh-cn | zh-sg) echo zh-Hans ;;
+          (*) continue ;;
+        esac
+        break
+      done) || al_pick=""
+    [ -z "$al_pick" ] || { np_alert_lang=$al_pick; return 0; }
+  done
+}
+
+# alert_text <English> [arg...]: the text in the player's language, from the table the dylib
+# writes beside this script (taken from the app's catalogue), else the English. {1} to {9}
+# become the args, in one pass, so an arg is never read as a placeholder.
+alert_text() {
+  alert_language
+  at_text=""
+  at_table="${np_tool_dir:-}/bridgeplay-alerts.tsv"
+  if [ "$np_alert_lang" != en ] && [ -f "$at_table" ]; then
+    at_text=$(AT_LANG=$np_alert_lang AT_KEY=$1 LC_ALL=C awk -F '\t' \
+      '$1 == ENVIRON["AT_LANG"] && $2 == ENVIRON["AT_KEY"] { gsub(/\\n/, "\n", $3); print $3; exit }' \
+      "$at_table" 2>/dev/null 7>&- 8>&- 9>&-) || at_text=""
+  fi
+  [ -n "$at_text" ] || at_text=$1
+  shift
+  at_out=""
+  while :; do
+    case "$at_text" in *"{"[1-9]"}"*) ;; *) break ;; esac
+    at_pre=${at_text%%"{"[1-9]"}"*}
+    at_text=${at_text#"$at_pre"}
+    at_n=${at_text#"{"}
+    at_n=${at_n%%"}"*}
+    at_text=${at_text#"{$at_n}"}
+    at_arg=""
+    eval "at_arg=\${$at_n-}"
+    at_out=$at_out$at_pre$at_arg
+  done
+  printf '%s' "$at_out$at_text"
+}
+
+# Two sentences, with the space Chinese goes without.
+alert_join() {
+  if [ -z "$1" ] || [ -z "$2" ]; then printf '%s' "$1$2"
+  elif [ "${np_alert_lang:-en}" = zh-Hans ]; then printf '%s%s' "$1" "$2"
+  else printf '%s %s' "$1" "$2"; fi
 }
 
 # Steam passes "run" for helpers such as install scripts, which get no dialog.
+# $1 is the title and $2 the message in English; {1} to {9} in them become $3 onwards.
 show_alert() {
   [ "$verb" != run ] || return 0
   launch_step dialog
   exec 8>&- 9>&-
-  osascript - "$1" "$2" >/dev/null 2>&1 <<'APPLESCRIPT' || true
+  sa_title=$1 sa_body=$2
+  shift 2
+  alert_language
+  sa_title=$(alert_text "$sa_title" "$@")
+  sa_body=$(alert_text "$sa_body" "$@")
+  osascript - "$sa_title" "$sa_body" >/dev/null 2>&1 <<'APPLESCRIPT' || true
 on run argv
   display alert (item 1 of argv) message (item 2 of argv) as critical
 end run
@@ -1466,6 +2152,8 @@ APPLESCRIPT
 launch_progress() {
   [ "$verb" = waitforexitandrun ] && [ "$app_id" != 0 ] || return 0
   launch_step_file="$STEAM_COMPAT_DATA_PATH/bridgeplay-launch-step"
+  # The panel writes the time it saw the game's first window here, read when the game exits.
+  rm -f "$STEAM_COMPAT_DATA_PATH/bridgeplay-first-window" 2>/dev/null || true
   launch_step "$1"
   progress_app=$(cat "$np_support/app-executable" 2>/dev/null) || progress_app=""
   # An app from before the panel would open its main window for a flag it does not know.
@@ -1475,14 +2163,38 @@ launch_progress() {
       "$progress_app" --launch-progress "$STEAM_COMPAT_DATA_PATH" "$prefix_was_new" \
       "$np_support/launchers/$app_id/bridgeplay-wine.log" "$$" \
       < /dev/null > /dev/null 2>&1 7>&- 8>&- 9>&- &
+    np_panel_pid=$!
     echo "launch: progress panel started (new prefix: $prefix_was_new)" >> "$log" 2>&1 || true
   elif [ "$prefix_was_new" = 1 ]; then
-    notify_user "Getting this game ready" "The first launch sets the game up and prepares its graphics. It can take a few minutes, and the screen may stay black until it is ready."
+    notify_user "Getting this game ready" "The first launch may take a few minutes and show a black screen."
   fi
 }
 
 launch_step() {
   [ -z "${launch_step_file:-}" ] || printf '%s\n' "$1" > "$launch_step_file" 2>/dev/null || true
+}
+
+# After a game launch that went wrong, Bridgeplay's panel says why in the Status card's words,
+# with one next step (LaunchEnded.swift). The app reads the record just written and decides;
+# this only skips the ends that look like a normal quit. Like the rebuild, the app is
+# reparented to launchd and leaves Steam's process group, so Steam shows Play at once.
+# Without the app nothing is shown. Arguments: the outcome code, the record's window value.
+launch_ended() {
+  [ "$verb" = waitforexitandrun ] && [ "$app_id" != 0 ] && [ -n "$STEAM_COMPAT_DATA_PATH" ] || return 0
+  case "$1" in
+    ok | launch_services) return 0 ;;
+    # Stopped after a window, or with nothing watching: a normal quit as far as anyone knows.
+    stopped_from_steam) [ -z "$2" ] || return 0 ;;
+  esac
+  ended_app=$(cat "$np_support/app-executable" 2>/dev/null) || ended_app=""
+  # An app from before the panel would open its main window for a flag it does not know.
+  [ -x "$ended_app" ] && LC_ALL=C grep -q -a -F -- --launch-ended-panel "$ended_app" 2>/dev/null || return 0
+  (
+    env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
+      "$ended_app" --launch-ended-panel "$STEAM_COMPAT_DATA_PATH" \
+      < /dev/null > /dev/null 2>&1 5>&- 6>&- 7>&- 8>&- 9>&- &
+  )
+  echo "launch: why-it-stopped panel started ($1)" >> "$log" 2>&1 || true
 }
 
 # Prints 1 when Low Power Mode is on, 0 when off, nothing when pmset does not say. pmset's
@@ -1514,16 +2226,22 @@ low_power_notice() {
         ;;
     esac
     exec 7>&-
-    [ -z "$tell" ] || notify_user "Low Power Mode is on" "Games run slower while it is on. Turn it off in System Settings > Battery, or Energy on a desktop Mac."
+    [ -z "$tell" ] || notify_user "Low Power Mode is on" "Games run slower. Turn it off in System Settings > Battery or Energy."
   ) >/dev/null 2>&1 &
 }
 
 # Posted by the Bridgeplay app, so it carries Bridgeplay's name and icon; osascript (shown
-# as Script Editor) only when the app cannot be found. Never holds up the launch.
+# as Script Editor) only when the app cannot be found. Never holds up the launch. Takes what
+# show_alert takes, and posts it in the player's language.
 notify_user() {
   (
     exec 8>&- 9>&-
-    title="Bridgeplay" subtitle=$(alert_safe "$1") body=$(alert_safe "$2")
+    nu_title=$1 nu_body=$2
+    shift 2
+    alert_language
+    title="Bridgeplay"
+    subtitle=$(alert_safe "$(alert_text "$nu_title" "$@")")
+    body=$(alert_safe "$(alert_text "$nu_body" "$@")")
     open -n -g -b com.bridgeplay.Bridgeplay --args --notify "$title" "$subtitle" "$body" ||
       osascript -e "display notification \"$body\" with title \"$title\" subtitle \"$subtitle\""
   ) >/dev/null 2>&1 &
@@ -1540,9 +2258,12 @@ show_rebuild_failure() {
   [ "$verb" != run ] || return 0
   launch_step dialog
   exec 8>&- 9>&-
-  answer=$(osascript - "$log" <<'APPLESCRIPT'
+  alert_language
+  answer=$(osascript - "$(alert_text "Prefix rebuild failed")" "$(alert_text "Check bridgeplay-run.log at {1}." "$log")" \
+    "$(alert_text "Open Log")" "$(alert_text "OK")" <<'APPLESCRIPT'
 on run argv
-  set answer to display alert "Prefix rebuild failed!" message ("Check bridgeplay-run.log at " & (item 1 of argv) & ".") as critical buttons {"Open Log", "OK"} default button "OK"
+  set answer to display alert (item 1 of argv) message (item 2 of argv) as critical buttons {item 3 of argv, item 4 of argv} default button (item 4 of argv)
+  if button returned of answer is (item 3 of argv) then return "Open Log"
   return button returned of answer
 end run
 APPLESCRIPT
@@ -1571,22 +2292,56 @@ find_kernel_anticheat() {
     done
 }
 
+# The name of an ANTICHEAT gamefix id (docs/GAMEFIXES.md).
+anticheat_label() {
+  case "$1" in
+    eac) echo "Easy Anti-Cheat" ;;
+    battleye) echo "BattlEye" ;;
+    ricochet) echo "Ricochet" ;;
+    vanguard) echo "Vanguard" ;;
+    ace) echo "Anti-Cheat Expert" ;;
+    xigncode3) echo "XIGNCODE3" ;;
+    nprotect) echo "nProtect GameGuard" ;;
+    javelin) echo "EA Javelin" ;;
+    denuvo) echo "Denuvo Anti-Cheat" ;;
+    *) echo "an anti-cheat" ;;
+  esac
+}
+
 # Seconds the anti-cheat prompt waits. Steam shows the game as running until it is answered.
 kernel_anticheat_wait=90
+# Other Ways to Play in the prompt opens this: cloud gaming and Remote Play, with no service linked.
+anticheat_elsewhere_url="https://bridgeplay.dev/guides/anti-cheat-on-mac#alternatives"
 
-# Asks before a launch that cannot work and that could get the account banned. Only Launch
-# Anyway goes ahead: Don't Launch, no answer in time or a dialog that cannot show all exit
-# before Wine or the prefix is touched.
+# Asks before a launch that cannot work and that could get the account banned: a game whose
+# shipped gamefix names an anti-cheat a maintainer confirmed it cannot run with, then any game
+# with a kernel anti-cheat file. Only Launch Anyway goes ahead: Don't Launch, Other Ways to
+# Play, no answer in time or a dialog that cannot show all exit before Wine or the prefix is
+# touched.
 kernel_anticheat_notice() {
   [ "$verb" = waitforexitandrun ] || return 0
-  ka_found=$(find_kernel_anticheat "$STEAM_COMPAT_INSTALL_PATH")
-  [ -n "$ka_found" ] || return 0
-  echo "anticheat: found kernel anti-cheat $ka_found, whose driver Wine cannot load" >> "$log" 2>&1 || true
+  alert_language
+  if [ -n "${gamefix_anticheat:-}" ]; then
+    ka_label=$(anticheat_label "$gamefix_anticheat")
+    ka_found="$ka_label (gamefix)"
+    ka_text=$(alert_text "It uses {1}, which doesn't work on Mac. Playing online risks an account ban." "$(alert_text "$ka_label")")
+    echo "anticheat: ANTICHEAT=$gamefix_anticheat in this game's gamefix, confirmed by a maintainer" >> "$log" 2>&1 || true
+  else
+    ka_found=$(find_kernel_anticheat "$STEAM_COMPAT_INSTALL_PATH")
+    [ -n "$ka_found" ] || return 0
+    ka_text=$(alert_text "Wine can't load {1}. Playing online risks an account ban." "$ka_found")
+    echo "anticheat: found kernel anti-cheat $ka_found, whose driver Wine cannot load" >> "$log" 2>&1 || true
+  fi
   ka_status=0
-  answer=$(osascript - "$ka_found" "$kernel_anticheat_wait" 8>&- 9>&- 2>> "$log" <<'APPLESCRIPT'
+  # The dialog answers in English whatever its language, so the choices below stay as they are.
+  answer=$(osascript - "$kernel_anticheat_wait" "$(alert_text "Anti-cheat can't run")" "$ka_text" \
+    "$(alert_text "Other Ways to Play")" "$(alert_text "Launch Anyway")" "$(alert_text "Don't Launch")" 8>&- 9>&- 2>> "$log" <<'APPLESCRIPT'
 on run argv
-  set answer to display alert "This game's anti-cheat can't run" message ("It uses " & (item 1 of argv) & ", kernel anti-cheat that needs a Windows driver. Wine cannot load it, so the game will most likely quit at start. Playing online with it is at your own risk.") as critical buttons {"Launch Anyway", "Don't Launch"} default button "Don't Launch" giving up after ((item 2 of argv) as integer)
+  set answer to display alert (item 2 of argv) message (item 3 of argv) as critical buttons {item 4 of argv, item 5 of argv, item 6 of argv} default button (item 6 of argv) giving up after ((item 1 of argv) as integer)
   if gave up of answer then return "gave up"
+  if button returned of answer is (item 4 of argv) then return "Other Ways to Play"
+  if button returned of answer is (item 5 of argv) then return "Launch Anyway"
+  if button returned of answer is (item 6 of argv) then return "Don't Launch"
   return button returned of answer
 end run
 APPLESCRIPT
@@ -1596,6 +2351,9 @@ APPLESCRIPT
       echo "anticheat: the player chose Launch Anyway" >> "$log" 2>&1 || true
       return 0
       ;;
+    "0:Other Ways to Play")
+      ka_why="the player chose Other Ways to Play"
+      open "$anticheat_elsewhere_url" >/dev/null 2>&1 8>&- 9>&- || true ;;
     "0:Don't Launch") ka_why="the player chose Don't Launch" ;;
     "0:gave up") ka_why="no answer within ${kernel_anticheat_wait}s" ;;
     0:*) ka_why="the dialog returned no choice" ;;
@@ -1604,9 +2362,148 @@ APPLESCRIPT
   {
     echo "=== not launched: kernel anti-cheat, $ka_why ==="
     echo "=== exit summary: not launched, stopped before Wine started ==="
-    echo "=== exit cause: blocked: kernel anti-cheat $ka_found not confirmed, $ka_why ==="
+    echo "=== exit cause: blocked before launch: kernel anti-cheat $ka_found, $ka_why ==="
   } >> "$log" 2>&1 || true
+  np_outcome=anticheat_blocked
   exit 0
+}
+
+# The anti-cheat or DRM a launcher is there for, from its file name or the game folder, so
+# EXE never skips it. Prints nothing when the launcher only starts the game.
+launcher_needed() {
+  case "$(printf '%s' "$1" | tr '[:upper:]' '[:lower:]')" in
+    start_protected_game.exe | easyanticheat*.exe) echo "Easy Anti-Cheat"; return 0 ;;
+    *_be.exe | beservice*.exe | battleye*.exe) echo "BattlEye"; return 0 ;;
+    eaanticheat*.exe) echo "EA Javelin"; return 0 ;;
+    link2ea*.exe | eadesktop.exe | eabackgroundservice.exe | origin.exe) echo "the EA app"; return 0 ;;
+    upc.exe | uplay*.exe | ubisoftconnect*.exe | ubisoftgamelauncher*.exe) echo "Ubisoft Connect"; return 0 ;;
+    playgtav.exe | launcherpatcher.exe | rockstar*.exe | socialclub*.exe) echo "the Rockstar Games Launcher"; return 0 ;;
+  esac
+  [ -d "$2" ] || return 0
+  ln_dir=$(find "$2" -maxdepth 3 -type d \( -iname easyanticheat -o -iname easyanticheat_eos \
+    -o -iname battleye \) 2>/dev/null | head -n 1)
+  case "$(printf '%s' "${ln_dir##*/}" | tr '[:upper:]' '[:lower:]')" in
+    easyanticheat*) echo "Easy Anti-Cheat (${ln_dir##*/} folder)"; return 0 ;;
+    battleye) echo "BattlEye (${ln_dir##*/} folder)"; return 0 ;;
+  esac
+  find_kernel_anticheat "$2"
+}
+
+# A relative path under a folder, each part matched in any case when the exact spelling is
+# missing (a case-sensitive volume). Prints the file's path.
+find_in_game() {
+  fg_path=$1
+  fg_rest=$2
+  while [ -n "$fg_rest" ]; do
+    fg_part=${fg_rest%%/*}
+    case "$fg_rest" in */*) fg_rest=${fg_rest#*/} ;; *) fg_rest="" ;; esac
+    if [ -e "$fg_path/$fg_part" ]; then fg_path="$fg_path/$fg_part"; continue; fi
+    fg_want=$(printf '%s' "$fg_part" | tr '[:upper:]' '[:lower:]')
+    fg_hit=""
+    for fg_entry in "$fg_path"/*; do
+      [ -e "$fg_entry" ] || continue
+      if [ "$(printf '%s' "${fg_entry##*/}" | tr '[:upper:]' '[:lower:]')" = "$fg_want" ]; then
+        fg_hit=$fg_entry
+        break
+      fi
+    done
+    [ -n "$fg_hit" ] || return 1
+    fg_path=$fg_hit
+  done
+  [ -f "$fg_path" ] || return 1
+  printf '%s' "$fg_path"
+}
+
+# Follows a file's own symlinks, at most 20, and prints the path they end at.
+follow_file_links() {
+  fl_path=$1
+  fl_hops=0
+  while [ -L "$fl_path" ]; do
+    fl_hops=$((fl_hops + 1))
+    [ "$fl_hops" -le 20 ] || return 1
+    fl_link=$(readlink "$fl_path") || return 1
+    case "$fl_link" in
+      /*) fl_path=$fl_link ;;
+      *) fl_path=${fl_path%/*}/$fl_link ;;
+    esac
+  done
+  printf '%s\n' "$fl_path"
+}
+
+# EXE: start the game's own exe instead of a publisher launcher that fails under Wine. Sets
+# skip_exe and skip_cwd when the launch should change; every other case starts what Steam starts.
+launcher_skip() {
+  skip_exe=""
+  skip_cwd=""
+  sk_exe=$gamefix_exe
+  sk_from="the ${gamefix_from_EXE:-gamefix} conf"
+  sk_name=$gamefix_exe_from
+  if [ -n "${NOTPROTON_EXE+x}" ]; then
+    sk_why=$(gamefix_reason EXE "$NOTPROTON_EXE")
+    if [ -n "$sk_why" ]; then
+      gamefix_log "BRIDGEPLAY_EXE in the launch options ignored: $sk_why"
+    else
+      sk_exe=$NOTPROTON_EXE
+      sk_from="the launch options"
+    fi
+  fi
+  if [ -n "${NOTPROTON_EXE_FROM+x}" ]; then
+    sk_why=$(gamefix_reason EXE_FROM "$NOTPROTON_EXE_FROM")
+    if [ -n "$sk_why" ]; then
+      gamefix_log "BRIDGEPLAY_EXE_FROM in the launch options ignored: $sk_why"
+    else
+      sk_name=$NOTPROTON_EXE_FROM
+    fi
+  fi
+  [ -n "$sk_exe" ] || return 0
+  if [ "$sk_exe" = 0 ]; then
+    gamefix_log "EXE=0 from $sk_from, the launcher is not skipped"
+    return 0
+  fi
+  if [ "$verb" != waitforexitandrun ] || [ -z "$1" ]; then
+    gamefix_log "EXE not applied, $verb is not the game launch"
+    return 0
+  fi
+  sk_launched=${1##*/}
+  if [ -n "$sk_name" ] && [ "$(printf '%s' "$sk_launched" | tr '[:upper:]' '[:lower:]')" != \
+    "$(printf '%s' "$sk_name" | tr '[:upper:]' '[:lower:]')" ]; then
+    gamefix_log "EXE=$sk_exe not applied: Steam starts $sk_launched, not $sk_name"
+    return 0
+  fi
+  sk_root=$STEAM_COMPAT_INSTALL_PATH
+  if [ -z "$sk_root" ] || [ ! -d "$sk_root" ]; then
+    gamefix_log "EXE=$sk_exe not applied: no game folder"
+    return 0
+  fi
+  if ! sk_target=$(find_in_game "$sk_root" "$sk_exe"); then
+    gamefix_log "EXE=$sk_exe not applied: no such file in $sk_root, starting $sk_launched"
+    return 0
+  fi
+  # A symlink, to the folder or to the file itself, must not lead the launch out of the game folder.
+  sk_real_root=$(cd -P "$sk_root" 2>/dev/null && pwd -P) || sk_real_root=""
+  sk_real_dir=""
+  if sk_end=$(follow_file_links "$sk_target"); then
+    sk_real_dir=$(cd -P "${sk_end%/*}" 2>/dev/null && pwd -P) || sk_real_dir=""
+  fi
+  case "$sk_real_dir/" in
+    "$sk_real_root"/*) ;;
+    *)
+      gamefix_log "EXE=$sk_exe not applied: it leads outside $sk_root"
+      return 0 ;;
+  esac
+  if [ "$sk_target" -ef "$1" ]; then
+    gamefix_log "EXE=$sk_exe: Steam already starts it"
+    return 0
+  fi
+  sk_needed=$(launcher_needed "$sk_launched" "$sk_root")
+  if [ -n "$sk_needed" ]; then
+    gamefix_log "EXE=$sk_exe not applied: $sk_launched is kept, the game needs it for $sk_needed"
+    echo "=== launcher kept: $sk_launched starts $sk_needed, which EXE never skips ===" >> "$log" 2>&1 || true
+    return 0
+  fi
+  skip_exe=$sk_target
+  skip_cwd=${sk_target%/*}
+  echo "=== launcher skipped: starting $sk_exe instead of $sk_launched (EXE from $sk_from) ===" >> "$log" 2>&1 || true
 }
 
 # The anti-cheat whose driver failed to load, from Wine's log.
@@ -1671,19 +2568,26 @@ rebuild_prefix() {
   icon=$(cat "$np_support/app-executable" 2>/dev/null) || icon=""
   icon="${icon%/Contents/MacOS/*}/Contents/Resources/Bridgeplay.icns"
   [ -f "$icon" ] || icon=""
-  choice=$(osascript - "$1" "$2" "${3:-Cancel}" "$icon" "${4:-}" <<'APPLESCRIPT'
+  alert_language
+  # The dialog answers in English whatever its language, so the choices below stay as they are.
+  choice=$(osascript - "$(alert_text "$1")" "$(alert_text "$2")" "$(alert_text "${3:-Cancel}")" "$icon" "${4:-}" \
+    "$(alert_text "Rebuild Prefix")" "$(alert_text "Backup & Rebuild Prefix")" <<'APPLESCRIPT'
 on run argv
-  set choices to {item 3 of argv, "Rebuild Prefix", "Backup & Rebuild Prefix"}
-  set preferred to "Backup & Rebuild Prefix"
+  set rebuildLabel to item 6 of argv
+  set backupLabel to item 7 of argv
+  set choices to {item 3 of argv, rebuildLabel, backupLabel}
+  set preferred to backupLabel
   if item 5 of argv is "keep-backup" then
-    set choices to {item 3 of argv, "Rebuild Prefix"}
-    set preferred to "Rebuild Prefix"
+    set choices to {item 3 of argv, rebuildLabel}
+    set preferred to rebuildLabel
   end if
   if item 4 of argv is "" then
     set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons choices default button preferred cancel button (item 3 of argv) with icon caution
   else
     set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons choices default button preferred cancel button (item 3 of argv) with icon ((POSIX file (item 4 of argv)) as alias)
   end if
+  if button returned of answer is backupLabel then return "Backup & Rebuild Prefix"
+  if button returned of answer is rebuildLabel then return "Rebuild Prefix"
   return button returned of answer
 end run
 APPLESCRIPT
@@ -1702,7 +2606,7 @@ APPLESCRIPT
   esac
   executable=$(cat "$np_support/app-executable" 2>/dev/null) || executable=""
   if [ ! -x "$executable" ]; then
-    show_alert "Couldn't find the Bridgeplay app" "The prefix wasn't rebuilt and the game wasn't launched, because the Bridgeplay app was moved or deleted since it was installed, or was installed from a disk image or Downloads. Move Bridgeplay to Applications, open it and click Install again, then launch the game."
+    show_alert "Couldn't find the Bridgeplay app" "Move Bridgeplay to Applications, open it and click Install."
     exit 1
   fi
   if ! run_rebuild "$executable" "$backup"; then
@@ -1717,7 +2621,7 @@ APPLESCRIPT
   # A competing launch or rebuild may have run while the dialog was open.
   # Retake the normal launch lock and check both mismatches before touching Wine.
   if ! prepare_prefix_directory; then
-    show_alert "Prefix rebuilt" "Another launch is using this prefix. Wait for it to finish, then launch the game again."
+    show_alert "Prefix rebuilt" "Another launch is using it. Try again when that ends."
     exit 1
   fi
   np_rebuilt=1
@@ -1735,16 +2639,17 @@ refuse_foreign_prefix() {
   echo "=== prefix ntdll is $have and this compatibility tool wants $want, rebuild the prefix in Bridgeplay ===" >> "$log" 2>&1 || true
   had_tool=$(tool_name "$have")
   want_tool=$(tool_name "$want")
-  explanation="$had_tool prefixes cannot be used with versions of CrossOver that run through $want_tool unless they are rebuilt."
+  alert_language
+  explanation=$(alert_text "A {1} prefix must be rebuilt for {2}." "$had_tool" "$want_tool")
   # note_other_build read the build that set up the prefix.
   case "$have:$had_display" in
     aa64:?* | 8664:?*)
-      explanation="This game's prefix was last used by $(running_name "$had_display" "$had_tool"). $explanation"
+      explanation=$(alert_join "$(alert_text "Last used by {1}." "$(running_name "$had_display" "$had_tool")")" "$explanation")
       ;;
   esac
-  rebuild_prefix "This game needs its prefix rebuilt" "$explanation
+  rebuild_prefix "Prefix rebuild needed" "$explanation
 
-Do you want to rebuild the prefix for $(running_name "$np_display" "$want_tool")? Your save games will be preserved and not lost."
+$(alert_text "Rebuild for {1}? Saves are kept." "$(running_name "$np_display" "$want_tool")")"
 }
 
 last_wine_build() {
@@ -1800,17 +2705,42 @@ note_other_build() {
   fi
 }
 
-# Healthy is a session Steam did not cut short or that lasted, with no Wine crash. Failed is a
-# crash within the first minute. Anything else says nothing about the build.
+# The lines Wine prints when a process dies or cannot start: what the exit summary quotes and
+# what makes a session crashed.
+wine_crash_pattern() {
+  printf '%s' 'Unhandled (page fault|exception|illegal instruction|stack overflow)|^wine: (Call from|could not|cannot|failed)|err:module:(import_dll|LdrInitializeThunk)|wine client error'
+}
+
+# Exit statuses that are crashes, from exit_meaning and exit_signal: Windows exception codes
+# and the signals of a Mac-side crash.
+crash_status() {
+  case "$1" in
+    3|5|9|23|29|53|66|99|116|253|132|133|134|136|138|139) return 0 ;;
+  esac
+  return 1
+}
+
+# Healthy is a session that ran a minute or more without a crash. Failed is a crash within the
+# first minute that Steam did not stop. Anything else, a quick quit without a crash too, says
+# nothing about the build. Prints the word, then the reason after a comma when it is not
+# healthy. Arguments: the Wine log, seconds, 1 if Steam stopped it, the exit status.
 session_health() {
   crashed=0
-  grep -q -E 'Unhandled (page fault|exception)|err:module:import_dll' "$1" 2>/dev/null && crashed=1
-  if [ "$crashed" = 1 ] && [ "$2" -lt 60 ] && [ "$3" != 1 ]; then
-    echo failed
-  elif [ "$crashed" = 0 ] && { [ "$3" != 1 ] || [ "$2" -ge 60 ]; }; then
+  grep -a -q -E "$(wine_crash_pattern)" "$1" 2>/dev/null && crashed=1
+  # Through Launch Services the status is open's, not the game's.
+  if [ "${NOTPROTON_LAUNCH_SERVICES:-0}" != 1 ] && crash_status "${4:-0}"; then crashed=1; fi
+  if [ "$crashed" = 0 ] && [ "$2" -ge 60 ]; then
     echo healthy
+  elif [ "$3" = 1 ] && [ "$crashed" = 1 ]; then
+    echo "unknown, stopped from Steam after a crash"
+  elif [ "$3" = 1 ]; then
+    echo "unknown, stopped from Steam within a minute"
+  elif [ "$crashed" = 1 ] && [ "$2" -lt 60 ]; then
+    echo "failed, a crash within the first minute"
+  elif [ "$crashed" = 1 ]; then
+    echo "unknown, a crash after the first minute"
   else
-    echo unknown
+    echo "unknown, quit within a minute"
   fi
 }
 
@@ -1825,8 +2755,10 @@ set_switch_state() {
 # Two healthy sessions clear it.
 record_session() {
   switch="$STEAM_COMPAT_DATA_PATH/notproton-switch"
-  health=$(session_health "$1" "$2" "$3")
-  echo "=== session health: $health after $2s ===" >> "$log" 2>&1 || true
+  health=$(session_health "$1" "$2" "$3" "$4")
+  health_why=""
+  case "$health" in *", "*) health_why=", ${health#*, }"; health=${health%%, *} ;; esac
+  echo "=== session health: $health after $2s$health_why ===" >> "$log" 2>&1 || true
   case "$health" in
     healthy)
       printf '%s\n' "$np_build" > "$STEAM_COMPAT_DATA_PATH/notproton-healthy" 2>/dev/null || true
@@ -1881,13 +2813,53 @@ exit_signal() {
   esac
 }
 
-# The lines Wine prints when a process dies or cannot start. iconv drops invalid bytes, so
-# the run log stays UTF-8 for the app, and keeps a home folder with an accented name whole for
-# the report's redaction to match.
+# Wine's crash lines, the first three. iconv drops invalid bytes, so the run log stays UTF-8
+# for the app, and keeps a home folder with an accented name whole for the report's redaction
+# to match.
 exit_crash_lines() {
   [ -f "$1" ] || return 0
-  grep -a -E -m 3 'Unhandled (page fault|exception|illegal instruction|stack overflow)|^wine: (Call from|could not|cannot|failed)|err:module:(import_dll|LdrInitializeThunk)|wine client error' \
+  grep -a -E -m 3 "$(wine_crash_pattern)" \
     "$1" 2>/dev/null | LC_ALL=C tr -d '\0-\10\13-\37\177' | LC_ALL=C cut -b 1-300 | iconv -c -f UTF-8 -t UTF-8 2>/dev/null || true
+}
+
+# The outcome record's code, then who stopped the game (steam, game or unknown): the exit
+# summary's account as fixed words (docs/DEVELOPING.md). Same arguments as exit_summary.
+exit_outcome() {
+  if [ "$3" = 1 ]; then echo "stopped_from_steam steam"; return 0; fi
+  if [ "${NOTPROTON_LAUNCH_SERVICES:-0}" = 1 ]; then echo "launch_services unknown"; return 0; fi
+  if [ -n "$(exit_anticheat "$4")" ]; then echo "anticheat_driver game"; return 0; fi
+  case "$1" in
+    129) echo "sighup unknown" ;;
+    130) echo "sigint unknown" ;;
+    132) echo "sigill game" ;;
+    133) echo "sigtrap game" ;;
+    134) echo "sigabrt game" ;;
+    136) echo "sigfpe game" ;;
+    137) echo "sigkill unknown" ;;
+    138) echo "sigbus game" ;;
+    139) echo "sigsegv game" ;;
+    143) echo "sigterm unknown" ;;
+    3) echo "abort game" ;;
+    5) echo "access_violation game" ;;
+    9) echo "fail_fast game" ;;
+    23) echo "invalid_parameter game" ;;
+    29) echo "illegal_instruction game" ;;
+    53) echo "dll_not_found game" ;;
+    66) echo "dll_init_failed game" ;;
+    99) echo "cpp_exception game" ;;
+    116) echo "heap_corruption game" ;;
+    253) echo "stack_overflow game" ;;
+    *)
+      eo_crashed=0
+      grep -a -q -E "$(wine_crash_pattern)" "$4" 2>/dev/null && eo_crashed=1
+      if [ "$1" = 0 ] && [ "$2" -ge 60 ]; then echo "ok game"
+      elif [ "$eo_crashed" = 1 ]; then echo "crashed game"
+      elif [ "$1" = 0 ]; then echo "quit_early game"
+      elif [ "$1" = 1 ]; then echo "generic_failure game"
+      elif [ "$1" = 255 ]; then echo "game_error game"
+      else echo "exit_code game"
+      fi ;;
+  esac
 }
 
 # How the game ended, in one line, plus Wine's crash lines. GameSession.swift reads these
@@ -1923,6 +2895,54 @@ exit_summary() {
   fi
 }
 
+# Milliseconds since 1970 at which the launch panel saw the game's first window, from the file
+# it writes in compatdata $1 (LaunchProgress.swift).
+first_window_ms() {
+  fw_ms=$(sed -n 1p "$1/bridgeplay-first-window" 2>/dev/null) || return 1
+  case "$fw_ms" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s' "$fw_ms"
+}
+
+# The same for the first Metal drawable, from the overlay shim's line in the Wine log $1. A
+# call that got no drawable is not a frame.
+first_frame_ms() {
+  ff_ms=$(grep -a -m 1 -o 'overlay_shim hook_next_drawable: .* drawable=yes t=[0-9]*' "$1" 2>/dev/null | sed 's/.* t=//')
+  case "$ff_ms" in ''|*[!0-9]*) return 1 ;; esac
+  printf '%s' "$ff_ms"
+}
+
+# Succeeds while process $1 runs; a zombie has ended.
+process_running() {
+  pr_stat=$(ps -o stat= -p "$1" 2>/dev/null) || return 1
+  case "$pr_stat" in ''|Z*) return 1 ;; esac
+}
+
+# The game's times since its start, which was $1 in milliseconds since 1970; it exited at $2.
+# Sets np_window to the whole seconds to its first window: empty when the launch panel was
+# still watching when the game exited ($4 is 1) and saw none, - when nothing watched (no app,
+# or the panel's time limit). $3 is the Wine log.
+launch_times() {
+  np_seconds $(($2 - np_t0))
+  echo "time: game exited at ${np_sec}s"
+  np_window=-
+  if lt_ms=$(first_window_ms "$STEAM_COMPAT_DATA_PATH"); then
+    [ "$lt_ms" -ge "$1" ] || lt_ms=$1
+    np_window=$(((lt_ms - $1) / 1000))
+    np_seconds $((lt_ms - $1))
+    echo "time: first window ${np_sec}s after the game started"
+  elif [ "${4:-0}" = 1 ]; then
+    np_window=""
+    echo "time: no first window noted"
+  else
+    echo "time: first window not measured, the launch panel was not watching"
+  fi
+  if lt_ms=$(first_frame_ms "$3"); then
+    [ "$lt_ms" -ge "$1" ] || lt_ms=$1
+    np_seconds $((lt_ms - $1))
+    echo "time: first frame ${np_sec}s after the game started"
+  fi
+}
+
 # Asked once per switch, at the next launch after the crash.
 offer_switch_rebuild() {
   switch="$STEAM_COMPAT_DATA_PATH/notproton-switch"
@@ -1935,11 +2955,12 @@ offer_switch_rebuild() {
   esac
   rm -f "$switch"
   echo "=== last session crashed after switching from $old_display, offering a rebuild ===" >> "$log" 2>&1 || true
-  rebuild_prefix "This game may need its prefix rebuilt" \
-    "Something appears to have gone wrong the last time you ran this game! Rebuilding the prefix may fix it.
+  alert_language
+  rebuild_prefix "Prefix rebuild may help" \
+    "$(alert_text "The last launch failed.")
 
-Rebuild your prefix for $(running_name "$np_display" "$(tool_name "$now_arch")")? Your save games will be preserved and not lost." \
-    "Launch Without Rebuilding"
+$(alert_text "Rebuild for {1}? Saves are kept." "$(running_name "$np_display" "$(tool_name "$now_arch")")")" \
+    "Launch Anyway"
 }
 
 claim_prefix() {
@@ -1963,7 +2984,7 @@ note_prefix_volume() {
   echo "=== compatdata is on $fs, not APFS: Wine prefixes are only tested on APFS, games may hang or fail to start ===" \
     >> "$log" 2>&1 || true
   [ "$prefix_was_new" = 1 ] || return 0
-  notify_user "This Steam library is not on APFS" "It is formatted $fs. Games run from it may hang or fail to start. Move the game to a library on an APFS drive for the best results."
+  notify_user "Steam library isn't APFS" "Games on {1} may freeze. Move this one to an APFS library." "$fs"
 }
 
 # Without C:\windows\system32 Wine stops at "could not load kernel32.dll" and the game quits
@@ -1984,23 +3005,24 @@ refuse_broken_prefix() {
   vol=$(volume_type "$STEAM_COMPAT_DATA_PATH") || vol=""
   fs=${vol%% *}
   case "$fs" in exfat|msdos|ntfs)
-    show_alert "This Steam library cannot hold the game's prefix" "It is formatted $fs, which has no symbolic links, so Wine cannot set up the game here. Move the game to a library on an APFS drive."
+    show_alert "This library can't hold the prefix" "{1} has no symbolic links. Move the game to an APFS library." "$fs"
     exit 1
   esac
   # Wine reports a full disk only as error=112 on each file it could not copy.
   free_kb=$(df -Pk "$STEAM_COMPAT_DATA_PATH" 2>/dev/null | awk 'NR == 2 { print $4 }')
   if [ -n "$free_kb" ] && [ "$free_kb" -lt 2097152 ]; then
-    show_alert "The disk is too full for the game's prefix" "Wine needs about 2 GB free to set up the game. Free some space on the drive that holds this Steam library, then rebuild the prefix in Bridgeplay."
+    show_alert "Not enough disk space" "Free about 2 GB on this library's drive, then rebuild in Bridgeplay."
     exit 1
   fi
   # set_up_prefix_contents runs reg import, which can leave wineserver holding the prefix
   # while Bridgeplay tries to claim it for the rebuild.
   if [ -n "$WINESERVER" ]; then
+    np_boot_fp=""
     without_lock_fds "$WINESERVER" -k >> "$log" 2>&1 || true
     without_lock_fds "$WINESERVER" -w >> "$log" 2>&1 || true
   fi
   # The rebuild skips system.reg, which may contain game data.
-  rebuild_prefix "The game's prefix could not be set up" "Wine did not finish building it, so the game can't start. Rebuild the prefix now? Bridgeplay will keep a backup of the old prefix." "" keep-backup
+  rebuild_prefix "Prefix setup failed" "The game can't start. Rebuild it now? The old prefix is backed up." "" keep-backup
   broken_rebuilt=1
 }
 
@@ -2031,7 +3053,7 @@ note_other_prefixes() {
 $(steam_libraries)
 EOF_LIBRARIES
   [ -n "$old_prefix" ] || return 0
-  notify_user "This game starts with a new prefix" "Its earlier prefix is still in $old_prefix. Saves or launcher sign-ins kept only there are not in the new one."
+  notify_user "New prefix for this game" "The old one is still in {1}, with any saves or sign-ins only it had." "$old_prefix"
 }
 
 # Steam cloud related
@@ -2420,10 +3442,10 @@ fold_wine_profile() {
     echo "=== moved users/$wine_user into steamuser, where Steam Cloud syncs ===" >> "$log" 2>&1 || true
     fold_note=""
     [ -z "$fold_parked" ] \
-      || fold_note="Files that differed from Steam Cloud's copy were kept beside it with BACKUP in the name."
+      || fold_note=$(alert_text "Conflicting copies have BACKUP in their names.")
     [ -z "$fold_homes" ] \
-      || fold_note="${fold_note:+$fold_note }Files the game kept in your Mac's Documents and other home folders stay there."
-    [ -z "$fold_note" ] || notify_user "Saved games moved to where Steam Cloud syncs" "$fold_note"
+      || fold_note=$(alert_join "$fold_note" "$(alert_text "Files in your Mac's home folders stay put.")")
+    [ -z "$fold_note" ] || notify_user "Saves moved for Steam Cloud" "$fold_note"
   fi
   ln -s steamuser "$own" 2>/dev/null \
     || echo "=== could not point users/$wine_user at steamuser ===" >> "$log" 2>&1 || true
@@ -2598,10 +3620,10 @@ import_prefix_settings() {
     [ -z "$settings_file" ] || rm -f "$settings_file"
     echo "=== could not write the prefix settings, launching without them ===" >> "$log" 2>&1 || true
     # the bridge staging still needs a built prefix
-    without_lock_fds "$WINELOADER" wineboot --init >> "$log" 2>&1 || true
+    without_lock_fds ${np_boot_client:+"$np_boot_client"} "$WINELOADER" wineboot --init >> "$log" 2>&1 || true
     return 0
   fi
-  without_lock_fds "$WINELOADER" reg import "C:\\${settings_file##*/}" >> "$log" 2>&1 \
+  without_lock_fds ${np_boot_client:+"$np_boot_client"} "$WINELOADER" reg import "C:\\${settings_file##*/}" >> "$log" 2>&1 \
     && import_status=0 || import_status=$?
   rm -f "$settings_file"
   if [ "$import_status" -eq 0 ] && [ "$hidraw_planned" -eq 1 ] && [ "$NOTPROTON_DISABLE_HIDRAW" != "1" ]; then
@@ -2609,6 +3631,7 @@ import_prefix_settings() {
   fi
   if [ "$import_status" -eq 0 ] && [ -n "$controllers_add$controllers_remove$hidraw_value$dpi_value" ]; then
     # Wine only reads these keys when it starts, so restart Wine to apply them.
+    np_boot_fp=""
     without_lock_fds "$WINESERVER" -k >> "$log" 2>&1 || true
     without_lock_fds "$WINESERVER" -w >> "$log" 2>&1 || true
   fi
@@ -2631,24 +3654,52 @@ import_prefix_settings() {
     || echo "=== prefix settings import exited status=$import_status ===" >> "$log" 2>&1 || true
 }
 
-stage_step="runner check"
+mark "runner check"
 if [ -z "$np_build" ] || [ ! -d "$CX_ROOT/lib/wine" ]; then
   echo "=== build ${np_build:-(none recorded)} behind this compatibility tool is not set up, set it up in Bridgeplay ===" >> "$log" 2>&1 || true
-  show_alert "CrossOver is not set up" "The CrossOver build behind $(alert_safe "$np_display") is not set up. Set it up in Bridgeplay, or pick another compatibility tool for this game."
+  show_alert "CrossOver is not set up" "Set it up for {1} in Bridgeplay, or pick another tool in Steam." "$(alert_safe "$np_display")"
+  np_outcome=engine_missing
   exit 1
 fi
 echo "runner: build $np_build ($np_display) at $CX_ROOT" >> "$log" 2>&1 || true
 
+# Whether the engine's loader starts at all: wine --version stops before any prefix or server.
+engine_loader_runs() {
+  without_lock_fds "$WINELOADER" --version >> "$log" 2>&1 < /dev/null
+}
+
+# Succeeds when macOS is older than $1.$2.
+macos_before() {
+  /usr/bin/sw_vers -productVersion 2>/dev/null \
+    | awk -F . -v major="$1" -v minor="$2" '{ found = 1; old = ($1 + 0 < major || ($1 + 0 == major && $2 + 0 < minor)) }
+      END { exit !(found && old) }'
+}
+
 # Intel Wine needs Rosetta 2; without it every Wine call fails with "Bad CPU type" and the
 # prefix check misreports it as a broken prefix. macOS updates can drop Rosetta.
-stage_step="rosetta check"
+mark "rosetta check"
 case "$(/usr/bin/file -b "$WINESERVER" 2>/dev/null)" in
-  *arm64*) ;;
-  *)
-    if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
-      echo "=== Rosetta 2 is not installed, Wine cannot run: softwareupdate --install-rosetta --agree-to-license ===" >> "$log" 2>&1 || true
-      show_alert "Rosetta 2 is not installed" "Windows games need Rosetta 2, and this Mac does not have it (a macOS update can remove it). Install it in Terminal with: softwareupdate --install-rosetta --agree-to-license, then launch the game again."
+  *arm64*)
+    # ARM64 Wine needs what macOS 26.5 added (CrossOver falls back to Rosetta before it).
+    if [ "${wine_unix##*/}" = aarch64-unix ] && macos_before 26 5 && ! engine_loader_runs; then
+      echo "=== Wine through FEX did not start: it needs macOS 26.5 or later ===" >> "$log" 2>&1 || true
+      show_alert "This tool needs macOS 26.5" "Update macOS, or pick the Rosetta tool for {1} in Steam." "$(alert_safe "$(preview_name "${np_display% - FEX}")")"
+      np_outcome=engine_unsupported
       exit 1
+    fi
+    ;;
+  *)
+    # Probing a Mac tool can fail where the engine still runs (macOS 28's game test mode keeps
+    # Rosetta for games only), so the engine's own loader decides.
+    if ! /usr/bin/arch -x86_64 /usr/bin/true 2>/dev/null; then
+      if engine_loader_runs; then
+        echo "=== arch -x86_64 failed, but the engine's loader runs, so Rosetta is there for it ===" >> "$log" 2>&1 || true
+      else
+        echo "=== Rosetta 2 is not installed, Wine cannot run: softwareupdate --install-rosetta --agree-to-license ===" >> "$log" 2>&1 || true
+        show_alert "Rosetta 2 is not installed" "Run in Terminal, then relaunch: softwareupdate --install-rosetta --agree-to-license"
+        np_outcome=rosetta_missing
+        exit 1
+      fi
     fi
     ;;
 esac
@@ -2674,6 +3725,8 @@ seed_building=0
 seed_merging=0
 # shellcheck disable=SC2329 # the traps in seed_prefix_from_template invoke this
 abandon_seed() {
+  # A signal, as Steam's Stop sends: the exit status it carries is not a failure.
+  np_signalled=1
   if [ -n "$seed_scratch" ]; then
     if [ "$seed_building" -eq 1 ]; then
       in_template_env "$seed_scratch" "$WINESERVER" -k >/dev/null 2>&1 || true
@@ -2701,12 +3754,18 @@ prefix_server_dir() {
   printf '%s' "$owned"
 }
 
+# A leftover named after a live pid is another launch's, unless the pid is ours: macOS gave
+# a dead launch's pid to this one, and this launch has not made its own folder yet.
+seed_owner_alive() {
+  [ "$1" != "$$" ] && kill -0 "$1" 2>/dev/null
+}
+
 sweep_dead_seeds() {
   for leftover in "$@"; do
     [ -d "$leftover" ] && [ ! -L "$leftover" ] || continue
     case "${leftover##*.}" in ''|0|*[!0-9]*) continue ;; esac
     [ "$(stat -f %u "$leftover" 2>/dev/null)" = "$(id -u)" ] || continue
-    kill -0 "${leftover##*.}" 2>/dev/null && continue
+    seed_owner_alive "${leftover##*.}" && continue
     stale_server=$(prefix_server_dir "$leftover") || continue
     if [ -d "$stale_server" ]; then
       stale_users=$(lsof -t +D "$stale_server" 2>&1 || true)
@@ -2936,7 +3995,7 @@ finish_dead_seeds() {
     [ -d "$leftover" ] && [ ! -L "$leftover" ] || continue
     case "${leftover##*.}" in ''|0|*[!0-9]*) continue ;; esac
     [ "$(stat -f %u "$leftover" 2>/dev/null)" = "$(id -u)" ] || continue
-    kill -0 "${leftover##*.}" 2>/dev/null && continue
+    seed_owner_alive "${leftover##*.}" && continue
     if [ ! -f "$leftover/.notproton-seed-target" ]; then
       why="it stopped before it moved anything in"
     elif [ "$(cat "$leftover/.notproton-seed-target" 2>/dev/null)" \
@@ -3092,7 +4151,7 @@ prepare_prefix_directory() {
   for interrupted in "$STEAM_COMPAT_DATA_PATH"/pfx.replaced.*; do
     [ -e "$interrupted" ] || [ -L "$interrupted" ] || continue
     echo "=== interrupted prefix replacement needs recovery: $interrupted ===" >> "$log" 2>&1 || true
-    show_alert "Prefix recovery required" "An interrupted prefix replacement may hold saved games. Do not delete this prefix. Check its bridgeplay-run.log for the recovery folder."
+    show_alert "Prefix recovery required" "This prefix may hold saves, so don't delete it. See its bridgeplay-run.log."
     exit 1
   done
   mkdir -p "$WINEPREFIX"
@@ -3112,6 +4171,7 @@ record_game_drive() {
 
 restart_for_drive() {
   # Wine only picks up a new drive when it starts.
+  np_boot_fp=""
   without_lock_fds "$WINESERVER" -k >> "$log" 2>&1 || true
   without_lock_fds "$WINESERVER" -w >> "$log" 2>&1 || true
 }
@@ -3190,6 +4250,14 @@ link_fonts() {
   [ -f "$WINEPREFIX/system.reg" ] || return 0
   fonts_dir="$WINEPREFIX/drive_c/windows/Fonts"
   mkdir -p "$fonts_dir" 2>> "$log" || return 0
+  # A folder's times change with any entry added, removed or renamed in it.
+  if [ "${np_stamps_ready:-0}" = 1 ]; then
+    stamp_key "$(fonts_inputs)"
+    if stamp_hit fonts; then
+      echo "fonts: unchanged since the last good launch, links kept" >> "$log" 2>&1 || true
+      return 0
+    fi
+  fi
   # Windows finds a font by name in any case, so on a case-sensitive volume a font that
   # Winetricks installed as Arial.TTF keeps the arial.ttf link out, and drops one made before.
   # -L -type f: fonts and links that reach one; a dangling link holds no name.
@@ -3218,24 +4286,35 @@ link_fonts() {
       fi
     done
   done
+  if [ "${np_stamps_ready:-0}" = 1 ]; then
+    stamp_key "$(fonts_inputs)"
+    stamp_put fonts
+  fi
+}
+
+fonts_inputs() {
+  printf '%s\n' "$app_id"
+  stat -f '%N %d:%i:%Fm:%Fc' "$fonts_dir" "$np_support/fonts" "$np_support/fonts/alt" \
+    "$CX_ROOT/share/wine/fonts" "$CX_ROOT/share/wine/fonts/alt" 2>/dev/null
 }
 
 # Lays out the profile, drives, settings and fonts of the prefix the launch will use.
 set_up_prefix_contents() {
-  stage_step="profile layout"
+  mark "profile layout"
   if ! lay_out_proton_profile; then
-    show_alert "Saved-game folders need attention" "Bridgeplay left the conflicting files in place. Open this prefix's bridgeplay-run.log for details before trying again."
+    show_alert "Saved-game folders need attention" "Some files may have moved. Check this prefix's bridgeplay-run.log before retrying."
     exit 1
   fi
   [ "$verb" != waitforexitandrun ] || echo "video: RetinaMode=${NOTPROTON_RETINA:-0}" >> "$log" 2>&1 || true
-  stage_step="game drive"
+  mark "game drive"
   map_game_drive
-  stage_step="prefix settings"
+  mark "prefix settings"
+  warm_session_begin
   import_prefix_settings
-  stage_step="fonts"
+  mark "fonts"
   link_fonts
   # A prefix that Wine built just now only has dosdevices from this point on.
-  stage_step="game drive"
+  mark "game drive"
   map_game_drive
 }
 
@@ -3251,19 +4330,361 @@ native_vc_runtime() {
   done
 }
 
+# Launch stamps. A step whose inputs (file identities, the engine, the prefix, this script) match
+# what the last launch recorded is skipped. A last launch that did not end well, no outcome on
+# record, or BRIDGEPLAY_FULL_LAUNCH=1 runs every step in full; full steps record again.
+np_uid=$(id -u)
+np_full_launch=0
+[ "${NOTPROTON_FULL_LAUNCH:-0}" != 1 ] || np_full_launch=1
+np_stamps=0
+np_stamps_ready=0
+np_stamp_text=""
+np_stamp_base=""
+stamp_file=""
+
+# The prefix (dev:ino) and the engine files (dev:ino:size:mtime), from one stat. Engine files
+# go by size and mtime: each launch links ntdll.so into the game's bundle, which changes its ctime.
+launch_ids() {
+  np_prefix_id=""
+  np_engine_ids=""
+  ids=$(stat -f '%d:%i %z:%Fm' "$WINEPREFIX" "$WINESERVER" "$WINELOADER" "$wine_unix/ntdll.so" 2>/dev/null) || true
+  np_prefix_id=${ids%%' '*}
+  case "$ids" in *"
+"*) np_engine_ids=${ids#*"
+"} ;; esac
+  np_server_ids=${np_engine_ids%%"
+"*}
+}
+
+stamps_load() {
+  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ -n "$WINEPREFIX" ] || return 0
+  stamp_file="$STEAM_COMPAT_DATA_PATH/bridgeplay-launch-stamps"
+  launch_ids
+  script_sum=$(cksum < "$0" 2>/dev/null) || script_sum=""
+  np_stamp_base="$np_uid $np_build ${wine_unix##*/} $CX_ROOT
+$script_sum
+$np_prefix_id
+$np_engine_ids"
+  np_stamps_ready=1
+  stamps_why=""
+  last_code=""
+  if [ -f "$STEAM_COMPAT_DATA_PATH/bridgeplay-last-launch" ]; then
+    while IFS= read -r line; do
+      case "$line" in code=*) last_code=${line#code=}; break ;; esac
+    done < "$STEAM_COMPAT_DATA_PATH/bridgeplay-last-launch" 2>/dev/null || true
+  fi
+  if [ "$np_full_launch" = 1 ]; then
+    stamps_why="BRIDGEPLAY_FULL_LAUNCH=1"
+  elif [ "${np_rebuilt:-0}" = 1 ]; then
+    stamps_why="the prefix was rebuilt"
+  else
+    case "$last_code" in
+      ok|quit_early|stopped_from_steam) ;;
+      '') stamps_why="no last launch on record" ;;
+      *) stamps_why="the last launch ended $last_code" ;;
+    esac
+  fi
+  if [ -z "$stamps_why" ] && own_note "$stamp_file"; then
+    np_stamp_text=""
+    while IFS= read -r line; do
+      np_stamp_text="$np_stamp_text$line
+"
+    done < "$stamp_file" 2>/dev/null || true
+    np_stamps=1
+  fi
+  if [ "$np_stamps" = 1 ]; then
+    echo "launch stamps: steps whose inputs match the last launch are skipped" >> "$log" 2>&1 || true
+  else
+    echo "launch stamps: every step runs in full (${stamps_why:-nothing recorded yet})" >> "$log" 2>&1 || true
+  fi
+}
+
+# Sets stamp_new to the checksum of this launch's base and $1.
+stamp_key() {
+  stamp_new=$(printf '%s\n%s' "$np_stamp_base" "$1" | cksum) || stamp_new=""
+  case "$stamp_new" in *' '*) stamp_new="${stamp_new%% *}:${stamp_new#* }" ;; *) stamp_new="" ;; esac
+}
+
+# Succeeds when the stamp named $1 holds stamp_new, plus $2 when given.
+stamp_hit() {
+  [ "$np_stamps" = 1 ] && [ "${np_rebuilt:-0}" != 1 ] && [ -n "$stamp_new" ] || return 1
+  case "
+$np_stamp_text" in
+    *"
+$1 $stamp_new${2:+ $2}
+"*) return 0 ;;
+  esac
+  return 1
+}
+
+# Records stamp_new (and $2) under the name $1; with no stamp_new it drops the name.
+stamp_put() {
+  [ "$np_stamps_ready" = 1 ] && [ -n "$stamp_file" ] || return 0
+  kept_text=""
+  while IFS= read -r line; do
+    case "$line" in ''|"$1 "*) ;; *) kept_text="$kept_text$line
+" ;; esac
+  done <<STAMPS
+$np_stamp_text
+STAMPS
+  [ -z "$stamp_new" ] || kept_text="$kept_text$1 $stamp_new${2:+ $2}
+"
+  np_stamp_text=$kept_text
+  rm -f "$stamp_file.$$" 2>/dev/null || true
+  if ! { (set -C; printf '%s' "$np_stamp_text" > "$stamp_file.$$") && mv -f "$stamp_file.$$" "$stamp_file"; } 2>/dev/null; then
+    rm -f "$stamp_file.$$" 2>/dev/null || true
+  fi
+}
+
+# After a helper that failed, the game runs every step in full.
+stamps_clear() {
+  np_stamps=0
+  np_stamp_text=""
+  [ -z "$stamp_file" ] || rm -f "$stamp_file" 2>/dev/null || true
+}
+
+# The warm Wine session. Steam runs the install-script helper ("run") just before the game, and
+# each booted Wine: the game's first step killed the helper's session and booted another. Now
+# the first Wine program of a launch starts the server with -p, so it outlives its last program
+# by np_warm_seconds, and a helper that ends well leaves bridgeplay-warm-server. The game reuses
+# that session when the note is under np_warm_reuse seconds old and names this user, engine,
+# wineserver, prefix, WINEMSYNC and boot environment, and its server is still the one running;
+# anything else kills it as before.
+#
+# Wine's system processes (services, winedevice with winebus, explorer) take the environment of
+# the session's first program. So the helper boots its session with the game's: the variables
+# boot_env_awk lists, as the game last had them (bridgeplay-boot-env), and the reuse needs the
+# game's to be the same now. The helper's own program keeps the helper's environment.
+np_warm=0
+np_warm_seconds=30
+np_warm_reuse=10
+np_boot_fp=""
+np_boot_sock=""
+np_boot_client=""
+np_mirror_file=""
+case "$verb" in run|waitforexitandrun) [ "$np_full_launch" = 1 ] || np_warm=1 ;; esac
+
+# The boot environment: every variable of these families as "R NAME=value", R being + for one a
+# helper may copy (not the engine's paths, the SDL mappings built from files or DYLD_, and no
+# backslash or newline in the value, which come out escaped) and - for the rest. With
+# unset=<record>, the names a helper has that the record lacks.
+boot_env_awk='
+function boot(k) { return k ~ /^(SDL_|WINE|CX_|ROSETTA_|FEX_|DYLD_|D3DM_|DXMT_|DXVK_|VKD3D_|MVK_|MTL_|STAGING_|LC_)/ || k == "LANG" || k == "TZ" }
+function kept(k) { return k ~ /^(WINEPREFIX|WINELOADER|WINESERVER|WINEDLLPATH|WINEMSYNC|CX_ROOT|CX_HOME|CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG|SDL_GAMECONTROLLERCONFIG_FILE)$/ || k ~ /^DYLD_/ }
+BEGIN {
+  if (unset != "") {
+    while ((getline l < unset) > 0) { n = l; sub(/=.*/, "", n); have[n] = 1 }
+    for (k in ENVIRON) if (boot(k) && !kept(k) && !(k in have)) print k
+    exit
+  }
+  for (k in ENVIRON) if (boot(k)) {
+    v = ENVIRON[k]; copy = !kept(k) && v !~ /[\\\n]/
+    gsub(/\\/, "\\\\", v); gsub(/\n/, "\\n", v)
+    print (copy ? "+ " : "- ") k "=" v
+  }
+}'
+
+# Runs "$@" with the boot environment of the game's last launch in place of the helper's.
+# It closes the lock fds itself: callers must not put lock redirections on it (without_lock_fds).
+boot_mirror() {
+  if [ -z "$np_mirror_file" ]; then "$@" 5>&- 7>&- 8>&- 9>&-; return; fi
+  while IFS= read -r line; do
+    case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*) continue ;; esac
+    set -- "$line" "$@"
+  done < "$np_mirror_file"
+  # shellcheck disable=SC2013 # one variable name per line, which has no spaces
+  for name in $(/usr/bin/awk -v unset="$np_mirror_file" "$boot_env_awk"); do
+    set -- -u "$name" "$@"
+  done
+  /usr/bin/env "$@" 5>&- 7>&- 8>&- 9>&-
+}
+
+# The session's first Wine program boots its system processes, so only it gets boot_mirror:
+# warm_session_begin sets np_boot_client=boot_client and the first use clears it.
+# shellcheck disable=SC2329 # run through $np_boot_client
+boot_client() {
+  np_boot_client=""
+  boot_mirror "$@"
+}
+
+# The environment this launch's session boots with: np_my_fp (its checksum), np_env_copy (the
+# lines a helper may copy) and np_env_lens ("len=NAME length" lines, to name what differs).
+boot_env_scan() {
+  listed=$(boot_mirror /usr/bin/awk "$boot_env_awk" | LC_ALL=C sort) || listed=""
+  all=""
+  np_env_copy=""
+  np_env_lens=""
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    entry=${line#? }
+    all="$all$entry
+"
+    [ "${line%% *}" != + ] || np_env_copy="$np_env_copy$entry
+"
+    np_env_lens="${np_env_lens}len=${entry%%=*} ${#entry}
+"
+  done <<LISTED
+$listed
+LISTED
+  np_my_fp=$(printf '%s' "$all" | cksum) || np_my_fp=""
+  np_my_fp="${np_my_fp%% *}:${np_my_fp#* }"
+}
+
+# A note this user wrote, not a link, up to 64 KiB.
+own_note() {
+  [ -f "$1" ] && [ ! -L "$1" ] || return 1
+  note_stat=$(stat -f '%u %z' "$1" 2>/dev/null) || return 1
+  [ "${note_stat%% *}" = "$np_uid" ] && [ "${note_stat#* }" -le 65536 ]
+}
+
+warm_identity() {
+  printf 'version=1\nuid=%s\nbuild=%s\narch=%s\nserver=%s\nprefix=%s\nmsync=%s\nenv=%s\n' \
+    "$np_uid" "$np_build" "${wine_unix##*/}" "$np_server_ids" "$np_prefix_id" "$WINEMSYNC" "$np_my_fp"
+}
+
+# Where Wine keeps this prefix's server: /tmp/.wine-<uid>/server-<dev>-<inode>, in hex.
+warm_server_dir() {
+  printf '/tmp/.wine-%s/server-%x-%x' "$np_uid" "${np_prefix_id%%:*}" "${np_prefix_id#*:}"
+}
+
+# The running server: its socket, which each new server makes afresh. The folders and socket are
+# this user's and no links, as for prefix_server_dir.
+warm_server_id() {
+  case "$np_prefix_id" in *[!0-9:]*|''|:*|*:) return 1 ;; esac
+  server_dir=$(warm_server_dir) || return 1
+  server_ids=$(stat -f '%Sp %u %d:%i:%B' "${server_dir%/*}" "$server_dir" "$server_dir/socket" 2>/dev/null) \
+    || return 1
+  # shellcheck disable=SC2086 # three lines of three words without spaces
+  set -- $server_ids
+  [ "$#" = 9 ] && [ "$2" = "$np_uid" ] && [ "$5" = "$np_uid" ] && [ "$8" = "$np_uid" ] || return 1
+  # The first letter of each mode: two folders, then a socket.
+  [ "${1%"${1#?}"}${4%"${4#?}"}${7%"${7#?}"}" = dds ] || return 1
+  printf '%s' "$9"
+}
+
+# The game writes the boot environment its own session would get, for the next helper to copy.
+boot_env_record() {
+  record="$STEAM_COMPAT_DATA_PATH/bridgeplay-boot-env"
+  was=""
+  if [ -f "$record" ]; then
+    while IFS= read -r line; do
+      was="$was$line
+"
+    done < "$record" 2>/dev/null || true
+  fi
+  [ "$was" != "$np_env_copy" ] || return 0
+  rm -f "$record.$$" 2>/dev/null || true
+  { (umask 077; set -C; printf '%s' "$np_env_copy" > "$record.$$") && mv -f "$record.$$" "$record"; } 2>/dev/null \
+    || rm -f "$record.$$" 2>/dev/null || true
+}
+
+# Decides at the launch's first kill whether the session the helper left up is reused.
+warm_session_decide() {
+  np_boot_fp=""
+  np_mirror_file=""
+  note="$STEAM_COMPAT_DATA_PATH/bridgeplay-warm-server"
+  if [ "$np_warm" != 1 ]; then
+    rm -f "$note" 2>/dev/null || true
+    return 1
+  fi
+  if [ "$verb" != waitforexitandrun ] && own_note "$STEAM_COMPAT_DATA_PATH/bridgeplay-boot-env"; then
+    np_mirror_file="$STEAM_COMPAT_DATA_PATH/bridgeplay-boot-env"
+  fi
+  boot_env_scan
+  [ "$verb" != waitforexitandrun ] || boot_env_record
+  own_note "$note" || { rm -f "$note" 2>/dev/null || true; return 1; }
+  left=""
+  left_lens=""
+  ended=""
+  sock=""
+  while IFS= read -r line; do
+    case "$line" in
+      ended=*) ended=${line#ended=} ;;
+      sock=*) sock=${line#sock=} ;;
+      len=*) left_lens="$left_lens$line
+" ;;
+      *) left="$left$line
+" ;;
+    esac
+  done < "$note" 2>/dev/null || true
+  rm -f "$note" 2>/dev/null || true
+  case "$ended" in ''|*[!0-9]*) return 1 ;; esac
+  np_now_ms
+  age=$((np_ms / 1000 - ended))
+  why=""
+  if [ "$age" -lt 0 ] || [ "$age" -gt "$np_warm_reuse" ]; then
+    why="it is ${age}s old"
+  elif [ "$left" != "$(warm_identity)
+" ]; then
+    why="the engine, prefix, WINEMSYNC or boot environment differs"
+    differs=$(printf '%s%s' "$left_lens" "$np_env_lens" | LC_ALL=C sort | uniq -u | sed 's/^len=//;s/ .*//' \
+      | LC_ALL=C sort -u | tr '\n' ' ') || differs=""
+    [ -z "$differs" ] || why="$why (${differs% })"
+  elif [ -z "$sock" ] || [ "$sock" != "$(warm_server_id)" ]; then
+    why="its Wine server is gone or was replaced"
+  fi
+  if [ -n "$why" ]; then
+    echo "warm start: not reusing the helper's Wine session, $why" >> "$log" 2>&1 || true
+    return 1
+  fi
+  np_boot_fp=$np_my_fp
+  np_boot_sock=$sock
+  echo "warm start: reusing the Wine session the helper left ${age}s ago" >> "$log" 2>&1 || true
+}
+
+# Before the launch's first Wine program: starts the server with -p unless one is up. Its first
+# program, run through boot_client, then boots Wine's system processes.
+warm_session_begin() {
+  np_boot_client=""
+  [ "$np_warm" = 1 ] || return 0
+  rc=0
+  boot_mirror "$WINESERVER" -p"$np_warm_seconds" < /dev/null >> "$log" 2>&1 || rc=$?
+  case "$rc" in
+    0)
+      np_boot_fp=$np_my_fp
+      np_boot_sock=$(warm_server_id) || np_boot_sock=""
+      np_boot_client=boot_client
+      echo "warm start: Wine server started, it stays up ${np_warm_seconds}s after its last program" >> "$log" 2>&1 || true ;;
+    2)
+      [ -n "$np_boot_fp" ] \
+        || echo "warm start: a Wine server this launch did not start is up, it is not left for the game" >> "$log" 2>&1 || true ;;
+    *)
+      np_boot_fp=""
+      echo "warm start: the Wine server did not start (status $rc), Wine starts its own" >> "$log" 2>&1 || true ;;
+  esac
+}
+
+# A helper that ended well leaves its session to the game; any other end kills one it started.
+warm_session_end() {
+  note="$STEAM_COMPAT_DATA_PATH/bridgeplay-warm-server"
+  [ -n "$np_boot_fp" ] || return 0
+  if [ "$1" = 0 ] && [ "$np_boot_fp" = "$np_my_fp" ] && [ -n "$np_boot_sock" ] \
+    && [ "$np_boot_sock" = "$(warm_server_id)" ]; then
+    np_now_ms
+    rm -f "$note.$$" 2>/dev/null || true
+    if { (umask 077; set -C; { warm_identity; printf '%ssock=%s\nended=%s\n' "$np_env_lens" "$np_boot_sock" \
+      "$((np_ms / 1000))"; } > "$note.$$") && mv -f "$note.$$" "$note"; } 2>/dev/null; then
+      echo "warm start: Wine session left up for the game" >> "$log" 2>&1 || true
+      return 0
+    fi
+    rm -f "$note.$$" 2>/dev/null || true
+  fi
+  without_lock_fds "$WINESERVER" -k >> "$log" 2>&1 || true
+}
+
 if [ -n "$STEAM_COMPAT_DATA_PATH" ]; then
-  stage_step="anti-cheat check"
+  mark "anti-cheat check"
   kernel_anticheat_notice
   export WINEPREFIX="$STEAM_COMPAT_DATA_PATH/pfx"
-  stage_step="prefix lock"
+  mark "prefix lock"
   prepare_prefix_directory
   resolve_msync
   export WINEMSYNC="${WINEMSYNC:-0}"
   printf '%s' "$WINEMSYNC" \
     > "$STEAM_COMPAT_DATA_PATH/notproton-msync" 2>/dev/null || true
-  stage_step="prefix build check"
+  mark "prefix build check"
   note_other_build
-  stage_step="prefix arch check"
+  mark "prefix arch check"
   refuse_foreign_prefix
   prefix_was_new=0
   [ -f "$WINEPREFIX/system.reg" ] || prefix_was_new=1
@@ -3271,7 +4692,7 @@ if [ -n "$STEAM_COMPAT_DATA_PATH" ]; then
   find_client_root "$STEAM_COMPAT_CLIENT_INSTALL_PATH"
   note_prefix_volume
   note_other_prefixes
-  stage_step="prefix switch check"
+  mark "prefix switch check"
   offer_switch_rebuild
   echo "sync: WINEMSYNC=$WINEMSYNC from $msync_from" >> "$log" 2>&1 || true
   if [ "${wine_unix##*/}" = aarch64-unix ]; then
@@ -3279,29 +4700,40 @@ if [ -n "$STEAM_COMPAT_DATA_PATH" ]; then
   else
     echo "avx: ROSETTA_ADVERTISE_AVX=$ROSETTA_ADVERTISE_AVX from $avx_from" >> "$log" 2>&1 || true
   fi
-  without_lock_fds "$WINESERVER" -k >> "$log" 2>&1 || true
+  stamps_load
+  warm_session_decide || without_lock_fds "$WINESERVER" -k >> "$log" 2>&1 || true
   if [ "$prefix_was_new" = 1 ]; then launch_progress setup; else launch_progress prepare; fi
-  stage_step="prefix seed"
+  mark "prefix seed"
   seed_prefix_from_template
   set_up_prefix_contents
-  stage_step="prefix check"
+  mark "prefix check"
   refuse_broken_prefix
   if [ "${broken_rebuilt:-0}" = 1 ]; then
     launch_step prepare
     set_up_prefix_contents
-    stage_step="prefix check"
+    mark "prefix check"
     refuse_broken_prefix
   fi
 fi
 low_power_notice
 launch_step prepare
 
-stage_step="graphics backend"
+# EXE replaces the launcher Steam starts with the game's own exe, before anything reads it.
+launcher_skip "$1" || true
+if [ -n "$skip_exe" ]; then
+  shift
+  set -- "$skip_exe" "$@"
+fi
+
+mark "graphics backend"
 select_backend "$1"
 activate_backend || true
 record_backend || true
 stage_rockstar_shim || true
 stage_int2e_shim || true
+detect_mod_loaders "$1" || true
+fex_graphics_notice "$1" || true
+toolkit_graphics_notice "$1" || true
 # An engine without lib/notproton-backends (CrossOver) picks its graphics itself, from
 # CX_GRAPHICS_BACKEND, so the log names that choice, not the dxmt-builtin placeholder.
 if [ "$backend" = dxmt-builtin ]; then
@@ -3323,13 +4755,23 @@ verify_runner() {
     echo "=== no patched ntdll for build $np_build in the bridge, set it up in Bridgeplay ===" >> "$log" 2>&1 || true
     return
   fi
+  runner_warned=0
+  if [ "${np_stamps_ready:-0}" = 1 ]; then
+    stamp_key "$(runner_inputs)"
+    if stamp_hit runner; then
+      echo "runner check: unchanged since the last good launch" >> "$log" 2>&1 || true
+      return
+    fi
+  fi
   for arch in x86_64-windows i386-windows aarch64-windows; do
     staged="$bridge_src/wine/$np_build/$arch/ntdll.dll"
     live="$CX_ROOT/lib/wine/$arch/ntdll.dll"
     [ -f "$staged" ] || continue
     if [ ! -f "$live" ]; then
+      runner_warned=1
       echo "=== runner has no $arch ntdll, set up the runner in Bridgeplay ===" >> "$log" 2>&1 || true
     elif ! cmp -s "$staged" "$live"; then
+      runner_warned=1
       echo "=== runner $arch ntdll is not the patched copy, set up the runner in Bridgeplay ===" >> "$log" 2>&1 || true
     fi
   done
@@ -3339,8 +4781,20 @@ verify_runner() {
       *) name="lsteamclient.dll" ;;
     esac
     [ -f "$CX_ROOT/lib/wine/$arch/$name" ] && continue
+    runner_warned=1
     echo "=== runner is missing $arch/$name, set up the runner in Bridgeplay ===" >> "$log" 2>&1 || true
   done
+  [ "$runner_warned" = 1 ] || [ "${np_stamps_ready:-0}" != 1 ] || stamp_put runner
+}
+
+runner_inputs() {
+  for arch in x86_64-windows i386-windows aarch64-windows; do
+    stat -f '%N %d:%i:%z:%Fm:%Fc' "$bridge_src/wine/$np_build/$arch/ntdll.dll" \
+      "$CX_ROOT/lib/wine/$arch/ntdll.dll" 2>/dev/null || echo "$arch ntdll missing"
+  done
+  stat -f '%N %d:%i:%z:%Fm:%Fc' "$CX_ROOT/lib/wine/i386-windows/lsteamclient.dll" \
+    "$CX_ROOT/lib/wine/x86_64-windows/lsteamclient.dll" "$wine_unix/lsteamclient.so" 2>/dev/null \
+    || echo "lsteamclient missing"
 }
 install_lsteamclient_trigger() {
   src="$bridge_src/i386-windows/lsteamclient.dll"
@@ -3447,8 +4901,16 @@ place_bridge_file() {
   bridge_origin "$1"
   cp -c -fp "$origin" "$2" 2>/dev/null || cp -fp "$bridge_src/$1" "$2" 2>> "$log"
 }
+bridge_inputs() {
+  printf '%s\n' "$bridge_cache"
+  for f in $bridge_files; do
+    src="$bridge_src/$f"
+    [ "$f" != lsteamclient.so ] || src="$bridge_src/${wine_unix##*/}/$f"
+    stat -f '%N %d:%i:%z:%Fm:%Fc' "$src" "$prefix_steam/$f" 2>/dev/null || echo "$f missing"
+  done
+}
 if [ -d "$bridge_src" ] && [ -n "$WINEPREFIX" ]; then
-  stage_step="bridge staging"
+  mark "bridge staging"
   mkdir -p "$prefix_steam"
   bridge_cache=""
   if [ -n "$STEAM_COMPAT_DATA_PATH" ] && ! same_volume "$bridge_src" "$STEAM_COMPAT_DATA_PATH" \
@@ -3456,7 +4918,13 @@ if [ -d "$bridge_src" ] && [ -n "$WINEPREFIX" ]; then
     bridge_cache="$(dirname "$STEAM_COMPAT_DATA_PATH")/notproton-template/bridge"
   fi
   bridge_matches=1
+  bridge_stamped=0
+  if [ "${np_stamps_ready:-0}" = 1 ]; then
+    stamp_key "$(bridge_inputs)"
+    ! stamp_hit bridge || bridge_stamped=1
+  fi
   for f in $bridge_files; do
+    [ "$bridge_stamped" = 0 ] || break
     src="$bridge_src/$f"
     if [ "$f" = lsteamclient.so ]; then
       src="$bridge_src/${wine_unix##*/}/$f"
@@ -3466,7 +4934,9 @@ if [ -d "$bridge_src" ] && [ -n "$WINEPREFIX" ]; then
       break
     fi
   done
-  if [ "$bridge_matches" -eq 1 ]; then
+  if [ "$bridge_stamped" = 1 ]; then
+    echo "=== bridge already staged (unchanged since the last good launch) ===" >> "$log" 2>&1 || true
+  elif [ "$bridge_matches" -eq 1 ]; then
     echo "=== bridge already staged ===" >> "$log" 2>&1 || true
   else
     unstaged=0
@@ -3487,20 +4957,24 @@ if [ -d "$bridge_src" ] && [ -n "$WINEPREFIX" ]; then
       fi
     done
     if [ "$unstaged" -eq 1 ]; then
-      show_alert "Steam files could not be copied" "Bridgeplay could not copy a file into this game's prefix. Open this prefix's bridgeplay-run.log for details."
+      show_alert "Couldn't copy Steam files" "See this prefix's bridgeplay-run.log."
       exit 1
     fi
+  fi
+  if [ "$bridge_stamped" = 0 ] && [ "${np_stamps_ready:-0}" = 1 ]; then
+    stamp_key "$(bridge_inputs)"
+    stamp_put bridge
   fi
   for f in "$prefix_steam"/*.dll "$prefix_steam"/*.so "$prefix_steam"/*.exe; do
     [ -f "$f" ] || continue
     case " $bridge_files " in
-      *" $(basename "$f") "*) ;;
-      *) rm -f "$f" && echo "=== pruned stale $(basename "$f") ===" >> "$log" 2>&1 ;;
+      *" ${f##*/} "*) ;;
+      *) rm -f "$f" && echo "=== pruned stale ${f##*/} ===" >> "$log" 2>&1 ;;
     esac
   done
   verify_runner
   if ! install_lsteamclient_trigger; then
-    show_alert "Steam files could not be copied" "Bridgeplay could not copy a file into this game's prefix. Open this prefix's bridgeplay-run.log for details."
+    show_alert "Couldn't copy Steam files" "See this prefix's bridgeplay-run.log."
     exit 1
   fi
   install_legacy_steam_dll
@@ -3524,7 +4998,10 @@ fi
 
 export WINEDEBUG="${WINEDEBUG:-err+all,fixme-all}"
 exec 8>&-
-trap - EXIT
+# Helpers report their own status. A game launch can still stop while its launcher bundle is
+# built, so it keeps the abort report until the game starts.
+[ "$verb" = waitforexitandrun ] || trap - EXIT
+mark "launcher bundle"
 printf 'launch_args=%s\n' "$launch_args" >> "$log" 2>&1 || true
 printf '=== launching (%s): %s %s ===\n' "$verb" "$WINELOADER" "$*" >> "$log" 2>&1 || true
 
@@ -3551,6 +5028,8 @@ if [ "$foreground" = 0 ]; then
       "$WINELOADER" "$shim_exe" "$@" >> "$log" 2>&1 || status=$?
       ;;
   esac
+  [ "${np_warm:-0}" != 1 ] || warm_session_end "$status"
+  [ "$status" = 0 ] || [ "${np_stamps_ready:-0}" != 1 ] || stamps_clear
   echo "=== helper exited status=$status ===" >> "$log" 2>&1 || true
   exit $status
 fi
@@ -3583,6 +5062,7 @@ loader_macos="$loader_contents/MacOS"
 loader_res="$loader_contents/Resources"
 mkdir -p "$loader_macos" "$loader_res"
 
+icon_fetch_bg=1
 icon_arg=""
 icon_root="$loader_root"
 if resolve_icon && cp -f "$icon_cache" "$loader_res/game.icns"; then
@@ -3625,6 +5105,53 @@ $icon_arg
 </plist>
 PLIST
 
+# Launch stamps: a bundle the last good launch installed, with every input the same and its files
+# untouched, is used as it is. Its Info.plist and icon are compared with the ones made above.
+bundle_stamp="$loader_root/.bridgeplay-bundle-stamp"
+bundle_engine_loader=$WINELOADER
+bundle_inputs() {
+  printf '%s\n' "$np_stamp_base" "$loader_app" "$app_id ${SteamGameId:-}" "$np_support" "$bundle_engine_loader"
+  ls -a "$wine_unix" "${wine_unix%/*}" 2>/dev/null || true
+  stat -f '%N %d:%i:%z:%Fm' "$bundle_engine_loader" "$wine_unix/ntdll.so" "${wine_unix%/*/*/*}/share/wine" 2>/dev/null || true
+  [ ! -d "$loader_app" ] || find "$loader_app" -exec stat -f '%N %d:%i:%z:%Fm:%Lp' {} + 2>/dev/null | LC_ALL=C sort || true
+}
+bundle_reusable() {
+  [ "${np_stamps:-0}" = 1 ] && own_note "$bundle_stamp" || return 1
+  [ -d "$loader_app" ] && [ ! -L "$loader_app" ] || return 1
+  for b in "$loader_root"/*.app "$loader_root"/.[!.]*.app; do
+    [ -e "$b" ] || [ -L "$b" ] || continue
+    [ "$b" = "$loader_app" ] || return 1
+  done
+  saved=$(cat "$bundle_stamp" 2>/dev/null) || return 1
+  stamp_key "$(bundle_inputs)"
+  [ -n "$stamp_new" ] && [ "$(printf '%s\n' "$saved" | sed -n 's/^key=//p')" = "$stamp_new" ] || return 1
+  bundle_loader=$(printf '%s\n' "$saved" | sed -n 's/^loader=//p')
+  bundle_hosts=$(printf '%s\n' "$saved" | sed -n 's/^hosts=//p')
+  bundle_registered=$(printf '%s\n' "$saved" | sed -n 's/^registered=//p')
+  case "$bundle_hosts" in 0|1) ;; *) return 1 ;; esac
+  [ "$bundle_loader" = "$loader_app/Contents/MacOS/wine" ] || [ "$bundle_loader" = "$bundle_engine_loader" ] || return 1
+  [ -x "$loader_app/Contents/MacOS/wine" ] && [ -x "$loader_app/Contents/MacOS/launcher" ] || return 1
+  [ "$bundle_hosts" = 0 ] || [ "$loader_app/Contents/MacOS/ntdll.so" -ef "$wine_unix/ntdll.so" ] || return 1
+  cmp -s "$loader_contents/Info.plist" "$loader_app/Contents/Info.plist" || return 1
+  if [ -f "$loader_res/game.icns" ]; then
+    cmp -s "$loader_res/game.icns" "$loader_app/Contents/Resources/game.icns" || return 1
+  else
+    [ ! -e "$loader_app/Contents/Resources/game.icns" ] || return 1
+  fi
+}
+bundle_record() {
+  stamp_key "$(bundle_inputs)"
+  rm -f "$bundle_stamp.$$" 2>/dev/null || true
+  [ -n "$stamp_new" ] || return 0
+  { (umask 077; set -C; printf 'key=%s\nloader=%s\nhosts=%s\nregistered=%s\n' "$stamp_new" "$WINELOADER" \
+      "$loader_hosts_ntdll" "$1" > "$bundle_stamp.$$") && mv -f "$bundle_stamp.$$" "$bundle_stamp"; } 2>/dev/null \
+    || rm -f "$bundle_stamp.$$" 2>/dev/null || true
+}
+bundle_fast=0
+bundle_registered=0
+[ "${np_stamps_ready:-0}" != 1 ] || ! bundle_reusable || bundle_fast=1
+[ "$bundle_fast" = 1 ] || rm -f "$bundle_stamp" 2>/dev/null || true
+
 # macOS Game Mode reads the Info.plist of the bundle holding a process's executable. Wine starts
 # every child process from "<folder of ntdll.so>/wine", so the bundle gets its own APFS clone of
 # the loader and a hard link of ntdll.so (dyld matches the unix libraries' @rpath/ntdll.so to it
@@ -3665,7 +5192,7 @@ stage_loader() {
     ln "$WINELOADER" "$loader_macos/wine" 2>/dev/null || cp "$WINELOADER" "$loader_macos/wine"
   fi
 }
-stage_loader
+[ "$bundle_fast" = 1 ] || stage_loader
 original_loader=$WINELOADER
 if [ -x "$loader_macos/wine" ]; then
   WINELOADER="$loader_app/Contents/MacOS/wine"
@@ -3681,12 +5208,22 @@ if [ -x "$loader_macos/wine" ]; then
   else
     echo "loader staged in bundle for game mode" >> "$log" 2>&1 || true
   fi
+elif [ "$bundle_fast" = 1 ]; then
+  WINELOADER=$bundle_loader
+  loader_hosts_ntdll=$bundle_hosts
+  echo "loader in the bundle unchanged since the last good launch" >> "$log" 2>&1 || true
 else
   echo "loader staging failed, game mode unavailable" >> "$log" 2>&1 || true
 fi
 
+# Spotlight and the Games app start the bundle with no arguments: Steam launches the game then.
+bare_game_id=$app_id
+! shortcut_game_id "$SteamGameId" || bare_game_id=$SteamGameId
+bare_start="exit 1"
+case "$bare_game_id" in ''|0|*[!0-9]*) ;; *) bare_start="exec /usr/bin/open steam://rungameid/$bare_game_id" ;; esac
 cat > "$loader_macos/launcher" <<LAUNCHER
 #!/bin/sh
+[ "\$#" -gt 0 ] || ${bare_start:-exit 1}
 export WINELOADER="$WINELOADER"
 wine_log="$loader_root/bridgeplay-wine.log"
 exec > "\$wine_log" 2>&1
@@ -3701,9 +5238,10 @@ if [ -n "\$STEAM_DYLD_INSERT_LIBRARIES" ]; then
     export DYLD_INSERT_LIBRARIES="\$STEAM_DYLD_INSERT_LIBRARIES"
   fi
 elif [ -f "\$shim" ] && { wants "\$NOTPROTON_FRAMEGEN" || wants "\$NOTPROTON_PERF_OVERLAY" ||
-  { wants "\$NOTPROTON_FPS_LIMIT" && [ "\$NOTPROTON_FPS_LIMIT_OFF" != 1 ]; } || wants "\$NOTPROTON_SCALING_FILTER"; }; then
-  # Frame generation, the performance overlay, the frame rate limit and the scaling filter
-  # live in the shim, so it loads without the Steam overlay too.
+  { wants "\$NOTPROTON_FPS_LIMIT" && [ "\$NOTPROTON_FPS_LIMIT_OFF" != 1 ]; } || wants "\$NOTPROTON_SCALING_FILTER" ||
+  wants "\$NOTPROTON_BENCH" || [ "\$NOTPROTON_SUSTAINED" = 1 ]; }; then
+  # Frame generation, the performance overlay, the frame rate limit, the scaling filter,
+  # frame-time capture and Cool and steady live in the shim, so it loads without the Steam overlay too.
   export DYLD_INSERT_LIBRARIES="\$shim"
   export NOTPROTON_OVERLAY_SHIM="\$shim"
 fi
@@ -3725,6 +5263,11 @@ bundle_listing() {
   done)
 }
 install_bundle() (
+  if [ "${bundle_fast:-0}" = 1 ]; then
+    rm -rf "$loader_work" || true
+    echo "launcher bundle unchanged since the last good launch" >> "$log" 2>&1 || true
+    exit 0
+  fi
   exec 7>> "$loader_root/.lock"
   /usr/bin/lockf -s -t 30 7 || exit 1
   same=""
@@ -3779,6 +5322,7 @@ install_bundle() (
   rm -rf "$loader_work" || true
 )
 install_bundle
+[ "$bundle_fast" = 1 ] || [ "${np_stamps_ready:-0}" != 1 ] || bundle_record 0
 
 # CrossOver's ntdll (CW HACK 22144) starts each process from a hard link to the loader in
 # winetemp-<inode>-<size>-<mtime s>-<mtime ns>/<exe>, outside the bundle, when WINEDLLPATH is
@@ -3827,7 +5371,10 @@ terminate() {
 }
 trap terminate TERM INT HUP
 
-game_cwd="$(pwd)"
+# EXE starts the game in its own folder, as its launcher would.
+game_cwd=${skip_cwd:-$(pwd)}
+seed_game_files
+fill_display_args
 if [ -n "$gamefix_args" ]; then
   # shellcheck disable=SC2086 # ARGS tokens hold no spaces or glob characters and have to split
   set -- "$@" $gamefix_args
@@ -3839,7 +5386,7 @@ else
   echo "=== client staged no overlay renderer, overlay disabled ===" >> "$log" 2>&1 || true
 fi
 set -- --args "$shim_exe" "$@"
-for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG(_FILE)?|SDL_JOYSTICK_MFI|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX|Steam[A-Za-z0-9]*|(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|FEX_|MVK_|VKD3D_|STAGING_|MTL_|ROSETTA_)[A-Z0-9_]*|NOTPROTON_FRAMEGEN(_[A-Z]+)?|NOTPROTON_PERF_OVERLAY|NOTPROTON_FPS_LIMIT(_OFF)?|NOTPROTON_SCALING_FILTER|NOTPROTON_QUICK_SETTINGS|NOTPROTON_NGX_SIGNER|NOTPROTON_NVAPI_DRIVER|NOTPROTON_DRIVER_VERSION|NOTPROTON_STDOUT_NULL|NOTPROTON_VSYNC|NOTPROTON_HIDE_WINE_EXPORTS|NOTPROTON_ROCKSTAR_DXGI|CX_ACTIVE_GRAPHICS_BACKEND)=.*/\1/p'); do
+for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG(_FILE)?|SDL_JOYSTICK_MFI|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX|Steam[A-Za-z0-9]*|(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|FEX_|MVK_|VKD3D_|STAGING_|MTL_|ROSETTA_)[A-Z0-9_]*|NOTPROTON_FRAMEGEN(_[A-Z]+)?|NOTPROTON_PERF_OVERLAY|NOTPROTON_BENCH|NOTPROTON_FPS_LIMIT(_OFF)?|NOTPROTON_SCALING_FILTER|NOTPROTON_SUSTAINED|NOTPROTON_QUICK_SETTINGS|NOTPROTON_NGX_SIGNER|NOTPROTON_NVAPI_DRIVER|NOTPROTON_DRIVER_VERSION|NOTPROTON_STDOUT_NULL|NOTPROTON_VSYNC|NOTPROTON_HIDE_WINE_EXPORTS|NOTPROTON_ROCKSTAR_DXGI|CX_ACTIVE_GRAPHICS_BACKEND)=.*/\1/p'); do
   eval "value=\$$name"
   # shellcheck disable=SC2154 # eval assigns value on the line above
   set -- --env "$name=$value" "$@"
@@ -3881,8 +5428,21 @@ set -- \
   --env NOTPROTON_GAME_CWD="$game_cwd" "$@"
 lsregister="/System/Library/Frameworks/CoreServices.framework/Versions/A"
 lsregister="$lsregister/Frameworks/LaunchServices.framework/Support/lsregister"
-[ -x "$lsregister" ] && "$lsregister" -f "$loader_app" >> "$log" 2>&1 || true
-np_started=$(date +%s)
+if [ "$bundle_fast" = 1 ] && [ "$bundle_registered" = 1 ]; then
+  echo "launcher bundle registered with Launch Services by the last good launch" >> "$log" 2>&1 || true
+elif [ -x "$lsregister" ] && "$lsregister" -f "$loader_app" >> "$log" 2>&1; then
+  [ "${np_stamps_ready:-0}" != 1 ] || bundle_record 1
+fi
+# Shortcuts made before Bridgeplay filed them with games get the category on the next launch.
+for shortcut in "$HOME"/Applications/*.app; do
+  grep -qx "open steam://run/$app_id" "$shortcut/Contents/MacOS/run.sh" 2>/dev/null || continue
+  grep -q LSApplicationCategoryType "$shortcut/Contents/Info.plist" 2>/dev/null && continue
+  [ ! -x "$iconmaker" ] || "$iconmaker" --games-category "$app_id" >> "$log" 2>&1 || true
+  break
+done
+trap - EXIT
+mark "game start"
+np_started=$np_ms
 np_terminated=0
 launch_step start
 if [ "${NOTPROTON_LAUNCH_SERVICES:-0}" = "1" ]; then
@@ -3921,13 +5481,24 @@ open_pid=$!
 /usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- &
 status=0
 wait "$open_pid" || status=$?
+# Before the step file tells it to quit: a panel still up saw no window.
+np_watched=0
+[ -z "${np_panel_pid:-}" ] || ! process_running "$np_panel_pid" || np_watched=1
 launch_step ended
-np_ran=$(($(date +%s) - np_started))
+np_now_ms
+np_ended=$np_ms
+np_ran=$(((np_ended - np_started) / 1000))
 echo "=== game exited status=$status, killing wine prefix ===" >> "$log" 2>&1 || true
 kill_wine_prefix
+wine_log="$loader_root/bridgeplay-wine.log"
 [ -z "$STEAM_COMPAT_DATA_PATH" ] \
-  || record_session "$loader_root/bridgeplay-wine.log" "$(($(date +%s) - np_started))" "$np_terminated"
+  || record_session "$wine_log" "$np_ran" "$np_terminated" "$status"
 # After the teardown, so reading a long Wine log never holds the prefix up.
-exit_summary "$status" "$np_ran" "$np_terminated" "$loader_root/bridgeplay-wine.log" >> "$log" 2>&1 || true
+exit_summary "$status" "$np_ran" "$np_terminated" "$wine_log" >> "$log" 2>&1 || true
+np_window=-
+launch_times "$np_started" "$np_ended" "$wine_log" "$np_watched" >> "$log" 2>&1 || true
+outcome=$(exit_outcome "$status" "$np_ran" "$np_terminated" "$wine_log") || outcome="exit_code unknown"
+write_last_launch "${outcome%% *}" "$status" "$np_ran" "${outcome#* }" "$np_window"
+launch_ended "${outcome%% *}" "$np_window"
 echo "=== wine prefix killed, session ending ===" >> "$log" 2>&1 || true
 exit $status

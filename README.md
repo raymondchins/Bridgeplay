@@ -92,7 +92,7 @@ The Setup Assistant's graphics download carries Apple's Game Porting Toolkit red
 | Mac | Apple Silicon, M1 or later. Intel Macs are not supported. |
 | macOS | 26 or later ([macOS version guide](https://bridgeplay.dev/guides/macos-version-requirements)) |
 | Steam | A Steam account. Windows games install from Steam as usual. |
-| Download | About 550 MB: a 19 MB disk image, then about 530 MB, most of it the engine, that the Setup Assistant fetches. Installing Rosetta 2 and Steam, and signing in to Steam, need internet. |
+| Download | About 630 MB: a 22 MB disk image, then about 610 MB that the Setup Assistant fetches: the WineCX engine (461 MB), Valve's Steam files (101 MB) and Apple's graphics with DXMT and DXVK (47 MB). Installing Rosetta 2 and Steam, and signing in to Steam, need internet. |
 
 ## Guides and help
 
@@ -129,7 +129,22 @@ Also changed:
 - For Apple's MetalFX DLSS only, patched `crypt32` and `wintrust` pass NVIDIA's signature check on Apple's `nvngx.dll` (`ngx-signer-patch/`).
 - Some gamefixes turn off a game's Wine check to unlock DLSS, for example in Resident Evil Requiem and The Witcher 3.
 
-Valve doesn't support or endorse Bridgeplay, and modifying Steam may go against the [Steam Subscriber Agreement](https://store.steampowered.com/subscriber_agreement/). Use it at your own risk. **Repair Steam** or **Remove Everything** on the Status page restores Steam's `Info.plist`; if Valve's signature isn't back, reinstall Steam from Valve.
+Valve doesn't support or endorse Bridgeplay, and modifying Steam may go against the [Steam Subscriber Agreement](https://store.steampowered.com/subscriber_agreement/). Use it at your own risk.
+
+## Removing Bridgeplay
+
+**Remove Everything** on the Status page first lists what it will remove, with paths and sizes. It quits Steam, puts back Valve's signed Steam (from the copy kept on your Mac, or downloaded from Valve when there is none), and removes this account's Bridgeplay files under both the `bridgeplay` and the old `notproton` names. Game prefixes, which hold saves that aren't in Steam Cloud, stay unless you tick them; ticked ones go to the Trash. It ends with a checklist of what was removed and what stays, and checks that Steam is signed by Valve with no Bridgeplay file left in it.
+
+From Terminal:
+
+```sh
+/Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp --uninstall-plan       # what would go, changes nothing
+/Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp --remove-everything    # add --trash-prefixes <appid,...|all> for prefixes
+/Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp --verify-uninstall     # exit 0: Steam is Valve's and holds nothing of Bridgeplay's
+codesign --verify -R '=anchor apple generic and certificate leaf[subject.OU] = "MXGJJ98X76"' /Applications/Steam.app
+```
+
+The last line is the same signature check without Bridgeplay. Every macOS account on a shared `/Applications/Steam.app` stops getting Bridgeplay, but other accounts keep their own Bridgeplay files until they remove them from their account. Then drag Bridgeplay.app to the Trash. Details: [docs/UNINSTALL.md](docs/UNINSTALL.md).
 
 ## Online games and anti-cheat
 
@@ -143,7 +158,7 @@ Bridgeplay is a fork of [NotProton](https://github.com/NotProtonNot/NotProton) b
 - **Graphics:** Apple's [Game Porting Toolkit](https://developer.apple.com/games/game-porting-toolkit/) (Apple's license), [DXMT](https://github.com/3Shain/dxmt) by 3Shain and [DXVK-macOS](https://github.com/Gcenx/DXVK-macOS) by Gcenx.
 - **Steam bridge:** `lsteamclient` and `steam.exe` come from Valve's [Proton](https://github.com/ValveSoftware/Proton).
 - **Controllers and Game Mode:** [sn0wst0rm](https://github.com/sn0wst0rm) wrote the DualSense Bluetooth bridge, Steam rumble forwarding and game-mode host that Bridgeplay 0.7.51 and earlier shipped. They are paused until NotProton merges the same work ([NotProton#90](https://github.com/NotProtonNot/NotProton/pull/90)).
-- **Libraries:** [Dobby](https://github.com/jmpews/Dobby) (Apache-2.0), [Sparkle](https://sparkle-project.org) (MIT), [SDL](https://www.libsdl.org) (zlib) and [cJSON](https://github.com/DaveGamble/cJSON) (MIT).
+- **Libraries:** [Dobby](https://github.com/jmpews/Dobby) (Apache-2.0), [Sparkle](https://sparkle-project.org) (MIT), [SDL](https://www.libsdl.org) (zlib), [cJSON](https://github.com/DaveGamble/cJSON) (MIT) and Orson Peters' [ed25519](https://github.com/orlp/ed25519) (zlib).
 - **Bridgeplay:** [everyone who has contributed](https://github.com/raymondchins/Bridgeplay/graphs/contributors).
 
 NotProton in turn thanks the people who came before it, among them Nat Brown's Kaon, mont127's Neutron and Gio's work on Steam Play in Mac Steam; see [docs/UPSTREAM.md](docs/UPSTREAM.md).

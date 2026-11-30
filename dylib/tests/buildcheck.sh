@@ -95,10 +95,42 @@ last run by build 26.3.0.39832 (CrossOver 26.3),
 CrossOver 26.3
 ")"
 
+# A WineCX bump moves games on Steam's default to the new build's tool: the older build's
+# prefix runs as is, and a crash right after can be laid on the switch.
+clone winecx-11.17 202610101200
+clone winecx-11.99 202612011200
+data=$(mktemp -d "$work/compatdata.XXXXXX")
+mkdir -p "$data/pfx"
+printf 'winecx-11.17\nWineCX 11.17\n' > "$data/notproton-build"
+printf 'winecx-11.17\n' > "$data/notproton-healthy"
+out=$(
+	STEAM_COMPAT_DATA_PATH=$data
+	np_build=winecx-11.99
+	np_display="WineCX 11.99"
+	wine_unix="$np_support/runners/crossover-winecx-11.99/CrossOver/lib/wine/x86_64-unix"
+	CX_ROOT="$np_support/runners/crossover-winecx-11.99/CrossOver"
+	log="$data/log"
+	# shellcheck disable=SC2329
+	show_alert() { printf 'alert: %s\n' "$2"; }
+	# shellcheck disable=SC2329
+	rebuild_prefix() { show_alert "rebuild" "$1"; exit 1; }
+	eval "$functions"
+	note_other_build
+	claim_prefix
+	echo "status=$?"
+) 2>&1
+is "a newer WineCX build runs an older WineCX build's prefix and claims it" "status=0
+winecx-11.99" "$out
+$(head -1 "$data/notproton-build")"
+is "the switch names the WineCX build the game ran on" "winecx-11.17
+WineCX 11.17" "$(sed -n 1,2p "$data/notproton-switch" 2>/dev/null)"
+
 echo "== alerts =="
 alert=$(extract show_alert)
 [ -n "$alert" ] || { echo "FAIL: show_alert not found in $SRC"; exit 1; }
 alert="$(extract launch_step)
+$(extract alert_language)
+$(extract alert_text)
 $alert"
 data=$(mktemp -d "$work/compatdata.XXXXXX")
 (
@@ -123,7 +155,10 @@ is "alert text reaches osascript untouched, as arguments" 'title
 a "quoted" \ message' "$(cat "$data/alert-args" 2>/dev/null)"
 
 echo "== rebuild choices =="
-arch_functions="$(extract prefix_machine)
+arch_functions="$(extract alert_language)
+$(extract alert_text)
+$(extract alert_join)
+$(extract prefix_machine)
 $(extract preview_name)
 $(extract running_name)
 $(extract tool_name)
@@ -142,17 +177,19 @@ arch_case() {
 		refuse_foreign_prefix
 	)
 }
-is "an architecture mismatch offers rebuilding" 'rebuild: This game needs its prefix rebuilt: Rosetta prefixes cannot be used with versions of CrossOver that run through FEX unless they are rebuilt.
+is "an architecture mismatch offers rebuilding" 'rebuild: Prefix rebuild needed: A Rosetta prefix must be rebuilt for FEX.
 
-Do you want to rebuild the prefix for CrossOver Preview 2026 10 15‑ARM64, running through FEX? Your save games will be preserved and not lost.' "$(arch_case aarch64-unix)"
-is "the build that set up the prefix is named" 'rebuild: This game needs its prefix rebuilt: This game'"'"'s prefix was last used by CrossOver 26.3, running through Rosetta. Rosetta prefixes cannot be used with versions of CrossOver that run through FEX unless they are rebuilt.
+Rebuild for CrossOver Preview 2026 10 15‑ARM64, running through FEX? Saves are kept.' "$(arch_case aarch64-unix)"
+is "the build that set up the prefix is named" 'rebuild: Prefix rebuild needed: Last used by CrossOver 26.3, running through Rosetta. A Rosetta prefix must be rebuilt for FEX.
 
-Do you want to rebuild the prefix for CrossOver Preview 2026 10 15‑ARM64, running through FEX? Your save games will be preserved and not lost.' "$(arch_case aarch64-unix 'CrossOver 26.3')"
-is "a tool name's own arch suffix is not repeated" 'rebuild: This game needs its prefix rebuilt: This game'"'"'s prefix was last used by CrossOver Preview 2026 10 15‑ARM64, running through Rosetta. Rosetta prefixes cannot be used with versions of CrossOver that run through FEX unless they are rebuilt.
+Rebuild for CrossOver Preview 2026 10 15‑ARM64, running through FEX? Saves are kept.' "$(arch_case aarch64-unix 'CrossOver 26.3')"
+is "a tool name's own arch suffix is not repeated" 'rebuild: Prefix rebuild needed: Last used by CrossOver Preview 2026 10 15‑ARM64, running through Rosetta. A Rosetta prefix must be rebuilt for FEX.
 
-Do you want to rebuild the prefix for CrossOver Preview 2026 10 15‑ARM64, running through FEX? Your save games will be preserved and not lost.' "$(arch_case aarch64-unix 'CrossOver 2026 10 15-ARM64 - Rosetta')"
+Rebuild for CrossOver Preview 2026 10 15‑ARM64, running through FEX? Saves are kept.' "$(arch_case aarch64-unix 'CrossOver 2026 10 15-ARM64 - Rosetta')"
 is "a matching architecture needs no rebuild" "" "$(arch_case x86_64-unix)"
 rebuild="$(extract launch_step)
+$(extract alert_language)
+$(extract alert_text)
 $(extract run_rebuild)
 $(extract rebuild_prefix)"
 mkdir -p "$work/app with spaces"
@@ -232,24 +269,27 @@ is "a failed rebuild says so" "rebuild failed" "$(cat "$data/alerts")"
 rebuild_case 'Rebuild Prefix' 0 run
 is "install helpers refuse silently" 1 "$status"
 is "install helpers never prompt" no "$([ -f "$data/prompt" ] && echo yes || echo no)"
-rebuild_case cancel 0 waitforexitandrun 'Launch Without Rebuilding'
+rebuild_case cancel 0 waitforexitandrun 'Launch Anyway'
 is "skipping an offered rebuild goes on with the launch" 0 "$status"
 is "a skipped rebuild retakes the lock and launches" "locked
 launched" "$(cat "$data/checks")"
 is "a skipped rebuild never calls the app" no "$([ -f "$data/arguments" ] && echo yes || echo no)"
-is "the skip button is labelled as asked" "Launch Without Rebuilding" "$(tail -3 "$data/prompt-args" | head -1)"
-is "a missing Bridgeplay icon falls back to caution" "" "$(tail -2 "$data/prompt-args" | head -1)"
-is "an offered rebuild keeps the backup choice" "" "$(tail -1 "$data/prompt-args")"
+is "the skip button is labelled as asked" "Launch Anyway" "$(tail -5 "$data/prompt-args" | head -1)"
+is "a missing Bridgeplay icon falls back to caution" "" "$(tail -4 "$data/prompt-args" | head -1)"
+is "an offered rebuild keeps the backup choice" "" "$(tail -3 "$data/prompt-args" | head -1)"
+is "the rebuild buttons are labelled in the player's language" "Rebuild Prefix
+Backup & Rebuild Prefix" "$(tail -2 "$data/prompt-args")"
+is "a translated button answers in English" yes "$(grep -q -F 'if button returned of answer is backupLabel then return "Backup & Rebuild Prefix"' "$data/prompt" && echo yes || echo no)"
 rebuild_case 'Rebuild Prefix' 0 waitforexitandrun '' keep-backup
 is "single-choice rebuild succeeds" 0 "$status"
-is "single-choice rebuild passes keep-backup to the prompt" keep-backup "$(tail -1 "$data/prompt-args")"
+is "single-choice rebuild passes keep-backup to the prompt" keep-backup "$(tail -3 "$data/prompt-args" | head -1)"
 is "single-choice rebuild keeps the original prefix" keep-backup "$(tail -1 "$data/arguments")"
 second_rebuild=1
 rebuild_case 'Rebuild Prefix' 0 waitforexitandrun '' keep-backup
 second_rebuild=
 is "a second rebuild in one launch stops" 1 "$status"
 is "a second rebuild reports rebuild failure" "rebuild failed" "$(cat "$data/alerts")"
-rebuild_case 'Rebuild Prefix' 0 run 'Launch Without Rebuilding'
+rebuild_case 'Rebuild Prefix' 0 run 'Launch Anyway'
 is "install helpers skip an offered rebuild silently" 0 "$status"
 rebuild_case 'Rebuild Prefix' 0 waitforexitandrun
 is "the app gets none of Steam's environment" 0 "$status"
@@ -324,10 +364,14 @@ $(extract preview_name)
 $(extract running_name)
 $(extract tool_name)
 $(extract last_wine_build)
+$(extract wine_crash_pattern)
+$(extract crash_status)
 $(extract session_health)
 $(extract set_switch_state)
 $(extract record_session)
-$(extract offer_switch_rebuild)"
+$(extract offer_switch_rebuild)
+$(extract alert_language)
+$(extract alert_text)"
 crash_log="$work/crash.log"
 printf 'wine: Unhandled page fault on execute access to 0000000001A23DA0\n' > "$crash_log"
 clean_log="$work/clean.log"
@@ -339,13 +383,32 @@ health() {
 		session_health "$@"
 	)
 }
-is "a crash in the first minute is a failure" failed "$(health "$crash_log" 5 0)"
-is "a crash after a minute says nothing" unknown "$(health "$crash_log" 300 0)"
-is "a crash Steam stopped says nothing" unknown "$(health "$crash_log" 5 1)"
-is "a session without a crash is healthy" healthy "$(health "$clean_log" 3 0)"
-is "a long session Steam stopped is healthy" healthy "$(health "$clean_log" 600 1)"
-is "a short session Steam stopped says nothing" unknown "$(health "$clean_log" 5 1)"
-is "a missing log is healthy" healthy "$(health "$work/none.log" 5 0)"
+is "a crash in the first minute is a failure" "failed, a crash within the first minute" "$(health "$crash_log" 5 0 5)"
+is "a crash after a minute says nothing" "unknown, a crash after the first minute" "$(health "$crash_log" 300 0 0)"
+is "a crash Steam stopped says nothing" "unknown, stopped from Steam after a crash" "$(health "$crash_log" 5 1 143)"
+is "a minute without a crash is healthy" healthy "$(health "$clean_log" 75 0 0)"
+is "so is a long one with the game's own exit code" healthy "$(health "$clean_log" 900 0 1)"
+is "a quick clean quit says nothing (exit 0 within a minute)" "unknown, quit within a minute" "$(health "$clean_log" 24 0 0)"
+is "nor does a quick generic failure" "unknown, quit within a minute" "$(health "$clean_log" 4 0 1)"
+is "a crash code is a crash without a crash line" "failed, a crash within the first minute" "$(health "$clean_log" 12 0 5)"
+is "so is a Mac-side crash" "failed, a crash within the first minute" "$(health "$clean_log" 12 0 139)"
+is "and a crash code after a minute says nothing" "unknown, a crash after the first minute" "$(health "$clean_log" 300 0 5)"
+is "through Launch Services the status is open's" "unknown, quit within a minute" "$(NOTPROTON_LAUNCH_SERVICES=1; export NOTPROTON_LAUNCH_SERVICES; health "$clean_log" 12 0 5)"
+illegal_log="$work/illegal.log"
+printf 'wine: Unhandled illegal instruction at address 00006FFFFFC3A2B1 (thread 0024), starting debugger...\n' > "$illegal_log"
+is "an illegal instruction is a crash" "failed, a crash within the first minute" "$(health "$illegal_log" 8 0 0)"
+is "a long session Steam stopped is healthy" healthy "$(health "$clean_log" 600 1 143)"
+is "a short session Steam stopped says nothing" "unknown, stopped from Steam within a minute" "$(health "$clean_log" 5 1 143)"
+is "a missing log is healthy after a minute" healthy "$(health "$work/none.log" 90 0 0)"
+is "and says nothing before" "unknown, quit within a minute" "$(health "$work/none.log" 5 0 0)"
+quick=$(mktemp -d "$work/quick.XXXXXX")
+(
+	STEAM_COMPAT_DATA_PATH=$quick np_build=new-build log="$quick/run.log"
+	eval "$health_functions"
+	record_session "$clean_log" 24 0 0
+)
+is "a quick clean quit is logged with its reason" "=== session health: unknown after 24s, quit within a minute ===" "$(cat "$quick/run.log")"
+is "and does not mark the build healthy" no "$([ -f "$quick/notproton-healthy" ] && echo yes || echo no)"
 
 # Each step is one launch: switch to a build, then a session that ends healthy or failed.
 switch_world() {
@@ -362,15 +425,15 @@ session() {
 		note_other_build
 		printf '%s\nNew Tool\n' "$1" > "$data/notproton-build"
 		offer_switch_rebuild
-		record_session "$2" "$3" 0
+		record_session "$2" "$3" 0 0
 	)
 }
 state() { sed -n 3p "$data/notproton-switch" 2>/dev/null || echo none; }
 
 switch_world old-build
-session new-build "$clean_log" 5
+session new-build "$clean_log" 90
 is "a switch from a build that worked is tracked" 1 "$(state)"
-session new-build "$clean_log" 5
+session new-build "$clean_log" 90
 is "two healthy sessions clear the record" none "$([ -f "$data/notproton-switch" ] && state || echo none)"
 is "the healthy build is remembered" new-build "$(cat "$data/notproton-healthy")"
 
@@ -379,12 +442,12 @@ session new-build "$crash_log" 5
 is "a crash after the switch is recorded" failed "$(state)"
 is "nothing is offered in the session that crashed" no "$([ -f "$data/offers" ] && echo yes || echo no)"
 session new-build "$crash_log" 5
-is "the next launch offers a rebuild for the selected tool" "This game may need its prefix rebuilt|Something appears to have gone wrong the last time you ran this game! Rebuilding the prefix may fix it.
+is "the next launch offers a rebuild for the selected tool" "Prefix rebuild may help|The last launch failed.
 
-Rebuild your prefix for New Tool, running through Rosetta? Your save games will be preserved and not lost.|Launch Without Rebuilding" "$(cat "$data/offers")"
+Rebuild for New Tool, running through Rosetta? Saves are kept.|Launch Anyway" "$(cat "$data/offers")"
 is "the offer is made once per switch" none "$([ -f "$data/notproton-switch" ] && state || echo none)"
 session new-build "$crash_log" 5
-is "a crash after the offer is not offered again" 1 "$(grep -c "^This game may need" "$data/offers")"
+is "a crash after the offer is not offered again" 1 "$(grep -c "^Prefix rebuild may help" "$data/offers")"
 
 switch_world ""
 session new-build "$crash_log" 5

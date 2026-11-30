@@ -35,10 +35,15 @@ DOBBY_LIBS := $(DOBBY_DIR)/libdobby.a \
               $(DOBBY_DIR)/external/osbase/libosbase.a \
               $(DOBBY_DIR)/external/logging/liblogging.a
 
+# Ed25519 verification for the pause list (vendor/ed25519/README.md).
+ED25519_SRCS := vendor/ed25519/fe.c vendor/ed25519/ge.c vendor/ed25519/sc.c \
+	vendor/ed25519/sha512.c vendor/ed25519/verify.c
+
 SRCS := \
 	dylib/feats/quicksettings.c \
 	dylib/core/loader.c \
 	dylib/core/macho.c \
+	dylib/core/clientgate.c \
 	dylib/resolver/anchor.c \
 	dylib/resolver/aob.c \
 	dylib/resolver/resolver.c \
@@ -62,10 +67,14 @@ SRCS := \
 	dylib/feats/prefixstate.c \
 	dylib/feats/usershortcuts.c \
 	dylib/feats/webpatch.c \
+	dylib/feats/compatverdict.c \
 	dylib/feats/nativeplatform.c \
 	dylib/feats/displayrate.c \
 	dylib/feats/input_access.c \
-	vendor/cJSON.c
+	dylib/feats/breaker.c \
+	dylib/feats/pauselist.c \
+	vendor/cJSON.c \
+	$(ED25519_SRCS)
 
 OUT_DIR     := out
 TEST_CC     := $(CC) -arch $(ARCH) -mmacosx-version-min=$(MIN_VER) -std=c17 -g \
@@ -73,6 +82,8 @@ TEST_CC     := $(CC) -arch $(ARCH) -mmacosx-version-min=$(MIN_VER) -std=c17 -g \
 
 GENERATED_DIR := $(OUT_DIR)/generated
 RUN_SCRIPT_H  := $(GENERATED_DIR)/compat_run.h
+ALERT_STRINGS_H := $(GENERATED_DIR)/alert_strings.h
+ALERT_CATALOG := app/Sources/BridgeplayApp/Resources/Localization/Localizable.xcstrings
 CFLAGS += -I$(GENERATED_DIR)
 
 ARM64_DYLIB := $(OUT_DIR)/notproton.arm64.dylib
@@ -87,8 +98,8 @@ DEPS := $(OBJS:.o=.d)
         tests-list overlay-shim overlay-shim-install overlay-shim-tests \
         overlay-shim-bench iconmaker icon \
         appinfo helpers-install ntdll-resolve detourcheck bridge runcheck compatcheck \
-        compatsvc-check prefixstate-check shortcutcheck scriptcheck envcheck buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck exitcheck anticheatcheck launchprogresscheck gamedrivecheck fontlinkcheck \
-        gamefixescheck launchercheck padcheck mappingscheck launch-shell activatecheck stamp-check versioncheck ledgercheck stablecheck betacheck cicheck g1check compat-reported-check FORCE
+        compatsvc-check prefixstate-check breakercheck clientgatecheck pauselistcheck shortcutcheck scriptcheck envcheck buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck \
+        gamefixescheck modloadercheck launchercheck padcheck mappingscheck launch-shell activatecheck stamp-check versioncheck ledgercheck stablecheck betacheck cicheck g1check compat-reported-check compat-export-check steamcanarycheck FORCE
 
 APP_PAYLOAD := app/Sources/BridgeplayApp/Resources/payload
 
@@ -102,7 +113,7 @@ $(APP_PAYLOAD):
 	@mkdir -p $(APP_PAYLOAD)
 
 TEST_PATHS := dylib/tests overlay-shim/tests app/Tests scripts/tests ntdll-patch/tests \
-              native-launch/tests native-shim/tests installer/tests
+              native-launch/tests native-shim/tests installer/tests compat/tests
 
 tests-list:
 	@for p in $(TEST_PATHS); do echo $$p; done
@@ -190,6 +201,10 @@ powernotecheck:
 	@if [ ! -f dylib/tests/powernotecheck.sh ]; then $(call SKIP,powernotecheck,dylib/tests/powernotecheck.sh); exit 0; fi; \
 	sh dylib/tests/powernotecheck.sh dylib/feats/compat_run.sh
 
+toolkitnotecheck:
+	@if [ ! -f dylib/tests/toolkitnotecheck.sh ]; then $(call SKIP,toolkitnotecheck,dylib/tests/toolkitnotecheck.sh); exit 0; fi; \
+	sh dylib/tests/toolkitnotecheck.sh dylib/feats/compat_run.sh
+
 exitcheck:
 	@if [ ! -f dylib/tests/exitcheck.sh ]; then $(call SKIP,exitcheck,dylib/tests/exitcheck.sh); exit 0; fi; \
 	sh dylib/tests/exitcheck.sh dylib/feats/compat_run.sh
@@ -198,9 +213,19 @@ anticheatcheck:
 	@if [ ! -f dylib/tests/anticheatcheck.sh ]; then $(call SKIP,anticheatcheck,dylib/tests/anticheatcheck.sh); exit 0; fi; \
 	sh dylib/tests/anticheatcheck.sh dylib/feats/compat_run.sh
 
+alertcheck:
+	@if [ ! -f dylib/tests/alertcheck.sh ]; then $(call SKIP,alertcheck,dylib/tests/alertcheck.sh); exit 0; fi; \
+	sh dylib/tests/alertcheck.sh dylib/feats/compat_run.sh
+
 launchprogresscheck:
 	@if [ ! -f dylib/tests/launchprogresscheck.sh ]; then $(call SKIP,launchprogresscheck,dylib/tests/launchprogresscheck.sh); exit 0; fi; \
 	sh dylib/tests/launchprogresscheck.sh dylib/feats/compat_run.sh
+
+# One Wine boot per Play and the launch stamps, with a fake Wine. To compare boots and step
+# times with an older script: sh dylib/tests/warmcheck.sh dylib/feats/compat_run.sh --bench <old>
+warmcheck:
+	@if [ ! -f dylib/tests/warmcheck.sh ]; then $(call SKIP,warmcheck,dylib/tests/warmcheck.sh); exit 0; fi; \
+	sh dylib/tests/warmcheck.sh dylib/feats/compat_run.sh
 
 gamedrivecheck:
 	@if [ ! -f dylib/tests/gamedrivecheck.sh ]; then $(call SKIP,gamedrivecheck,dylib/tests/gamedrivecheck.sh); exit 0; fi; \
@@ -213,6 +238,10 @@ fontlinkcheck:
 gamefixescheck:
 	@if [ ! -f dylib/tests/gamefixescheck.sh ]; then $(call SKIP,gamefixescheck,dylib/tests/gamefixescheck.sh); exit 0; fi; \
 	sh dylib/tests/gamefixescheck.sh dylib/feats/compat_run.sh
+
+modloadercheck:
+	@if [ ! -f dylib/tests/modloadercheck.sh ]; then $(call SKIP,modloadercheck,dylib/tests/modloadercheck.sh); exit 0; fi; \
+	sh dylib/tests/modloadercheck.sh dylib/feats/compat_run.sh
 
 # The beta stamp, the version bump and the upstream sync, on throwaway copies of the repo.
 versioncheck:
@@ -239,6 +268,17 @@ compat-reported-check:
 .PHONY: compat-reported-import-check
 compat-reported-import-check:
 	@python3 scripts/tests/compat-reported.py
+
+# The compat-data export (scripts/compat-export.py): verdicts, signatures, privacy, on fixtures.
+compat-export-check:
+	@if [ ! -f compat/tests/compat-export.py ]; then $(call SKIP,compat-export-check,compat/tests/compat-export.py); exit 0; fi; \
+	python3 compat/tests/compat-export.py
+
+# Offline test of the regression watch on the compat-export fixture.
+.PHONY: compat-regressions-check
+compat-regressions-check:
+	@if [ ! -f compat/tests/compat-regressions.py ]; then $(call SKIP,compat-regressions-check,compat/tests/compat-regressions.py); exit 0; fi; \
+	python3 compat/tests/compat-regressions.py
 
 .PHONY: mincheck
 mincheck:
@@ -270,7 +310,7 @@ scriptcheck:
 
 COMPATCHECK := $(OUT_DIR)/compatcheck
 
-compatcheck: $(RUN_SCRIPT_H)
+compatcheck: $(RUN_SCRIPT_H) $(ALERT_STRINGS_H)
 	@if [ ! -f dylib/tests/compatcheck.c ]; then $(call SKIP,compatcheck,dylib/tests/compatcheck.c); exit 0; fi; \
 	mkdir -p $(OUT_DIR) && \
 	$(TEST_CC) -I$(GENERATED_DIR) \
@@ -286,6 +326,38 @@ prefixstate-check:
 	$(PREFIXSTATE_CHECK)
 
 COMPATSVC_CHECK := $(OUT_DIR)/compatsvc-check
+
+CLIENTGATECHECK := $(OUT_DIR)/clientgatecheck
+
+# Steam's first lookup into steamclient.dylib waits for the hooks, whichever thread installs them.
+clientgatecheck:
+	@if [ ! -f dylib/tests/clientgatecheck.c ]; then $(call SKIP,clientgatecheck,dylib/tests/clientgatecheck.c); exit 0; fi; \
+	mkdir -p $(OUT_DIR) && \
+	$(TEST_CC) -O1 -o $(CLIENTGATECHECK) dylib/tests/clientgatecheck.c && \
+	$(CLIENTGATECHECK)
+
+BREAKERCHECK := $(OUT_DIR)/breakercheck
+
+# Bad Steam starts, Pause and the health files, in a scratch home.
+breakercheck:
+	@if [ ! -f dylib/tests/breakercheck.c ]; then $(call SKIP,breakercheck,dylib/tests/breakercheck.c); exit 0; fi; \
+	mkdir -p $(OUT_DIR) && \
+	$(TEST_CC) -O1 -Ivendor -o $(BREAKERCHECK) dylib/tests/breakercheck.c \
+	  dylib/feats/pauselist.c dylib/util/log.c dylib/util/file.c vendor/cJSON.c $(ED25519_SRCS) && \
+	$(BREAKERCHECK)
+
+PAUSELISTCHECK := $(OUT_DIR)/pauselistcheck
+
+# The signed pause list: signatures, expiry, rollback, the cache, an offline or hanging fetch,
+# then a list signed by scripts/pause-list.py with OpenSSL and checked by the dylib's code.
+pauselistcheck:
+	@if [ ! -f dylib/tests/pauselistcheck.c ]; then $(call SKIP,pauselistcheck,dylib/tests/pauselistcheck.c); exit 0; fi; \
+	mkdir -p $(OUT_DIR) && \
+	$(TEST_CC) -O1 -Ivendor -o $(PAUSELISTCHECK) dylib/tests/pauselistcheck.c \
+	  dylib/util/log.c dylib/util/file.c vendor/cJSON.c $(ED25519_SRCS) \
+	  vendor/ed25519/sign.c vendor/ed25519/keypair.c && \
+	$(PAUSELISTCHECK) && \
+	python3 -I scripts/tests/pause-list.py $(PAUSELISTCHECK)
 
 quicksettings-check:
 	@if [ ! -f dylib/tests/quicksettings-check.c ]; then $(call SKIP,quicksettings-check,dylib/tests/quicksettings-check.c); exit 0; fi; \
@@ -323,7 +395,8 @@ sigcheck:
 	@if [ ! -f dylib/tests/sigcheck.py ]; then $(call SKIP,sigcheck,dylib/tests/sigcheck.py); exit 0; fi; \
 	python3 dylib/tests/sigcheck.py
 
-# Validates anchors against a real dlopen'd steamclient.dylib
+# Validates anchors against a real dlopen'd steamclient.dylib: the installed one, or the
+# modules in STEAM_CLIENT_DIR (unzipped Valve packages, see scripts/steam-canary.py)
 ANCHORCHECK := $(OUT_DIR)/anchorcheck
 ANCHORCHECK_SRCS := dylib/tests/anchorcheck.c \
 	dylib/core/macho.c dylib/resolver/aob.c dylib/resolver/anchor.c \
@@ -337,7 +410,7 @@ $(ANCHORCHECK): $(ANCHORCHECK_SRCS) FORCE
 
 anchorcheck:
 	@if [ ! -f dylib/tests/anchorcheck.c ]; then $(call SKIP,anchorcheck,dylib/tests/anchorcheck.c); exit 0; fi; \
-	$(MAKE) -s $(ANCHORCHECK) && $(ANCHORCHECK)
+	$(MAKE) -s $(ANCHORCHECK) && $(ANCHORCHECK) $(if $(STEAM_CLIENT_DIR),--client-dir "$(STEAM_CLIENT_DIR)")
 
 CALLSCHECK := $(OUT_DIR)/callscheck
 CALLSCHECK_SRCS := dylib/tests/callscheck.c $(filter-out dylib/tests/anchorcheck.c,$(ANCHORCHECK_SRCS))
@@ -402,7 +475,7 @@ peicon-fixtures:
 GATECHECK         := $(OUT_DIR)/gatecheck
 WEBPATCH_FIXTURES := dylib/tests/webpatch-fixtures
 
-$(GATECHECK): dylib/tests/gatecheck.c dylib/feats/webpatch.c dylib/feats/webpatch.h
+$(GATECHECK): dylib/tests/gatecheck.c dylib/feats/webpatch.c dylib/feats/webpatch.h dylib/feats/compatverdict.c
 	@mkdir -p $(dir $@)
 	$(TEST_CC) -O1 -o $@ dylib/tests/gatecheck.c
 
@@ -472,9 +545,11 @@ spawn-env:
 
 SPAWN_LIVE := dylib/tests/spawn-live
 
+# Each case runs in a scratch home: "paused" holds the app's pause flag, "passive" a key that
+# tripped the breaker. There nothing installs and no child keeps the insert.
 spawn-live: $(TARGET)
 	@if [ ! -d $(SPAWN_LIVE) ]; then $(call SKIP,spawn-live,$(SPAWN_LIVE)); exit 0; fi; \
-	tmp=$$(mktemp -d); trap 'rm -rf $$tmp' EXIT; mkdir -p $$tmp/sub; \
+	tmp=$$(mktemp -d) || exit 1; trap 'rm -rf "$$tmp"' EXIT; mkdir -p $$tmp/sub; \
 	$(CC) -arch $(ARCH) -mmacosx-version-min=$(MIN_VER) -std=c17 -O1 -Wall -Wextra \
 	  -o $$tmp/child $(SPAWN_LIVE)/child.c || exit 1; \
 	$(CC) -arch $(ARCH) -mmacosx-version-min=$(MIN_VER) -std=c17 -O1 -Wall -Wextra \
@@ -482,20 +557,33 @@ spawn-live: $(TARGET)
 	cp $$tmp/steam_osx $$tmp/inert; cp $$tmp/child $$tmp/steam_osx_child; \
 	cp $$tmp/child $$tmp/sub/steam_osx; \
 	cp $$tmp/steam_osx "$$tmp/Steam Helper"; cp $$tmp/child "$$tmp/sub/Steam Helper"; \
+	sup="Library/Application Support/bridgeplay"; \
+	for h in active paused passive; do mkdir -p "$$tmp/$$h/$$sup" || exit 1; done; \
+	: > "$$tmp/paused/$$sup/paused"; \
+	printf '{"key":"0:%s","pid":1,"t0":1,"stage":"passive","strikes":2,"notified":1}\n' \
+	  "$$(sed -n 's/^#define BRIDGEPLAY_BUILD //p' dylib/version.h)" > "$$tmp/passive/$$sup/boot.json"; \
+	printf '{"mode":"passive"}\n' > "$$tmp/passive/$$sup/health.json"; \
 	fail=0; \
-	for spec in "inert:child:1" "steam_osx:child:0" \
-	            "steam_osx:steam_osx_child:0" "steam_osx:sub/steam_osx:1" \
-	            "steam_osx:sub/Steam Helper:1" "Steam Helper:child:0" \
-	            "Steam Helper:sub/Steam Helper:1" "Steam Helper:child:1:--type=renderer"; do \
-		drv=$${spec%%:*}; rest=$${spec#*:}; kid=$${rest%%:*}; rest=$${rest#*:}; \
+	for spec in "active:inert:child:1" "active:steam_osx:child:0" \
+	            "active:steam_osx:steam_osx_child:0" "active:steam_osx:sub/steam_osx:1" \
+	            "active:steam_osx:sub/Steam Helper:1" "active:Steam Helper:child:0" \
+	            "active:Steam Helper:sub/Steam Helper:1" "active:Steam Helper:child:1:--type=renderer" \
+	            "paused:steam_osx:sub/steam_osx:0" "paused:steam_osx:sub/Steam Helper:0" \
+	            "paused:Steam Helper:sub/Steam Helper:0" "paused:inert:child:1" \
+	            "passive:steam_osx:sub/steam_osx:0" "passive:steam_osx:sub/Steam Helper:0" \
+	            "passive:Steam Helper:sub/Steam Helper:0"; do \
+		home=$${spec%%:*}; rest=$${spec#*:}; \
+		drv=$${rest%%:*}; rest=$${rest#*:}; kid=$${rest%%:*}; rest=$${rest#*:}; \
 		want=$${rest%%:*}; arg=$${rest#*:}; [ "$$arg" = "$$rest" ] && arg=""; \
-		got=$$(DYLD_INSERT_LIBRARIES=$$PWD/$(TARGET) "$$tmp/$$drv" "$$tmp/$$kid" $$arg 2>/dev/null \
-		       | grep -c "/notproton.dylib$$") || true; \
+		got=$$(HOME="$$tmp/$$home" BRIDGEPLAY_BREAKER_QUIET=1 DYLD_INSERT_LIBRARIES=$$PWD/$(TARGET) \
+		       "$$tmp/$$drv" "$$tmp/$$kid" $$arg 2>/dev/null | grep -c "/notproton.dylib$$") || true; \
 		if [ "$$got" != "$$want" ]; then \
-			echo "$$drv $$arg -> $$kid: insert present $$got, wanted $$want"; fail=1; fi; \
+			echo "$$home: $$drv $$arg -> $$kid: insert present $$got, wanted $$want"; fail=1; fi; \
 	done; \
+	grep -q '"mode":"passive"' "$$tmp/passive/$$sup/health.json" || { echo "passive: health.json lost its mode"; fail=1; }; \
+	grep -q '"mode":"off"' "$$tmp/paused/$$sup/health.json" || { echo "paused: health.json does not say off"; fail=1; }; \
 	if [ $$fail -ne 0 ]; then exit 1; fi; \
-	echo "==> spawn live: the hook lands, steam_osx and Steam Helper keep the insert, other children do not"
+	echo "==> spawn live: the hook lands, steam_osx and Steam Helper keep the insert, other children do not; paused and passive starts drop it"
 
 APP_TESTS := app/Tests
 
@@ -529,8 +617,13 @@ panel-behavior:
 	node $(PANEL_TESTS)/effective.js $(OUT_DIR)/panel-emit && \
 	node $(PANEL_TESTS)/localization.js $(OUT_DIR)/panel-emit && \
 	node $(PANEL_TESTS)/fex.js $(OUT_DIR)/panel-emit && \
+	node $(PANEL_TESTS)/nvidia.js $(OUT_DIR)/panel-emit && \
+	node $(PANEL_TESTS)/sustained.js $(OUT_DIR)/panel-emit && \
 	node $(PANEL_TESTS)/quick-settings.js $(OUT_DIR)/panel-emit && \
 	node $(PANEL_TESTS)/prefix-row.js $(OUT_DIR)/panel-emit && \
+	node $(PANEL_TESTS)/advanced.js $(OUT_DIR)/panel-emit && \
+	node $(PANEL_TESTS)/verdict.js $(OUT_DIR)/panel-emit && \
+	node $(PANEL_TESTS)/tips.js $(OUT_DIR)/panel-emit && \
 	echo "==> panel behavior: renders as expected, no stale arguments"
 
 CX_ROOT ?= /Applications/CrossOver Preview.app
@@ -574,7 +667,12 @@ $(RUN_SCRIPT_H): dylib/feats/compat_run.sh dylib/embed_script.py
 	@mkdir -p $(GENERATED_DIR)
 	python3 dylib/embed_script.py $< $@ RUN_SCRIPT
 
-$(OUT_DIR)/dylib/feats/compat.o: $(RUN_SCRIPT_H)
+# The run script's alert strings come from the app's catalogue (entries commented "Run script").
+$(ALERT_STRINGS_H): $(ALERT_CATALOG) dylib/alert_strings.py
+	@mkdir -p $(GENERATED_DIR)
+	python3 dylib/alert_strings.py $< $@ ALERT_STRINGS
+
+$(OUT_DIR)/dylib/feats/compat.o: $(RUN_SCRIPT_H) $(ALERT_STRINGS_H)
 
 SUPPORT_DIR        := $(HOME)/Library/Application Support/bridgeplay
 OVERLAY_SHIM_SRC   := overlay-shim/overlay_shim.m
@@ -595,8 +693,8 @@ OVERLAY_SHIM_TEST_FLAGS := -mmacosx-version-min=$(MIN_VER) -O2 -Wall -Wextra \
 
 overlay-shim: $(OVERLAY_SHIM)
 
-$(OVERLAY_SHIM): $(OVERLAY_SHIM_SRC) overlay-shim/framegen.m overlay-shim/quitkey.m overlay-shim/perfhud.m overlay-shim/framelimit.m overlay-shim/scalefilter.m overlay-shim/cursor.m overlay-shim/sidebar.m \
-                overlay-shim/displaymode.m $(OVERLAY_SHIM_FONT)
+$(OVERLAY_SHIM): $(OVERLAY_SHIM_SRC) overlay-shim/framegen.m overlay-shim/quitkey.m overlay-shim/perfhud.m overlay-shim/framelimit.m overlay-shim/scalefilter.m overlay-shim/cursor.m overlay-shim/sidebar.m overlay-shim/battery-gauge.h \
+                overlay-shim/displaymode.m overlay-shim/bench.m $(OVERLAY_SHIM_FONT)
 	@mkdir -p $(OUT_DIR)
 	$(CC) -arch arm64 $(OVERLAY_SHIM_FLAGS) -o $(OVERLAY_SHIM_ARM) $<
 	$(CC) -arch x86_64 $(OVERLAY_SHIM_FLAGS) -o $(OVERLAY_SHIM_X86) $<
@@ -619,7 +717,7 @@ overlay-shim-tests: $(OVERLAY_SHIM)
 		$(call SKIP,overlay-shim-tests,$(OVERLAY_SHIM_TESTS)); exit 0; fi; \
 	mkdir -p $(OUT_DIR); \
 	fail=0; ran=0; skipped=0; \
-	for t in displaymode device bridge delivery framegen ownership perfhud framelimit scalefilter quicksettings handoff; do \
+	for t in displaymode device bridge delivery framegen ownership perfhud framelimit sustained scalefilter quicksettings battery-gauge handoff bench; do \
 		for a in arm64 x86_64; do \
 			$(CC) -arch $$a $(OVERLAY_SHIM_TEST_FLAGS) -o $(OUT_DIR)/$$t.$$a \
 				$(OVERLAY_SHIM_TESTS)/$$t.m || exit 1; \
@@ -767,6 +865,7 @@ app-payload: $(TARGET) $(OVERLAY_SHIM) $(ICONMAKER) $(APPINFO)
 	cp -f signatures/macos.arm64/*.json "$(APP_PAYLOAD)/signatures/macos.arm64/"
 	@rm -rf "$(APP_PAYLOAD)/gamefixes" && mkdir -p "$(APP_PAYLOAD)/gamefixes"
 	@if ls gamefixes/*.conf >/dev/null 2>&1; then cp -f gamefixes/*.conf "$(APP_PAYLOAD)/gamefixes/"; fi
+	@if ls gamefixes/*.seed >/dev/null 2>&1; then cp -f gamefixes/*.seed "$(APP_PAYLOAD)/gamefixes/"; fi
 	cp -f installer/config/gamecontrollerdb.txt "$(APP_PAYLOAD)/gamecontrollerdb.txt"
 	@set -e; for spec in $(BRIDGE_FILES); do \
 		src="$${spec%%:*}"; dst="$(APP_PAYLOAD)/bridge/$${spec##*:}"; \
@@ -861,6 +960,8 @@ app: stamp-check app-payload $(ICON_CAR)
 	@if [ -z "$(APP_VERSION)" ] || [ -z "$(APP_BUILD)" ] || [ -z "$(APP_UPSTREAM)" ]; then \
 		echo "dylib/version.h needs BRIDGEPLAY_VERSION, BRIDGEPLAY_BUILD and NOTPROTON_VERSION" >&2; exit 1; fi
 	cp app/Info.plist "$(APP_BUNDLE)/Contents/Info.plist"
+	@mkdir -p "$(APP_BUNDLE)/Contents/Library/LaunchAgents"
+	cp app/LaunchAgents/com.bridgeplay.Bridgeplay.background.plist "$(APP_BUNDLE)/Contents/Library/LaunchAgents/"
 	/usr/libexec/PlistBuddy -c \
 		"Set :CFBundleShortVersionString $(APP_VERSION)" -c \
 		"Set :CFBundleVersion $(APP_BUILD)" -c \
@@ -972,9 +1073,22 @@ native-shim-tests:
 	sh native-shim/tests/run.sh
 
 # Inventory fixtures exercise modern and legacy Steam libraries offline.
-.PHONY: np-inventory-check
+.PHONY: np-inventory-check benchcheck benchabcheck
 np-inventory-check:
 	@python3 scripts/tests/np-inventory.py
+
+# BRIDGEPLAY_BENCH capture reader against a fixed capture.
+benchcheck:
+	@python3 scripts/tests/bench-summary.py
+
+# A/B harness: compare and the Steam-driving run mode, offline with stubs.
+benchabcheck:
+	@python3 -I scripts/tests/bench-ab.py
+
+# Offline tests for the Steam build canary's manifest, state and download handling.
+steamcanarycheck:
+	@if [ ! -f scripts/tests/steam-canary.py ]; then $(call SKIP,steamcanarycheck,scripts/tests/steam-canary.py); exit 0; fi; \
+	python3 -I scripts/tests/steam-canary.py
 
 # Every check .github/workflows/app.yml runs, after `make app`.
 # scripts/build-local.sh --checks runs this same target, so a local release build
@@ -982,9 +1096,9 @@ np-inventory-check:
 # overlay-shim-tests is left out: it needs a Metal GPU and real frame timing.
 CI_CHECKS := mincheck l10ncheck \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
-	activatecheck compat-reported-import-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
-	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck exitcheck anticheatcheck launchprogresscheck gamedrivecheck fontlinkcheck launchercheck \
-	seedcheck gamefixescheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck detourcheck compat-reported-check np-inventory-check np-native-tests native-shim-tests \
+	activatecheck breakercheck clientgatecheck pauselistcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
+	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck \
+	seedcheck gamefixescheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck detourcheck compat-reported-check np-inventory-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a

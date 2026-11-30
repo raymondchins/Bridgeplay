@@ -63,15 +63,16 @@ struct BackupsView: View {
             Button("Cancel", role: .cancel) { model.pendingConfirmation = nil }
                 .keyboardShortcut(.defaultAction)
         } message: {
-            Text(PrefixPrompt.deleteBackupsMessage(clearing))
+            Text(PrefixPrompt.deleteBackupsMessage(clearing).keepingLastWordsTogether)
         }
+        .prefixDialogs()
     }
 
     private var summary: String {
         guard !model.backups.isEmpty else { return "" }
         let size = model.backupBytes.formatted(.byteCount(style: .file))
         let count = model.backups.count == 1 ? String(localized: "1 backup") : String(localized: "\(model.backups.count) backups")
-        return String(localized: "\(count), \(size) private size")
+        return "\(count), \(size)"
     }
 
     private var selected: [PrefixBackup] {
@@ -103,25 +104,31 @@ struct BackupsView: View {
             if let backup = selected.first, selected.count == 1 { model.reveal(backup) }
         }
         .disabled(selected.count != 1)
-        .help("Show the selected backup in the Finder.")
+        .help("Show in Finder.")
+
+        Button("Restore", systemImage: "arrow.uturn.backward") {
+            if let backup = selected.first, selected.count == 1 { model.pendingConfirmation = .restore(backup) }
+        }
+        .disabled(selected.count != 1 || model.isLoading)
+        .help("Restore the selected backup.")
 
         Button("Delete", systemImage: "trash") {
             ask(selected)
         }
         .disabled(selected.isEmpty || model.isLoading)
-        .help("Delete the selected backups.")
+        .help("Move to Trash.")
 
         Button("Delete All", systemImage: "externaldrive.badge.minus") {
             ask(model.backups)
         }
         .disabled(model.backups.isEmpty || model.isLoading)
-        .help("Delete every backup that rebuilds have kept.")
+        .help("Move all to Trash.")
 
         Button("Refresh", systemImage: "arrow.clockwise") {
             Task { await model.load() }
         }
         .disabled(model.isLoading)
-        .help("List the backups again and update their sizes.")
+        .help("Reload the list.")
     }
 
     private var gameWidth: CGFloat {
@@ -155,7 +162,7 @@ struct BackupsView: View {
             }
             .width(min: 44, ideal: libraryWidth)
 
-            TableColumn("Private Size") { backup in
+            TableColumn("Size") { backup in
                 Text(backup.bytes.formatted(.byteCount(style: .file)))
                     .monospacedDigit()
                     .foregroundStyle(.secondary)
@@ -183,6 +190,7 @@ struct BackupsView: View {
         Group {
             if targets.count == 1, let backup = targets.first {
                 Button("Reveal in Finder") { model.reveal(backup) }
+                Button("Restore Backup") { model.pendingConfirmation = .restore(backup) }
                 Divider()
             }
             if !targets.isEmpty {

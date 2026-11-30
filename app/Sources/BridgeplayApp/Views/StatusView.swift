@@ -171,6 +171,7 @@ struct StatusRow: View {
 
 struct StatusView: View {
     @Environment(SystemStatus.self) private var status
+    var openPane: ((Pane) -> Void)?
     // Two of the Game Defaults (GameDefaults), read when the page opens; the switches write them straight away.
 
     private static let updateBlockPrompt =
@@ -233,17 +234,45 @@ struct StatusView: View {
         } message: {
             Text("CrossOver itself is not removed.")
         }
+        .sheet(isPresented: Binding(get: { status.uninstallPlan != nil },
+                                    set: { if !$0 { status.uninstallPlan = nil } })) {
+            if let plan = status.uninstallPlan {
+                UninstallPlanSheet(plan: plan) { trashing in
+                    Task { await status.removeEverything(plan: plan, trashing: trashing) }
+                }
+            }
+        }
+        .sheet(isPresented: Binding(get: { status.uninstallChecklist != nil },
+                                    set: { if !$0 { status.uninstallChecklist = nil } })) {
+            if let checklist = status.uninstallChecklist {
+                UninstallChecklistSheet(checklist: checklist) { await status.verifyUninstall() }
+            }
+        }
         .confirmationDialog(
-            String(localized: "Remove everything Bridgeplay has created?"),
-            isPresented: asking(.removeEverything),
+            String(localized: "Move these prefixes to the Trash?"),
+            isPresented: asking(.trashLeftoverPrefixes),
             titleVisibility: .visible
         ) {
-            Button("Remove Everything", role: .destructive) {
-                Task { await status.removeEverything() }
+            Button("Move to Trash", role: .destructive) {
+                Task { await status.trashLeftoverPrefixes() }
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text(Uninstall.confirmation())
+            Text("Saves a game keeps in its prefix go with it. You can put them back from the Trash until you empty it.")
+        }
+        .confirmationDialog(
+            String(localized: "Stop the leftover Wine processes?"),
+            isPresented: asking(.stopLeftovers),
+            titleVisibility: .visible
+        ) {
+            Button("Stop Processes", role: .destructive) {
+                Task { await status.stopLeftoversAndRetry() }
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text(status.leftoverRunner.map {
+                String(localized: "Bridgeplay stops \($0.names) from build \($0.builds), then tries again. Unsaved progress in a game or Wine tool that is still open is lost.")
+            } ?? "")
         }
         .confirmationDialog(
             CrossOverLicense.notActivatedTitle,
@@ -302,11 +331,15 @@ struct StatusView: View {
                     title: String(localized: "Failed"),
                     value: failure,
                     tone: .bad,
-                    action: status.failureRemedy?.settingsPane.map { pane in
-                        StatusAction(label: Remedy.settingsButton) {
-                            Remedy.openSettings(pane)
+                    action: status.leftoverRunner != nil
+                        ? StatusAction(label: String(localized: "Stop Wine Processes"), isEnabled: status.isIdle) {
+                            status.pendingConfirmation = .stopLeftovers
                         }
-                    },
+                        : status.failureRemedy?.settingsPane.map { pane in
+                            StatusAction(label: Remedy.settingsButton) {
+                                Remedy.openSettings(pane)
+                            }
+                        },
                     menu: ErrorReport.actions(failure, in: "Status")
                 )
             } else if let outcome = status.outcome {
@@ -326,6 +359,8 @@ struct StatusView: View {
                 }
                 DownloadStrip()
             }
+
+            LastLaunchSection(launches: snapshot.recentLaunches, openPane: openPane)
 
             Section("Steam") {
                 StatusRow(
@@ -347,6 +382,9 @@ struct StatusView: View {
                 }
                 updateBlockRow(snapshot.updateBlocked)
                 controllerRow
+                if !status.leftoverPrefixes.isEmpty {
+                    leftoverPrefixesRow
+                }
                 if status.signingIdentityReady == false {
                     StatusRow(
                         title: String(localized: "Trust Bridgeplay on this Mac"),
@@ -412,6 +450,26 @@ struct StatusView: View {
         }
     }
 
+    // Games Steam uninstalled whose prefixes are still on disk
+    private var leftoverPrefixesRow: some View {
+        let items = status.leftoverPrefixes
+        let size = SetupChecks.size(items.reduce(0) { $0 + $1.bytes })
+        let value = items.count == 1
+            ? String(localized: "\(items[0].prefix.title) was uninstalled. Its prefix still uses \(size).")
+            : String(localized: "Prefixes of uninstalled games still use \(size): \(ListFormatter.localizedString(byJoining: items.map(\.prefix.title))).")
+        return StatusRow(
+            title: String(localized: "Uninstalled games"),
+            value: value,
+            tone: .info,
+            secondaryAction: StatusAction(label: String(localized: "Keep"), isEnabled: status.isIdle) {
+                status.keepLeftoverPrefixes()
+            },
+            action: StatusAction(label: String(localized: "Move to Trash…"), isEnabled: status.isIdle) {
+                status.askToTrashLeftoverPrefixes()
+            }
+        )
+    }
+
     // A reset macOS refused leaves Steam's old approval in place, and macOS then blocks the
     // controller without asking. Only the user can clear it in System Settings.
     @ViewBuilder
@@ -461,8 +519,8 @@ struct StatusView: View {
                 action: StatusAction(
                     label: String(localized: "Remove"),
                     role: .destructive,
-                    isEnabled: status.isIdle
-                ) { status.pendingConfirmation = .removeEverything }
+                    isEnabled: status.isIdle && !status.isPlanningUninstall
+                ) { Task { await status.planUninstall() } }
             )
         }
     }
@@ -592,7 +650,7 @@ struct StatusView: View {
 
     private func updateBlockRow(_ blocked: Bool) -> some View {
         StatusRow(
-            title: String(localized: "Block Steam client updates"),
+            title: String(localized: "Block Steam Updates"),
             value: blocked
                 ? String(localized: "Steam updates are blocked, security fixes included.")
                 : String(localized: "A Steam client update may break Bridgeplay."),
@@ -624,7 +682,7 @@ struct StatusView: View {
         let tools = SupportedRunners.tools(for: snapshot.installedRunners)
         if rows.isEmpty {
             StatusRow(
-                title: "Wine Engine",
+                title: String(localized: "Wine Engine"),
                 value: String(localized: "None set up yet. Choose one below."),
                 tone: .bad
             )
@@ -648,32 +706,44 @@ struct StatusView: View {
         if winehq != .current {
             let outdated = winehq == .outdated
             StatusRow(
-                title: "Free Wine Engine",
+                title: String(localized: "Free Wine Engine"),
                 value: outdated
-                    ? "Needs \(FreeEngine.current.renderer.name) for fast Direct3D 11."
-                    : "\(FreeEngine.current.bundleName.replacingOccurrences(of: ".app", with: "")) with \(FreeEngine.current.renderer.name), "
-                        + "no CrossOver license needed.",
+                    ? String(localized: "Needs \(FreeEngine.current.renderer.name) for fast Direct3D 11.")
+                    : String(localized: "\(FreeEngine.current.bundleName.replacingOccurrences(of: ".app", with: "")) with \(FreeEngine.current.renderer.name), no CrossOver license needed."),
                 tone: outdated ? .warning : .neutral,
                 action: StatusAction(
-                    label: outdated ? "Update & Set Up" : "Download & Set Up",
+                    label: outdated ? String(localized: "Update & Set Up") : String(localized: "Download & Set Up"),
                     isProminent: rows.isEmpty,
-                    help: "Download WineHQ and set the compatibility tool up from it.",
+                    help: String(localized: "Download WineHQ and set it up."),
                     isEnabled: status.canInstall
                 ) { Task { await status.installFreeEngine() } }
             )
         }
         let winecx = status.freeEngineState(FreeEngineWinecx.current.build)
-        if winecx != .current {
+        if winecx == .missing, let offer = WinecxUpgrade.offer(snapshot) {
+            // An older release is set up: it keeps running until this one is laid out.
+            let new = StatusHero.engineName(offer.to)
+            let old = StatusHero.engineName(offer.from)
+            StatusRow(
+                title: String(localized: "WineCX Engine"),
+                value: String(localized: "\(new) is available. Games keep \(old) until you update."),
+                tone: .warning,
+                action: StatusAction(
+                    label: String(localized: "Update to \(new)"),
+                    help: String(localized: "Download \(new) and set it up. \(old) stays installed."),
+                    isEnabled: status.canInstall
+                ) { Task { await status.installWinecxEngine() } }
+            )
+        } else if winecx != .current {
             let outdated = winecx == .outdated
             StatusRow(
-                title: "WineCX Engine",
-                value: "\(FreeEngineWinecx.current.runner.releaseVersion) with msync and D3DMetal, "
-                    + "no CrossOver license needed.",
+                title: String(localized: "WineCX Engine"),
+                value: String(localized: "\(FreeEngineWinecx.current.runner.releaseVersion) with msync and D3DMetal, no CrossOver license needed."),
                 tone: outdated ? .warning : .neutral,
                 action: StatusAction(
-                    label: outdated ? "Update & Set Up" : "Download & Set Up",
+                    label: outdated ? String(localized: "Update & Set Up") : String(localized: "Download & Set Up"),
                     isProminent: rows.isEmpty,
-                    help: "Download WineCX and set the compatibility tool up from it.",
+                    help: String(localized: "Download WineCX and set it up."),
                     isEnabled: status.canInstall
                 ) { Task { await status.installWinecxEngine() } }
             )
@@ -681,18 +751,21 @@ struct StatusView: View {
         if let source = snapshot.gptkSource {
             StatusRow(
                 title: "Game Porting Toolkit",
-                value: "Linked from \(source).",
+                value: String(localized: "Linked from \(source)."),
                 tone: .ok
             )
         } else {
             StatusRow(
                 title: "Game Porting Toolkit",
-                value: "Not found. Copy the redist/lib folder of Apple's Game Porting Toolkit to "
-                    + "~/Library/Application Support/\(SupportPaths.supportDirName)/gptk, then press Rescan.",
+                value: String(localized: "Not added. Needed for DirectX 12, DLSS and ray tracing. Get the .dmg from Apple, then click Rescan."),
                 tone: .neutral,
+                secondaryAction: StatusAction(
+                    label: String(localized: "Get It from Apple"),
+                    help: String(localized: "Open Apple's downloads page. Sign in, then download the latest Game Porting Toolkit .dmg.")
+                ) { NSWorkspace.shared.open(GPTKImport.appleDownloads) },
                 action: StatusAction(
-                    label: "Rescan",
-                    help: "Look for the Game Porting Toolkit again and link it into the WineCX engine.",
+                    label: String(localized: "Rescan"),
+                    help: String(localized: "Look for the Game Porting Toolkit again."),
                     isEnabled: status.canInstall
                 ) { Task { await status.rescanGameportingToolkit() } }
             )

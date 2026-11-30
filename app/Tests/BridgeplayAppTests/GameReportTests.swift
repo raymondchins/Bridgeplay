@@ -14,10 +14,19 @@ struct GameReportTests {
         graphics: backend=d3dmetal (carried over from the last launch)
         """
 
-    @Test("Chip and memory map onto the form's options")
+    @Test("Chip is named by pattern, memory maps onto the form's options")
     func machineFields() {
         #expect(GameReport.chip("Apple M5 Max") == "M5 Max")
-        #expect(GameReport.chip("Apple M9") == "Other")
+        #expect(GameReport.chip("Apple M9") == "M9")
+        #expect(GameReport.chip("Apple M6 Pro") == "M6 Pro")
+        #expect(GameReport.chip("Apple M4 Ultra") == "M4 Ultra")
+        #expect(GameReport.chip("Apple A18 Pro") == "A18 Pro")
+        #expect(GameReport.chip("  Apple  M5   Max ") == "M5 Max")
+        #expect(GameReport.chip("M3") == "M3")
+        for unknown in ["", "Apple", "Apple M5 Max (Virtual)", "Apple M7 Extreme", "Apple M0", "Apple m5",
+                        "Apple Mac17,5", "Intel(R) Core(TM) i9-9980HK CPU @ 2.40GHz", "Apple M5 Max Pro"] {
+            #expect(GameReport.chip(unknown) == "Other")
+        }
         #expect(GameReport.memory(64 * 1_073_741_824) == "64 GB")
         #expect(GameReport.memory(20 * 1_073_741_824) == "Other")
     }
@@ -29,14 +38,15 @@ struct GameReportTests {
         #expect(launch.backend == "d3dmetal")
     }
 
-    @Test("A run aborted before launch does not replace the one that ran")
-    func abortedRun() {
+    @Test("A run aborted before launch does not replace the one that ran",
+          arguments: ["bridgeplay", "notproton"])
+    func abortedRun(abortedHeader: String) {
         let runs = """
             === bridgeplay run Thu Oct 22 09:44:35 WIB 2026 ===
             runner: build winecx-11.17 (WineCX 11.17 (msync, D3DMetal)) at /a
             graphics: backend=d3dmetal (auto-detected, the engine has D3DMetal)
             === launching (waitforexitandrun): /a/wine /g/INSIDE.exe ===
-            === bridgeplay run Thu Oct 22 09:48:47 WIB 2026 ===
+            === \(abortedHeader) run Thu Oct 22 09:48:47 WIB 2026 ===
             runner: build winehq-11.15 (WineHQ 11.15 - Rosetta) at /b
             === prefix was last run by build winecx-11.17 and this compatibility tool runs winehq-11.15 ===
             === aborted during prefix build check (exit 1) before launch ===
@@ -44,8 +54,28 @@ struct GameReportTests {
         let launch = GameReport.lastLaunch(in: runs)
         #expect(launch.engine == "WineCX 11.17 (msync, D3DMetal)")
         #expect(launch.backend == "d3dmetal")
+        #expect(launch.id == "winecx-11.17")
         let only = GameReport.lastLaunch(in: runs.components(separatedBy: "\n").suffix(4).joined(separator: "\n"))
         #expect(only.engine == "WineHQ 11.15 - Rosetta")
+    }
+
+    @Test("A legacy run can succeed after an aborted run")
+    func legacyRunAfterAbort() {
+        let runs = """
+            === bridgeplay run earlier ===
+            runner: build winecx-11.15 (WineCX 11.15) at /a
+            graphics: backend=dxmt
+            === bridgeplay run aborted ===
+            runner: build winehq-11.15 (WineHQ 11.15) at /b
+            === aborted during prefix build check (exit 1) before launch ===
+            === notproton run later ===
+            runner: build winecx-11.17 (WineCX 11.17) at /c
+            graphics: backend=d3dmetal
+            """
+        let launch = GameReport.lastLaunch(in: runs)
+        #expect(launch.engine == "WineCX 11.17")
+        #expect(launch.backend == "d3dmetal")
+        #expect(launch.id == "winecx-11.17")
     }
 
     @Test("The copied log hides the home folder")
@@ -53,6 +83,14 @@ struct GameReportTests {
         let text = GameReport.redacted(log, home: "/Users/tester")
         #expect(!text.contains("/Users/tester"))
         #expect(text.contains("~/Library/Application Support/bridgeplay"))
+    }
+
+    @Test("A numbered computer name is hidden before whitespace and at the end of the log")
+    func numberedComputerName() {
+        let name = "Jane's MacBook Pro (2)"
+        let raw = "host \(name) connected\npeer \(name)"
+        let text = GameReport.redacted(raw, home: "", user: "", computerNames: [name])
+        #expect(text == "host <computer> connected\npeer <computer>")
     }
 
     @Test("The copy hides Steam accounts, IDs, user, computer and drive names")

@@ -215,6 +215,11 @@ under the Steamworks SDK license whenever they are used.
 It also compiles against OpenVR and Wine headers, which are BSD-3-Clause and
 LGPL-V2, respectively.
 
+The compat-data export (scripts/compat-export.py) copies each game's anti-cheat
+names from AreWeAntiCheatYet's games.json into compat-index.json. That list is
+MIT licensed, Copyright © 2021 Starz0r, Curve, see
+https://github.com/AreWeAntiCheatYet/AreWeAntiCheatYet/blob/HEAD/LICENSE
+
 The app bundle embeds Sparkle, which checks for and installs updates. Sparkle is
 MIT licensed, see
 https://github.com/sparkle-project/Sparkle/blob/2.10.1/LICENSE
@@ -236,7 +241,8 @@ this repository, with their licences beside them in the archive.
 
 These third party files carry their original notices from the project authors.
 Their license texts ship in the app and the installer as LICENSE.jsoncpp
-(JsonCpp, compiled into steam.exe) and LICENSE.cjson (cJSON, compiled into
+(JsonCpp, compiled into steam.exe), LICENSE.cjson (cJSON, compiled into
+notproton.dylib) and LICENSE.orlp-ed25519 (Ed25519, also compiled into
 notproton.dylib):
 
   steam-shim/jsoncpp.cpp             JsonCpp, public domain / MIT (header)
@@ -244,6 +250,9 @@ notproton.dylib):
   steam-shim/json/json-forwards.h    JsonCpp, public domain / MIT (header)
   vendor/cJSON.c                     cJSON 1.7.19, MIT (header)
   vendor/cJSON.h                     cJSON 1.7.19, MIT (header)
+  vendor/ed25519/*                   Ed25519 by Orson Peters, zlib (LICENSE.orlp-ed25519),
+                                     https://github.com/orlp/ed25519, as vendored by
+                                     Sparkle 2.10.1 (sparkle-project/ed25519 7fa6712e)
 
 Winetricks gets cabextract from the app bundle (most verbs unpack Microsoft cabinets):
 

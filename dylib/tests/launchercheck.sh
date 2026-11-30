@@ -418,5 +418,181 @@ is "leading zeros of the nanoseconds dropped" yes "$([ -d "$T/tmp/winetemp-$(sta
 chmod -R 700 "$T/tmp"
 unset -f getconf
 
+echo "== reuse of the last good launch's bundle =="
+reuse_funcs=""
+for name in own_note stamp_key bundle_inputs bundle_reusable bundle_record; do
+  body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
+  [ -n "$body" ] || { echo "FAIL: $name not found"; exit 1; }
+  reuse_funcs="$reuse_funcs
+$body"
+done
+eval "$reuse_funcs"
+np_uid=$(id -u)
+np_stamps=1
+app_id=4242
+unset SteamGameId
+R="$T/reuse"
+# A fresh engine, staged bundle files and an installed bundle that matches them, recorded.
+reuse_fresh() {
+  rm -rf "$R"
+  wine_unix="$R/engine/lib/wine/x86_64-unix"
+  mkdir -p "$wine_unix" "$R/engine/bin" "$R/engine/share/wine" "$R/support" "$R/staged/Contents/Resources"
+  printf 'ntdll' > "$wine_unix/ntdll.so"
+  printf '#!/bin/sh\n' > "$R/engine/bin/wine"
+  chmod 755 "$R/engine/bin/wine"
+  WINELOADER="$R/engine/bin/wine"
+  bundle_engine_loader=$WINELOADER
+  np_support="$R/support"
+  np_stamp_base="base"
+  loader_contents="$R/staged/Contents"
+  loader_res="$loader_contents/Resources"
+  printf 'plist gamemode=1' > "$loader_contents/Info.plist"
+  printf 'icon' > "$loader_res/game.icns"
+  loader_root="$R/launchers"
+  loader_app="$loader_root/Game.app"
+  bundle_stamp="$loader_root/.bridgeplay-bundle-stamp"
+  mkdir -p "$loader_app/Contents/MacOS" "$loader_app/Contents/Resources"
+  cp "$WINELOADER" "$loader_app/Contents/MacOS/wine"
+  printf '#!/bin/sh\n' > "$loader_app/Contents/MacOS/launcher"
+  chmod 755 "$loader_app/Contents/MacOS/launcher"
+  ln "$wine_unix/ntdll.so" "$loader_app/Contents/MacOS/ntdll.so"
+  cp "$loader_contents/Info.plist" "$loader_app/Contents/Info.plist"
+  cp "$loader_res/game.icns" "$loader_app/Contents/Resources/game.icns"
+  loader_hosts_ntdll=1
+  bundle_record "${1:-0}"
+}
+reused() { if bundle_reusable; then echo yes; else echo no; fi; }
+
+reuse_fresh
+rm -f "$bundle_stamp"
+is "no stamp: built again" no "$(reused)"
+reuse_fresh 0
+is "a recorded bundle is reused" yes "$(reused)"
+bundle_reusable || true
+is "and says Launch Services has not seen it" "0 1" "$bundle_registered $bundle_hosts"
+reuse_fresh 1
+bundle_reusable || true
+is "a registered bundle says so" 1 "$bundle_registered"
+reuse_fresh 0
+bundle_reusable || true
+is "a second check still reuses it" yes "$(reused)"
+
+reuse_fresh
+printf 'more' >> "$WINELOADER"
+is "the engine's loader changed: built again" no "$(reused)"
+reuse_fresh
+mkdir -p "$R/other"
+cp "$WINELOADER" "$R/other/wine"
+bundle_engine_loader="$R/other/wine"
+is "another engine's loader: built again" no "$(reused)"
+reuse_fresh
+printf 'more' >> "$wine_unix/ntdll.so"
+is "the engine's ntdll.so changed: built again" no "$(reused)"
+reuse_fresh
+rm "$loader_app/Contents/MacOS/ntdll.so"
+cp "$wine_unix/ntdll.so" "$loader_app/Contents/MacOS/ntdll.so"
+bundle_record 0
+is "a bundle whose ntdll.so is no longer the engine's: built again" no "$(reused)"
+
+reuse_fresh
+printf 'echo hi\n' >> "$loader_app/Contents/MacOS/launcher"
+is "a launcher file edited: built again" no "$(reused)"
+reuse_fresh
+chmod 700 "$loader_app/Contents/MacOS/launcher"
+is "a launcher file's mode changed: built again" no "$(reused)"
+reuse_fresh
+printf 'x' > "$loader_app/Contents/MacOS/extra"
+is "a file added to the bundle: built again" no "$(reused)"
+reuse_fresh
+chmod 644 "$loader_app/Contents/MacOS/wine"
+bundle_record 0
+is "a bundle loader that can't run: built again" no "$(reused)"
+
+reuse_fresh
+printf 'new icon' > "$loader_res/game.icns"
+is "a new icon: built again" no "$(reused)"
+reuse_fresh
+rm "$loader_res/game.icns"
+is "the icon gone: built again" no "$(reused)"
+reuse_fresh
+printf 'plist gamemode=0' > "$loader_contents/Info.plist"
+is "a settings change in the Info.plist: built again" no "$(reused)"
+reuse_fresh
+np_stamp_base="base changed"
+is "a new launch base (script, engine, prefix): built again" no "$(reused)"
+
+reuse_fresh
+mkdir -p "$loader_root/Other.app"
+is "another bundle beside it: built again" no "$(reused)"
+reuse_fresh
+np_stamps=0
+is "launch stamps off: built again" no "$(reused)"
+np_stamps=1
+reuse_fresh
+mv "$bundle_stamp" "$R/stamp"
+ln -s "$R/stamp" "$bundle_stamp"
+is "a stamp that is a symlink: built again" no "$(reused)"
+reuse_fresh
+sed 's/^hosts=.*/hosts=2/' "$bundle_stamp" > "$R/stamp" && cat "$R/stamp" > "$bundle_stamp"
+is "a stamp with a bad hosts value: built again" no "$(reused)"
+reuse_fresh
+sed "s|^loader=.*|loader=$R/elsewhere/wine|" "$bundle_stamp" > "$R/stamp" && cat "$R/stamp" > "$bundle_stamp"
+is "a stamp naming another loader: built again" no "$(reused)"
+
+echo "== started bare (Spotlight, the Games app) =="
+game_id_func=$(sed -n '/^shortcut_game_id() {$/,/^}$/p' "$SRC")
+bare_lines=$(sed -n '/^bare_game_id=\$app_id$/,/^case "\$bare_game_id" in/p' "$SRC")
+[ -n "$game_id_func" ] && [ -n "$bare_lines" ] || { echo "FAIL: bare start lines not found"; exit 1; }
+eval "$game_id_func"
+for spec in '440||exec /usr/bin/open steam://rungameid/440' \
+            '440|440|exec /usr/bin/open steam://rungameid/440' \
+            '3355443|14411517982146560|exec /usr/bin/open steam://rungameid/14411517982146560' \
+            '0||exit 1' '0|12345|exit 1'; do
+  app_id=${spec%%|*} rest=${spec#*|}
+  SteamGameId=${rest%%|*}
+  eval "$bare_lines"
+  is "app $app_id, game ID [$SteamGameId]" "${rest#*|}" "$bare_start"
+done
+unset SteamGameId
+launcher_heredoc=$(sed -n '/^cat > "\$loader_macos\/launcher" <<LAUNCHER$/,/^LAUNCHER$/p' "$SRC")
+bare_dir="$T/bare"
+mkdir -p "$bare_dir/Contents/MacOS"
+printf '#!/bin/sh\nprintf "ran %%s" "$*"\n' > "$bare_dir/wine"
+chmod +x "$bare_dir/wine"
+WINELOADER="$bare_dir/wine" loader_root="$bare_dir" np_support="$bare_dir" loader_macos="$bare_dir/Contents/MacOS" \
+  bare_start="exit 7" body="$launcher_heredoc" sh -ec 'eval "$body"'
+chmod +x "$bare_dir/Contents/MacOS/launcher"
+status=0
+"$bare_dir/Contents/MacOS/launcher" || status=$?
+is "no arguments: the bare start runs" 7 "$status"
+is "and the wine log is not touched" no "$([ -e "$bare_dir/bridgeplay-wine.log" ] && echo yes || echo no)"
+"$bare_dir/Contents/MacOS/launcher" game.exe -x || true
+is "with arguments: Wine runs the game" "ran game.exe -x" "$(cat "$bare_dir/bridgeplay-wine.log")"
+rm -f "$bare_dir/bridgeplay-wine.log"
+WINELOADER="$bare_dir/wine" loader_root="$bare_dir" np_support="$bare_dir" loader_macos="$bare_dir/Contents/MacOS" \
+  bare_start="" body="$launcher_heredoc" sh -ec 'eval "$body"'
+status=0
+"$bare_dir/Contents/MacOS/launcher" || status=$?
+is "no bare start set: exits 1 without running Wine" "1 no" "$status $([ -e "$bare_dir/bridgeplay-wine.log" ] && echo yes || echo no)"
+
+echo "== a launch files older Steam shortcuts with games =="
+category_loop=$(sed -n '/^for shortcut in "\$HOME"\/Applications\/\*\.app; do$/,/^done$/p' "$SRC")
+[ -n "$category_loop" ] || { echo "FAIL: shortcut category loop not found"; exit 1; }
+cat_home="$T/cat-home"
+for name in Game Other Filed; do mkdir -p "$cat_home/Applications/$name.app/Contents/MacOS"; done
+printf '#!/bin/bash\n# autogenerated file - do not edit\n\nopen steam://run/440\n\n' > "$cat_home/Applications/Game.app/Contents/MacOS/run.sh"
+printf '#!/bin/bash\n# autogenerated file - do not edit\n\nopen steam://run/4400\n\n' > "$cat_home/Applications/Other.app/Contents/MacOS/run.sh"
+printf '#!/bin/bash\n# autogenerated file - do not edit\n\nopen steam://run/570\n\n' > "$cat_home/Applications/Filed.app/Contents/MacOS/run.sh"
+printf '<key>LSApplicationCategoryType</key>' > "$cat_home/Applications/Filed.app/Contents/Info.plist"
+iconmaker="$T/cat-iconmaker"
+printf '#!/bin/sh\nprintf "%%s " "$@" >> "%s/calls"\n' "$T" > "$iconmaker"
+chmod +x "$iconmaker"
+category_run() { : > "$T/calls"; (HOME=$cat_home app_id=$1; eval "$category_loop"); cat "$T/calls"; }
+is "a shortcut without the category: iconmaker runs once" "--games-category 440 " "$(category_run 440)"
+is "no shortcut for the game: nothing runs" "" "$(category_run 44)"
+is "already filed: nothing runs" "" "$(category_run 570)"
+rm -rf "$cat_home/Applications"
+is "no Applications folder: nothing runs" "" "$(category_run 440)"
+
 [ "$fails" -eq 0 ] || { echo "launchercheck: $fails failed"; exit 1; }
 echo "launchercheck: all passed"

@@ -144,16 +144,19 @@ if [ "$migrate_later" -eq 1 ]; then
 fi
 mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer" "$caches" \
     || die "Folder Bridgeplay di Library tidak bisa dibuat."
-rm -rf "$support/gptk" || die "Game Porting Toolkit lama tidak bisa dihapus."
-ditto "$here/gptk" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
+# A zip made with --no-gptk has no toolkit; the one already on this Mac stays.
+if [ -d "$here/gptk" ]; then
+    rm -rf "$support/gptk" || die "Game Porting Toolkit lama tidak bisa dihapus."
+    ditto "$here/gptk" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
+fi
 # Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
 # downloaded again. The WineCX runtime is not in the zip; the app downloads it.
 ditto "$here/cache" "$caches" || die "File engine gagal disalin."
 
-# Per-game confs are Bridgeplay's shipped defaults (gamefixes/ in the repository). They go
+# Per-game confs and seeds are Bridgeplay's shipped defaults (gamefixes/ in the repository). They go
 # to gamefixes-default/, which the app owns and refreshes on every update, so a newer
 # default is never hidden behind an old copy. The user's gamefixes/ holds only overrides.
-for conf in "$here/config/gamefixes-default/"*.conf; do
+for conf in "$here/config/gamefixes-default/"*.conf "$here/config/gamefixes-default/"*.seed; do
     [ -f "$conf" ] || continue
     cp -f "$conf" "$support/gamefixes-default/" || die "Config game gagal disalin."
 done

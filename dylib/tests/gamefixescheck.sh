@@ -7,7 +7,7 @@ SRC="${1:-$(dirname "$0")/../feats/compat_run.sh}"
 functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
-	backend_record pe_word pe_words pe_rva_offset imports_d3d12 select_backend stage_backend_file restore_stock_dll \
+	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
 	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
@@ -25,7 +25,7 @@ launcher_body=$(sed -n '/^cat > "\$loader_macos\/launcher" <<LAUNCHER$/,/^LAUNCH
 append_args=$(sed -n '/^if \[ -n "\$gamefix_args" \]; then$/,/^fi$/p' "$SRC")
 [ -n "$append_args" ] || { echo "FAIL: the ARGS append not found"; exit 1; }
 
-work=$(mktemp -d)
+work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 
 fails=0
@@ -113,7 +113,7 @@ launch() {
 		sh -ec '
 			eval "$public_names"
 			eval "$functions"
-			gamefix_keys="" gamefix_backend="" gamefix_dlloverrides="" gamefix_msync="" gamefix_nvapi="" gamefix_dlss_fg="" gamefix_args="" gamefix_rockstar_shim="" gamefix_int2e_shim=""
+			gamefix_keys="" gamefix_backend="" gamefix_dlloverrides="" gamefix_msync="" gamefix_nvapi="" gamefix_dlss_fg="" gamefix_args="" gamefix_rockstar_shim="" gamefix_anticheat="" gamefix_int2e_shim=""
 			backend_root="$CX_ROOT/lib/notproton-backends"
 			load_gamefixes || true
 			consume_sidebar_quick_settings || true
@@ -128,8 +128,8 @@ launch() {
 			compose_dll_overrides
 			eval "$bridge_line"
 			for v in backend WINEDLLOVERRIDES WINEMSYNC msync_from NOTPROTON_RETINA NOTPROTON_FRAMEGEN \
-				NOTPROTON_FRAMEGEN_QUALITY NOTPROTON_FRAMEGEN_UI NOTPROTON_FRAMEGEN_FALLBACK NOTPROTON_FRAMEGEN_ENGINE NOTPROTON_PERF_OVERLAY NOTPROTON_FPS_LIMIT NOTPROTON_FPS_LIMIT_OFF NOTPROTON_SCALING_FILTER CX_GRAPHICS_BACKEND \
-				DXVK_HUD VKD3D_CONFIG WINEDEBUG MTL_HUD_ENABLED D3DM_VENDOR_ID D3DM_DEVICE_ID D3DM_DEVICE_DESCRIPTION NOTPROTON_NGX_SIGNER NOTPROTON_DRIVER_VERSION CX_ACTIVE_GRAPHICS_BACKEND NOTPROTON_VSYNC NOTPROTON_GAME_MODE NOTPROTON_HIDE_WINE_EXPORTS NOTPROTON_ROCKSTAR_DXGI CX_FWD_COMPAT_GL_CTX gamefix_args PATH DYLD_INSERT_LIBRARIES; do
+				NOTPROTON_FRAMEGEN_QUALITY NOTPROTON_FRAMEGEN_UI NOTPROTON_FRAMEGEN_FALLBACK NOTPROTON_FRAMEGEN_ENGINE NOTPROTON_PERF_OVERLAY NOTPROTON_FPS_LIMIT NOTPROTON_FPS_LIMIT_OFF NOTPROTON_SCALING_FILTER NOTPROTON_SUSTAINED CX_GRAPHICS_BACKEND \
+				DXVK_HUD VKD3D_CONFIG WINEDEBUG MTL_HUD_ENABLED D3DM_VENDOR_ID D3DM_DEVICE_ID D3DM_DEVICE_DESCRIPTION NOTPROTON_NGX_SIGNER NOTPROTON_DRIVER_VERSION CX_ACTIVE_GRAPHICS_BACKEND NOTPROTON_VSYNC NOTPROTON_GAME_MODE NOTPROTON_HIDE_WINE_EXPORTS NOTPROTON_ROCKSTAR_DXGI CX_FWD_COMPAT_GL_CTX gamefix_args gamefix_anticheat ANTICHEAT PATH DYLD_INSERT_LIBRARIES; do
 				eval "printf \"%s=%s\\n\" \$v \"\${$v-<unset>}\""
 			done
 		' launch "$target" > "$case_dir/out" 2>&1 || bad "the launch sequence ran to the end" "exit 0" "exit $? $(tail -1 "$case_dir/out")"
@@ -223,6 +223,22 @@ is "a rejected FRAMEGEN leaves frame generation unset" "<unset>" "$(got NOTPROTO
 has "PERF_OVERLAY must be a level" "rejected PERF_OVERLAY: not 0, fps, summary or detailed" "$case_dir/log"
 is "a rejected PERF_OVERLAY leaves the overlay unset" "<unset>" "$(got NOTPROTON_PERF_OVERLAY)"
 has "applied values are logged" "applied DXVK_HUD=fps from the default conf" "$case_dir/log"
+
+echo "== parser: ANTICHEAT"
+new_case
+full_engine
+default_conf 'ANTICHEAT=eac'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "ANTICHEAT is read" "eac" "$(got gamefix_anticheat)"
+is "ANTICHEAT is not exported" "<unset>" "$(got ANTICHEAT)"
+has "ANTICHEAT is logged" "ANTICHEAT=eac from the default conf" "$case_dir/log"
+new_case
+full_engine
+default_conf 'ANTICHEAT=vac' 'ANTICHEAT=EAC'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "an unknown anti-cheat id is not read" "" "$(got gamefix_anticheat)"
+has "an unknown anti-cheat id is rejected" "line 1 rejected ANTICHEAT: not eac, battleye" "$case_dir/log"
+has "ids are lower case" "line 2 rejected ANTICHEAT: not eac, battleye" "$case_dir/log"
 
 echo "== precedence: launch options > user conf > default conf > auto > default"
 new_case
@@ -381,8 +397,20 @@ launch waitforexitandrun "$case_dir/game/game.exe" NOTPROTON_BACKEND=wined3d
 is "an explicit wined3d runs d3dmetal" "d3dmetal" "$(got backend)"
 has "and says why" "wined3d is not available (D3DMetal replaces Wine's Direct3D in this engine), falling back to d3dmetal" "$case_dir/log"
 user_conf 'BACKEND=wined3d'
+: > "$case_dir/log"
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "so does a conf BACKEND=wined3d" "d3dmetal" "$(got backend)"
+has "a player's own conf choice is a fallback" "wined3d is not available (D3DMetal replaces Wine's Direct3D in this engine), falling back to d3dmetal" "$case_dir/log"
+user_conf ''
+default_conf 'BACKEND=wined3d'
+: > "$case_dir/log"
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "a shipped conf's BACKEND=wined3d runs d3dmetal here too" "d3dmetal" "$(got backend)"
+lacks "but is not called a fallback" "falling back" "$case_dir/log"
+lacks "in the backend line either" "fell back" "$case_dir/log"
+has "the log says the conf is for other engines" "the default conf's BACKEND=wined3d is for engines that have it, this one does not (D3DMetal replaces Wine's Direct3D in this engine), so the game runs on d3dmetal" "$case_dir/log"
+has "and so does the backend line" "backend=d3dmetal (the default conf's BACKEND=wined3d is for other engines)" "$case_dir/log"
+default_conf ''
 user_conf 'BACKEND=dxmt'
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "a game importing d3d12.dll with a conf BACKEND=dxmt runs d3dmetal" "d3dmetal" "$(got backend)"
@@ -460,6 +488,30 @@ is "beside Apple's nvapi as the nvapi.dll placeholder it loads" "apple nvapi64" 
 user_conf 'NVAPI=0'
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "NVAPI=0 disables it again" "d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
+# Report an NVIDIA GPU in Steam Properties: BRIDGEPLAY_NVAPI in the launch options wins per game.
+nv_off="d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio"
+nv_on="d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64=n,b;nvngx=b;$trio"
+user_conf 'NVAPI=1'
+launch waitforexitandrun "$case_dir/game/game.exe" BRIDGEPLAY_NVAPI=0
+is "the launch option BRIDGEPLAY_NVAPI=0 wins over a conf NVAPI=1" "$nv_off" "$(got WINEDLLOVERRIDES)"
+is "and D3DMetal keeps Apple's adapter" "<unset> <unset>" "$(got D3DM_VENDOR_ID) $(got NOTPROTON_NGX_SIGNER)"
+has "and the log names the launch options" "NVAPI=0 from the launch options" "$case_dir/log"
+user_conf 'NVAPI=0'
+launch waitforexitandrun "$case_dir/game/game.exe" BRIDGEPLAY_NVAPI=1
+is "BRIDGEPLAY_NVAPI=1 wins over a conf NVAPI=0" "$nv_on" "$(got WINEDLLOVERRIDES)"
+is "and reports the NVIDIA adapter" "0x10de 0x2684" "$(got D3DM_VENDOR_ID) $(got D3DM_DEVICE_ID)"
+user_conf 'NVAPI=1'
+launch waitforexitandrun "$case_dir/game/game.exe" NOTPROTON_NVAPI=0 BRIDGEPLAY_NVAPI=1
+is "NOTPROTON_NVAPI wins when both spellings are set" "$nv_off" "$(got WINEDLLOVERRIDES)"
+: > "$case_dir/log"
+launch waitforexitandrun "$case_dir/game/game.exe" BRIDGEPLAY_NVAPI=yes
+is "a launch option that is not 0 or 1 leaves the conf's NVAPI" "$nv_on" "$(got WINEDLLOVERRIDES)"
+has "and says so" "BRIDGEPLAY_NVAPI in the launch options ignored: not 0 or 1" "$case_dir/log"
+launch waitforexitandrun "$case_dir/game/game.exe" BRIDGEPLAY_NVAPI=
+is "an empty launch option leaves the conf's NVAPI" "$nv_on" "$(got WINEDLLOVERRIDES)"
+user_conf 'BRIDGEPLAY_NVAPI=0'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "a conf takes the BRIDGEPLAY_NVAPI name" "$nv_off" "$(got WINEDLLOVERRIDES)"
 # The shipped Diablo IV conf over the shipped NVAPI=1 for every game.
 d4_conf="$(dirname "$SRC")/../../gamefixes/2344520.conf"
 if [ -f "$d4_conf" ]; then
@@ -627,6 +679,262 @@ out=$(gamefix_args='' log=/dev/null append_args="$append_args" \
 	sh -ec 'eval "$append_args"; printf "[%s]" "$@"' sh /g/game.exe -novid)
 is "no ARGS leaves the command line alone" "[/g/game.exe][-novid]" "$out"
 
+echo "== EXE: skip a launcher that fails"
+skip_functions=""
+for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env load_gamefixes \
+	kernel_anticheat_name find_kernel_anticheat launcher_needed find_in_game follow_file_links launcher_skip; do
+	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
+	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
+	skip_functions="$skip_functions
+$body"
+done
+skip_hook=$(sed -n '/^launcher_skip "\$1" || true$/,/^fi$/p' "$SRC")
+[ -n "$skip_hook" ] || { echo "FAIL: the launcher_skip call not found"; exit 1; }
+is "the game starts in the skipped-to exe's folder" "1" \
+	"$(grep -c '^game_cwd=\${skip_cwd:-\$(pwd)}$' "$SRC")"
+
+# Runs the conf read and the EXE hook on VERB TARGET [ENV...]; prints the command line as
+# [arg] words, then cwd= and EXE=.
+skip_launch() {
+	verb=$1
+	target=$2
+	shift 2
+	env -i PATH="$PATH" HOME="$HOME" "$@" \
+		skip_functions="$skip_functions" skip_hook="$skip_hook" public_names="$public_names" \
+		app_id=4242 verb="$verb" log="$case_dir/log" np_support="$case_dir/support" \
+		STEAM_COMPAT_INSTALL_PATH="$case_dir/game" \
+		sh -ec '
+			eval "$public_names"
+			eval "$skip_functions"
+			gamefix_keys="" gamefix_args="" gamefix_exe="" gamefix_exe_from=""
+			load_gamefixes || true
+			eval "$skip_hook"
+			printf "[%s]" "$@"; echo
+			echo "cwd=$skip_cwd"
+			echo "EXE=${EXE-<unset>}"
+		' launch "$target" -steamarg > "$case_dir/out" 2>&1 || bad "the EXE sequence ran to the end" "exit 0" "exit $? $(tail -1 "$case_dir/out")"
+}
+cmdline() { sed -n 1p "$case_dir/out"; }
+skip_case() {
+	new_case
+	mkdir -p "$case_dir/game/Launcher"
+	printf 'MZ launcher\n' > "$case_dir/game/Launcher/dowser.exe"
+	printf 'MZ game\n' > "$case_dir/game/Cities2.exe"
+}
+
+cs2_conf="$(dirname "$SRC")/../../gamefixes/949230.conf"
+if [ -f "$cs2_conf" ]; then
+	skip_case
+	cp "$cs2_conf" "$case_dir/support/gamefixes-default/4242.conf"
+	skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+	is "gamefixes/949230.conf starts Cities2.exe instead of the Paradox launcher, arguments kept" \
+		"[$case_dir/game/Cities2.exe][-steamarg]" "$(cmdline)"
+	is "in the game's folder" "$case_dir/game" "$(got cwd)"
+	has "and the run log says what was skipped" \
+		"=== launcher skipped: starting Cities2.exe instead of dowser.exe (EXE from the default conf) ===" "$case_dir/log"
+	is "EXE is not exported to the game" "<unset>" "$(got EXE)"
+fi
+
+skip_case
+default_conf 'EXE_FROM=dowser.exe' 'EXE=Cities2.exe'
+printf 'MZ editor\n' > "$case_dir/game/Editor.exe"
+skip_launch waitforexitandrun "$case_dir/game/Editor.exe"
+is "another launch option of the game is left alone" "[$case_dir/game/Editor.exe][-steamarg]" "$(cmdline)"
+has "and logged" "EXE=Cities2.exe not applied: Steam starts Editor.exe, not dowser.exe" "$case_dir/log"
+is "and keeps Steam's folder" "" "$(got cwd)"
+
+skip_case
+default_conf 'EXE_FROM=DOWSER.EXE' 'EXE=Cities2.exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+is "EXE_FROM matches in any case" "[$case_dir/game/Cities2.exe][-steamarg]" "$(cmdline)"
+
+skip_case
+rm "$case_dir/game/Cities2.exe"
+default_conf 'EXE=Cities2.exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+is "a missing exe starts the launcher" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+has "and says so" "EXE=Cities2.exe not applied: no such file in $case_dir/game, starting dowser.exe" "$case_dir/log"
+
+skip_case
+mkdir -p "$case_dir/game/Bin/X64"
+printf 'MZ game\n' > "$case_dir/game/Bin/X64/My Game (DX11).EXE"
+default_conf 'EXE=bin/x64/my game (dx11).exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+# A case-insensitive volume finds the conf's spelling as it is; a case-sensitive one walks the folders.
+lc() { printf '%s' "$1" | tr '[:upper:]' '[:lower:]'; }
+is "the path matches in any case, spaces and parentheses included" \
+	"$(lc "[$case_dir/game/Bin/X64/My Game (DX11).EXE][-steamarg]")" "$(lc "$(cmdline)")"
+is "and the game starts in that exe's folder" "$(lc "$case_dir/game/Bin/X64")" "$(lc "$(got cwd)")"
+
+skip_case
+default_conf 'EXE=Cities2.exe'
+user_conf 'EXE=0'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+is "a user conf EXE=0 keeps the launcher" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+has "and logs it" "EXE=0 from the user conf, the launcher is not skipped" "$case_dir/log"
+
+skip_case
+default_conf 'EXE=Cities2.exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe" BRIDGEPLAY_EXE=0
+is "BRIDGEPLAY_EXE=0 in the launch options keeps the launcher" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+has "and logs it" "EXE=0 from the launch options, the launcher is not skipped" "$case_dir/log"
+
+skip_case
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe" BRIDGEPLAY_EXE=Cities2.exe BRIDGEPLAY_EXE_FROM=dowser.exe
+is "BRIDGEPLAY_EXE in the launch options skips without a conf" "[$case_dir/game/Cities2.exe][-steamarg]" "$(cmdline)"
+has "and names where it came from" "(EXE from the launch options)" "$case_dir/log"
+
+skip_case
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe" BRIDGEPLAY_EXE=../outside.exe
+is "an invalid BRIDGEPLAY_EXE is ignored" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+has "and logged" "BRIDGEPLAY_EXE in the launch options ignored: not a path inside the game folder" "$case_dir/log"
+
+skip_case
+default_conf 'EXE=Cities2.exe'
+skip_launch run "$case_dir/game/Launcher/dowser.exe"
+is "helpers are left alone" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+has "and the log says so" "EXE not applied, run is not the game launch" "$case_dir/log"
+
+skip_case
+default_conf 'EXE=Cities2.exe'
+skip_launch waitforexitandrun "$case_dir/game/Cities2.exe"
+is "a launch of the exe itself is unchanged" "[$case_dir/game/Cities2.exe][-steamarg]" "$(cmdline)"
+is "and keeps Steam's folder" "" "$(got cwd)"
+has "and logged" "EXE=Cities2.exe: Steam already starts it" "$case_dir/log"
+
+skip_case
+outside=$(mktemp -d "$work/outside.XXXXXX")
+printf 'MZ elsewhere\n' > "$outside/evil.exe"
+ln -s "$outside" "$case_dir/game/link"
+default_conf 'EXE=link/evil.exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+is "a symlink out of the game folder is not followed" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+has "and logged" "EXE=link/evil.exe not applied: it leads outside $case_dir/game" "$case_dir/log"
+
+skip_case
+outside=$(mktemp -d "$work/outside.XXXXXX")
+printf 'MZ elsewhere\n' > "$outside/evil.exe"
+ln -s "$outside/evil.exe" "$case_dir/game/far.exe"
+ln -s far.exe "$case_dir/game/near.exe"
+default_conf 'EXE=near.exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+is "an exe that links out of the game folder is not followed" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+has "and logged" "EXE=near.exe not applied: it leads outside $case_dir/game" "$case_dir/log"
+
+skip_case
+ln -s Cities2.exe "$case_dir/game/alias.exe"
+default_conf 'EXE=alias.exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+is "an exe that links inside the game folder is started" "[$case_dir/game/alias.exe][-steamarg]" "$(cmdline)"
+
+skip_case
+ln -s loop2.exe "$case_dir/game/loop1.exe"
+ln -s loop1.exe "$case_dir/game/loop2.exe"
+default_conf 'EXE=loop1.exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+is "a symlink loop is not followed" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+
+for bad_exe in '/abs/game.exe' '../game.exe' 'a/../game.exe' './game.exe' 'a//game.exe' 'a\b.exe' \
+	'game.bat' 'game.exe/' 'g*.exe' 'g;x.exe' 'g$x.exe'; do
+	skip_case
+	user_conf "EXE=$bad_exe"
+	skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+	is "EXE=$bad_exe is rejected" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+	has "and logged" "rejected EXE:" "$case_dir/log"
+done
+for bad_from in 'Launcher/dowser.exe' 'dowser' '.exe' 'd*.exe'; do
+	skip_case
+	user_conf "EXE_FROM=$bad_from"
+	skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+	has "EXE_FROM=$bad_from is rejected" "rejected EXE_FROM:" "$case_dir/log"
+done
+
+# Anti-cheat and DRM launchers are never skipped, by name or by what the game folder holds.
+for kept in start_protected_game.exe EasyAntiCheat_launcher.exe Game_BE.exe Link2EA.exe upc.exe PlayGTAV.exe; do
+	skip_case
+	printf 'MZ launcher\n' > "$case_dir/game/$kept"
+	default_conf 'EXE=Cities2.exe'
+	skip_launch waitforexitandrun "$case_dir/game/$kept"
+	is "$kept is never skipped" "[$case_dir/game/$kept][-steamarg]" "$(cmdline)"
+	has "and the run log says why" "=== launcher kept: $kept starts" "$case_dir/log"
+done
+for folder in EasyAntiCheat BattlEye; do
+	skip_case
+	mkdir -p "$case_dir/game/$folder"
+	default_conf 'EXE=Cities2.exe'
+	skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+	is "a game with a $folder folder keeps its launcher" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+	has "and logged" "the game needs it for" "$case_dir/log"
+done
+skip_case
+mkdir -p "$case_dir/game/bin"
+: > "$case_dir/game/bin/randgrid.sys"
+default_conf 'EXE=Cities2.exe'
+skip_launch waitforexitandrun "$case_dir/game/Launcher/dowser.exe"
+is "a kernel anti-cheat in the game folder keeps the launcher" "[$case_dir/game/Launcher/dowser.exe][-steamarg]" "$(cmdline)"
+has "and names it" "the game needs it for Ricochet (randgrid.sys)" "$case_dir/log"
+
+new_case
+# system_profiler -json SPDisplaysDataType: a scaled 4K ultrawide as the main display, the
+# built-in panel second; "nomain" has no main display.
+fakebin="$work/fakebin"
+mkdir -p "$fakebin"
+cat > "$fakebin/system_profiler" <<'PROFILER'
+#!/bin/sh
+[ "$1 $2" = "-json SPDisplaysDataType" ] || exit 1
+[ "$FAKE_DISPLAYS" = none ] && { printf '{ "SPDisplaysDataType" : [ ] }\n'; exit 0; }
+main='"spdisplays_main" : "spdisplays_yes",'
+[ "$FAKE_DISPLAYS" = nomain ] && main=''
+cat <<JSON
+{
+  "SPDisplaysDataType" : [
+    {
+      "_name" : "Apple M4 Max",
+      "spdisplays_ndrvs" : [
+        {
+          "_name" : "Color LCD",
+          "_spdisplays_pixels" : "3024 x 1964",
+          "_spdisplays_resolution" : "1512 x 982 @ 120.00Hz",
+          "spdisplays_display_type" : "spdisplays_built-in-liquid-retina-xdr"
+        },
+        {
+          "_name" : "Ultrawide",
+          "_spdisplays_pixels" : "7680 x 3240",
+          "_spdisplays_resolution" : "3840 x 1620 @ 120.00Hz",
+          $main
+          "spdisplays_online" : "spdisplays_yes"
+        }
+      ]
+    }
+  ]
+}
+JSON
+PROFILER
+chmod +x "$fakebin/system_profiler"
+display_functions=$(sed -n '/^main_display_size() {$/,/^}$/p;/^fill_display_args() {$/,/^}$/p' "$SRC")
+fill() {
+	: > "$work/fill.log"
+	env -i PATH="$fakebin:$PATH" log="$work/fill.log" display_functions="$display_functions" "$@" \
+		sh -ec 'eval "$display_functions"; fill_display_args; printf "%s" "$gamefix_args"'
+}
+is "@DISPLAY_WIDTH@ and @DISPLAY_HEIGHT@ are the main display's size in points" \
+	"-xres 3840 -yres 1620 -win" "$(fill gamefix_args='-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@ -win')"
+has "and logged" "main display is 3840x1620, ARGS are -xres 3840 -yres 1620 -win" "$work/fill.log"
+is "and in pixels in Retina mode" "-w=7680 -h=3240" \
+	"$(fill NOTPROTON_RETINA=1 gamefix_args='-w=@DISPLAY_WIDTH@ -h=@DISPLAY_HEIGHT@')"
+is "ARGS without them are left alone" "-dx11 me@host" "$(fill FAKE_DISPLAYS=none gamefix_args='-dx11 me@host')"
+for displays in none nomain; do
+	is "with no main display ($displays) ARGS are dropped" "" \
+		"$(fill FAKE_DISPLAYS=$displays gamefix_args='-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@')"
+	has "and logged" "ARGS dropped, the main display's size is unknown" "$work/fill.log"
+done
+user_conf 'ARGS=-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "a conf accepts the placeholders" "-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@" "$(got gamefix_args)"
+fill_call=$(grep -n '^fill_display_args$' "$SRC" | cut -d: -f1)
+append_line=$(grep -n '^if \[ -n "\$gamefix_args" \]; then$' "$SRC" | cut -d: -f1)
+is "the run script fills them in just before it appends ARGS" "$((append_line - 1))" "${fill_call:-none}"
+
 echo "== RETINA"
 new_case
 full_engine
@@ -743,6 +1051,32 @@ for bad in 5 9 361 400 1000 max 30fps -30; do
 	has "FPS_LIMIT=$bad is refused" "rejected FPS_LIMIT: not 0, display, half or 10 to 360" "$case_dir/log"
 	is "a refused FPS_LIMIT=$bad leaves no limit" "<unset>" "$(got NOTPROTON_FPS_LIMIT)"
 done
+echo "== SUSTAINED"
+new_case
+full_engine
+user_conf 'SUSTAINED=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "SUSTAINED=1 maps to NOTPROTON_SUSTAINED" "1" "$(got NOTPROTON_SUSTAINED)"
+launch waitforexitandrun "$case_dir/game/game.exe" BRIDGEPLAY_SUSTAINED=0
+is "a launch option turns Cool and steady off over the confs" "0" "$(got NOTPROTON_SUSTAINED)"
+new_case
+full_engine
+printf 'SUSTAINED=1\n' > "$case_dir/support/gamefixes/default.conf"
+user_conf 'BRIDGEPLAY_SUSTAINED=0'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "a per-game SUSTAINED wins over Game Defaults, BRIDGEPLAY_ name and all" "0" "$(got NOTPROTON_SUSTAINED)"
+new_case
+full_engine
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "no conf leaves Cool and steady off" "<unset>" "$(got NOTPROTON_SUSTAINED)"
+for bad in 2 on yes; do
+	new_case
+	full_engine
+	user_conf "SUSTAINED=$bad"
+	launch waitforexitandrun "$case_dir/game/game.exe"
+	has "SUSTAINED=$bad is refused" "rejected SUSTAINED: not 0 or 1" "$case_dir/log"
+	is "a refused SUSTAINED=$bad leaves it off" "<unset>" "$(got NOTPROTON_SUSTAINED)"
+done
 echo "== quick-settings promoted over launch options"
 # The in-game sidebar's pending change wins over launch options for the current run. The
 # file is left in place for the next relaunch (the Steam JS poller unlinks it when it runs),
@@ -856,9 +1190,9 @@ chmod +x "$work/launcher/Contents/MacOS/launcher"
 for spec in '-:none' '0:none' 'off:none' '1:shim' '2:shim' '3:shim' 'adaptive:shim'; do
 	fg=${spec%%:*} want=${spec#*:}
 	if [ "$fg" = - ]; then
-		env -i PATH="$PATH" "$work/launcher/Contents/MacOS/launcher" >/dev/null 2>&1 || true
+		env -i PATH="$PATH" "$work/launcher/Contents/MacOS/launcher" game.exe >/dev/null 2>&1 || true
 	else
-		env -i PATH="$PATH" NOTPROTON_FRAMEGEN="$fg" "$work/launcher/Contents/MacOS/launcher" >/dev/null 2>&1 || true
+		env -i PATH="$PATH" NOTPROTON_FRAMEGEN="$fg" "$work/launcher/Contents/MacOS/launcher" game.exe >/dev/null 2>&1 || true
 	fi
 	got_dyld=$(cat "$work/launcher/bridgeplay-wine.log")
 	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
@@ -866,31 +1200,38 @@ for spec in '-:none' '0:none' 'off:none' '1:shim' '2:shim' '3:shim' 'adaptive:sh
 done
 for spec in '0:none' 'off:none' 'OFF:none' 'false:none' 'No:none' 'fps:shim' 'summary:shim' 'detailed:shim'; do
 	po=${spec%%:*} want=${spec#*:}
-	env -i PATH="$PATH" NOTPROTON_PERF_OVERLAY="$po" "$work/launcher/Contents/MacOS/launcher" >/dev/null 2>&1 || true
+	env -i PATH="$PATH" NOTPROTON_PERF_OVERLAY="$po" "$work/launcher/Contents/MacOS/launcher" game.exe >/dev/null 2>&1 || true
 	got_dyld=$(cat "$work/launcher/bridgeplay-wine.log")
 	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
 	is "NOTPROTON_PERF_OVERLAY=$po without the Steam overlay: $want" "$want" "$got_dyld"
 done
 for spec in '0:none' 'off:none' 'display:shim' 'half:shim' '30:shim'; do
 	fl=${spec%%:*} want=${spec#*:}
-	env -i PATH="$PATH" NOTPROTON_FPS_LIMIT="$fl" "$work/launcher/Contents/MacOS/launcher" >/dev/null 2>&1 || true
+	env -i PATH="$PATH" NOTPROTON_FPS_LIMIT="$fl" "$work/launcher/Contents/MacOS/launcher" game.exe >/dev/null 2>&1 || true
 	got_dyld=$(cat "$work/launcher/bridgeplay-wine.log")
 	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
 	is "NOTPROTON_FPS_LIMIT=$fl without the Steam overlay: $want" "$want" "$got_dyld"
 done
 for spec in '1:none' '0:shim'; do
 	off=${spec%%:*} want=${spec#*:}
-	env -i PATH="$PATH" NOTPROTON_FPS_LIMIT=45 NOTPROTON_FPS_LIMIT_OFF="$off" "$work/launcher/Contents/MacOS/launcher" >/dev/null 2>&1 || true
+	env -i PATH="$PATH" NOTPROTON_FPS_LIMIT=45 NOTPROTON_FPS_LIMIT_OFF="$off" "$work/launcher/Contents/MacOS/launcher" game.exe >/dev/null 2>&1 || true
 	got_dyld=$(cat "$work/launcher/bridgeplay-wine.log")
 	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
 	is "a limit of 45 with NOTPROTON_FPS_LIMIT_OFF=$off without the Steam overlay: $want" "$want" "$got_dyld"
 done
 for spec in '0:none' 'off:none' 'linear:shim' 'nearest:shim' 'integer:shim'; do
 	sfv=${spec%%:*} want=${spec#*:}
-	env -i PATH="$PATH" NOTPROTON_SCALING_FILTER="$sfv" "$work/launcher/Contents/MacOS/launcher" >/dev/null 2>&1 || true
+	env -i PATH="$PATH" NOTPROTON_SCALING_FILTER="$sfv" "$work/launcher/Contents/MacOS/launcher" game.exe >/dev/null 2>&1 || true
 	got_dyld=$(cat "$work/launcher/bridgeplay-wine.log")
 	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
 	is "NOTPROTON_SCALING_FILTER=$sfv without the Steam overlay: $want" "$want" "$got_dyld"
+done
+for spec in '0:none' 'yes:none' '1:shim'; do
+	sus=${spec%%:*} want=${spec#*:}
+	env -i PATH="$PATH" NOTPROTON_SUSTAINED="$sus" "$work/launcher/Contents/MacOS/launcher" game.exe >/dev/null 2>&1 || true
+	got_dyld=$(cat "$work/launcher/bridgeplay-wine.log")
+	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
+	is "NOTPROTON_SUSTAINED=$sus without the Steam overlay: $want" "$want" "$got_dyld"
 done
 
 echo "== the launcher receives the allow-listed variables"
@@ -898,9 +1239,9 @@ set --
 out=$(env -i PATH="$PATH" forward="$forward" VKD3D_CONFIG=dxr MVK_CONFIG_LOG_LEVEL=1 \
 	STAGING_SHARED_MEMORY=1 WINE_CPU_TOPOLOGY=4:0,1,2,3 WINE_LARGE_ADDRESS_AWARE=1 CX_FWD_COMPAT_GL_CTX=1 \
 	DXVK_HUD=fps NOTPROTON_FRAMEGEN=1 NOTPROTON_FRAMEGEN_QUALITY=quality NOTPROTON_FRAMEGEN_UI=0 \
-	NOTPROTON_FRAMEGEN_FALLBACK=0 NOTPROTON_FRAMEGEN_ENGINE=metalfx NOTPROTON_FRAMEGENX=1 NOTPROTON_PERF_OVERLAY=summary NOTPROTON_FPS_LIMIT=30 NOTPROTON_FPS_LIMIT_OFF=1 NOTPROTON_SCALING_FILTER=nearest NOTPROTON_UNRELATED=1 sh -c 'set --; eval "$forward"; printf "%s\n" "$@"' | grep -v '^--env$' | LC_ALL=C sort | tr '\n' ' ')
+	NOTPROTON_FRAMEGEN_FALLBACK=0 NOTPROTON_FRAMEGEN_ENGINE=metalfx NOTPROTON_FRAMEGENX=1 NOTPROTON_PERF_OVERLAY=summary NOTPROTON_FPS_LIMIT=30 NOTPROTON_FPS_LIMIT_OFF=1 NOTPROTON_SCALING_FILTER=nearest NOTPROTON_SUSTAINED=1 NOTPROTON_UNRELATED=1 sh -c 'set --; eval "$forward"; printf "%s\n" "$@"' | grep -v '^--env$' | LC_ALL=C sort | tr '\n' ' ')
 is "VKD3D_, MVK_, STAGING_, WINE_ topology and CX_FWD_COMPAT_GL_CTX variables are forwarded" \
-	"CX_FWD_COMPAT_GL_CTX=1 DXVK_HUD=fps MVK_CONFIG_LOG_LEVEL=1 NOTPROTON_FPS_LIMIT=30 NOTPROTON_FPS_LIMIT_OFF=1 NOTPROTON_FRAMEGEN=1 NOTPROTON_FRAMEGEN_ENGINE=metalfx NOTPROTON_FRAMEGEN_FALLBACK=0 NOTPROTON_FRAMEGEN_QUALITY=quality NOTPROTON_FRAMEGEN_UI=0 NOTPROTON_PERF_OVERLAY=summary NOTPROTON_SCALING_FILTER=nearest STAGING_SHARED_MEMORY=1 VKD3D_CONFIG=dxr WINE_CPU_TOPOLOGY=4:0,1,2,3 WINE_LARGE_ADDRESS_AWARE=1 " "$out"
+	"CX_FWD_COMPAT_GL_CTX=1 DXVK_HUD=fps MVK_CONFIG_LOG_LEVEL=1 NOTPROTON_FPS_LIMIT=30 NOTPROTON_FPS_LIMIT_OFF=1 NOTPROTON_FRAMEGEN=1 NOTPROTON_FRAMEGEN_ENGINE=metalfx NOTPROTON_FRAMEGEN_FALLBACK=0 NOTPROTON_FRAMEGEN_QUALITY=quality NOTPROTON_FRAMEGEN_UI=0 NOTPROTON_PERF_OVERLAY=summary NOTPROTON_SCALING_FILTER=nearest NOTPROTON_SUSTAINED=1 STAGING_SHARED_MEMORY=1 VKD3D_CONFIG=dxr WINE_CPU_TOPOLOGY=4:0,1,2,3 WINE_LARGE_ADDRESS_AWARE=1 " "$out"
 
 echo "== the wineserver directory self-heal"
 heal=$(sed -n '/^heal_wine_tmp() {$/,/^}$/p' "$SRC")
@@ -1638,6 +1979,337 @@ if [ -f "$cpm2_conf" ]; then
 	is "gamefixes/4252340.conf stages int2e-shim" "yes" \
 		"$(cmp -s "$int2e_src" "$case_dir/data/pfx/drive_c/windows/system32/version.dll" && echo yes || echo no)"
 fi
+echo "== seed"
+seed_functions=""
+for name in gameseed_log gameseed_path_ok gameseed_parse gameseed_target_state gameseed_write seed_game_files; do
+	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
+	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
+	seed_functions="$seed_functions
+$body"
+done
+shipped_seed="$(dirname "$0")/../../gamefixes/24810.seed"
+kw="AppData/Roaming/Command & Conquer 3 Kane's Wrath/Profiles"
+# A prefix with the steamuser profile, a support folder and a seed for app 4242 (SEED, or the shipped one).
+seed_case() {
+	seed_dir=$(mktemp -d "$work/seed.XXXXXX")
+	mkdir -p "$seed_dir/support/gamefixes-default" "$seed_dir/pfx/drive_c/users/steamuser/AppData/Roaming"
+	: > "$seed_dir/log"
+	if [ "$#" -eq 0 ]; then cp "$shipped_seed" "$seed_dir/support/gamefixes-default/4242.seed"
+	else printf '%s\n' "$@" > "$seed_dir/support/gamefixes-default/4242.seed"; fi
+}
+profile() { printf '%s' "$seed_dir/pfx/drive_c/users/steamuser/$1"; }
+# Runs seed_game_files with VERB (default the game launch) and prints the sentinels after it.
+seed_run() {
+	env -i PATH="${SEED_PATH:-}$PATH" seed_functions="$seed_functions" verb="${1:-waitforexitandrun}" app_id="${2-4242}" \
+		log="$seed_dir/log" np_support="$seed_dir/support" WINEPREFIX="$seed_dir/pfx" \
+		sh -ec 'path=P dir=D mode=M line=L tmp=T target=G kept=K seed=S seed_scratch=SC
+			eval "$seed_functions"; seed_game_files; echo "rc=$?"
+			echo "$path$dir$mode$line$tmp$target$kept$seed$seed_scratch"' > "$seed_dir/out" 2>&1 \
+		|| bad "seed_game_files ran to the end" "exit 0" "$(cat "$seed_dir/out")"
+}
+written() { find "$seed_dir/pfx/drive_c/users/steamuser" -type f | sed "s|$seed_dir/pfx/drive_c/users/steamuser/||" | LC_ALL=C sort | tr '\n' ';'; }
+hexof() { od -An -tx1 "$1" | tr -d ' \n'; }
+
+seed_case
+seed_run
+is "a new player gets the shipped profile" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+is "and directory.ini is the game's encoding, LF lines, a blank line at the end" \
+	"$(printf 'P_00r_00o_00f_00i_00l_00e_00s_00_3D_00P_00l_00a_00y_00e_00r_00\nC_00u_00r_00r_00e_00n_00t_00P_00r_00o_00f_00i_00l_00e_00_3D_00P_00l_00a_00y_00e_00r_00\n\n' | od -An -tx1 | tr -d ' \n')" \
+	"$(hexof "$(profile "$kw/directory.ini")")"
+is "and Options.ini is one CRLF line" "$(printf 'IdealStaticGameLOD = UltraHigh\r\n' | od -An -tx1 | tr -d ' \n')" \
+	"$(hexof "$(profile "$kw/Player/Options.ini")")"
+has "and the log names both" "gamefix: seed: wrote $kw/directory.ini" "$seed_dir/log"
+is "and writes directory.ini, the file that decides, last" "$kw/Player/Options.ini
+$kw/directory.ini" "$(sed -n 's/^gamefix: seed: wrote //p' "$seed_dir/log")"
+has "both" "gamefix: seed: wrote $kw/Player/Options.ini" "$seed_dir/log"
+is "and no variable of the launch changed" "rc=0
+PDMLTGKSSC" "$(cat "$seed_dir/out")"
+is "and no temporary file is left" "" "$(find "$seed_dir/pfx" -name '*.bridgeplay-seed.*')"
+
+seed_run
+has "a second launch finds the game's files and writes nothing" "the game's own $kw/directory.ini is there, nothing seeded" "$seed_dir/log"
+
+seed_case
+mkdir -p "$(profile "$kw")"; : > "$(profile "$kw/directory.ini")"
+seed_run
+is "an empty directory.ini, left by a first start that went black, is seeded over" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+if [ -s "$(profile "$kw/directory.ini")" ]; then ok "and now holds the profile"; else bad "and now holds the profile" "non-empty" "empty"; fi
+
+seed_case
+mkdir -p "$(profile "$kw/deteego")"; printf 'mine\n' > "$(profile "$kw/directory.ini")"
+seed_run
+is "a player's own directory.ini keeps the seed out entirely" "$kw/directory.ini;" "$(written)"
+is "and stays as it was" "mine" "$(cat "$(profile "$kw/directory.ini")")"
+has "and the log says why" "the game's own $kw/directory.ini is there, nothing seeded" "$seed_dir/log"
+
+seed_case
+mkdir -p "$(profile "$kw/Player")"; printf 'Resolution = 1 1\r\n' > "$(profile "$kw/Player/Options.ini")"
+seed_run
+is "a profile restored without directory.ini gets one (Steam Cloud keeps no directory.ini)" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+is "and its own Options.ini is kept" "$(printf 'Resolution = 1 1\r\n' | od -An -tx1 | tr -d ' \n')" \
+	"$(hexof "$(profile "$kw/Player/Options.ini")")"
+has "and the log says so" "kept the game's own $kw/Player/Options.ini" "$seed_dir/log"
+has "and names what it wrote" "wrote $kw/directory.ini" "$seed_dir/log"
+lacks "and does not claim to have written the kept one" "wrote $kw/Player/Options.ini" "$seed_dir/log"
+
+seed_case '[lf] first.ini' '|one' '[lf] second.ini' '|two' '[lf] third.ini' '|three'
+printf 'mine\n' > "$(profile second.ini)"
+seed_run
+is "only the first file decides: a later one with data is kept and the rest written" "first.ini;second.ini;third.ini;" "$(written)"
+is "and the kept one is unchanged" "mine" "$(cat "$(profile second.ini)")"
+is "and the others are seeded" "one three" "$(cat "$(profile first.ini)") $(cat "$(profile third.ini)")"
+
+seed_case '[lf] first.ini' '|one' '[lf] second.ini' '|two'
+printf 'mine\n' > "$(profile first.ini)"
+seed_run
+is "a first file with data keeps every later missing file out" "first.ini;" "$(written)"
+
+seed_case '[lf] first.ini' '|one' '[lf] second.ini' '|two'
+: > "$(profile first.ini)"; printf 'mine\n' > "$(profile second.ini)"
+seed_run
+is "an empty first file does not decide" "one" "$(cat "$(profile first.ini)")"
+is "while a later file with data is still kept" "mine" "$(cat "$(profile second.ini)")"
+
+seed_case
+seed_run run
+is "helpers seed nothing" "" "$(written)"
+seed_run waitforexitandrun 4243
+is "a game without a seed gets nothing" "" "$(written)"
+is "and no seed line in the log" "" "$(cat "$seed_dir/log")"
+seed_run waitforexitandrun ''
+is "nor does an empty app id" "" "$(written)"
+seed_run waitforexitandrun ../gamefixes-default/4242
+is "nor an app id that is a path to another seed" "" "$(written)"
+
+seed_case
+mkdir -p "$(profile "$kw")"; ln -s /nonexistent "$(profile "$kw/directory.ini")"
+seed_run
+is "a link in a target's place is never written, the other files still are" "$kw/Player/Options.ini;" "$(written)"
+has "and is logged" "$kw/directory.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+is "and the link is left alone" "/nonexistent" "$(readlink "$(profile "$kw/directory.ini")")"
+
+seed_case
+mkdir -p "$(profile "$kw/directory.ini")"
+seed_run
+is "so is a folder in a target's place" "$kw/Player/Options.ini;" "$(written)"
+has "and is logged" "$kw/directory.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+
+seed_case
+mkdir -p "$(profile "$kw")"; : > "$(profile "$kw/Player")"
+seed_run
+is "so is a file where a folder has to go" "$kw/Player;" "$(written)"
+has "and it is refused as unsafe, not tried" "$kw/Player/Options.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+
+seed_case
+mkdir -p "$seed_dir/outside" "$(profile "AppData/Roaming")"
+ln -s "$seed_dir/outside" "$(profile "AppData/Roaming/Command & Conquer 3 Kane's Wrath")"
+seed_run
+is "nothing is written through a folder that leads out of the profile" "" "$(find "$seed_dir/outside" -type f)"
+has "and each file is logged" "$kw/Player/Options.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+has "each" "$kw/directory.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+
+seed_case '[lf] first.ini' '|one' '[lf] Linked/second.ini' '|two' '[lf] third.ini' '|three'
+mkdir -p "$seed_dir/outside"; ln -s "$seed_dir/outside" "$(profile Linked)"
+seed_run
+is "an entry that leads out of the profile is skipped, the rest are written" "third.ini;" "$(written)"
+is "and nothing is written outside" "" "$(find "$seed_dir/outside" -type f)"
+has "and the first file waits, as after a failed write" "left first.ini out so the next launch tries again" "$seed_dir/log"
+rm "$(profile Linked)"
+seed_run
+is "a launch after the link is gone fills in the rest" "Linked/second.ini;first.ini;third.ini;" "$(written)"
+
+seed_case '[crlf] Documents/Command and Conquer Generals Data/Options.ini' '|IdealStaticGameLOD = High'
+mkdir -p "$seed_dir/macdocs"; rm -rf "$(profile Documents)"; ln -s "$seed_dir/macdocs" "$(profile Documents)"
+seed_run
+is "a Documents folder linked out to the Mac is never written to" "" "$(find "$seed_dir/macdocs" -type f)"
+has "and the log names the file" "Documents/Command and Conquer Generals Data/Options.ini is a link, a folder or outside the profile, left alone" "$seed_dir/log"
+if grep -q '^rc=0$' "$seed_dir/out"; then ok "and the launch goes on"; else bad "and the launch goes on" "rc=0" "$(cat "$seed_dir/out")"; fi
+
+seed_case
+mkdir -p "$(profile "Elsewhere")"
+ln -s "../../Elsewhere" "$(profile "AppData/Roaming/Command & Conquer 3 Kane's Wrath")"
+seed_run
+is "a link that stays inside the profile is followed" \
+	"Elsewhere/Profiles/Player/Options.ini;Elsewhere/Profiles/directory.ini;" "$(written)"
+
+seed_case
+mkdir -p "$(profile "$kw")"; chmod 555 "$(profile "$kw")"
+seed_run
+has "a folder it cannot write to is logged" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+has "and the first file is left out for the next launch" "left $kw/directory.ini out so the next launch tries again" "$seed_dir/log"
+if grep -q '^rc=0$' "$seed_dir/out"; then ok "and the launch goes on"; else bad "and the launch goes on" "rc=0" "$(cat "$seed_dir/out")"; fi
+is "and no temporary file is left" "" "$(find "$seed_dir/pfx" -name '*.bridgeplay-seed.*' 2>/dev/null)"
+chmod 755 "$(profile "$kw")"
+seed_run
+is "once the folder is writable, the next launch writes both" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+is "and writes the first file last" "$kw/Player/Options.ini
+$kw/directory.ini" "$(sed -n 's/^gamefix: seed: wrote //p' "$seed_dir/log")"
+
+seed_case
+mkdir -p "$work/failmv"
+printf '#!/bin/sh\nexit 1\n' > "$work/failmv/mv"; chmod +x "$work/failmv/mv"
+cp "$work/failmv/mv" "$work/failmv/ln"
+(SEED_PATH="$work/failmv:"; seed_run)
+has "a file that cannot be put in place is logged" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+is "and its temporary file is removed" "" "$(find "$seed_dir/pfx" -name '*.bridgeplay-seed.*')"
+is "and nothing is written, so the first file can't block a retry" "" "$(written)"
+seed_run
+is "the next launch, with mv working, writes both" "$kw/Player/Options.ini;$kw/directory.ini;" "$(written)"
+
+seed_case
+mkdir -p "$work/latefile" "$(profile "$kw/Player")"
+# This ln first writes the target, as another writer between the check and the write would.
+printf '#!/bin/sh\nprintf "mine\\r\\n" > "$2"\nexec /bin/ln "$@"\n' > "$work/latefile/ln"; chmod +x "$work/latefile/ln"
+(SEED_PATH="$work/latefile:"; seed_run)
+is "a file that appears between the check and the write is never replaced" "mine" "$(tr -d '\r' < "$(profile "$kw/Player/Options.ini")")"
+has "and the write is logged as failed" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+has "and the first file waits" "left $kw/directory.ini out so the next launch tries again" "$seed_dir/log"
+is "and no temporary file is left" "" "$(find "$seed_dir/pfx" -name '*.bridgeplay-seed.*')"
+
+seed_case
+mkdir -p "$work/appears" "$(profile "$kw/Player")"
+# mktemp runs after the check and before the write: this one first restores the file, as Steam
+# Cloud would. The check saw it missing, so the write may only add it, never replace it.
+printf '#!/bin/sh\ncase "$1" in *Player/*) printf "restored\\r\\n" > "${1%%/*}/Options.ini" ;; esac\nexec /usr/bin/mktemp "$@"\n' > "$work/appears/mktemp"
+chmod +x "$work/appears/mktemp"
+(SEED_PATH="$work/appears:"; seed_run)
+is "a file restored after the check is never replaced" "restored" "$(tr -d '\r' < "$(profile "$kw/Player/Options.ini")")"
+has "and the write is logged as failed" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+
+seed_case
+mkdir -p "$(profile "$kw/Player")"; : > "$(profile "$kw/Player/Options.ini")"
+mkdir -p "$work/noln"; printf '#!/bin/sh\nexit 1\n' > "$work/noln/ln"; chmod +x "$work/noln/ln"
+(SEED_PATH="$work/noln:"; seed_run)
+is "an empty file is filled in with mv, not ln" "IdealStaticGameLOD = UltraHigh" "$(tr -d '\r' < "$(profile "$kw/Player/Options.ini")")"
+
+seed_case '[lf] first.ini' '|one' '[lf] sub/second.ini' '|two' '[lf] third.ini' '|three'
+mkdir -p "$(profile sub)"; chmod 555 "$(profile sub)"
+seed_run
+is "a later file that fails leaves the first one out but writes the rest" "third.ini;" "$(written)"
+has "and says so" "left first.ini out so the next launch tries again" "$seed_dir/log"
+chmod 755 "$(profile sub)"
+seed_run
+is "and the next launch fills in the rest" "first.ini;sub/second.ini;third.ini;" "$(written)"
+is "without touching what it wrote before" "three" "$(cat "$(profile third.ini)")"
+
+seed_case
+mkdir -p "$work/failmktemp"
+printf '#!/bin/sh\nexit 1\n' > "$work/failmktemp/mktemp"; chmod +x "$work/failmktemp/mktemp"
+(SEED_PATH="$work/failmktemp:"; seed_run)
+has "a temporary file that can't be made is logged" "could not write $kw/Player/Options.ini" "$seed_dir/log"
+is "and nothing is written" "" "$(written)"
+if grep -q '^rc=0$' "$seed_dir/out"; then ok "and the launch goes on"; else bad "and the launch goes on" "rc=0" "$(cat "$seed_dir/out")"; fi
+
+seed_case
+mkdir -p "$(profile "$kw/Player")"
+outside_file=$(mktemp "$work/outside-seed.XXXXXX"); printf 'keep me\n' > "$outside_file"
+ln -s "$outside_file" "$(profile "$kw/Player/Options.ini.old")"
+seed_run
+is "a link beside the target is left alone" "keep me" "$(cat "$outside_file")"
+is "and the profile is seeded" "IdealStaticGameLOD = UltraHigh" "$(tr -d '\r' < "$(profile "$kw/Player/Options.ini")")"
+is "the temporary file is made by mktemp" "1" \
+	"$(sed -n '/^gameseed_write() {$/,/^}$/p' "$SRC" | grep -c 'gameseed_tmp=$(mktemp ')"
+
+seed_case
+(umask 022; seed_run)
+is "a written file gets the usual permissions, not mktemp's 0600" "644" \
+	"$(stat -f %Lp "$(profile "$kw/Player/Options.ini")")"
+
+seed_case
+rm -rf "$seed_dir/pfx/drive_c/users/steamuser"
+seed_run
+has "a prefix without steamuser is logged" "no steamuser profile, nothing seeded" "$seed_dir/log"
+
+seed_case
+mkdir -p "$seed_dir/elsewhere/AppData/Roaming"
+rm -rf "$seed_dir/pfx/drive_c/users/steamuser"; ln -s "$seed_dir/elsewhere" "$seed_dir/pfx/drive_c/users/steamuser"
+seed_run
+is "a steamuser linked out of the prefix gets nothing" "" "$(find "$seed_dir/elsewhere" -type f)"
+has "and says so" "the steamuser profile leads outside the prefix, nothing seeded" "$seed_dir/log"
+if grep -q '^rc=0$' "$seed_dir/out"; then ok "and the launch goes on"; else bad "and the launch goes on" "rc=0" "$(cat "$seed_dir/out")"; fi
+
+seed_case
+mkdir -p "$seed_dir/pfx/drive_c/users/crossover"
+mv "$seed_dir/pfx/drive_c/users/steamuser"/* "$seed_dir/pfx/drive_c/users/crossover/"
+rmdir "$seed_dir/pfx/drive_c/users/steamuser"; ln -s crossover "$seed_dir/pfx/drive_c/users/steamuser"
+seed_run
+is "a steamuser linked to another folder in the prefix is still seeded" \
+	"$kw/Player/Options.ini;$kw/directory.ini;" \
+	"$(find "$seed_dir/pfx/drive_c/users/crossover" -type f | sed "s|$seed_dir/pfx/drive_c/users/crossover/||" | LC_ALL=C sort | tr '\n' ';')"
+
+seed_case
+printf '[lf] a/b.ini\r\n|one\r\n|two\r\n' > "$seed_dir/support/gamefixes-default/4242.seed"
+seed_run
+is "a seed saved with CRLF lines is read" "$(printf 'one\ntwo\n' | od -An -tx1 | tr -d ' \n')" "$(hexof "$(profile a/b.ini)")"
+
+seed_case '# just a comment' '' '[crlf] empty.ini'
+seed_run
+is "a file with no text lines is written empty" "empty.ini;" "$(written)"
+
+seed_case
+head -c 70000 /dev/zero | tr '\0' '#' >> "$seed_dir/support/gamefixes-default/4242.seed"
+seed_run
+is "a seed over 64 KiB is ignored" "" "$(written)"
+has "and logged" "is unreadable or over 64 KiB, ignored" "$seed_dir/log"
+
+long=$(printf '%01100d' 0)
+# bad_seed REASON LINE...: a seed with a valid file after LINE..., which must write nothing for REASON.
+bad_seed() {
+	reason=$1; shift
+	seed_case "$@" '[lf] good.ini' '|fine'
+	seed_run
+	is "a malformed seed writes nothing: $(printf '%s/' "$@" | tr '\n\t\033' '/>?' | cut -c1-40)" "" "$(written)"
+	has "and says why" "$reason" "$seed_dir/log"
+}
+for path in '/etc/x.ini' '../x.ini' 'a/../../x.ini' './x.ini' 'a/./x.ini' 'a/' 'a//b.ini' 'a\b.ini' '..' '.' 'a/..' 'a/.'; do
+	bad_seed "names an unsafe path, nothing seeded" "[lf] $path"
+done
+bad_seed "names an unsafe path, nothing seeded" '[lf] '
+bad_seed "names a.ini/b.ini inside another file's path, nothing seeded" '[lf] a.ini' '|x' '[lf] a.ini/b.ini' '|y'
+bad_seed "names a.ini inside another file's path, nothing seeded" '[lf] a.ini/b.ini' '|y' '[lf] a.ini' '|x'
+bad_seed "names options.ini twice, nothing seeded" '[lf] Options.ini' '|x' '[lf] options.ini' '|y'
+bad_seed "names a.ini/b.ini inside another file's path, nothing seeded" '[lf] A.ini' '|x' '[lf] a.ini/b.ini' '|y'
+seed_case '[lf] nested' '|n' '[lf] other.ini' '|o'
+seed_run
+is "a file named nested is an ordinary file" "nested;other.ini;" "$(written)"
+seed_case '[lf] a/x.ini' '|x' '[lf] a/xy.ini' '|y' '[lf] a.ini' '|z'
+seed_run
+is "files beside each other, or with a shared name start, still pass" "a.ini;a/x.ini;a/xy.ini;" "$(written)"
+bad_seed "has a control character" "$(printf '[lf] a\tb.ini')"
+bad_seed "has a control character" '[lf] x.ini' "$(printf '|a\033b')"
+bad_seed "is over 1024 characters" '[lf] x.ini' "|$long"
+bad_seed "names x.ini twice" '[lf] x.ini' '[crlf] x.ini'
+bad_seed "is text before any file" '|text before a file'
+for line in '[lf]x.ini' '[cr] x.ini' 'x.ini' ' [lf] x.ini' '; comment'; do
+	bad_seed "is not a file, a |text line or a comment" "$line"
+done
+seed_case '# only comments'
+seed_run
+is "a seed of only comments writes nothing" "" "$(written)"
+has "and says why" "names no files" "$seed_dir/log"
+seed_case '[lf] ok.ini' '|fine' '[lf] ../escape.ini' '|bad'
+seed_run
+is "one bad entry stops the good ones too" "" "$(written)"
+
+for shipped in "$(dirname "$0")"/../../gamefixes/*.seed; do
+	[ -f "$shipped" ] || continue
+	seed_case
+	cp "$shipped" "$seed_dir/support/gamefixes-default/4242.seed"
+	seed_run
+	want=$(sed -n 's/^\[c\{0,1\}r\{0,1\}lf\] //p' "$shipped" | LC_ALL=C sort | tr '\n' ';')
+	is "shipped ${shipped##*/} writes each of its files at its path in a new prefix" "$want" "$(written)"
+	is "and logs each" "$(grep -c '^\[c\{0,1\}r\{0,1\}lf\] ' "$shipped")" "$(grep -c 'gamefix: seed: wrote ' "$seed_dir/log")"
+	lacks "and refuses nothing" "nothing seeded" "$seed_dir/log"
+	lacks "and leaves nothing alone" "left alone" "$seed_dir/log"
+done
+
+seed_call=$(grep -n '^seed_game_files$' "$SRC" | cut -d: -f1)
+cwd_line=$(grep -n '^game_cwd=\${skip_cwd:-\$(pwd)}$' "$SRC" | cut -d: -f1)
+is "the run script seeds right after it notes the game's folder" "$((cwd_line + 1))" "${seed_call:-none}"
 
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"

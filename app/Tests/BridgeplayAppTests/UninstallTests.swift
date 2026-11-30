@@ -1,4 +1,5 @@
 import Foundation
+import Synchronization
 import Testing
 
 @testable import BridgeplayApp
@@ -572,7 +573,7 @@ struct UninstallTests {
         let layout = try layout()
         defer { try? FileManager.default.removeItem(at: layout.root) }
         var leftovers = layout.leftovers
-        leftovers.runningBuild = { "27.0.0" }
+        leftovers.busyRunner = { RunnerActivity(build: "27.0.0") }
         let stops = Flag()
 
         let failure = try await #require(throws: StepFailure.self) {
@@ -590,7 +591,7 @@ struct UninstallTests {
         let layout = try layout()
         defer { try? FileManager.default.removeItem(at: layout.root) }
         var leftovers = layout.leftovers
-        leftovers.runningBuild = { "27.0.0" }
+        leftovers.busyRunner = { RunnerActivity(build: "27.0.0") }
         let captured = leftovers
 
         let exitCode = await RemoveEverythingCommand.perform { _ in try await remove(layout, leftovers: captured) }
@@ -675,6 +676,21 @@ struct UninstallTests {
         #expect(try layout.modifications.paths().isEmpty)
         #expect(try SteamModifications.inspect(first) == .clean)
         #expect(try SteamModifications.inspect(second) == .clean)
+    }
+
+    @Test("A prefix that could not be trashed fails the command but still prints the checklist")
+    func untrashedPrefixFailsTheCommand() async {
+        let printed = Mutex(false)
+        let exitCode = await RemoveEverythingCommand.perform(
+            remove: { _ in
+                var outcome = UninstallOutcome(steamInstalled: false, restoredValveSignature: false, removed: [])
+                outcome.notTrashed = [UninstallItem(url: URL(filePath: "/tmp/compatdata/1574480"), note: "No Trash")]
+                return outcome
+            },
+            finish: { _ in printed.withLock { $0 = true }; return "Remains:" })
+
+        #expect(exitCode == 1)
+        #expect(printed.withLock { $0 })
     }
 
     @Test("A conservatively recorded clean bundle is retired without repair")

@@ -19,7 +19,7 @@ struct PrefixesView: View {
                     String(localized: "No Prefixes"),
                     systemImage: "externaldrive",
                     description: Text(
-                        String(localized: "A prefix appears here once a Windows game has been launched through Bridgeplay.")
+                        String(localized: "Launch a Windows game with Bridgeplay.")
                     )
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -60,54 +60,7 @@ struct PrefixesView: View {
             }
         }
         .task { await model.load() }
-        .confirmationDialog(
-            PrefixPrompt.deleteTitle(deleting),
-            isPresented: asking(.delete),
-            titleVisibility: .visible
-        ) {
-            Button(PrefixPrompt.deleteButton(deleting), role: .destructive) {
-                let targets = deleting
-                model.pendingConfirmation = nil
-                Task { await model.delete(targets) }
-            }
-            Button("Cancel", role: .cancel) { model.pendingConfirmation = nil }
-                .keyboardShortcut(.defaultAction)
-        } message: {
-            Text(PrefixPrompt.deleteMessage(
-                deleting,
-                backups: model.backups.filter { backup in deleting.contains { $0.id == backup.prefix.id } }.count))
-        }
-        .confirmationDialog(
-            PrefixPrompt.rebuildTitle(rebuilding, for: rebuildTool),
-            isPresented: asking(.rebuild),
-            titleVisibility: .visible
-        ) {
-            Button(PrefixPrompt.rebuildWithBackupButton(rebuilding)) {
-                model.confirmRebuild()
-            }
-            .keyboardShortcut(.defaultAction)
-            Button(PrefixPrompt.rebuildWithoutBackupButton(rebuilding)) {
-                model.confirmRebuild(keepBackup: false)
-            }
-            Button("Cancel", role: .cancel) { model.pendingConfirmation = nil }
-        } message: {
-            Text(PrefixPrompt.rebuildMessage())
-        }
-        .confirmationDialog(
-            PrefixPrompt.backUpTitle(backingUp),
-            isPresented: asking(.backUp),
-            titleVisibility: .visible
-        ) {
-            Button(PrefixPrompt.backUpButton(backingUp)) {
-                let targets = backingUp
-                model.pendingConfirmation = nil
-                Task { await model.backUp(targets) }
-            }
-            .keyboardShortcut(.defaultAction)
-            Button("Cancel", role: .cancel) { model.pendingConfirmation = nil }
-        } message: {
-            Text(PrefixPrompt.backUpMessage(backingUp))
-        }
+        .prefixDialogs()
         .alert(
             "Winetricks",
             isPresented: Binding(
@@ -125,50 +78,8 @@ struct PrefixesView: View {
             .disabled(PrefixTools.winetricksVerbs(winetricksVerbs).isEmpty)
             Button("Cancel", role: .cancel) {}
         } message: { prefix in
-            Text("Enter the Winetricks verbs to install in \(prefix.title), separated by spaces.")
+            Text("Verbs for \(prefix.title), separated by spaces.")
         }
-    }
-
-    private enum Question {
-        case delete, rebuild, backUp
-    }
-
-    private var deleting: [WinePrefix] {
-        if case .delete(let targets) = model.pendingConfirmation { return targets }
-        return []
-    }
-
-    private var rebuilding: [WinePrefix] {
-        if case .rebuild(let targets, _) = model.pendingConfirmation { return targets }
-        return []
-    }
-
-    private var rebuildTool: InstalledTool? {
-        if case .rebuild(_, let tool) = model.pendingConfirmation { return tool }
-        return nil
-    }
-
-    private var backingUp: [WinePrefix] {
-        if case .backUp(let targets) = model.pendingConfirmation { return targets }
-        return []
-    }
-
-    private func isAsking(_ question: Question) -> Bool {
-        switch (question, model.pendingConfirmation) {
-        case (.delete, .delete): true
-        case (.rebuild, .rebuild(_, _)): true
-        case (.backUp, .backUp): true
-        default: false
-        }
-    }
-
-    private func asking(_ question: Question) -> Binding<Bool> {
-        Binding(
-            get: { isAsking(question) },
-            set: { shown in
-                if !shown, isAsking(question) { model.pendingConfirmation = nil }
-            }
-        )
     }
 
     @ViewBuilder
@@ -179,19 +90,19 @@ struct PrefixesView: View {
             Label("Tools", systemImage: "wrench.and.screwdriver")
         }
         .disabled(model.selectedPrefix == nil || model.isBusy)
-        .help("Run a program or open a Wine tool in the selected prefix.")
+        .help("Run a program or Wine tool.")
 
         Button("Reveal in Finder", systemImage: "folder") {
             if let prefix = model.selectedPrefix { model.reveal(prefix) }
         }
         .disabled(model.selectedPrefix == nil)
-        .help("Show the selected prefix in the Finder.")
+        .help("Show in Finder.")
 
         Button("Refresh", systemImage: "arrow.clockwise") {
             Task { await model.load() }
         }
         .disabled(model.isLoading)
-        .help("List the prefixes again and update their sizes.")
+        .help("Reload the list.")
     }
 
     private func lastUsed(_ prefix: WinePrefix) -> String {
@@ -215,7 +126,7 @@ struct PrefixesView: View {
             var width = min(TextWidth.of(prefix.title), TextWidth.maxTitle)
             if model.isStale(prefix) { width += 22 }
             if prefix.name == nil {
-                width += TextWidth.of(String(localized: "No longer installed"), size: NSFont.smallSystemFontSize) + 6
+                width += TextWidth.of(String(localized: "Uninstalled"), size: NSFont.smallSystemFontSize) + 6
             }
             return width
         }
@@ -231,6 +142,7 @@ struct PrefixesView: View {
         let title: String
         let library: String
         let lastUsed: Date
+        let shaderCache: Int64
 
         var id: WinePrefix.ID { prefix.id }
     }
@@ -244,7 +156,8 @@ struct PrefixesView: View {
                 size: model.usage[prefix.id]?.bytes ?? -1,
                 title: prefix.title,
                 library: prefix.library.displayName,
-                lastUsed: prefix.lastUsed ?? .distantPast
+                lastUsed: prefix.lastUsed ?? .distantPast,
+                shaderCache: model.shaderCaches[prefix.id]?.bytes ?? -1
             )
         }
         .sorted(using: sortOrder)
@@ -272,7 +185,7 @@ struct PrefixesView: View {
                     }
                     Text(prefix.title).lineLimit(1).help(prefix.title)
                     if prefix.name == nil {
-                        Text("No longer installed")
+                        Text("Uninstalled")
                             .font(.caption)
                             .modifier(CellGrey())
                             .fixedSize()
@@ -308,7 +221,7 @@ struct PrefixesView: View {
             }
             .width(min: 44, ideal: libraryWidth)
 
-            TableColumn("Private Size", value: \.size) { row in
+            TableColumn("Size", value: \.size) { row in
                 if let usage = model.usage[row.id] {
                     Text(usage.bytes.formatted(.byteCount(style: .file)))
                         .monospacedDigit()
@@ -320,7 +233,23 @@ struct PrefixesView: View {
             }
             .width(min: 56, ideal: 90)
 
-            TableColumn("Last used", value: \.lastUsed) { row in
+            TableColumn("Shaders", value: \.shaderCache) { row in
+                if let cache = model.shaderCaches[row.id] {
+                    if cache.isEmpty {
+                        Text("None").modifier(CellGrey(faint: true))
+                    } else {
+                        Text(cache.bytes.formatted(.byteCount(style: .file)))
+                            .monospacedDigit()
+                            .modifier(CellGrey())
+                    }
+                } else {
+                    Text("Calculating…")
+                        .modifier(CellGrey(faint: true))
+                }
+            }
+            .width(min: 56, ideal: 90)
+
+            TableColumn("Used", value: \.lastUsed) { row in
                 Text(lastUsed(row.prefix))
                     .modifier(CellGrey())
                     .help(lastUsed(row.prefix))
@@ -354,6 +283,14 @@ struct PrefixesView: View {
                     }
                 }
                 Button("Report This Game…") { PlayReports.shared.ask(about: prefix) }
+                let kept = model.backups(of: prefix)
+                if !kept.isEmpty {
+                    Menu("Restore Backup") {
+                        ForEach(kept) { backup in
+                            Button(taken(backup)) { model.pendingConfirmation = .restore(backup) }
+                        }
+                    }
+                }
             }
             Button("Report Your Games…") { PlayReports.shared.openBulk() }
             if !targets.isEmpty {
@@ -365,6 +302,12 @@ struct PrefixesView: View {
                     Menu(PrefixPrompt.rebuildButton(targets)) { rebuildChoices(targets) }
                 } else {
                     rebuildChoices(targets, label: PrefixPrompt.rebuildButton(targets))
+                }
+                let cached = targets.filter { !(model.shaderCaches[$0.id]?.isEmpty ?? true) }
+                if !cached.isEmpty {
+                    Button(PrefixPrompt.clearShaderCacheButton(cached) + "…") {
+                        model.pendingConfirmation = .clearShaderCache(cached)
+                    }
                 }
                 Button(PrefixPrompt.deleteButton(targets), role: .destructive) {
                     model.pendingConfirmation = .delete(targets)
@@ -399,6 +342,10 @@ struct PrefixesView: View {
         }
     }
 
+    private func taken(_ backup: PrefixBackup) -> String {
+        backup.taken?.formatted(date: .abbreviated, time: .shortened) ?? backup.url.lastPathComponent
+    }
+
     private func single(_ ids: Set<WinePrefix.ID>) -> WinePrefix? {
         guard ids.count == 1, let id = ids.first else { return nil }
         return model.prefixes.first { $0.id == id }
@@ -409,9 +356,9 @@ struct PrefixesView: View {
     }
 }
 
-// A table cell's quiet text in the BP greys. On a selected row it takes the system's, which
-// turn light on the selection, where a fixed grey would be hard to read.
-private struct CellGrey: ViewModifier {
+// A table cell's quiet text in the BP greys (Prefixes and Games). On a selected row it takes
+// the system's, which turn light on the selection, where a fixed grey would be hard to read.
+struct CellGrey: ViewModifier {
     var faint = false
     @Environment(\.backgroundProminence) private var prominence
     @Environment(\.colorSchemeContrast) private var contrast

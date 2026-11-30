@@ -17,10 +17,14 @@ struct ComponentsPlacement {
         _ = try? InstallerComponents.run("/usr/bin/defaults", ["delete", "com.bridgeplay.Bridgeplay", "setupAssistantFinished"])
     }
     var oldConfs = ComponentsPlacement.oldInstallerConfs
+    var addsSteam = true
+    /// False leaves this Mac's toolkit as it is: the zip has none, or one that failed Apple's checks.
+    var placesToolkit = true
     var log: (String) -> Void = { InstallerLog.write($0) }
 
     static let steamStatus = "Installing Steam from Valve"
     static let copyStatus = "Copying the Game Porting Toolkit, DXMT, DXVK and configs"
+    static let copyWithoutToolkitStatus = "Copying DXMT, DXVK and configs"
 
     // Installers up to 3.0.1 copied their own per-game confs into the user's gamefixes/,
     // where they override the shipped defaults. A copy still byte-identical to one of those
@@ -34,12 +38,12 @@ struct ComponentsPlacement {
     func place(status: @escaping @Sendable (String) -> Void = { _ in },
                download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws {
         let fm = FileManager.default
-        if !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
+        if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
 
-        status(Self.copyStatus)
+        status(placesToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
         let (support, caches) = folders()
         for folder in [support.appending(path: "gamefixes"), support.appending(path: "gamefixes-default"),
                        support.appending(path: ".installer"), caches] {
@@ -49,8 +53,10 @@ struct ComponentsPlacement {
         }
 
         // Copied beside the old one first, so a failed copy leaves the working toolkit alone.
-        try fail("The Game Porting Toolkit could not be copied.") {
-            try Self.put(source.appending(path: "gptk"), at: support.appending(path: "gptk"))
+        if placesToolkit {
+            try fail("The Game Porting Toolkit could not be copied.") {
+                try Self.put(source.appending(path: "gptk"), at: support.appending(path: "gptk"))
+            }
         }
         // Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are
         // not downloaded again. The WineCX runtime is not in the zip; the app downloads it.
@@ -58,12 +64,12 @@ struct ComponentsPlacement {
             try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "cache").path, caches.path])
         }
 
-        // Per-game confs are Bridgeplay's shipped defaults. They go to gamefixes-default/,
+        // Per-game confs and seeds (files a game needs before its first start) are Bridgeplay's shipped defaults. They go to gamefixes-default/,
         // which the app owns and refreshes on every update; the user's gamefixes/ holds only
         // their overrides, and its default.conf is never written here.
         let defaults = source.appending(path: "config/gamefixes-default")
         let confs = (try? fm.contentsOfDirectory(at: defaults, includingPropertiesForKeys: nil)) ?? []
-        for conf in confs where conf.pathExtension == "conf" {
+        for conf in confs where ["conf", "seed"].contains(conf.pathExtension) {
             try fail("A game config could not be copied.") {
                 try Self.put(conf, at: support.appending(path: "gamefixes-default/\(conf.lastPathComponent)"))
             }

@@ -1,8 +1,8 @@
 import SwiftUI
 import BridgeplayUI
 
-// Asks how the last game session ran. Smooth sends at once; Has Issues and Didn't Run first
-// offer an optional note on what went wrong, and Has Issues an optional main problem.
+// Asks how the last game session ran. Smooth sends at once; Works After a Tweak, Has Issues and
+// Didn't Run first offer an optional note, and Has Issues an optional main problem.
 struct PlayReportCard: View {
     let nudge: PlayReports.Nudge
     @State private var pending: ReportStatus?
@@ -31,19 +31,26 @@ struct PlayReportCard: View {
                 .foregroundStyle(BP.blue)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
-                Text("What went wrong? Optional, and public with the report.").font(BP.sans(13, .semibold))
+                Group {
+                    if status == .gold { Text("What helped? Optional, public.") }
+                    else { Text("What went wrong? Optional, public.") }
+                }
+                .font(BP.sans(13, .semibold))
                 HStack(spacing: 8) {
                     if status == .bronze {
-                        Picker("Main problem", selection: $issue) {
-                            Text("Main problem").tag(ReportIssue?.none)
+                        Picker("Problem", selection: $issue) {
+                            Text("Problem").tag(ReportIssue?.none)
                             ForEach(ReportIssue.allCases, id: \.self) { Text(Self.label($0)).tag(Optional($0)) }
                         }
                         .labelsHidden()
                         .fixedSize()
                     }
-                    TextField("For example: no sound, crashes when a level loads", text: $note)
-                        .textFieldStyle(.roundedBorder)
-                        .onSubmit { send(status) }
+                    TextField(text: $note) {
+                        if status == .gold { Text("Switched to DXVK") }
+                        else { Text("No sound") }
+                    }
+                    .textFieldStyle(.roundedBorder)
+                    .onSubmit { send(status) }
                 }
             }
             Spacer(minLength: 12)
@@ -65,37 +72,57 @@ struct PlayReportCard: View {
 
     static func label(_ issue: ReportIssue) -> String {
         switch issue {
-        case .performance: String(localized: "Low frame rate or stutter")
+        case .performance: String(localized: "Low FPS or stutter")
         case .crash: String(localized: "Crashes or freezes")
         case .graphics: String(localized: "Graphics glitches")
         case .sound: String(localized: "Sound problems")
-        case .controls: String(localized: "Controller, keyboard or mouse")
-        case .launcher: String(localized: "Launcher, sign-in or anti-cheat")
+        case .controls: String(localized: "Controls")
+        case .launcher: String(localized: "Launcher or anti-cheat")
         }
     }
 
     private var answerRow: some View {
-        HStack(alignment: .center, spacing: 12) {
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 12) {
+                sessionPrompt.fixedSize(horizontal: true, vertical: false)
+                Spacer(minLength: 12)
+                answers
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                sessionPrompt
+                answers
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    private var sessionPrompt: some View {
+        HStack(spacing: 12) {
             Image(systemName: "gamecontroller.fill")
                 .foregroundStyle(BP.blue)
                 .accessibilityHidden(true)
             VStack(alignment: .leading, spacing: 4) {
                 Text(question).font(BP.sans(13, .semibold))
-                Toggle("Share automatically after each game", isOn: Binding(
+                Toggle("Auto-share", isOn: Binding(
                     get: { reports.autoShare }, set: { reports.setAutoShare($0) }))
                     .toggleStyle(.checkbox)
                     .font(BP.sans(12))
                     .foregroundStyle(BP.fg2)
             }
-            Spacer(minLength: 12)
+        }
+    }
+
+    private var answers: some View {
+        HStack(spacing: 8) {
             Button("Smooth") { reports.answer(.platinum) }
                 .buttonStyle(.borderedProminent)
+            Button("Tweaked") { pending = .gold }
             Button("Has issues") { pending = .bronze }
             Button("Didn't run") { pending = .borked }
             // A click is Not Now; the menu also offers never asking about this game.
             Menu {
                 Button("Not Now") { reports.dismiss() }
-                Button("Don't Ask About This Game") { reports.neverAsk() }
+                Button("Don't Ask Again") { reports.neverAsk() }
                 Divider()
                 Button("Report Your Games…") { reports.openBulk() }
             } label: {
@@ -114,10 +141,10 @@ struct PlayReportCard: View {
     private var question: String {
         let name = nudge.prefix.title
         guard let seconds = nudge.session.seconds, seconds >= 60 else {
-            return String(localized: "You played \(name). How did it run?")
+            return String(localized: "How did \(name) run?")
         }
         let time = Duration.seconds(seconds).formatted(.units(allowed: [.hours, .minutes], width: .abbreviated))
-        return String(localized: "You played \(name) for \(time). How did it run?")
+        return String(localized: "How did \(name) run? · \(time)")
     }
 }
 
@@ -127,7 +154,7 @@ struct PlayReportThanks: View {
             Image(systemName: "checkmark.circle.fill")
                 .foregroundStyle(BP.green)
                 .accessibilityHidden(true)
-            Text("Thanks! Your report is on its way.")
+            Text("Thanks! Report on its way.")
                 .font(BP.sans(13, .semibold))
             Spacer(minLength: 0)
         }
@@ -139,7 +166,8 @@ struct PlayReportThanks: View {
     }
 }
 
-// Shown once, before the first report leaves the Mac.
+// Shown once, before the first report leaves the Mac. A change to what reports carry is a new
+// PlayReports.consentVersion.
 struct PlayReportConsent: View {
     @State private var alsoAutoShare = false
     private var reports: PlayReports { .shared }
@@ -148,7 +176,7 @@ struct PlayReportConsent: View {
         VStack(alignment: .leading, spacing: 14) {
             Text("Share how your games run?")
                 .font(BP.sans(17, .semibold))
-            Text("Reports are posted publicly in Bridgeplay's GitHub Discussions and counted on the compatibility list. Each one has the game, how it ran, anything you write about it, your Mac's model, chip, GPU cores, memory and displays, whether it was on battery, in Low Power Mode or running hot, the macOS and Bridgeplay versions, the engine, backend and High Resolution setting, and the game's logs. Your home folder, user and computer names, Steam account name, Steam ID and email addresses are removed from the logs first. You don't need a GitHub account. It also sends a random install ID, used only for rate limits. The server sees your IP, like any website.")
+            Text("Reports are posted publicly in Bridgeplay's GitHub Discussions and counted on the compatibility list. Each one has the game, how it ran, anything you write about it, your Mac's model, chip, GPU cores, memory and displays, whether it was on battery, in Low Power Mode or running hot, the macOS, Bridgeplay and Steam versions, the engine, backend and High Resolution setting, how the launch ended, and the game's logs. Your home folder, user and computer names, Steam account name, Steam ID and email addresses are removed from the logs first. You don't need a GitHub account. It also sends a random install ID. The server uses it for rate limits and publishes a code made from it that is different for every game, so your reports of one game count once and your games can't be linked to each other. The ID itself is never published. The server sees your IP, like any website.")
                 .foregroundStyle(BP.fg2)
                 .fixedSize(horizontal: false, vertical: true)
             if reports.consentRequest != .autoShare {
