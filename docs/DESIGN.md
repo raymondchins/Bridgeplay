@@ -341,7 +341,7 @@ Inconsistencies in today's UI. Don't copy them. Fix each in its own PR and remov
 | 9 | Off-scale: 12.5, 15, 19 pt | `GuideView`, `InstallerView` |
 | 10 | Mixed case: "Has issues" beside "Smooth"; "Last used" beside "Private Size"; "Enable frame limit" instead of "Enable Frame Limit" | `PlayReportCard`, `PrefixesView`, `webpatch.c`, `GuideView` |
 | 12 | Languages: app 4; Steam tab 3; game English; `Install.command` Indonesian | `webpatch.c`, `sidebar.m`, `installer/` |
-| 14 | Failures titled "Failed" or "Something went wrong"; red in the app, orange in the installer | Status, Setup Assistant, installer |
+| 14 | Inconsistent failure titles: "Failed" and "Something went wrong" | Status, Setup Assistant, installer |
 | 15 | "Thanks!", "Prefix rebuild failed!", five "Please", one "couldn't" | `Localizable.xcstrings`, `webpatch.c` |
 | 16 | The installer's first step is a lone spinner | `InstallerView` |
 | 19 | The Setup Assistant and installer still draw the wordmark in the gradient, beside the tiled mark | `SetupAssistantView`, `InstallerView` |
