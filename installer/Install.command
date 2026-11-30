@@ -153,10 +153,10 @@ fi
 # downloaded again. The WineCX runtime is not in the zip; the app downloads it.
 ditto "$here/cache" "$caches" || die "File engine gagal disalin."
 
-# Per-game confs are Bridgeplay's shipped defaults (gamefixes/ in the repository). They go
+# Per-game confs and seeds are Bridgeplay's shipped defaults (gamefixes/ in the repository). They go
 # to gamefixes-default/, which the app owns and refreshes on every update, so a newer
 # default is never hidden behind an old copy. The user's gamefixes/ holds only overrides.
-for conf in "$here/config/gamefixes-default/"*.conf; do
+for conf in "$here/config/gamefixes-default/"*.conf "$here/config/gamefixes-default/"*.seed; do
     [ -f "$conf" ] || continue
     cp -f "$conf" "$support/gamefixes-default/" || die "Config game gagal disalin."
 done

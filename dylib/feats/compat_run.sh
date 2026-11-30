@@ -615,8 +615,8 @@ gamefix_reason() {
     DLLOVERRIDES)
       valid_dll_overrides "$2" || echo "not Wine override syntax" ;;
     ARGS)
-      # Space-separated arguments, each of A-Za-z0-9_+./:=,- only, so none can glob or quote.
-      case "$2" in *[!A-Za-z0-9_+./:=,\ -]*) echo "an argument with characters outside A-Za-z0-9_+./:=,-" ;; esac ;;
+      # Space-separated arguments, each of A-Za-z0-9_+./:=,@- only, so none can glob or quote.
+      case "$2" in *[!A-Za-z0-9_+./:=,@\ -]*) echo "an argument with characters outside A-Za-z0-9_+./:=,@-" ;; esac ;;
     EXE)
       # A path inside the game folder, / between folders; 0 starts what Steam starts.
       case "$2" in
@@ -746,6 +746,232 @@ load_gamefixes() {
     0|1) gamefix_nvapi=$NOTPROTON_NVAPI; gamefix_log "NVAPI=$NOTPROTON_NVAPI from the launch options" ;;
     *) gamefix_log "BRIDGEPLAY_NVAPI in the launch options ignored: not 0 or 1" ;;
   esac
+}
+
+# Prints the main display's size as "width height", nothing when system_profiler does not
+# say: points, or pixels in Retina mode, the sizes Wine lists as the desktop. Its pixels are
+# NSScreen's backing size, the displays field of compatibility reports (GameReport.swift).
+# A full-screen game opens on the main display.
+main_display_size() {
+  if [ "$NOTPROTON_RETINA" = "1" ]; then size_key=_spdisplays_pixels; else size_key=_spdisplays_resolution; fi
+  system_profiler -json SPDisplaysDataType 2>/dev/null | awk -v key="\"$size_key\"" '
+    $1 == "\"_name\"" { size = ""; main = 0 }
+    $1 == key { v = $0; sub(/^[^:]*:[^0-9]*/, "", v); split(v, n, /[^0-9]+/); size = n[1] " " n[2] }
+    $1 == "\"spdisplays_main\"" && $3 ~ /spdisplays_yes/ { main = 1 }
+    main && size != "" { print size; exit }'
+}
+
+# ARGS=-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGHT@ runs a game at the desktop size, so Wine
+# never switches the display to a mode the screen may not show.
+fill_display_args() {
+  case "$gamefix_args" in *@DISPLAY_WIDTH@* | *@DISPLAY_HEIGHT@*) ;; *) return 0 ;; esac
+  size=$(main_display_size) || size=""
+  case "$size" in
+    [1-9]*' '[1-9]*) case "$size" in *[!0-9\ ]*) size="" ;; esac ;;
+    *) size="" ;;
+  esac
+  if [ -z "$size" ]; then
+    echo "gamefix: ARGS dropped, the main display's size is unknown" >> "$log" 2>&1 || true
+    gamefix_args=""
+    return 0
+  fi
+  gamefix_args=$(printf '%s\n' "$gamefix_args" | sed "s/@DISPLAY_WIDTH@/${size% *}/g; s/@DISPLAY_HEIGHT@/${size#* }/g")
+  echo "gamefix: main display is ${size% *}x${size#* }, ARGS are $gamefix_args" >> "$log" 2>&1 || true
+}
+
+# gamefixes-default/<appid>.seed holds files a game needs before its first start, such as a
+# settings file it would otherwise create with values that break it. It is data, never shell
+# code: "[lf] path" or "[crlf] path" starts a file, a path under drive_c/users/steamuser, and
+# each "|text" line after it is one line of that file. "#" lines and blank lines are skipped.
+# The first file decides: if it holds data the player has their own setup and nothing is written.
+# Otherwise each file that is missing or empty is written and each one with data is kept, so a
+# profile Steam Cloud restored without the file that lists it still starts. A player's data is
+# never replaced; one malformed line or unsafe target and nothing is written.
+gameseed_log() {
+  echo "gamefix: seed: $*" >> "$log" 2>&1 || true
+}
+
+gameseed_path_ok() {
+  case "$1" in
+    '' | /* | */ | *//* | *\\* | . | .. | ./* | ../* | */. | */.. | */./* | */../*) return 1 ;;
+    *[[:cntrl:]]*) return 1 ;;
+  esac
+  [ "${#1}" -le 400 ]
+}
+
+# Parses the seed into "$gameseed_list" (one "mode<TAB>path" per file). Returns 1 on any fault.
+gameseed_parse() {
+  gameseed_list="" gameseed_lclist=""
+  gameseed_in_file=0
+  gameseed_lineno=0
+  gameseed_tab=$(printf '\t')
+  while IFS= read -r gameseed_line || [ -n "$gameseed_line" ]; do
+    gameseed_lineno=$((gameseed_lineno + 1))
+    case "$gameseed_line" in *"$(printf '\r')") gameseed_line=${gameseed_line%?} ;; esac
+    case "$gameseed_line" in
+      '' | '#'*) continue ;;
+      *[[:cntrl:]]*) gameseed_log "line $gameseed_lineno has a control character, nothing seeded"; return 1 ;;
+      '|'*)
+        if [ "$gameseed_in_file" -eq 0 ]; then gameseed_log "line $gameseed_lineno is text before any file, nothing seeded"; return 1; fi
+        [ "${#gameseed_line}" -le 1025 ] || { gameseed_log "line $gameseed_lineno is over 1024 characters, nothing seeded"; return 1; } ;;
+      '[lf] '* | '[crlf] '*)
+        gameseed_mode=${gameseed_line%%]*}; gameseed_mode=${gameseed_mode#[}
+        gameseed_path=${gameseed_line#*] }
+        if ! gameseed_path_ok "$gameseed_path"; then gameseed_log "line $gameseed_lineno names an unsafe path, nothing seeded"; return 1; fi
+        # Names that differ only in case are one file on a case-insensitive volume.
+        gameseed_lc=$(printf '%s' "$gameseed_path" | tr '[:upper:]' '[:lower:]')
+        case "
+$gameseed_lclist" in *"
+$gameseed_lc
+"*) gameseed_log "line $gameseed_lineno names $gameseed_path twice, nothing seeded"; return 1 ;; esac
+        # A path can't be both a file and another path's folder.
+        while IFS= read -r gameseed_other; do
+          [ -n "$gameseed_other" ] || continue
+          gameseed_nested=0
+          case "$gameseed_lc/" in "$gameseed_other/"*) gameseed_nested=1 ;; esac
+          case "$gameseed_other/" in "$gameseed_lc/"*) gameseed_nested=1 ;; esac
+          if [ "$gameseed_nested" -eq 1 ]; then
+            gameseed_log "line $gameseed_lineno names $gameseed_path inside another file's path, nothing seeded"; return 1
+          fi
+        done <<EOF
+$gameseed_lclist
+EOF
+        gameseed_lclist="$gameseed_lclist$gameseed_lc
+"
+        gameseed_list="$gameseed_list$gameseed_mode$gameseed_tab$gameseed_path
+"
+        gameseed_in_file=1 ;;
+      *) gameseed_log "line $gameseed_lineno is not a file, a |text line or a comment, nothing seeded"; return 1 ;;
+    esac
+  done < "$1"
+  [ -n "$gameseed_list" ] || { gameseed_log "names no files"; return 1; }
+}
+
+# The deepest existing folder above $1 must resolve inside the profile, and $1 itself must be
+# missing or an empty regular file that is not a link.
+gameseed_target_state() {
+  if [ -L "$1" ] || { [ -e "$1" ] && [ ! -f "$1" ]; }; then echo unsafe; return 0; fi
+  gameseed_dir=${1%/*}
+  while [ ! -d "$gameseed_dir" ]; do
+    if [ -e "$gameseed_dir" ] || [ -L "$gameseed_dir" ]; then echo unsafe; return 0; fi
+    gameseed_dir=${gameseed_dir%/*}
+  done
+  gameseed_real=$(cd -P "$gameseed_dir" 2>/dev/null && pwd -P) || { echo unsafe; return 0; }
+  case "$gameseed_real/" in "$gameseed_root_real"/*) ;; *) echo unsafe; return 0 ;; esac
+  if [ -s "$1" ]; then echo kept; elif [ -e "$1" ]; then echo empty; else echo free; fi
+}
+
+gameseed_write() {
+  gameseed_mode=$1 gameseed_path=$2 gameseed_target=$3
+  gameseed_how=missing
+  case "
+$gameseed_empty" in *"
+$gameseed_path
+"*) gameseed_how=empty ;; esac
+  mkdir -p "${gameseed_target%/*}" || return 1
+  # mktemp makes a new file and never follows a name that is already there.
+  gameseed_tmp=$(mktemp "${gameseed_target%/*}/.bridgeplay-seed.XXXXXX" 2>/dev/null) || return 1
+  if chmod "$(printf '%o' $((0666 & ~$(umask))))" "$gameseed_tmp" && awk -v want="$gameseed_path" -v crlf="$([ "$gameseed_mode" = crlf ] && echo 1)" '
+    { sub(/\r$/, "") }
+    /^\[(lf|crlf)\] / { on = (substr($0, index($0, "] ") + 2) == want); next }
+    on && /^\|/ { printf "%s%s", substr($0, 2), (crlf ? "\r\n" : "\n") }' "$4" > "$gameseed_tmp"; then
+    if [ "$gameseed_how" = empty ]; then
+      # The check saw an empty file: it holds nothing to lose, the game hasn't started yet
+      # and Steam runs one copy of it.
+      mv -f "$gameseed_tmp" "$gameseed_target" && return 0
+    elif ln "$gameseed_tmp" "$gameseed_target" 2>/dev/null; then
+      # A hard link fails instead of replacing a file that appeared since the check.
+      rm -f "$gameseed_tmp"; return 0
+    fi
+  fi
+  rm -f "$gameseed_tmp"
+  return 1
+}
+
+seed_game_files() {
+  [ "$verb" = waitforexitandrun ] || return 0
+  case "$app_id" in '' | 0 | *[!0-9]*) return 0 ;; esac
+  gameseed_file="$np_support/gamefixes-default/$app_id.seed"
+  [ -f "$gameseed_file" ] || return 0
+  if [ ! -r "$gameseed_file" ] || [ "$(stat -f %z "$gameseed_file" 2>/dev/null || echo 0)" -gt 65536 ]; then
+    gameseed_log "$gameseed_file is unreadable or over 64 KiB, ignored"; return 0
+  fi
+  gameseed_root="$WINEPREFIX/drive_c/users/steamuser"
+  gameseed_root_real=$(cd -P "$gameseed_root" 2>/dev/null && pwd -P) || { gameseed_log "no steamuser profile, nothing seeded"; return 0; }
+  # A steamuser that is itself a link must still land inside the prefix.
+  gameseed_prefix_real=$(cd -P "$WINEPREFIX" 2>/dev/null && pwd -P) || return 0
+  case "$gameseed_root_real/" in
+    "$gameseed_prefix_real"/*) ;;
+    *) gameseed_log "the steamuser profile leads outside the prefix, nothing seeded"; return 0 ;;
+  esac
+  gameseed_parse "$gameseed_file" || return 0
+  gameseed_tab=$(printf '\t')
+  gameseed_first=1
+  gameseed_kept="" gameseed_unsafe="" gameseed_empty=""
+  while IFS="$gameseed_tab" read -r gameseed_mode gameseed_path; do
+    [ -n "$gameseed_path" ] || continue
+    case "$(gameseed_target_state "$gameseed_root/$gameseed_path")" in
+      unsafe)
+        # Never written through; the other files still are.
+        gameseed_log "$gameseed_path is a link, a folder or outside the profile, left alone"
+        gameseed_unsafe="$gameseed_unsafe$gameseed_path
+" ;;
+      empty) gameseed_empty="$gameseed_empty$gameseed_path
+" ;;
+      kept)
+        if [ "$gameseed_first" -eq 1 ]; then
+          gameseed_log "the game's own $gameseed_path is there, nothing seeded"
+          return 0
+        fi
+        gameseed_kept="$gameseed_kept$gameseed_path
+" ;;
+    esac
+    gameseed_first=0
+  done <<EOF
+$gameseed_list
+EOF
+  # The first file is written last and only when every other file is in place, so a failed
+  # write leaves it missing and the next launch tries again.
+  gameseed_head="" gameseed_failed=""
+  while IFS="$gameseed_tab" read -r gameseed_mode gameseed_path; do
+    [ -n "$gameseed_path" ] || continue
+    if [ -z "$gameseed_head" ]; then
+      gameseed_head="$gameseed_mode$gameseed_tab$gameseed_path"; continue
+    fi
+    case "
+$gameseed_kept" in
+      *"
+$gameseed_path
+"*) gameseed_log "kept the game's own $gameseed_path"; continue ;;
+    esac
+    case "
+$gameseed_unsafe" in
+      *"
+$gameseed_path
+"*) gameseed_failed=$gameseed_path; continue ;;
+    esac
+    if gameseed_write "$gameseed_mode" "$gameseed_path" "$gameseed_root/$gameseed_path" "$gameseed_file"; then
+      gameseed_log "wrote $gameseed_path"
+    else
+      gameseed_log "could not write $gameseed_path"; gameseed_failed=$gameseed_path
+    fi
+  done <<EOF
+$gameseed_list
+EOF
+  gameseed_mode=${gameseed_head%%"$gameseed_tab"*} gameseed_path=${gameseed_head#*"$gameseed_tab"}
+  case "
+$gameseed_unsafe" in
+    *"
+$gameseed_path
+"*) return 0 ;;
+  esac
+  if [ -n "$gameseed_failed" ]; then
+    gameseed_log "left $gameseed_path out so the next launch tries again"
+  elif gameseed_write "$gameseed_mode" "$gameseed_path" "$gameseed_root/$gameseed_path" "$gameseed_file"; then
+    gameseed_log "wrote $gameseed_path"
+  else
+    gameseed_log "could not write $gameseed_path"
+  fi
 }
 
 # Launch options > gamefix MSYNC > an engine with msync > the prefix's last choice > off.
@@ -5081,6 +5307,8 @@ trap terminate TERM INT HUP
 
 # EXE starts the game in its own folder, as its launcher would.
 game_cwd=${skip_cwd:-$(pwd)}
+seed_game_files
+fill_display_args
 if [ -n "$gamefix_args" ]; then
   # shellcheck disable=SC2086 # ARGS tokens hold no spaces or glob characters and have to split
   set -- "$@" $gamefix_args

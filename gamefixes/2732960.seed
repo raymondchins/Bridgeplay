@@ -1,0 +1,8 @@
+# Command & Conquer: Generals - Zero Hour (2732960): an ideal detail level for a new player, as for
+# Generals. Evidence: test run on M4 Max, WineCX 11.17, 3840x1620 ultrawide. Without
+# IdealStaticGameLOD the first start ran the hardware benchmark (GeneralsMD GameLOD.cpp in EA's
+# GPL-3.0 source) on the splash screen for about 70 s and ranked the Mac Low. With it the benchmark
+# is skipped. High is the top preset; the game derives StaticGameLOD from it. Its install script
+# names the folder "Command and Conquer Generals Zero Hour Data".
+[crlf] Documents/Command and Conquer Generals Zero Hour Data/Options.ini
+|IdealStaticGameLOD = High

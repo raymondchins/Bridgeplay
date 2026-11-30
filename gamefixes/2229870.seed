@@ -1,0 +1,7 @@
+# Command & Conquer: Generals (2229870): an ideal detail level for a new player.
+# Evidence: test run on M4 Max, WineCX 11.17, 3840x1620 ultrawide. Without IdealStaticGameLOD the
+# first start runs a hardware benchmark (GameLOD.cpp in EA's GPL-3.0 source) that held the splash
+# screen for 85 s and then ranked the Mac Low. With it the benchmark is skipped. High is the top
+# preset in Generals; the game derives StaticGameLOD from it. Generals has no profiles.
+[crlf] Documents/Command and Conquer Generals Data/Options.ini
+|IdealStaticGameLOD = High

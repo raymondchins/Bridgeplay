@@ -143,6 +143,7 @@ cp installer/licenses/* "$stage/"
 rsync -a --exclude .DS_Store installer/config/ "$stage/config/"
 mkdir -p "$stage/config/gamefixes-default"
 cp gamefixes/*.conf "$stage/config/gamefixes-default/"
+if ls gamefixes/*.seed >/dev/null 2>&1; then cp gamefixes/*.seed "$stage/config/gamefixes-default/"; fi
 if [ "$with_gptk" -eq 1 ]; then
 	cp "$GPTK_DIR/License.rtf" "$stage/GPTK-License.rtf"
 	# SOURCE.txt is Bridgeplay's own note of where this Mac's copy came from, not Apple's.
