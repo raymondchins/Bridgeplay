@@ -815,7 +815,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在安装 Steam、Apple 图形组件、引擎和默认设置。保持安装器打开。"
+            "value" : "正在安装 Steam、Apple 图形组件、引擎和默认设置。安装期间需保持安装器打开。"
           }
         }
       }
@@ -1601,7 +1601,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "正在验证并替换应用程序。保持安装器打开。"
+            "value" : "正在验证并替换应用程序。安装期间需保持安装器打开。"
           }
         }
       }

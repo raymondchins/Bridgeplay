@@ -46,7 +46,7 @@ for message in messages:
     for locale, instruction in (
         ("it", ". Lascia aperto il programma di installazione."),
         ("ru", ". Оставьте установщик открытым."),
-        ("zh-Hans", "。保持安装器打开。"),
+        ("zh-Hans", "。安装期间需保持安装器打开。"),
     ):
         assert translation(message, locale).endswith(instruction), (message, locale)
 
@@ -54,6 +54,7 @@ for message in messages:
 assert re.search(r'Image\(systemName: "exclamationmark\.circle"\)\s*'
                  r'\.foregroundStyle\(BP\.red\)\s*\.accessibilityHidden\(true\)', view)
 assert re.search(r'Image\(systemName: icon\)[^\n]*\s*\.accessibilityHidden\(true\)', view)
+# Both installer rail marks inherit their accessibility from the shared view.
 theme = (sources / "BridgeplayUI/BridgeplayTheme.swift").read_text()
 mark = theme.split("public struct BridgeplayMark:", 1)[1].split("public struct GlassMark:", 1)[0]
 assert ".accessibilityHidden(true)" in mark
