@@ -106,6 +106,7 @@ public struct PillButtonStyle: ButtonStyle {
     }
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Circular, not the default continuous curve: a continuous border at full-height radius
     // has no room for its smoothing, and AppKit's redraw of it (cacheDisplay, snapshots)
@@ -132,8 +133,12 @@ public struct PillButtonStyle: ButtonStyle {
                 }
             }
             .contentShape(shape)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .scaleEffect(Self.pressScale(isPressed: configuration.isPressed, reduceMotion: reduceMotion))
             .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
+    }
+
+    package static func pressScale(isPressed: Bool, reduceMotion: Bool) -> CGFloat {
+        isPressed && !reduceMotion ? 0.97 : 1
     }
 
     private var foreground: Color {
