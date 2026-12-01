@@ -85,7 +85,8 @@ enum FreeEngine {
     // against (bridge/setup-wine-tree.sh), so the unix halves speak its protocol.
     static let current = FreeEngineRelease(
         build: "winehq-11.15",
-        archive: "wine-devel-11.15-osx64.tar.xz",
+        // Gcenx renamed the asset from wine-devel-11.15-osx64.tar.xz; the bytes are the same.
+        archive: "wine-devel-11.15-macos-x64.tar.xz",
         sha256: "3f8e89a4874953a69e7be3dcdcc262d0346e462a9374bd116770fffb9e2a99d2",
         bases: [URL(string: "https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.15")!],
         bundleName: "WineHQ 11.15.app",
