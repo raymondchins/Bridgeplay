@@ -98,30 +98,70 @@ replace_fix() (
   # Exchange instead of overwriting so an edit racing the rename is still recoverable.
   python3 - "$FIX" "$@" <<'PYTHON'
 import ctypes
+import errno
 import filecmp
 import os
+import shutil
 import stat
 import subprocess
 import sys
 
-live, expected, identity, replacement, displaced = sys.argv[1:]
+live, phase, expected, identity, replacement, displaced = sys.argv[1:]
 rename = ctypes.CDLL(None, use_errno=True).renamex_np
 rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
 RENAME_SWAP = 0x2
 RENAME_EXCL = 0x4
+UNSUPPORTED = (errno.ENOTSUP, errno.EOPNOTSUPP)
+
+def file_id(info):
+    return f"{info.st_dev}:{info.st_ino}"
 
 def move(source, dest, flag):
     if rename(os.fsencode(source), os.fsencode(dest), flag):
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), source)
 
-def matches(path):
+def matches(path, check_identity=True):
     try:
         info = os.lstat(path)
-        return (stat.S_ISREG(info.st_mode) and f"{info.st_dev}:{info.st_ino}" == identity
+        return (stat.S_ISREG(info.st_mode) and (not check_identity or file_id(info) == identity)
                 and filecmp.cmp(path, expected, shallow=False))
     except OSError:
         return False
+
+def publish_new(source):
+    info = os.stat(source)
+    try:
+        move(source, live, RENAME_EXCL)
+    except OSError as error:
+        if error.errno not in UNSUPPORTED:
+            raise
+        try:
+            os.link(source, live)
+        except OSError as error:
+            if error.errno not in (*UNSUPPORTED, errno.EPERM):
+                raise
+            # FAT can lack both exclusive rename and hard links. Create without overwriting.
+            with open(source, "rb") as saved:
+                fd = os.open(live, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IMODE(info.st_mode))
+                with os.fdopen(fd, "wb") as new:
+                    shutil.copyfileobj(saved, new)
+                    return file_id(os.fstat(new.fileno()))
+    return file_id(info)
+
+def capture():
+    if replacement:
+        try:
+            move(replacement, live, RENAME_SWAP)
+        except OSError as error:
+            if error.errno not in UNSUPPORTED:
+                raise
+        else:
+            os.rename(replacement, displaced)
+            return True
+    # The destination is private to this run. Capture even a save racing the rename.
+    os.rename(live, displaced)
+    return False
 
 def check_closed(path):
     # A writer that opened the live name before the rename can still hold its inode.
@@ -131,23 +171,32 @@ def check_closed(path):
 
 try:
     if not expected:
-        move(replacement, live, RENAME_EXCL)
+        print(publish_new(replacement))
     else:
         if not matches(live):
             raise RuntimeError("gamefix changed")
-        if replacement:
-            move(replacement, live, RENAME_SWAP)
-            if displaced:
-                check_closed(replacement)
-            if not matches(replacement):
-                move(replacement, live, RENAME_SWAP)
-                raise RuntimeError("gamefix changed during exchange")
+        replacement_id = file_id(os.stat(replacement)) if replacement else ""
+        exchanged = capture()
+        if not matches(displaced, exchanged):
+            if exchanged:
+                move(displaced, live, RENAME_SWAP)
+            else:
+                publish_new(displaced)
+            raise RuntimeError("gamefix changed during replacement")
+        if not exchanged and replacement:
+            try:
+                replacement_id = publish_new(replacement)
+            except OSError:
+                if phase == "publish" and not os.path.lexists(live):
+                    publish_new(displaced)
+                raise
+        if phase == "publish":
+            print(replacement_id)
         else:
-            move(live, displaced, RENAME_EXCL)
             check_closed(displaced)
-            if not matches(displaced):
-                move(displaced, live, RENAME_EXCL)
-                raise RuntimeError("gamefix changed during removal")
+            filecmp.clear_cache()
+            if not matches(displaced, exchanged):
+                raise RuntimeError("displaced gamefix changed")
 except (OSError, RuntimeError) as error:
     sys.exit(str(error))
 PYTHON
@@ -158,8 +207,8 @@ cleanup() {
   rm -rf "$WORK"
   if [ "$FIX_PUBLISHED" = 1 ]; then
     replacement=""
-    [ ! -f "$FIX_STAGE/orig.conf" ] || replacement="$FIX_STAGE/override"
-    if ! replace_fix "$FIX_STAGE/expected" "$override_id" "$replacement" "$FIX_STAGE/displaced"; then
+    [ ! -f "$FIX_STAGE/orig.conf" ] || replacement="$FIX_STAGE/original"
+    if ! replace_fix restore "$FIX_STAGE/expected" "$override_id" "$replacement" "$FIX_STAGE/displaced"; then
       echo "gamefix cleanup needs attention for $FIX; recovery files are in $FIX_STAGE" >&2
       return 1
     fi
@@ -204,9 +253,8 @@ if [ -n "$BACKEND" ]; then
   } > "$FIX_STAGE/override" || exit 64
   chmod 600 "$FIX_STAGE/override" || exit 64
   cp "$FIX_STAGE/override" "$FIX_STAGE/expected" || exit 64
-  override_id="$(stat -f '%d:%i' "$FIX_STAGE/override")" || exit 64
   trap 'interrupted=1' INT TERM
-  if replace_fix "$original" "$original_id" "$FIX_STAGE/override" ""; then
+  if override_id=$(replace_fix publish "$original" "$original_id" "$FIX_STAGE/override" "$FIX_STAGE/original"); then
     FIX_PUBLISHED=1
   else
     KEEP_STAGE=1
@@ -314,7 +362,8 @@ jq -n --arg appid "$APPID" --arg name "$NAME" --arg backend "$BACKEND" --arg eng
     top_errors:($errs|split("\n")|map(select(length>0)))}' > "$OUT/result.json"
 
 # restore gamefix before optional stop so a relaunch uses user config
-cleanup || exit 64
+cleanup_failed=0
+cleanup || cleanup_failed=1
 trap 'exit 130' INT TERM
 
 # ---- stop ----
@@ -339,6 +388,7 @@ if [ "$STOP" = 1 ]; then
 fi
 
 cat "$OUT/result.json"
+[ "$cleanup_failed" = 0 ] || exit 64
 case "$VERDICT" in
   running) [ "$stop_failed" = 0 ] && exit 0; exit 65 ;;
   crashed) exit 1 ;;

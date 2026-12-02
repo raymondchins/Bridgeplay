@@ -57,23 +57,39 @@ cat > "$work/bin/python3" <<'EOF'
 phase=publish
 [ ! -e "$HOME/opened" ] || phase=restore
 [ "${FAIL_RESTORE:-0}:$phase" != 1:restore ] || exit 1
-if [ "${RACE_FIX:-0}" = "$phase" ]; then
+if [ "${RACE_FIX:-0}" = "$phase" ] || [ -n "${FIX_FS:-}" ]; then
   exec /usr/bin/python3 -c '
-import filecmp, os, sys
+import ctypes, errno, filecmp, os, sys
 from pathlib import Path
 sys.argv = sys.argv[1:]
-compare = filecmp.cmp
+filesystem = os.environ.get("FIX_FS")
+if filesystem:
+    library = ctypes.CDLL(None, use_errno=True)
+    rename = library.renamex_np
+    def rename_for_volume(source, dest, flags, native=rename):
+        if flags == 0x2 or filesystem == "exfat":
+            ctypes.set_errno(errno.ENOTSUP)
+            return -1
+        return native(source, dest, flags)
+    library.renamex_np = rename_for_volume
+    ctypes.CDLL = lambda *args, **kwargs: library
+    if filesystem == "exfat":
+        def no_hardlinks(*args):
+            raise OSError(errno.ENOTSUP, "hard links unavailable")
+        os.link = no_hardlinks
 
-def race(path, *args, **kwargs):
-    result = compare(path, *args, **kwargs)
-    if path == sys.argv[1]:
-        filecmp.cmp = compare
-        edit = Path(path + ".saved")
-        edit.write_bytes(Path(path).read_bytes() + b"USER=racing save\n")
-        os.replace(edit, path)
-    return result
+if os.environ.get("RACE_FIX") == sys.argv[2]:
+    compare = filecmp.cmp
+    def race(path, *args, **kwargs):
+        result = compare(path, *args, **kwargs)
+        if path == sys.argv[1]:
+            filecmp.cmp = compare
+            edit = Path(path + ".saved")
+            edit.write_bytes(Path(path).read_bytes() + b"USER=racing save\n")
+            os.replace(edit, path)
+        return result
+    filecmp.cmp = race
 
-filecmp.cmp = race
 exec(sys.stdin.read())
 ' "$@"
 fi
@@ -200,12 +216,7 @@ cp "$work/original" "$fixdir/100.conf"
 
 for existing in yes no; do
   rm -f "$work/opened" "$work/editor-open" "$work/editor-done" "$work/write-edit"
-  if [ "$existing" = yes ]; then
-    captured="$fixdir/.100.test/override"
-  else
-    rm -f "$fixdir/100.conf"
-    captured="$fixdir/.100.test/displaced"
-  fi
+  [ "$existing" = yes ] || rm -f "$fixdir/100.conf"
   out="$(LATE_EDIT=1 run 100 --backend dxmt)" && rc=0 || rc=$?
   touch "$work/write-edit"
   i=0
@@ -213,7 +224,7 @@ for existing in yes no; do
     sleep .05
     i=$((i + 1))
   done
-  if [ "$rc" != 64 ] || ! grep -qx 'USER=late save' "$captured"; then
+  if [ "$rc" != 64 ] || ! grep -qx 'USER=late save' "$fixdir/.100.test/displaced"; then
     echo "FAIL late save (existing gamefix: $existing): $rc $out"; fail=1
   fi
   if [ "$existing" = yes ] && ! cmp -s "$work/original" "$fixdir/100.conf"; then
@@ -223,13 +234,32 @@ for existing in yes no; do
   fi
   rm -rf "$fixdir/.100.test"
 done
-cp "$work/original" "$fixdir/100.conf"
 
-rm -f "$work/opened"
-out="$(FAIL_RESTORE=1 run 100 --backend dxmt)" && rc=0 || rc=$?
-if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf"; then
+for filesystem in hfs exfat; do
+  cp "$work/original" "$fixdir/100.conf"
+  rm -f "$work/opened"
+  out="$(FIX_FS="$filesystem" run 100 --backend dxmt)" && rc=0 || rc=$?
+  if [ "$rc" != 0 ] || ! cmp -s "$work/original" "$fixdir/100.conf" ||
+    ! grep -qx 'BACKEND=dxmt' "$work/opened" || [ -e "$fixdir/.100.test" ]; then
+    echo "FAIL $filesystem override with an original: $rc $out"; fail=1
+  fi
+  rm -rf "$fixdir/.100.test"
+  rm -f "$work/opened" "$fixdir/100.conf"
+  out="$(FIX_FS="$filesystem" run 100 --backend dxmt)" && rc=0 || rc=$?
+  if [ "$rc" != 0 ] || [ -e "$fixdir/100.conf" ] ||
+    ! grep -qx 'BACKEND=dxmt' "$work/opened" || [ -e "$fixdir/.100.test" ]; then
+    echo "FAIL $filesystem override without an original: $rc $out"; fail=1
+  fi
+  rm -rf "$fixdir/.100.test"
+done
+
+cp "$work/original" "$fixdir/100.conf"
+rm -f "$work/opened" "$work/stopped"
+out="$(FAIL_RESTORE=1 run 100 --backend dxmt --stop)" && rc=0 || rc=$?
+if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf" ||
+  ! cmp -s "$work/want-stop" "$work/stopped" || ! printf '%s\n' "$out" | grep -q '"verdict": "running"'; then
   echo "FAIL recovery after failed restore: $rc $out"; fail=1
 fi
 
-[ "$fail" = 0 ] && echo "np-test-game: 15 passed (platform checks, backup, stop, restore)"
+[ "$fail" = 0 ] && echo "np-test-game: 19 passed (platform checks, backup, stop, restore)"
 exit "$fail"
