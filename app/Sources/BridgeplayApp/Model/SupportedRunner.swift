@@ -103,7 +103,7 @@ enum SupportedRunners {
         "bridgeplay-proton-fex-41069", "bridgeplay-proton-fex-rosetta-41069", "bridgeplay-proton-preview-41069",
         "bridgeplay-proton-fex-41073", "bridgeplay-proton-fex-rosetta-41073", "bridgeplay-proton-preview-41073",
         "bridgeplay-proton-fex-41303", "bridgeplay-proton-fex-rosetta-41303", "bridgeplay-proton-26.3", "bridgeplay-proton-winecx-11.17",
-        "bridgeplay-proton-winecx", "bridgeplay-proton-winehq",
+        "bridgeplay-proton-winecx", "bridgeplay-proton-winehq", "bridgeplay-proton-winecx-11.23",
     ]
 
     // The single tool name 1.0.x used, 'notproton' before 3.0.
