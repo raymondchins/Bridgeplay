@@ -96,7 +96,7 @@ struct ComponentsPlacementTests {
         let placement = placement(f, Calls())
 
         #expect(throws: InstallerError.self) { try placement.place() }
-        #require(text(f.support.appending(path: "gptk/external/libd3dshared.dylib")) == "new gptk")
+        try #require(text(f.support.appending(path: "gptk/external/libd3dshared.dylib")) == "new gptk")
         #expect(InstallerComponents.needed(home: f.home, applications: f.applications))
 
         if path == "config/gamefixes-default" { try fm.removeItem(at: source) }
