@@ -87,3 +87,14 @@ Build as above from `e0aa380`, with two differences in the link: no `-framework 
 CI's `install_name_tool -add_rpath @loader_path/../../` before the final `codesign -fs -`.
 Built this way without the patch, the result matches the runtime 4.7.3 `winemac.so` in every
 section, all 2095 symbols and every load command.
+
+### 11.23: `winecx-11.23-d3dmetal-retina.patch`
+
+The 11.17 change against winecx `aa8cf4a` (runtime 4.9.0). Wine 11.23 replaced the opaque
+`macdrv_*` typedefs in `macdrv_cocoa.h` with the Cocoa classes (`WineMetalView *`), so the
+three proxy externs are declared with that type; `d3dmetal.c`, `d3dmetal_objc.m` and the
+`window.c` hunk apply unchanged. Build it in the tree from `docs/WINECX.md` (Building the
+11.23 files): link with the Makefile rule's own command (it adds Accelerate and IOSurface),
+against the runtime's `ntdll.so` and `win32u.so`, then `install_name_tool -add_rpath
+@loader_path/../../` and `codesign -fs -`. Built without the patch, the result matches the
+runtime 4.9.0 `winemac.so` in every section and symbol.

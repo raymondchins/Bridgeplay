@@ -16,3 +16,7 @@ the same `getaddrinfo()`. `gethostbyname()` of the own name already answers from
 table (`get_local_ips`) and is unchanged. Wine master and Proton 10 have no such change
 (checked 2026-10-11). Against winecx `e0aa380`; the build and pin are in `docs/WINECX.md`
 (Own host name).
+
+WineCX 11.23 (winecx `aa8cf4a`, runtime 4.9.0) uses `winecx-11.23-own-hostname.patch`, the same change moved below Wine 11.23's new
+`get_canonname()`; the build is in
+`docs/WINECX.md` (Building the 11.23 files).

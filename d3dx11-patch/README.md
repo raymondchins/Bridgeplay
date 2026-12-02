@@ -9,3 +9,6 @@ prototype in `include/d3dx11core.idl`. winecx's `d3dx11_42.spec` forwards to `d3
 `-import`, so its entry does too, and both DLLs ship together. Wine master still has the stub
 (checked 2026-10-22). Against winecx `e0aa380`; the build and pins are in `docs/WINECX.md`
 (D3DX11 thread pump).
+
+WineCX 11.23 (winecx `aa8cf4a`, runtime 4.9.0) uses the same patch unchanged; the build is in
+`docs/WINECX.md` (Building the 11.23 files).

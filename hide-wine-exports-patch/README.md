@@ -26,3 +26,7 @@ byte for byte. Built without the patch, kernelbase's `.text` differs from the ru
 bytes only: offsets to the critical-section names, which carry the source path
 (`../winecx-1117/` here, `../winecx/` in the CI). Pins: `FreeEngineWinecx.v1117.loader` and
 `docs/WINECX.md`.
+
+WineCX 11.23 (winecx `aa8cf4a`, runtime 4.9.0) uses the same patch unchanged; its kernelbase is built over winecx-gptk's `0001` fiber fix
+(`winecx-gptk-patches/`), as the runtime's is; the build is in
+`docs/WINECX.md` (Building the 11.23 files).

@@ -17,3 +17,7 @@ toolchain defaults to its SDK (27.0) and the driver does not load on macOS 26; `
 catches that. Then sign ad hoc under the runtime's identifier:
 `codesign -f -s - -i winecoreaudio-5555494448b257546f33317180481a4e0075393b winecoreaudio.so`.
 Pins: `FreeEngineWinecx.v1117.audio`, `docs/WINECX.md`, and its line in `SignedPin.swift` (the new sha256 and its hash without the signature, see `docs/WINECX.md`, Shipped binaries).
+
+WineCX 11.23 (winecx `aa8cf4a`, runtime 4.9.0) uses the same patch unchanged, over winecx-gptk's `0005`
+(`winecx-gptk-patches/`), as the runtime's is; the build is in
+`docs/WINECX.md` (Building the 11.23 files).

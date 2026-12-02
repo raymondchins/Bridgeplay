@@ -29,3 +29,6 @@ Build in a tree configured as in `winemac-patch/README.md` (with
 `DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer` so the x86_64 clang runs):
 `make dlls/crypt32/x86_64-windows/crypt32.dll dlls/wintrust/x86_64-windows/wintrust.dll`, then
 `x86_64-w64-mingw32-strip --strip-debug`. Pins: `FreeEngineWinecx.v1117.nvidia` and `docs/WINECX.md`.
+
+WineCX 11.23 (winecx `aa8cf4a`, runtime 4.9.0) uses the same patch unchanged; the build is in
+`docs/WINECX.md` (Building the 11.23 files).

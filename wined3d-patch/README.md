@@ -17,3 +17,6 @@ Output: `app/Sources/BridgeplayApp/Resources/wined3d-winecx-11.17.dll`, installe
 `lib/wine/x86_64-windows/wined3d.dll`, sha256
 `9298c83d927b3b80d0fa36f52bb5f2ecd60ec4daffff3c93d9b080293e59dfe9`
 (pinned in `FreeEngineWinecx.swift`).
+
+WineCX 11.23 (winecx `aa8cf4a`, runtime 4.9.0) uses the same patch unchanged; the build is in
+`docs/WINECX.md` (Building the 11.23 files).
