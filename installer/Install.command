@@ -59,7 +59,7 @@ die()  {
 # Stage beside the destination so publishing and restoring are same-volume renames.
 # Keep the previous copy even if the installer is interrupted during publication.
 replace_tree() (
-    local source="$1" target="$2" parent name work staged previous changes
+    local source="$1" target="$2" verify="$3" parent name work staged previous changes
     parent=${target%/*}
     name=${target##*/}
     work=$(mktemp -d "$parent/.$name.install.XXXXXX") || return 1
@@ -67,7 +67,7 @@ replace_tree() (
     previous="$work/previous"
     trap 'rm -rf "$staged"; rmdir "$previous" "$work" 2>/dev/null || true' EXIT
     ditto "$source" "$staged" || return 1
-    [ -d "$staged" ] || return 1
+    "$verify" "$staged" || return 1
     changes=$(/usr/bin/rsync -rlpnci --delete "$source/" "$staged/") || return 1
     [ -z "$changes" ] || return 1
     if [ -e "$target" ] || [ -L "$target" ]; then
@@ -82,6 +82,23 @@ replace_tree() (
         return 1
     fi
 )
+
+# shellcheck disable=SC2329 # called by replace_tree
+verify_app() {
+    local plist="$1/Contents/Info.plist" executable
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null)" = "com.bridgeplay.Bridgeplay" ] || return 1
+    executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null) || return 1
+    case "$executable" in ''|*/*) return 1 ;; esac
+    executable="$1/Contents/MacOS/$executable"
+    [ -f "$executable" ] && [ -s "$executable" ] && [ -x "$executable" ] || return 1
+    [ -z "$app_tmp" ] || codesign --verify --strict -R "$app_requirement" "$1"
+}
+
+# shellcheck disable=SC2329 # called by replace_tree
+verify_toolkit() {
+    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib"
+    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ]
+}
 
 # Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
 steam_url="https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg"
@@ -121,10 +138,6 @@ if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
     ditto -x -k "$app_tmp/Bridgeplay.zip" "$app_tmp" || die "File Bridgeplay yang diunduh rusak. Jalankan Install.command lagi."
     app_src="$app_tmp/Bridgeplay.app"
     [ -d "$app_src" ] || die "File Bridgeplay yang diunduh tidak berisi Bridgeplay.app. Jalankan Install.command lagi."
-    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_src/Contents/Info.plist" 2>/dev/null)" = "com.bridgeplay.Bridgeplay" ] \
-        || die "File yang diunduh bukan Bridgeplay. Jalankan Install.command lagi."
-    codesign --verify --strict -R "$app_requirement" "$app_src" 2>/dev/null \
-        || die "Tanda tangan Bridgeplay yang diunduh tidak valid. Jalankan Install.command lagi."
 fi
 
 if [ "$install_app" = 1 ]; then
@@ -137,7 +150,7 @@ if [ "$install_app" = 1 ]; then
         sleep 1
         waited=$((waited + 1))
     done
-    replace_tree "$app_src" /Applications/Bridgeplay.app || die "Bridgeplay gagal disalin ke Applications."
+    replace_tree "$app_src" /Applications/Bridgeplay.app verify_app || die "Bridgeplay gagal disalin atau diverifikasi."
     xattr -dr com.apple.quarantine /Applications/Bridgeplay.app 2>/dev/null || true
 fi
 
@@ -172,7 +185,7 @@ mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer"
     || die "Folder Bridgeplay di Library tidak bisa dibuat."
 # A zip made with --no-gptk has no toolkit; the one already on this Mac stays.
 if [ -d "$here/gptk" ]; then
-    replace_tree "$here/gptk" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
+    replace_tree "$here/gptk" "$support/gptk" verify_toolkit || die "Game Porting Toolkit gagal disalin atau diverifikasi."
 fi
 # Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
 # downloaded again. The WineCX runtime is not in the zip; the app downloads it.
