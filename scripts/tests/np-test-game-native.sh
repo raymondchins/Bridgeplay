@@ -15,7 +15,15 @@ chmod +x "$work/bin/open"
 printf '"AppState"\n{\n\t"name"\t\t"Game 100"\n\t"installdir"\t\t"G100"\n}\n' \
   > "$sup/Steam/steamapps/appmanifest_100.acf"
 
-run() { HOME="$work" PATH="$work/bin:$PATH" bash "$work/repo/scripts/np-test-game.sh" --seconds 0 "$@" 2>&1; }
+run() {
+  if [ "${INTERRUPT_LOCK:-0}" = 1 ]; then
+    HOME="$work" PATH="$work/bin:$PATH" python3 -c \
+      'import subprocess, sys; sys.exit(subprocess.run(sys.argv[1:], start_new_session=True).returncode)' \
+      bash "$work/repo/scripts/np-test-game.sh" --seconds 0 "$@" 2>&1
+  else
+    HOME="$work" PATH="$work/bin:$PATH" bash "$work/repo/scripts/np-test-game.sh" --seconds 0 "$@" 2>&1
+  fi
+}
 
 fail=0
 out="$(run 100)" && rc=0 || rc=$?
@@ -44,10 +52,32 @@ if [ "${FAIL_BACKUP:-0}" = 1 ] && [ "$1" = -p ]; then
 fi
 exec /bin/cp "$@"
 EOF
-cat > "$work/bin/mv" <<'EOF'
+cat > "$work/bin/python3" <<'EOF'
 #!/bin/sh
-case "$2" in */orig.conf) [ "${FAIL_RESTORE:-0}" != 1 ] || exit 1 ;; esac
-exec /bin/mv "$@"
+phase=publish
+[ ! -e "$HOME/opened" ] || phase=restore
+[ "${FAIL_RESTORE:-0}:$phase" != 1:restore ] || exit 1
+if [ "${RACE_FIX:-0}" = "$phase" ]; then
+  exec /usr/bin/python3 -c '
+import filecmp, os, sys
+from pathlib import Path
+sys.argv = sys.argv[1:]
+compare = filecmp.cmp
+
+def race(path, *args, **kwargs):
+    result = compare(path, *args, **kwargs)
+    if path == sys.argv[1]:
+        filecmp.cmp = compare
+        edit = Path(path + ".saved")
+        edit.write_bytes(Path(path).read_bytes() + b"USER=racing save\n")
+        os.replace(edit, path)
+    return result
+
+filecmp.cmp = race
+exec(sys.stdin.read())
+' "$@"
+fi
+exec /usr/bin/python3 "$@"
 EOF
 cat > "$work/bin/open" <<'EOF'
 #!/bin/sh
@@ -59,11 +89,11 @@ EOF
 cat > "$work/bin/mkdir" <<'EOF'
 #!/bin/sh
 /bin/mkdir "$@" || exit $?
-case "${3:-}" in */.100.test) [ "${INTERRUPT_LOCK:-0}" != 1 ] || kill -TERM "$PPID" ;; esac
+case "${3:-}" in */.100.test) [ "${INTERRUPT_LOCK:-0}" != 1 ] || kill -TERM 0 ;; esac
 EOF
 cat > "$work/bin/ps" <<'EOF'
 #!/bin/sh
-[ ! -f "$HOME/opened" ] || printf '%s wine C:\\game.exe\n' "$TEST_PID"
+[ "${NO_LAUNCH:-0}" = 1 ] || [ ! -f "$HOME/opened" ] || printf '%s wine C:\\game.exe\n' "$TEST_PID"
 EOF
 cat > "$work/bin/date" <<'EOF'
 #!/bin/sh
@@ -104,6 +134,12 @@ if [ "$rc" != 65 ] || ! kill -0 "$TEST_PID" 2>/dev/null ||
   echo "FAIL stop or restore: $rc $out"; fail=1
 fi
 
+rm -f "$work/opened"
+out="$(NO_LAUNCH=1 run 100 --backend dxmt --stop)" && rc=0 || rc=$?
+if [ "$rc" != 2 ] || ! printf '%s\n' "$out" | grep -q '"verdict": "no_launch"'; then
+  echo "FAIL stop must preserve no-launch verdict: $rc $out"; fail=1
+fi
+
 compat="$sup/Steam/steamapps/compatdata/100"
 mkdir -p "$compat/pfx"
 cat > "$work/bin/wineserver" <<'EOF'
@@ -128,11 +164,29 @@ fi
 rm -rf "$fixdir/.100.test"
 cp "$work/original" "$fixdir/100.conf"
 
+for phase in publish restore; do
+  rm -f "$work/opened"
+  out="$(RACE_FIX="$phase" run 100 --backend dxmt)" && rc=0 || rc=$?
+  if [ "$rc" != 64 ] || ! grep -qx 'USER=racing save' "$fixdir/100.conf" ||
+    ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf"; then
+    echo "FAIL save racing $phase: $rc $out"; fail=1
+  fi
+  rm -rf "$fixdir/.100.test"
+  cp "$work/original" "$fixdir/100.conf"
+done
+
+rm -f "$work/opened" "$fixdir/100.conf"
+out="$(run 100 --backend dxmt)" && rc=0 || rc=$?
+if [ "$rc" != 0 ] || [ -e "$fixdir/100.conf" ] || ! grep -qx 'BACKEND=dxmt' "$work/opened"; then
+  echo "FAIL temporary gamefix: $rc $out"; fail=1
+fi
+cp "$work/original" "$fixdir/100.conf"
+
 rm -f "$work/opened"
 out="$(FAIL_RESTORE=1 run 100 --backend dxmt)" && rc=0 || rc=$?
 if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf"; then
   echo "FAIL recovery after failed restore: $rc $out"; fail=1
 fi
 
-[ "$fail" = 0 ] && echo "np-test-game: 9 passed (platform checks, backup, stop, restore)"
+[ "$fail" = 0 ] && echo "np-test-game: 13 passed (platform checks, backup, stop, restore)"
 exit "$fail"

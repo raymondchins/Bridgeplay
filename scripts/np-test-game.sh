@@ -92,28 +92,69 @@ add_exes_from_runlog() { # $1 = file with new run-log bytes
 }
 
 # ---- gamefix backup/restore ----
-FIX_STAGE=""; FIXDIR_CREATED=0; PUBLISHING=0
+FIX_STAGE=""; FIXDIR_CREATED=0; FIX_PUBLISHED=0; KEEP_STAGE=0
+replace_fix() (
+  trap '' INT TERM
+  # Exchange instead of overwriting so an edit racing the rename is still recoverable.
+  python3 - "$FIX" "$@" <<'PYTHON'
+import ctypes
+import filecmp
+import os
+import stat
+import sys
+
+live, expected, identity, replacement, displaced = sys.argv[1:]
+rename = ctypes.CDLL(None, use_errno=True).renamex_np
+rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+RENAME_SWAP = 0x2
+RENAME_EXCL = 0x4
+
+def move(source, dest, flag):
+    if rename(os.fsencode(source), os.fsencode(dest), flag):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), source)
+
+def matches(path):
+    try:
+        info = os.lstat(path)
+        return (stat.S_ISREG(info.st_mode) and f"{info.st_dev}:{info.st_ino}" == identity
+                and filecmp.cmp(path, expected, shallow=False))
+    except OSError:
+        return False
+
+try:
+    if not expected:
+        move(replacement, live, RENAME_EXCL)
+    else:
+        if not matches(live):
+            raise RuntimeError("gamefix changed")
+        if replacement:
+            move(replacement, live, RENAME_SWAP)
+            if not matches(replacement):
+                move(replacement, live, RENAME_SWAP)
+                raise RuntimeError("gamefix changed during exchange")
+        else:
+            move(live, displaced, RENAME_EXCL)
+            if not matches(displaced):
+                move(displaced, live, RENAME_EXCL)
+                raise RuntimeError("gamefix changed during removal")
+except (OSError, RuntimeError) as error:
+    sys.exit(str(error))
+PYTHON
+)
 cleanup() {
   trap '' INT TERM
   trap - EXIT
   rm -rf "$WORK"
-  if [ -n "$FIX_STAGE" ]; then
-    if [ "$PUBLISHING" = 1 ] && [ ! -e "$FIX_STAGE/override" ]; then
-      if [ -L "$FIX" ] || [ ! -f "$FIX" ] ||
-        [ "$(stat -f '%d:%i' "$FIX")" != "$override_id" ] ||
-        ! cmp -s "$FIX_STAGE/expected" "$FIX"; then
-        echo "$FIX changed during the test; recovery files are in $FIX_STAGE" >&2
-        return 1
-      fi
-      if [ -f "$FIX_STAGE/orig.conf" ]; then
-        if ! mv -f "$FIX_STAGE/orig.conf" "$FIX"; then
-          echo "could not restore $FIX; original saved at $FIX_STAGE/orig.conf" >&2
-          return 1
-        fi
-      else
-        rm -f "$FIX" || return 1
-      fi
+  if [ "$FIX_PUBLISHED" = 1 ]; then
+    replacement=""
+    [ ! -f "$FIX_STAGE/orig.conf" ] || replacement="$FIX_STAGE/override"
+    if ! replace_fix "$FIX_STAGE/expected" "$override_id" "$replacement" "$FIX_STAGE/displaced"; then
+      echo "could not restore $FIX; recovery files are in $FIX_STAGE" >&2
+      return 1
     fi
+  fi
+  if [ -n "$FIX_STAGE" ] && [ "$KEEP_STAGE" = 0 ]; then
     rm -rf "$FIX_STAGE"
   fi
   if [ "$FIXDIR_CREATED" = 1 ]; then
@@ -124,15 +165,12 @@ trap 'cleanup || exit 64' EXIT
 trap 'exit 130' INT TERM
 
 if [ -n "$BACKEND" ]; then
+  command -v python3 >/dev/null || { echo "python3 required for backend overrides" >&2; exit 64; }
   [ -d "$FIXDIR" ] || { mkdir -p "$FIXDIR" || exit 64; FIXDIR_CREATED=1; }
-  if [ -L "$FIX" ] || { [ -e "$FIX" ] && [ ! -f "$FIX" ]; }; then
-    echo "cannot override $FIX: expected a regular file" >&2
-    exit 64
-  fi
   stage="$FIXDIR/.$APPID.test"
   interrupted=0
   trap 'interrupted=1' INT TERM
-  if mkdir -m 700 "$stage"; then
+  if (trap '' INT TERM; mkdir -m 700 "$stage"); then
     FIX_STAGE="$stage"
   else
     echo "cannot stage $FIX: check $stage for an active test or a backup" >&2
@@ -140,17 +178,33 @@ if [ -n "$BACKEND" ]; then
   fi
   trap 'exit 130' INT TERM
   [ "$interrupted" = 0 ] || exit 130
+  if [ -L "$FIX" ] || { [ -e "$FIX" ] && [ ! -f "$FIX" ]; }; then
+    echo "cannot override $FIX: expected a regular file" >&2
+    exit 64
+  fi
+  original=""; original_id=""
   {
     if [ -f "$FIX" ]; then
-      cp -p "$FIX" "$FIX_STAGE/orig.conf" || exit 64
-      grep -v '^[[:space:]]*BACKEND=' "$FIX_STAGE/orig.conf" || [ "$?" = 1 ] || exit 64
+      original_id="$(stat -f '%d:%i' "$FIX")" || exit 64
+      original="$FIX_STAGE/orig.conf"
+      cp -p "$FIX" "$original" || exit 64
+      grep -v '^[[:space:]]*BACKEND=' "$original" || [ "$?" = 1 ] || exit 64
     fi
     printf 'BACKEND=%s\n' "$BACKEND"
   } > "$FIX_STAGE/override" || exit 64
+  chmod 600 "$FIX_STAGE/override" || exit 64
   cp "$FIX_STAGE/override" "$FIX_STAGE/expected" || exit 64
   override_id="$(stat -f '%d:%i' "$FIX_STAGE/override")" || exit 64
-  PUBLISHING=1
-  mv -f "$FIX_STAGE/override" "$FIX" || exit 64
+  trap 'interrupted=1' INT TERM
+  if replace_fix "$original" "$original_id" "$FIX_STAGE/override" ""; then
+    FIX_PUBLISHED=1
+  else
+    KEEP_STAGE=1
+    echo "could not override $FIX; recovery files are in $FIX_STAGE" >&2
+    exit 64
+  fi
+  trap 'exit 130' INT TERM
+  [ "$interrupted" = 0 ] || exit 130
 else
   BACKEND="$(sed -n 's/^[[:space:]]*BACKEND=//p' "$FIX" 2>/dev/null | tail -1)"
   BACKEND="${BACKEND:-default}"
@@ -275,5 +329,8 @@ if [ "$STOP" = 1 ]; then
 fi
 
 cat "$OUT/result.json"
-[ "$stop_failed" = 0 ] || exit 65
-case "$VERDICT" in running) exit 0 ;; crashed) exit 1 ;; *) exit 2 ;; esac
+case "$VERDICT" in
+  running) [ "$stop_failed" = 0 ] && exit 0; exit 65 ;;
+  crashed) exit 1 ;;
+  *) exit 2 ;;
+esac
