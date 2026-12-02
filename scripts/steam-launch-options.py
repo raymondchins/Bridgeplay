@@ -30,7 +30,7 @@ def legacy(t):
     return re.sub(r"\bBRIDGEPLAY_", "NOTPROTON_", t.replace("/.bridgeplay/", "/.notproton/"))
 
 
-VDF_TOKEN = re.compile(r'\s+|//[^\r\n]*|"(?:[^"\\\r\n]|\\[^\r\n])*"|[{}]|[^\s{}"]+|.')
+VDF_TOKEN = re.compile(r'\s+|//[^\r\n]*|"(?:[^"\\]|\\[\s\S])*"|[{}]|[^\s{}"]+|.')
 APPS_PATH = ["software", "valve", "steam", "apps"]
 
 

@@ -78,9 +78,11 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), CONFIG)
                 self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
-    def test_existing_options_with_mixed_indentation_and_comment_are_edited_in_place(self):
+    def test_existing_options_are_edited_without_reformatting_the_config(self):
         config = CONFIG.replace(b'"LaunchOptions"', b'  "LaunchOptions"').replace(
             b'-arg"\r\n', b'-arg" // keep\r\n'
+        ).replace(
+            b'\t"Software"', b'\t"Description" "first\r\nsecond"\r\n\t"Software"'
         )
         self.path.write_bytes(config)
         with patch.object(helper, "require_steam_closed"):
