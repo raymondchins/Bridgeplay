@@ -688,7 +688,11 @@ final class SystemStatus {
             let added = await Task.detached(priority: .userInitiated) {
                 Self.addGameportingToolkit(downloads: { mayImport ? GPTKImport.candidates() : [] })
             }.value
-            if let failure = added.failure { AppLog.note("status: toolkit import failed: \(failure)") }
+            if let failure = added.failure {
+                AppLog.note("status: toolkit import failed: \(failure)")
+                // Nothing linked: show it as a failed step, not under "Done".
+                if added.linked == nil { throw StepFailure(step: Self.rescanStep, detail: added.message) }
+            }
             return added.message
         }
     }
