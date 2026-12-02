@@ -48,6 +48,13 @@ MANIFEST="$STEAMAPPS/appmanifest_${APPID}.acf"
 
 acf() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*\"\(.*\)\"[[:space:]]*$/\1/p" "$MANIFEST" | head -1; }
 NAME="$(acf name)"
+# A game with a native Mac version stays native: running it through Bridgeplay makes Steam
+# swap the Windows depot in over the Mac install.
+MAC_APPS="$("$NP/appinfo" "$SUP/Steam/appcache/appinfo.vdf" --platforms 2>/dev/null | sed -n 's/^mac=//p')"
+[ -n "$MAC_APPS" ] || { echo "can't read Steam's platform list with $NP/appinfo; not launching" >&2; exit 64; }
+case ",$MAC_APPS," in
+  *",$APPID,"*) echo "$NAME ($APPID) has a native Mac version; it is never run through Bridgeplay" >&2; exit 64 ;;
+esac
 INSTALLDIR="$STEAMAPPS/common/$(acf installdir)"
 PFX="$STEAMAPPS/compatdata/$APPID/pfx"
 # Each log is read under both names (see legacy_of below).
