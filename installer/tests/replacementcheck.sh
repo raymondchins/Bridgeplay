@@ -56,4 +56,18 @@ done
 replace_tree "$source" "$target" verify_app
 [ "$(cat "$target/$executable")" = new ]
 [ "$(cat "$work"/Applications/.Bridgeplay.app.install.*/previous/Bridgeplay.app/file)" = old ]
+
+toolkit="$work/toolkit"
+mkdir -p "$toolkit/external/D3DMetal.framework" "$toolkit/wine/x86_64-windows"
+printf framework > "$toolkit/external/D3DMetal.framework/D3DMetal"
+printf shared > "$toolkit/external/libd3dshared.dylib"
+if verify_toolkit "$toolkit"; then
+    echo "toolkit without Wine forwarders unexpectedly accepted" >&2
+    exit 1
+fi
+for dll in "$toolkit/wine/x86_64-windows/"{d3d10,d3d11,d3d12,dxgi}.dll; do
+    printf '%064dWine builtin DLL\0' 0 > "$dll"
+done
+replace_tree "$toolkit" "$work/Applications/gptk" verify_toolkit
+verify_toolkit "$work/Applications/gptk"
 echo "replacementcheck: ok"

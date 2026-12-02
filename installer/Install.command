@@ -96,8 +96,12 @@ verify_app() {
 
 # shellcheck disable=SC2329 # called by replace_tree
 verify_toolkit() {
-    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib"
-    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ]
+    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib" dll
+    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ] || return 1
+    # Match WinecxD3DMetal.isBuiltin, including the NUL at the end of the marker.
+    for dll in "$1/wine/x86_64-windows/"{d3d10,d3d11,d3d12,dxgi}.dll; do
+        [ -f "$dll" ] && printf 'Wine builtin DLL\0' | cmp -s - <(dd if="$dll" bs=1 skip=64 count=17 2>/dev/null) || return 1
+    done
 }
 
 # Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
