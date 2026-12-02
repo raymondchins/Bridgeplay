@@ -45,7 +45,7 @@ struct ComponentsPlacement {
         try fail("Bridgeplay's folders in Library could not be made.") {
             try fm.createDirectory(at: stateFolder, withIntermediateDirectories: true)
         }
-        let lock = try InstallLock(parent: stateFolder, name: "components.lock")
+        let lock = try InstallLock(parent: stateFolder, name: "components.lock", wait: true)
         defer { lock.release() }
         try fail("Bridgeplay's folders in Library could not be made.") {
             try Data().write(to: pending, options: .atomic)
