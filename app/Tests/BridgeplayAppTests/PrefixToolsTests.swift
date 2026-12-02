@@ -857,7 +857,9 @@ struct PrefixToolsTests {
     }
 
     private func makeSkippedContentsMatch(_ prefix: WinePrefix) throws {
-        try FileManager.default.removeItem(at: prefix.pfx.appending(path: "drive_c/windows/vcruntime.dll"))
+        let fm = FileManager.default
+        try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
+        try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/windows/vcruntime.dll"))
         try Data("fresh".utf8).write(to: prefix.pfx.appending(path: "drive_c/windows/system32/ntdll.dll"))
         try Data((Self.wholeSystemRegistry + "\n").utf8).write(to: prefix.pfx.appending(path: "system.reg"))
     }
