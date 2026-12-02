@@ -30,49 +30,58 @@ def legacy(t):
     return re.sub(r"\bBRIDGEPLAY_", "NOTPROTON_", t.replace("/.bridgeplay/", "/.notproton/"))
 
 
+VDF_TOKEN = re.compile(r'\s+|//[^\r\n]*|"(?:[^"\\\r\n]|\\[^\r\n])*"|[{}]|[^\s{}"]+|.')
+APPS_PATH = ["software", "valve", "steam", "apps"]
+
+
 def rewrite(text, token, ids):
     spellings = {token, legacy(token)}
-    # Split on LF only, leaving each line's CR in place on CRLF files.
-    lines = text.split("\n")
-    done, in_apps, i = set(), False, 0
-    while i < len(lines):
-        line = lines[i].removesuffix("\r")
-        i += 1
-        if line.lower() == '\t\t\t\t"apps"':
-            in_apps = True
-        elif line == "\t\t\t\t}":
-            in_apps = False
-        match = re.fullmatch(r'\t{5}"(\d+)"', line)
-        if not (in_apps and match and match[1] in ids and i < len(lines)
-                and lines[i].removesuffix("\r") == "\t" * 5 + "{"):
+    stack, apps, key = [], {}, None
+    for match in VDF_TOKEN.finditer(text, int(text.startswith("\ufeff"))):
+        raw = match[0]
+        if raw.isspace() or raw.startswith("//"):
             continue
-        opening = lines[i]
-        i += 1
-        start = i
-        while i < len(lines) and (lines[i].startswith("\t" * 6) or not lines[i].strip()):
-            i += 1
-        if i == len(lines) or lines[i].removesuffix("\r") != "\t" * 5 + "}":
-            raise ValueError(f"Unclosed app block for {match[1]}")
-        for k in range(start, i):
-            key = re.match(r'\t{6}"LaunchOptions"', lines[k], re.IGNORECASE)
-            if not key:
-                continue
-            opt = re.fullmatch(r'([ \t]+")((?:[^"\\\r]|\\[^\r])*)("[ \t]*(?://[^\r]*)?\r?)',
-                               lines[k][key.end():])
-            if not opt:
-                raise ValueError(f"Invalid LaunchOptions for {match[1]}")
-            val = opt[2]
+        if key is None:
+            if raw == "}" and stack:
+                stack.pop()
+            elif raw in ('{', '}', '"'):
+                raise ValueError("Malformed Steam config.")
+            else:
+                key = (raw[1:-1] if raw.startswith('"') else raw).lower()
+            continue
+
+        if raw in ('}', '"'):
+            raise ValueError("Malformed Steam config.")
+        if key == "launchoptions" and len(stack) == 6 and stack[1:5] == APPS_PATH and stack[-1] in apps:
+            app = stack[-1]
+            opening, option = apps[app]
+            if option is not None or not raw.startswith('"'):
+                raise ValueError(f"Invalid or duplicate LaunchOptions for {app}")
+            apps[app] = (opening, match)
+        elif raw == "{":
+            stack.append(key)
+            if len(stack) == 6 and stack[1:5] == APPS_PATH and key in ids:
+                if key in apps:
+                    raise ValueError(f"Duplicate app block for {key}")
+                apps[key] = (match.end(), None)
+        key = None
+    if stack or key is not None:
+        raise ValueError("Unclosed Steam config block or missing value.")
+
+    edits = []
+    for opening, option in apps.values():
+        if option is None:
+            end_of_line = text.find("\n", opening)
+            eol = "\r\n" if end_of_line > 0 and text[end_of_line - 1] == "\r" else "\n"
+            edits.append((opening, opening, f'{eol}\t\t\t\t\t\t"LaunchOptions"\t\t"{token} %command%"'))
+        else:
+            val = option[0][1:-1]
             if not spellings & set(val.split()):
                 rest = val if "%command%" in val else (val + " %command%").strip()
-                lines[k] = f"{key[0]}{opt[1]}{token} {rest}{opt[3]}"
-            break
-        else:
-            ending = "\r" if opening.endswith("\r") else ""
-            lines.insert(i, f'\t\t\t\t\t\t"LaunchOptions"\t\t"{token} %command%"{ending}')
-            i += 1
-        done.add(match[1])
-        i += 1
-    return "\n".join(lines), done
+                edits.append((option.start() + 1, option.end() - 1, f"{token} {rest}"))
+    for start, end, replacement in sorted(edits, reverse=True):
+        text = text[:start] + replacement + text[end:]
+    return text, set(apps)
 
 
 def require_steam_closed():

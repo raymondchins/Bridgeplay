@@ -15,13 +15,17 @@ spec.loader.exec_module(helper)
 
 TOKEN = "BRIDGEPLAY_TEST=1"
 CONFIG = (
+    b'"UserLocalConfigStore"\r\n{\r\n'
+    b'\t"Software"\r\n\t{\r\n'
+    b'\t\t"Valve"\r\n\t\t{\r\n'
+    b'\t\t\t"Steam"\r\n\t\t\t{\r\n'
     b'\t\t\t\t"apps"\r\n'
     b'\t\t\t\t{\r\n'
     b'\t\t\t\t\t"480"\r\n'
     b'\t\t\t\t\t{\r\n'
     b'\t\t\t\t\t\t"LaunchOptions"\t\t"%command% -arg"\r\n'
     b'\t\t\t\t\t}\r\n'
-    b'\t\t\t\t}\r\n'
+    b'\t\t\t\t}\r\n\t\t\t}\r\n\t\t}\r\n\t}\r\n}\r\n'
 )
 
 
@@ -74,13 +78,25 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), CONFIG)
                 self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
-    def test_existing_options_with_comment_are_edited_in_place(self):
-        config = CONFIG.replace(b'-arg"\r\n', b'-arg" // keep\r\n')
+    def test_existing_options_with_mixed_indentation_and_comment_are_edited_in_place(self):
+        config = CONFIG.replace(b'"LaunchOptions"', b'  "LaunchOptions"').replace(
+            b'-arg"\r\n', b'-arg" // keep\r\n'
+        )
         self.path.write_bytes(config)
         with patch.object(helper, "require_steam_closed"):
             self.update()
         self.assertEqual(self.path.read_bytes(),
                          config.replace(b"%command%", b"BRIDGEPLAY_TEST=1 %command%"))
+
+    def test_missing_options_are_inserted_in_the_app_not_in_a_nested_block(self):
+        nested = b'\t\t\t\t\t\t"nested" { "LaunchOptions" "untouched" }'
+        original = b'\t\t\t\t\t\t"LaunchOptions"\t\t"%command% -arg"'
+        config = CONFIG.replace(original, nested)
+        self.path.write_bytes(config)
+        with patch.object(helper, "require_steam_closed"):
+            self.update()
+        new = b'\t\t\t\t\t\t"LaunchOptions"\t\t"BRIDGEPLAY_TEST=1 %command%"'
+        self.assertEqual(self.path.read_bytes(), config.replace(nested, new + b"\r\n" + nested))
 
     def test_steam_starting_during_staging_refuses_replace(self):
         with patch.object(helper, "require_steam_closed", side_effect=[None, ValueError("Steam started")]):
