@@ -2,7 +2,7 @@
 # np-test-game.sh refuses a game with a native Mac version, and refuses when it can't tell.
 set -eu
 root="$(cd "$(dirname "$0")/../.." && pwd)"
-work="$(mktemp -d)"
+work="$(mktemp -d "${TMPDIR:-/tmp}/bridgeplay-test-game.XXXXXX")"
 [ -n "$work" ] && [ -d "$work" ] || exit 1
 trap 'rm -rf "$work"' EXIT
 
@@ -59,7 +59,7 @@ phase=publish
 [ "${FAIL_RESTORE:-0}:$phase" != 1:restore ] || exit 1
 if [ "${RACE_FIX:-0}" = "$phase" ] || [ -n "${FIX_FS:-}" ]; then
   exec /usr/bin/python3 -c '
-import ctypes, errno, filecmp, os, sys
+import ctypes, errno, filecmp, os, stat, sys
 from pathlib import Path
 sys.argv = sys.argv[1:]
 filesystem = os.environ.get("FIX_FS")
@@ -77,6 +77,16 @@ if filesystem:
         def no_hardlinks(*args):
             raise OSError(errno.ENOTSUP, "hard links unavailable")
         os.link = no_hardlinks
+        native_fstat = os.fstat
+        def fstat_before_allocation(fd):
+            info = native_fstat(fd)
+            if stat.S_ISREG(info.st_mode) and info.st_size == 0 and os.path.exists(sys.argv[1]):
+                if info.st_ino == os.lstat(sys.argv[1]).st_ino:
+                    fields = list(info)
+                    fields[stat.ST_INO] = 0
+                    return os.stat_result(fields)
+            return info
+        os.fstat = fstat_before_allocation
 
 if os.environ.get("RACE_FIX") == sys.argv[2]:
     compare = filecmp.cmp
@@ -254,6 +264,18 @@ for filesystem in hfs exfat; do
 done
 
 cp "$work/original" "$fixdir/100.conf"
+rm -f "$work/opened"
+exec 3>>"$fixdir/100.conf"
+out="$(FIX_FS=exfat run 100 --backend dxmt 3>&-)" && rc=0 || rc=$?
+printf 'USER=late save to the original\n' >&3
+exec 3>&-
+if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/100.conf" ||
+  ! grep -qx 'USER=late save to the original' "$fixdir/.100.test/original"; then
+  echo "FAIL late save to a copied original: $rc $out"; fail=1
+fi
+rm -rf "$fixdir/.100.test"
+
+cp "$work/original" "$fixdir/100.conf"
 rm -f "$work/opened" "$work/stopped"
 out="$(FAIL_RESTORE=1 run 100 --backend dxmt --stop)" && rc=0 || rc=$?
 if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf" ||
@@ -261,5 +283,5 @@ if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf" ||
   echo "FAIL recovery after failed restore: $rc $out"; fail=1
 fi
 
-[ "$fail" = 0 ] && echo "np-test-game: 19 passed (platform checks, backup, stop, restore)"
+[ "$fail" = 0 ] && echo "np-test-game: 20 passed (platform checks, backup, stop, restore)"
 exit "$fail"

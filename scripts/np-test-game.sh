@@ -146,8 +146,9 @@ def publish_new(source):
                 fd = os.open(live, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IMODE(info.st_mode))
                 with os.fdopen(fd, "wb") as new:
                     shutil.copyfileobj(saved, new)
-                    return file_id(os.fstat(new.fileno()))
-    return file_id(info)
+                    new.flush()
+                    return file_id(os.fstat(new.fileno())), True
+    return file_id(info), False
 
 def capture():
     if replacement:
@@ -171,7 +172,7 @@ def check_closed(path):
 
 try:
     if not expected:
-        print(publish_new(replacement))
+        print(publish_new(replacement)[0])
     else:
         if not matches(live):
             raise RuntimeError("gamefix changed")
@@ -183,9 +184,10 @@ try:
             else:
                 publish_new(displaced)
             raise RuntimeError("gamefix changed during replacement")
+        copied = False
         if not exchanged and replacement:
             try:
-                replacement_id = publish_new(replacement)
+                replacement_id, copied = publish_new(replacement)
             except OSError:
                 if phase == "publish" and not os.path.lexists(live):
                     publish_new(displaced)
@@ -197,6 +199,10 @@ try:
             filecmp.clear_cache()
             if not matches(displaced, exchanged):
                 raise RuntimeError("displaced gamefix changed")
+            if copied:
+                check_closed(replacement)
+                if not filecmp.cmp(replacement, live, shallow=False):
+                    raise RuntimeError("original gamefix changed during the copy")
 except (OSError, RuntimeError) as error:
     sys.exit(str(error))
 PYTHON
