@@ -1,5 +1,5 @@
 diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
-index 41b3da6..b665250 100644
+index 41b3da6..54519ec 100644
 --- a/dlls/ntdll/unix/signal_x86_64.c
 +++ b/dlls/ntdll/unix/signal_x86_64.c
 @@ -802,7 +802,12 @@ static inline void leave_handler( struct thread_data *data, ucontext_t *sigconte
@@ -15,19 +15,24 @@ index 41b3da6..b665250 100644
  #endif
      if (is_16bit( sigcontext )) return;
  #ifdef DS_sig
-@@ -3389,8 +3394,10 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
-                    /* push rbp-based kernel stack cfi */
+@@ -3390,16 +3395,22 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
                     __ASM_CFI(".cfi_remember_state\n\t")
                     __ASM_CFI_CFA_IS_AT2(rcx, 0xa8, 0x01) /* frame->syscall_cfa */
-+                   "leaq 0x70(%rcx),%rsp\n\t"      /* %rsp > frame means no longer inside syscall */
  #ifdef __APPLE__
 -                   /* leaving unix on a fiber thread: stash the macOS QoS slot, expose the fiber pointer at gs:0x20 */
-+                   /* Drop the syscall stack first so init_handler restores QoS
-+                    * if a signal interrupts the thread after exposing the fiber pointer. */
++                   /* Save native QoS before a signal can classify this as a PE return. */
                     "testb $0x4,0x17ee(%r13)\n\t"   /* NtCurrentTeb()->HasFiberData */
                     "jz 8f\n\t"
                     "movq %gs:0x20,%rdx\n\t"
-@@ -3399,7 +3406,6 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "movq %rdx,0x348(%r13)\n\t"     /* amd64_thread_data()->pthread_qos */
++                   "8:\n\t"
++#endif
++                   "leaq 0x70(%rcx),%rsp\n\t"      /* %rsp > frame means no longer inside syscall */
++#ifdef __APPLE__
++                   /* Expose the fiber pointer only once the handler can restore QoS. */
++                   "testb $0x4,0x17ee(%r13)\n\t"
++                   "jz 8f\n\t"
+                    "movq 0x20(%r13),%rdx\n\t"      /* NtCurrentTeb()->Tib.FiberData */
                     "movq %rdx,%gs:0x20\n"
                     "8:\n\t"
  #endif
@@ -35,27 +40,31 @@ index 41b3da6..b665250 100644
  #if defined(__linux__) || defined(__FreeBSD__)
                     "movb $1,0x340(%r13)\n\t"       /* amd64_thread_data()->syscall_dispatch */
                     "movw 0x338(%r13),%dx\n"        /* amd64_thread_data()->fs */
-@@ -3706,8 +3712,12 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
-                    "movdqa 0x250(%rcx),%xmm15\n\t"
+@@ -3707,18 +3718,24 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
                     "testl $0xffff,0xb4(%rcx)\n\t"  /* frame->restore_flags */
                     "jnz " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") "\n\t"
-+                   /* switch to user stack */
-+                   "movq 0x88(%rcx),%rsp\n\t"
-+                   __ASM_CFI(".cfi_restore_state\n\t")
  #ifdef __APPLE__
 -                   /* leaving unix on a fiber thread: stash the macOS QoS slot, expose the fiber pointer at gs:0x20 */
-+                   /* Drop the syscall stack first so init_handler restores QoS
-+                    * if a signal interrupts the thread after exposing the fiber pointer. */
++                   /* Save native QoS before a signal can classify this as a PE return. */
                     "testb $0x4,0x17ee(%r13)\n\t"   /* NtCurrentTeb()->HasFiberData */
                     "jz 8f\n\t"
                     "movq %gs:0x20,%rdx\n\t"
-@@ -3716,9 +3726,6 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
-                    "movq %rdx,%gs:0x20\n"
+                    "movq %rdx,0x348(%r13)\n\t"     /* amd64_thread_data()->pthread_qos */
+-                   "movq 0x20(%r13),%rdx\n\t"      /* NtCurrentTeb()->Tib.FiberData */
+-                   "movq %rdx,%gs:0x20\n"
                     "8:\n\t"
  #endif
--                   /* switch to user stack */
--                   "movq 0x88(%rcx),%rsp\n\t"
--                   __ASM_CFI(".cfi_restore_state\n\t")
+                    /* switch to user stack */
+                    "movq 0x88(%rcx),%rsp\n\t"
+                    __ASM_CFI(".cfi_restore_state\n\t")
++#ifdef __APPLE__
++                   /* Expose the fiber pointer only once the handler can restore QoS. */
++                   "testb $0x4,0x17ee(%r13)\n\t"
++                   "jz 8f\n\t"
++                   "movq 0x20(%r13),%rdx\n\t"      /* NtCurrentTeb()->Tib.FiberData */
++                   "movq %rdx,%gs:0x20\n"
++                   "8:\n\t"
++#endif
  #if defined(__linux__) || defined(__FreeBSD__)
                     "movb $1,0x340(%r13)\n\t"       /* amd64_thread_data()->syscall_dispatch */
                     "movw 0x338(%r13),%dx\n"        /* amd64_thread_data()->fs */

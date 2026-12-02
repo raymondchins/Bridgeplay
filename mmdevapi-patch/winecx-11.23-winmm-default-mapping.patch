@@ -1,5 +1,5 @@
 diff --git a/dlls/winmm/waveform.c b/dlls/winmm/waveform.c
-index 5b9134d..70b33f4 100644
+index 5b9134d..17b6b19 100644
 --- a/dlls/winmm/waveform.c
 +++ b/dlls/winmm/waveform.c
 @@ -517,7 +517,7 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
@@ -173,3 +173,85 @@ index 5b9134d..70b33f4 100644
  exit:
      if(FAILED(hr) && g_devenum){
          IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(g_devenum, &g_notif);
+@@ -1166,44 +1182,55 @@ error:
+ 
+ static LRESULT WID_Open(WINMM_OpenInfo *info)
+ {
+-    WINMM_Device *device, **devices;
+-    WINMM_MMDevice *mmdevice;
+-    UINT internal_index;
+-    CRITICAL_SECTION *lock;
++    WINMM_Device *device;
+     LRESULT ret = MMSYSERR_ERROR;
+     HRESULT hr;
+ 
+-    if(WINMM_IsMapper(info->req_device)){
+-        if (g_inmmdevices_count == 0)
+-            return MMSYSERR_BADDEVICEID;
+-        devices = g_in_mapper_devices;
+-        mmdevice = read_map(g_in_map, 0);
+-        lock = &g_devthread_lock;
+-        internal_index = MAPPER_INDEX;
++    if(info->handle != 0){
++        device = WINMM_GetDeviceFromHWAVE(info->handle);
++        if(!device)
++            return MMSYSERR_INVALHANDLE;
++
++        EnterCriticalSection(&device->lock);
++        device->open = TRUE;
+     }else{
+-        if(info->req_device >= g_inmmdevices_count)
+-            return MMSYSERR_BADDEVICEID;
++        WINMM_Device **devices;
++        WINMM_MMDevice *mmdevice;
++        UINT internal_index;
++        CRITICAL_SECTION *lock;
++
++        if(WINMM_IsMapper(info->req_device)){
++            if (g_inmmdevices_count == 0)
++                return MMSYSERR_BADDEVICEID;
++            devices = g_in_mapper_devices;
++            mmdevice = read_map(g_in_map, 0);
++            lock = &g_devthread_lock;
++            internal_index = MAPPER_INDEX;
++        }else{
++            if(info->req_device >= g_inmmdevices_count)
++                return MMSYSERR_BADDEVICEID;
+ 
+-        mmdevice = read_map(g_in_map, info->req_device);
++            mmdevice = read_map(g_in_map, info->req_device);
+ 
+-        if(!mmdevice->in_caps.szPname[0])
+-            return MMSYSERR_NOTENABLED;
++            if(!mmdevice->in_caps.szPname[0])
++                return MMSYSERR_NOTENABLED;
+ 
+-        devices = mmdevice->devices;
+-        lock = &mmdevice->lock;
+-        internal_index = mmdevice->index;
+-    }
++            devices = mmdevice->devices;
++            lock = &mmdevice->lock;
++            internal_index = mmdevice->index;
++        }
+ 
+-    EnterCriticalSection(lock);
++        EnterCriticalSection(lock);
++
++        device = WINMM_FindUnusedDevice(devices, mmdevice, internal_index, FALSE);
++        if(!device){
++            LeaveCriticalSection(lock);
++            return MMSYSERR_ALLOCATED;
++        }
+ 
+-    device = WINMM_FindUnusedDevice(devices, mmdevice, internal_index, FALSE);
+-    if(!device){
+         LeaveCriticalSection(lock);
+-        return MMSYSERR_ALLOCATED;
+     }
+ 
+-    LeaveCriticalSection(lock);
+-
+     ret = WINMM_OpenDevice(device, info, FALSE);
+     if((info->flags & WAVE_FORMAT_QUERY) || ret != MMSYSERR_NOERROR)
+         goto error;
