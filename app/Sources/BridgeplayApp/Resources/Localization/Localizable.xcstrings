@@ -11417,6 +11417,28 @@
         }
       }
     },
+    "Look for the Game Porting Toolkit" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerca il Game Porting Toolkit"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти Game Porting Toolkit"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找 Game Porting Toolkit"
+          }
+        }
+      }
+    },
     "Look for the Game Porting Toolkit again." : {
       "localizations" : {
         "it" : {

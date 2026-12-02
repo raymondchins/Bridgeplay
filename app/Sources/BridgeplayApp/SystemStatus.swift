@@ -672,7 +672,7 @@ final class SystemStatus {
         }
     }
 
-    static let rescanStep = "Look for the Game Porting Toolkit"
+    static let rescanStep = String(localized: "Look for the Game Porting Toolkit")
 
     // Looks for a Game Porting Toolkit again and links or unlinks it in the WineCX engine
     // and in the runner copied from it, so both always carry the same Direct3D. With none on
