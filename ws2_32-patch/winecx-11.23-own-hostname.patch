@@ -1,5 +1,5 @@
 diff --git a/dlls/ws2_32/protocol.c b/dlls/ws2_32/protocol.c
-index 78dc0c7..bc9c085 100644
+index 78dc0c7..5002991 100644
 --- a/dlls/ws2_32/protocol.c
 +++ b/dlls/ws2_32/protocol.c
 @@ -81,6 +81,103 @@ static char *get_canonname( const char *name )
@@ -23,7 +23,7 @@ index 78dc0c7..bc9c085 100644
 +
 +    if (!name_len || !host_len || name_len > host_len) return FALSE;
 +    if (strncasecmp( name, host, name_len )) return FALSE;
-+    return name_len == host_len || host[name_len] == '.';
++    return name_len == host_len || strchr( host, '.' ) == host + name_len;
 +}
 +
 +static BOOL is_own_hostname( const char *node, const char *fqdn )
@@ -106,13 +106,18 @@ index 78dc0c7..bc9c085 100644
  static int dns_only_query( const char *node, const struct addrinfo *hints, struct addrinfo **result )
  {
      DNS_STATUS status;
-@@ -257,6 +354,9 @@ int WINAPI getaddrinfo( const char *node, const char *service,
+@@ -257,10 +354,13 @@ int WINAPI getaddrinfo( const char *node, const char *service,
          }
      }
  
++done:
 +    if (!ret && *info && is_own_hostname( node, fqdn ))
 +        filter_own_host_addrinfo( *info );
 +
      free( fqdn );
      free( nodev6 );
  
+-done:
+     if (!ret && TRACE_ON(winsock))
+     {
+         struct addrinfo *ai;

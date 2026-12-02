@@ -379,7 +379,7 @@ enum FreeEngineWinecx {
             "d3d12.dll": "db42e0b0a62951c88e4c54ba74dbf2c35e98aabce2a64ce6bc250138f8da8113",
             "dxgi.dll": "2ce39e07489afd0a5c975a2b0809278236b6e44362e721092e21dcb5e3aab9c6",
         ],
-        macDriver: "452bb471f3af18bef1df3ad6379c6ec4d247c5b9133478f7e90c72ef8fc7deba",
+        macDriver: "ec6552a1316ec79db53e1a0cf492e2c8901ca5482aa0ef4b044076325b77a259",
         // winebus.so is the runtime's own (SDL bus built in). winebus.sys: winecx aa8cf4a's PE
         // half with winebus-patch/winecx-sdl-mappings.patch. libSDL2 replaces the runtime's.
         gamepad: [
@@ -392,7 +392,7 @@ enum FreeEngineWinecx {
         network: [
             WinecxBundledFile(resource: "ws2_32-winecx-11.23", ext: "dll",
                               path: "lib/wine/x86_64-windows/ws2_32.dll",
-                              sha256: "3c063772fa1d82eca30cc5f27b0685891d565f73ad3410b53cfad62a40b7c2c9"),
+                              sha256: "dff04a5d205a99c3bf311d35a9fce55d9df9bc1b091e5a7558eafd081be95c07"),
         ],
         // crypt32.dll, wintrust.dll: ngx-signer-patch/winecx-ngx-signer.patch. win32u.so: runtime
         // 4.9.0's, by win32u-patch/patch-driver-version.sh. wined3d.dll:
@@ -414,19 +414,26 @@ enum FreeEngineWinecx {
                               path: "lib/wine/x86_64-windows/wined3d.dll",
                               sha256: "34a5c8eca72d266fa255a89d4e6b68a0f7cf0e4ef3b0e443671b41305ddefa31"),
         ],
-        // winecoreaudio.so: winecoreaudio-patch/winecx-render-buffer.patch over winecx-gptk's
+        // winecoreaudio.so: winecoreaudio-patch/winecx-11.23-render-buffer.patch over winecx-gptk's
         // 0005, signed ad hoc under the runtime's identifier. mmdevapi.dll, both arches:
         // mmdevapi-patch/winecx-11.23-follow-system-default.patch over winecx-gptk's 0006.
+        // Both winmm DLLs guard the endpoint maps when mmdevapi delivers a default change.
         audio: [
             WinecxBundledFile(resource: "winecoreaudio-winecx-11.23", ext: "so",
                               path: "lib/wine/x86_64-unix/winecoreaudio.so",
-                              sha256: "4260a8af52e263ebd566bbc8b6bf2d866564e9f957b72d97588e752e3903f17f"),
+                              sha256: "6878c2f825c782bdf8297dde82ea1c45dc22e55d28b9cb19869f37fcd9f8ff40"),
             WinecxBundledFile(resource: "mmdevapi-winecx-11.23", ext: "dll",
                               path: "lib/wine/x86_64-windows/mmdevapi.dll",
-                              sha256: "38838dfc9a5c7fcd0b2c2d2e6e0353a1abd459c8e624ba98b80e6989e33ce51f"),
+                              sha256: "3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47"),
+            WinecxBundledFile(resource: "winmm-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/winmm.dll",
+                              sha256: "b6b7001d31c8ef4215e2fe43eab86f5ddaa586f81f5d663a6ccf01a35aabc293"),
             WinecxBundledFile(resource: "mmdevapi-winecx-11.23-i386", ext: "dll",
                               path: "lib/wine/i386-windows/mmdevapi.dll",
-                              sha256: "fc70b152449148aec83f9a637a9bbd5e4b4bffec065ba3e6fb45556b93c9f15f"),
+                              sha256: "1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695"),
+            WinecxBundledFile(resource: "winmm-winecx-11.23-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/winmm.dll",
+                              sha256: "448e67cfe2a09ba591bf3dc91d1c695761a1098a0fb99c187da6eb988a40265c"),
         ],
         // d3dx11-patch/ and d3dx9-patch/, both arches. The d3dx11 fallbacks are runtime 4.9.0's own.
         d3dx: [
@@ -460,7 +467,8 @@ enum FreeEngineWinecx {
                               sha256: "57a437e049f31cedf1dff5fb0496f88f0dd376aa2fd6251fef2f67d817aeb424"),
         ],
         // kernel32.dll: hide-wine-exports-patch/winecx-hide-wine-exports.patch. kernelbase.dll:
-        // the same over winecx-gptk's 0001 fiber fix, which the runtime's own carries.
+        // the same over winecx-gptk's 0001 fiber fix. The Unix ntdll keeps the QoS slot
+        // valid for signals during the return to PE code.
         loader: [
             WinecxBundledFile(resource: "kernel32-winecx-11.23", ext: "dll",
                               path: "lib/wine/x86_64-windows/kernel32.dll",
@@ -468,6 +476,9 @@ enum FreeEngineWinecx {
             WinecxBundledFile(resource: "kernelbase-winecx-11.23", ext: "dll",
                               path: "lib/wine/x86_64-windows/kernelbase.dll",
                               sha256: "3c7222d8b3b6de8a384d2a1bfe681fe102251b520039d206aa973e109c480980"),
+            WinecxBundledFile(resource: "ntdll-winecx-11.23", ext: "so",
+                              path: "lib/wine/x86_64-unix/ntdll.so",
+                              sha256: "0c55ac15f76b9099bd62d8eedae11ea4d7e796c67f95684680ada5f345b1fb74"),
         ],
         rockstar: v1117.rockstar,
         dxmt: v1117.dxmt,

@@ -929,6 +929,28 @@
         }
       }
     },
+    "%@ is set up beside the current WineCX; Steam's default compatibility tool is unchanged." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è stato configurato accanto alla versione corrente di WineCX. Lo strumento di compatibilità predefinito di Steam non è cambiato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ настроен вместе с текущей версией WineCX. Инструмент совместимости Steam по умолчанию не изменился."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已与当前的 WineCX 并行安装。Steam 的默认兼容性工具保持不变。"
+          }
+        }
+      }
+    },
     "%@ is set up in Steam. Repair Steam to remove it." : {
       "localizations" : {
         "it" : {
@@ -14157,6 +14179,28 @@
         }
       }
     },
+    "Pick %@ per game in Steam (Properties, Compatibility) after restarting Steam." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopo aver riavviato Steam, seleziona %@ per ciascun gioco in Proprietà > Compatibilità."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перезапустите Steam и выберите %@ для нужной игры в разделе «Свойства → Совместимость»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启 Steam 后，在游戏的「属性 → 兼容性」中选择 %@。"
+          }
+        }
+      }
+    },
     "Play" : {
       "localizations" : {
         "it" : {
@@ -22417,6 +22461,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未知"
+          }
+        }
+      }
+    },
+    "Unknown WineCX build. Known builds: %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Build di WineCX sconosciuta. Build disponibili: %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неизвестная сборка WineCX. Доступные сборки: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未知的 WineCX 构建版本。可用版本：%@。"
           }
         }
       }

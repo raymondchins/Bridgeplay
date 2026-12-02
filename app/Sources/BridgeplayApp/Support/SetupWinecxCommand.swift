@@ -29,7 +29,7 @@ enum SetupWinecxCommand {
         do {
             guard let release = release(arguments: CommandLine.arguments) else {
                 let known = FreeEngineWinecx.releases.map(\.build).joined(separator: ", ")
-                throw StepFailure(step: FreeEngineWinecx.step, detail: "Unknown WineCX build. Known builds: \(known).")
+                throw StepFailure(step: FreeEngineWinecx.step, detail: String(localized: "Unknown WineCX build. Known builds: \(known)."))
             }
             let isCurrent = release.build == FreeEngineWinecx.current.build
             if SteamBundle.isRunningForThisUser {
@@ -52,9 +52,9 @@ enum SetupWinecxCommand {
                 ?? "Game Porting Toolkit not found; games use DXMT.")
 
             if !isCurrent {
-                say("\(release.runner.releaseVersion) is set up beside the current WineCX; Steam's default compatibility tool is unchanged.")
+                say(String(localized: "\(release.runner.releaseVersion) is set up beside the current WineCX; Steam's default compatibility tool is unchanged."))
                 if let tool = release.runner.tools.first?.name {
-                    say("Pick \(tool) per game in Steam (Properties, Compatibility) after restarting Steam.")
+                    say(String(localized: "Pick \(tool) per game in Steam (Properties, Compatibility) after restarting Steam."))
                 }
                 return 0
             }

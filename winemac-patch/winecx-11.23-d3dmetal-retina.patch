@@ -36,7 +36,7 @@ index f17f6be..fd73855 100644
  
  static void my_OnMainThread(dispatch_block_t b)
 diff --git a/dlls/winemac.drv/d3dmetal_objc.m b/dlls/winemac.drv/d3dmetal_objc.m
-index 9b4a054..37b04df 100644
+index 9b4a054..587fe22 100644
 --- a/dlls/winemac.drv/d3dmetal_objc.m
 +++ b/dlls/winemac.drv/d3dmetal_objc.m
 @@ -72,4 +72,104 @@ @implementation WineMetalLayer
@@ -88,10 +88,10 @@ index 9b4a054..37b04df 100644
 +        __block NSRect frame;
 +
 +        if ([NSThread isMainThread])
-+            frame = [view frame];
++            frame = cgrect_win_from_mac([view frame]);
 +        else
-+            OnMainThread(^{ frame = [view frame]; });
-+        return cgrect_win_from_mac(frame);
++            OnMainThread(^{ frame = cgrect_win_from_mac([view frame]); });
++        return frame;
 +    }
 +
 +    - (id) forwardingTargetForSelector:(SEL)selector

@@ -230,12 +230,13 @@ struct FreeEngineWinecxTests {
 
     // hide-wine-exports-patch: 11.17 ships kernel32 and kernelbase that can hide ntdll's
     // wine_* exports; 11.15 keeps the runtime's.
-    @Test("The hide-Wine-exports kernel32 and kernelbase ship with the app and are pinned for 11.17 and 11.23",
+    @Test("The patched loader files ship with the app and are pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func hideWineExports(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build != "winecx-11.15"
+        var expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/wine/x86_64-windows/kernel32.dll", "lib/wine/x86_64-windows/kernelbase.dll"] : []
+        if id == "winecx-11.23" { expected.insert("lib/wine/x86_64-unix/ntdll.so") }
         #expect(Set(release.loader.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)
         for file in release.loader {
@@ -251,8 +252,18 @@ struct FreeEngineWinecxTests {
           arguments: FreeEngineWinecx.releases.map(\.build))
     func audio(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build != "winecx-11.15" ? ["lib/wine/x86_64-unix/winecoreaudio.so", "lib/wine/x86_64-windows/mmdevapi.dll",
-               "lib/wine/i386-windows/mmdevapi.dll"] : []
+        let expected: Set<String>
+        switch id {
+        case "winecx-11.23":
+            expected = ["lib/wine/x86_64-unix/winecoreaudio.so",
+                        "lib/wine/x86_64-windows/mmdevapi.dll", "lib/wine/i386-windows/mmdevapi.dll",
+                        "lib/wine/x86_64-windows/winmm.dll", "lib/wine/i386-windows/winmm.dll"]
+        case "winecx-11.17":
+            expected = ["lib/wine/x86_64-unix/winecoreaudio.so",
+                        "lib/wine/x86_64-windows/mmdevapi.dll", "lib/wine/i386-windows/mmdevapi.dll"]
+        default:
+            expected = []
+        }
         #expect(Set(release.audio.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)
         for file in release.audio {
