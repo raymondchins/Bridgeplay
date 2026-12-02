@@ -137,6 +137,21 @@ PINNED = {
          'exports': {'LdrGetDllHandle': 0x7bc12aa0, 'LdrLoadDll': 0x7bc13640,
                      'NtProtectVirtualMemory': 0x7bc0d7a4, 'NtOpenFile': 0x7bc0d5d4,
                      'NtReadFile': 0x7bc0d304, 'NtClose': 0x7bc0d394}},
+    # WineCX 11.23 (dappermint winecx-gptk runtime 4.9.0); Wine 11.23 moved both image bases
+    'a444ced659a870557bf167dda8704f566cdc2a8c676657232e56e7bb8d7fb534':
+        {'hookRVA': 0x64c86, 'stolen': '4883bc24f000000000', 'caveRVA': 0x9d0b0, 'caveSize': 3920,
+         'resume': 0x64c8f, 'wm': 'rbx', 'load_path': 0xd0,
+         'payload': 'bafb31879a0a1e3483e160308c6bd0c24d3102717377dbf030d40ecf608df55d',
+         'exports': {'LdrGetDllHandle': 0x180018760, 'LdrLoadDll': 0x180019ed0,
+                     'NtProtectVirtualMemory': 0x18000f630, 'NtOpenFile': 0x18000f290,
+                     'NtReadFile': 0x18000ecf0, 'NtClose': 0x18000ee10}},
+    '65e02a40cb24f6111d97d15b725440b4370c7b4f1803b588520dfdb46a38ef62':
+        {'hookRVA': 0x62190, 'stolen': 'f645b4027529', 'caveRVA': 0x9aa50, 'caveSize': 1456,
+         'resume': 0x62196, 'wm': 'ebx', 'load_path': -0x5c,
+         'payload': 'c9787852fd0c8563589d37719da29922a3287912d2bd0e51591a522377f0cf87',
+         'exports': {'LdrGetDllHandle': 0x10013d30, 'LdrLoadDll': 0x10015280,
+                     'NtProtectVirtualMemory': 0x1000d7e4, 'NtOpenFile': 0x1000d614,
+                     'NtReadFile': 0x1000d344, 'NtClose': 0x1000d3d4}},
     'f489347e59d4e8b43c2b0d2abbff9ee31e2059d45fd75fc04e2f4c0d8b04464a':
         {'hookRVA': 0x51f15, 'stolen': '4883bc24f000000000', 'caveRVA': 0x814a0, 'caveSize': 2912,
          'resume': 0x51f1e, 'wm': 'rsi', 'load_path': 0xd0,
