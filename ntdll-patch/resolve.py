@@ -204,7 +204,7 @@ PINNED = {
          'exports': {'LdrGetDllHandle': 0x1800438a0, 'LdrLoadDll': 0x1800413cc,
                      'NtProtectVirtualMemory': 0x180067130, 'NtOpenFile': 0x180066d90,
                      'NtReadFile': 0x1800667f0, 'NtClose': 0x180066910}},
-    # WineHQ 11.15 (wine-devel-11.15-osx64.tar.xz)
+    # WineHQ 11.15 (wine-devel-11.15-macos-x64.tar.xz)
     # CEILING: the shipped x86_64 payload is built from detour.c before 160968c (it still jumps
     # to lsteamclient's DllMain), so build.sh's fresh 832-byte payload (dc4d86de...) differs.
     # Rebuilding changes WineHQ game behaviour; do it with a WineHQ x86_64 game test.

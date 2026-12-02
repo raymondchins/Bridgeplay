@@ -66,7 +66,7 @@ WINE_URL="${WINE_URL:-https://github.com/wine-mirror/wine.git}"
 WINE_TAG="wine-11.15"
 WINE_COMMIT="2df1ee28039cf84776eb1421ed90bd154cebb65f"
 # Same pin as FreeEngine.current.
-GCENX_ARCHIVE_NAME="wine-devel-11.15-osx64.tar.xz"
+GCENX_ARCHIVE_NAME="wine-devel-11.15-macos-x64.tar.xz"
 GCENX_URL="https://github.com/Gcenx/macOS_Wine_builds/releases/download/11.15/$GCENX_ARCHIVE_NAME"
 GCENX_SHA256="3f8e89a4874953a69e7be3dcdcc262d0346e462a9374bd116770fffb9e2a99d2"
 GCENX_UNIX="Wine Devel.app/Contents/Resources/wine/lib/wine/x86_64-unix"
