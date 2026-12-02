@@ -2416,6 +2416,28 @@
         }
       }
     },
+    "Added. It's used once the WineCX Engine is set up." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiunto. Verrà usato quando il motore WineCX sarà configurato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавлен. Будет использоваться после настройки движка WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加。设置好 WineCX 引擎后就会使用它。"
+          }
+        }
+      }
+    },
     "Adding fonts for Chinese, Japanese and Korean" : {
       "localizations" : {
         "it" : {
@@ -9067,6 +9089,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Game Porting Toolkit"
+          }
+        }
+      }
+    },
+    "Game Porting Toolkit added. It's used once the WineCX Engine is set up." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Game Porting Toolkit aggiunto. Verrà usato quando il motore WineCX sarà configurato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Game Porting Toolkit добавлен. Он будет использоваться после настройки движка WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加 Game Porting Toolkit。设置好 WineCX 引擎后就会使用它。"
           }
         }
       }
