@@ -54,13 +54,18 @@ def rewrite(text, token, ids):
         if i == len(lines) or lines[i].removesuffix("\r") != "\t" * 5 + "}":
             raise ValueError(f"Unclosed app block for {match[1]}")
         for k in range(start, i):
-            opt = re.fullmatch(r'(\t{6}"LaunchOptions"[ \t]+")(.*)("\r?)', lines[k], re.IGNORECASE)
-            if opt:
-                val = opt[2]
-                if not spellings & set(val.split()):
-                    rest = val if "%command%" in val else (val + " %command%").strip()
-                    lines[k] = f"{opt[1]}{token} {rest}{opt[3]}"
-                break
+            key = re.match(r'\t{6}"LaunchOptions"', lines[k], re.IGNORECASE)
+            if not key:
+                continue
+            opt = re.fullmatch(r'([ \t]+")((?:[^"\\\r]|\\[^\r])*)("[ \t]*(?://[^\r]*)?\r?)',
+                               lines[k][key.end():])
+            if not opt:
+                raise ValueError(f"Invalid LaunchOptions for {match[1]}")
+            val = opt[2]
+            if not spellings & set(val.split()):
+                rest = val if "%command%" in val else (val + " %command%").strip()
+                lines[k] = f"{key[0]}{opt[1]}{token} {rest}{opt[3]}"
+            break
         else:
             ending = "\r" if opening.endswith("\r") else ""
             lines.insert(i, f'\t\t\t\t\t\t"LaunchOptions"\t\t"{token} %command%"{ending}')

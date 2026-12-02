@@ -74,6 +74,14 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), CONFIG)
                 self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_existing_options_with_comment_are_edited_in_place(self):
+        config = CONFIG.replace(b'-arg"\r\n', b'-arg" // keep\r\n')
+        self.path.write_bytes(config)
+        with patch.object(helper, "require_steam_closed"):
+            self.update()
+        self.assertEqual(self.path.read_bytes(),
+                         config.replace(b"%command%", b"BRIDGEPLAY_TEST=1 %command%"))
+
     def test_steam_starting_during_staging_refuses_replace(self):
         with patch.object(helper, "require_steam_closed", side_effect=[None, ValueError("Steam started")]):
             with self.assertRaisesRegex(ValueError, "Steam started"):

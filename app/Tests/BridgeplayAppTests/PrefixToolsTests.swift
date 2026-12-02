@@ -1707,12 +1707,13 @@ struct PrefixToolsTests {
         #expect(PrefixStore.backups(of: prefix).isEmpty)
     }
 
-    @Test("A discard rebuild keeps a save in an untouched template directory")
-    func discardRebuildKeepsUnclassifiedSave() throws {
+    @Test("A discard rebuild keeps an unclassified save", arguments: [
+        "drive_c/windows/system32/game.sav", "drive_c/users/game.sav", "game.sav",
+    ])
+    func discardRebuildKeepsUnclassifiedSave(path: String) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
         try makeSkippedContentsMatch(prefix)
-        let path = "drive_c/windows/system32/game.sav"
         try Data("save".utf8).write(to: prefix.pfx.appending(path: path))
 
         let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))

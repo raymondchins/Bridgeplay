@@ -327,7 +327,7 @@ private final class Carry {
     private var carried: Set<String> = []
 
     private var pendingLinks: [(from: URL, to: URL)] = []
-    private var skippedDriveEntries: Set<String> = []
+    private var skipped: [(source: URL, target: URL)] = []
 
     init(from old: URL, to fresh: URL, wineUser: String? = nil) {
         self.old = old
@@ -340,10 +340,14 @@ private final class Carry {
         let destination = fresh.appending(path: "drive_c/users")
 
         // Stock Wine's profile goes after steamuser's, so Steam Cloud's copy stays the live one.
-        let real = realEntries(in: source).filter(directoryExists)
-        let profiles = real.filter { !isWineUser($0) } + real.filter(isWineUser)
+        let real = realEntries(in: source)
+        let folders = real.filter(directoryExists)
+        let profiles = folders.filter { !isWineUser($0) } + folders.filter(isWineUser)
         for profile in profiles {
             merge(profile, into: landing(forProfile: profile, under: destination))
+        }
+        for file in real where !directoryExists(file) {
+            skipped.append((file, destination.appending(path: file.lastPathComponent)))
         }
         for link in pendingLinks { carryLinks(from: link.from, to: link.to) }
         carryLinks(from: source, to: destination)
@@ -365,10 +369,17 @@ private final class Carry {
         attempt(source) {
             names = try fm.contentsOfDirectory(atPath: source.path(percentEncoded: false))
         }
-        skippedDriveEntries = template.intersection(names).subtracting(Self.installed + ["users"])
-        for name in names where !template.contains(name) {
+        for name in names {
             let stray = source.appending(path: name)
             let landing = destination.appending(path: name)
+            if template.contains(name) {
+                let type = try? stray.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
+                let handled = type == .directory && (name == "users" || Self.installed.contains(name))
+                if !handled {
+                    skipped.append((stray, landing))
+                }
+                continue
+            }
             // A template folder under another case, on a volume that folds them.
             if fm.fileExists(atPath: landing.path(percentEncoded: false)) {
                 park(stray, beside: landing)
@@ -383,10 +394,7 @@ private final class Carry {
         for name in Self.installed {
             let source = old.appending(path: "drive_c/\(name)")
             let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey])
-            guard values?.isSymbolicLink != true else {
-                skippedDriveEntries.insert(name)
-                continue
-            }
+            guard values?.isSymbolicLink != true else { continue }
             fill(fresh.appending(path: "drive_c/\(name)"), from: source)
         }
     }
@@ -394,10 +402,13 @@ private final class Carry {
     // Leave engine files fresh. Keep the old prefix if an untouched item differs or can't be read.
     func skippedContentsMatch() -> Bool {
         guard let names = try? entries(in: old) else { return false }
-        return names.subtracting(["drive_c", "user.reg"]).allSatisfy {
-            matches(old.appending(path: $0), fresh.appending(path: $0))
-        } && skippedDriveEntries.allSatisfy {
-            matches(old.appending(path: "drive_c/\($0)"), fresh.appending(path: "drive_c/\($0)"))
+        return names.allSatisfy { name in
+            let source = old.appending(path: name)
+            let type = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
+            return (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular)
+                || matches(source, fresh.appending(path: name))
+        } && skipped.allSatisfy {
+            matches($0.source, $0.target)
         }
     }
 
@@ -595,9 +606,12 @@ private final class Carry {
             let values = try? entry.resourceValues(forKeys: [.isSymbolicLinkKey])
             guard values?.isSymbolicLink == true else { continue }
             let landing = fresh.appending(path: entry.lastPathComponent)
-            guard !fm.fileExists(atPath: landing.path(percentEncoded: false)) else { continue }
-            guard let points = try? fm.destinationOfSymbolicLink(
-                atPath: entry.path(percentEncoded: false)) else { continue }
+            guard !fm.fileExists(atPath: landing.path(percentEncoded: false)),
+                  let points = try? fm.destinationOfSymbolicLink(atPath: entry.path(percentEncoded: false))
+            else {
+                skipped.append((entry, landing))
+                continue
+            }
             attempt(entry) {
                 try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false),
                                           withDestinationPath: points)
