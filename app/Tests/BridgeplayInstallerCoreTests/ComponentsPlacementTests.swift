@@ -83,7 +83,8 @@ struct ComponentsPlacementTests {
         #expect(calls.statuses == [ComponentsPlacement.copyStatus])
     }
 
-    @Test("Retry still needs components after a late copy failure", arguments: ["cache", "config/gamecontrollerdb.txt"])
+    @Test("Retry still needs components after a late copy failure",
+          arguments: ["cache", "config/gamecontrollerdb.txt", "config/gamefixes-default"])
     func retryAfterCopyFailure(_ path: String) throws {
         let f = try fixture()
         let fm = FileManager.default
@@ -91,16 +92,19 @@ struct ComponentsPlacementTests {
         let source = f.source.appending(path: path)
         let held = f.root.appending(path: "held-copy")
         try fm.moveItem(at: source, to: held)
+        if path == "config/gamefixes-default" { try Data().write(to: source) }
         let placement = placement(f, Calls())
 
         #expect(throws: InstallerError.self) { try placement.place() }
         #require(text(f.support.appending(path: "gptk/external/libd3dshared.dylib")) == "new gptk")
         #expect(InstallerComponents.needed(home: f.home, applications: f.applications))
 
+        if path == "config/gamefixes-default" { try fm.removeItem(at: source) }
         try fm.moveItem(at: held, to: source)
         try placement.place()
         #expect(!InstallerComponents.needed(home: f.home, applications: f.applications))
         #expect(text(f.caches.appending(path: "engines/dxmt.tar.gz")) == "dxmt")
+        #expect(text(f.support.appending(path: "gamefixes-default/default.conf")) == "SHIPPED=1\n")
         #expect(text(f.support.appending(path: "gamecontrollerdb.txt")) != nil)
     }
 

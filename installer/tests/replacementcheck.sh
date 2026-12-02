@@ -12,6 +12,7 @@ source="$work/source"
 target="$work/Applications/Bridgeplay.app"
 mkdir -p "$source" "$target"
 printf new > "$source/file"
+chmod +x "$source/file"
 printf old > "$target/file"
 
 ditto() {
@@ -19,6 +20,7 @@ ditto() {
     case "$mode" in
         partial) return 1 ;;
         corrupt) printf 'bad' > "$2/file" ;;
+        permissions) command ditto "$@" && chmod -x "$2/file" ;;
         *) command ditto "$@" ;;
     esac
 }
@@ -30,7 +32,7 @@ mv() {
     command mv "$@"
 }
 
-for mode in partial corrupt publish-fails; do
+for mode in partial corrupt permissions publish-fails; do
     if replace_tree "$source" "$target"; then
         echo "replacement unexpectedly succeeded: $mode" >&2
         exit 1

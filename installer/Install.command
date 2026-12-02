@@ -68,7 +68,7 @@ replace_tree() (
     trap 'rm -rf "$staged"; rmdir "$previous" "$work" 2>/dev/null || true' EXIT
     ditto "$source" "$staged" || return 1
     [ -d "$staged" ] || return 1
-    changes=$(/usr/bin/rsync -rlnci --delete "$source/" "$staged/") || return 1
+    changes=$(/usr/bin/rsync -rlpnci --delete "$source/" "$staged/") || return 1
     [ -z "$changes" ] || return 1
     if [ -e "$target" ] || [ -L "$target" ]; then
         mkdir "$previous" || return 1
