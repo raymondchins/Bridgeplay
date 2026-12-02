@@ -51,7 +51,15 @@ exec /bin/mv "$@"
 EOF
 cat > "$work/bin/open" <<'EOF'
 #!/bin/sh
-touch "$HOME/opened"
+cp "$HOME/Library/Application Support/bridgeplay/gamefixes/100.conf" "$HOME/opened"
+if [ "${EDIT_FIX:-0}" = 1 ]; then
+  printf 'USER=edit\n' >> "$HOME/Library/Application Support/bridgeplay/gamefixes/100.conf"
+fi
+EOF
+cat > "$work/bin/mkdir" <<'EOF'
+#!/bin/sh
+/bin/mkdir "$@" || exit $?
+case "${3:-}" in */.100.test) [ "${INTERRUPT_LOCK:-0}" != 1 ] || kill -TERM "$PPID" ;; esac
 EOF
 cat > "$work/bin/ps" <<'EOF'
 #!/bin/sh
@@ -79,11 +87,46 @@ out="$(FAIL_BACKUP=1 run 100 --backend dxmt)" && rc=0 || rc=$?
 if [ "$rc" != 64 ] || [ -e "$work/opened" ] || ! cmp -s "$work/original" "$fixdir/100.conf"; then
   echo "FAIL partial backup: $rc $out"; fail=1
 fi
+rm -f "$work/opened"
+cp "$work/original" "$fixdir/100.conf"
+out="$(INTERRUPT_LOCK=1 run 100 --backend dxmt)" && rc=0 || rc=$?
+if [ "$rc" != 130 ] || [ -e "$work/opened" ] || [ -e "$fixdir/.100.test" ]; then
+  echo "FAIL signal during lock acquisition: $rc $out"; fail=1
+fi
 
+rm -f "$work/opened"
+cp "$work/original" "$fixdir/100.conf"
 out="$(run 100 --backend dxmt --stop)" && rc=0 || rc=$?
-if [ "$rc" != 0 ] || ! kill -0 "$TEST_PID" 2>/dev/null || ! cmp -s "$work/original" "$fixdir/100.conf"; then
+if [ "$rc" != 65 ] || ! kill -0 "$TEST_PID" 2>/dev/null ||
+  ! printf '%s\n' "$out" | grep -q '"verdict": "running"' ||
+  ! grep -qx 'BACKEND=dxmt' "$work/opened" || ! grep -qx 'EXTRA=keep' "$work/opened" ||
+  ! cmp -s "$work/original" "$fixdir/100.conf"; then
   echo "FAIL stop or restore: $rc $out"; fail=1
 fi
+
+compat="$sup/Steam/steamapps/compatdata/100"
+mkdir -p "$compat/pfx"
+cat > "$work/bin/wineserver" <<'EOF'
+#!/bin/sh
+printf '%s\n' "$WINEPREFIX" "$*" > "$HOME/stopped"
+EOF
+chmod +x "$work/bin/wineserver"
+printf 'WINESERVER=%s\n' "$work/bin/wineserver" > "$compat/bridgeplay-run.log"
+rm -f "$work/opened"
+out="$(run 100 --backend dxmt --stop)" && rc=0 || rc=$?
+printf '%s\n' "$compat/pfx" -k > "$work/want-stop"
+if [ "$rc" != 0 ] || ! cmp -s "$work/want-stop" "$work/stopped"; then
+  echo "FAIL prefix stop: $rc $out"; fail=1
+fi
+
+rm -f "$work/opened"
+out="$(EDIT_FIX=1 run 100 --backend dxmt)" && rc=0 || rc=$?
+if [ "$rc" != 64 ] || ! grep -qx 'USER=edit' "$fixdir/100.conf" ||
+  ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf"; then
+  echo "FAIL concurrent gamefix edit: $rc $out"; fail=1
+fi
+rm -rf "$fixdir/.100.test"
+cp "$work/original" "$fixdir/100.conf"
 
 rm -f "$work/opened"
 out="$(FAIL_RESTORE=1 run 100 --backend dxmt)" && rc=0 || rc=$?
@@ -91,5 +134,5 @@ if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf"; t
   echo "FAIL recovery after failed restore: $rc $out"; fail=1
 fi
 
-[ "$fail" = 0 ] && echo "np-test-game: 6 passed (platform checks, backup, stop, restore)"
+[ "$fail" = 0 ] && echo "np-test-game: 9 passed (platform checks, backup, stop, restore)"
 exit "$fail"

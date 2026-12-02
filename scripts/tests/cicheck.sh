@@ -12,6 +12,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 work=$(mktemp -d) || exit 1
 trap 'rm -rf "$work"' EXIT
 
+test_path=$PATH
 passed=0
 failed=0
 ok() { passed=$((passed + 1)); }
@@ -399,7 +400,7 @@ fi
 cd "$root" || exit 1
 
 # Exercise the real aggregate target and local check/stamp block in a clean disposable tree.
-(
+if (
 	new_repo
 	repo=$PWD
 	cp "$root/Makefile" Makefile
@@ -428,12 +429,13 @@ EOF
 		exit 1
 	fi
 	grep -q '^==> checks incomplete: mincheck' build/result &&
+		grep -q '^--> mincheck skipped' build/checks.log &&
 		[ ! -e build/.checks-passed ] &&
 		! grep -q 'all CI checks passed' build/result
-) && ok || bad "missing app must leave the local check run incomplete and unstamped"
+); then ok; else bad "missing app must leave the local check run incomplete and unstamped"; fi
 
 # Fake both process snapshots and the installing submake. All destinations stay in the fixture.
-(
+if (
 	set -e
 	cd "$work"
 	cp "$root/Makefile" Makefile
@@ -445,6 +447,9 @@ EOF
 	cat >bin/pgrep <<'EOF'
 #!/bin/sh
 [ "$*" = "-x steam_osx" ] || exit 2
+if [ -e running ] && [ -n "$(find 'Fixture Steam.app' -type f ! -name notproton.dylib -print)" ]; then
+  touch staged_in_bundle
+fi
 [ -e running ]
 EOF
 	cat >bin/install-fixture <<'EOF'
@@ -454,18 +459,19 @@ touch installed
 EOF
 	chmod +x bin/pgrep bin/install-fixture
 	deploy() {
-		PATH="$work/bin:$PATH" make -sj2 deploy "STEAM_APP=Fixture Steam.app" \
+		PATH="$work/bin:$test_path" make -sj2 deploy "STEAM_APP=Fixture Steam.app" \
 			SUPPORT_DIR=fixture-support TARGET=fixture.dylib "MAKE=$work/bin/install-fixture"
 	}
 	touch running
 	if deploy || [ -e installed ]; then exit 1; fi
 	rm running
 	if START_STEAM=1 deploy || [ ! -e installed ]; then exit 1; fi
+	[ ! -e staged_in_bundle ] || exit 1
 	[ "$(cat "Fixture Steam.app/Contents/MacOS/notproton.dylib")" = original ] || exit 1
 	rm running
 	START_STEAM=0 deploy || exit 1
 	[ "$(cat "Fixture Steam.app/Contents/MacOS/notproton.dylib")" = update ]
-) >"$work/deploy.log" 2>&1 && ok || bad "deploy Steam guard: $(cat "$work/deploy.log")"
+) >"$work/deploy.log" 2>&1; then ok; else bad "deploy Steam guard: $(cat "$work/deploy.log")"; fi
 
 # --- the workflow files ------------------------------------------------------------
 

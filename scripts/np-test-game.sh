@@ -4,7 +4,7 @@
 #   scripts/np-test-game.sh <appid> [--seconds N] [--backend dxmt|dxvk|wined3d|d3dmetal] [--stop]
 #
 # Output: compat/runs/<appid>-<UTC timestamp>/ (logs, ps snapshots, result.json).
-# Exit status: 0 running, 1 crashed, 2 no_launch, 64 usage/setup error.
+# Exit status: 0 running, 1 crashed, 2 no_launch, 64 usage/setup error, 65 stop failed.
 # shellcheck disable=SC2009,SC2012,SC2015,SC2329
 set -u
 
@@ -99,8 +99,14 @@ cleanup() {
   rm -rf "$WORK"
   if [ -n "$FIX_STAGE" ]; then
     if [ "$PUBLISHING" = 1 ] && [ ! -e "$FIX_STAGE/override" ]; then
+      if [ -L "$FIX" ] || [ ! -f "$FIX" ] ||
+        [ "$(stat -f '%d:%i' "$FIX")" != "$override_id" ] ||
+        ! cmp -s "$FIX_STAGE/expected" "$FIX"; then
+        echo "$FIX changed during the test; recovery files are in $FIX_STAGE" >&2
+        return 1
+      fi
       if [ -f "$FIX_STAGE/orig.conf" ]; then
-        if [ -d "$FIX" ] || ! mv -f "$FIX_STAGE/orig.conf" "$FIX"; then
+        if ! mv -f "$FIX_STAGE/orig.conf" "$FIX"; then
           echo "could not restore $FIX; original saved at $FIX_STAGE/orig.conf" >&2
           return 1
         fi
@@ -124,11 +130,16 @@ if [ -n "$BACKEND" ]; then
     exit 64
   fi
   stage="$FIXDIR/.$APPID.test"
-  mkdir -m 700 "$stage" || {
+  interrupted=0
+  trap 'interrupted=1' INT TERM
+  if mkdir -m 700 "$stage"; then
+    FIX_STAGE="$stage"
+  else
     echo "cannot stage $FIX: check $stage for an active test or a backup" >&2
     exit 64
-  }
-  FIX_STAGE="$stage"
+  fi
+  trap 'exit 130' INT TERM
+  [ "$interrupted" = 0 ] || exit 130
   {
     if [ -f "$FIX" ]; then
       cp -p "$FIX" "$FIX_STAGE/orig.conf" || exit 64
@@ -136,6 +147,8 @@ if [ -n "$BACKEND" ]; then
     fi
     printf 'BACKEND=%s\n' "$BACKEND"
   } > "$FIX_STAGE/override" || exit 64
+  cp "$FIX_STAGE/override" "$FIX_STAGE/expected" || exit 64
+  override_id="$(stat -f '%d:%i' "$FIX_STAGE/override")" || exit 64
   PUBLISHING=1
   mv -f "$FIX_STAGE/override" "$FIX" || exit 64
 else
@@ -247,17 +260,20 @@ stop_game() {
   # The server's name depends on the engine, as in WineServer.swift: wineserver-arm64, wineserver or wineserver-x86.
   [ -x "$ws" ] || ws="$(ls -d "$NP"/engines/*/Contents/SharedSupport/CrossOver/bin/wineserver{-arm64,,-x86} 2>/dev/null | head -1)"
   [ -x "$ws" ] || ws="$(ls "$NP"/runners/*/CrossOver/bin/wineserver{-arm64,,-x86} "$NP"/runners/current/bin/wineserver{-arm64,,-x86} 2>/dev/null | head -1)"
-  if [ -x "$ws" ] && [ -d "$PFX" ]; then
-    if WINEPREFIX="$PFX" "$ws" -k 2>/dev/null; then
-      sleep 2
-      echo "[$APPID] sent stop request to the Wine prefix" >&2
-      return
-    fi
+  if [ -x "$ws" ] && [ -d "$PFX" ] && WINEPREFIX="$PFX" "$ws" -k 2>/dev/null; then
+    sleep 2
+    echo "[$APPID] sent stop request to the Wine prefix" >&2
+  else
+    echo "[$APPID] could not stop the Wine prefix" >&2
+    return 1
   fi
-  echo "[$APPID] could not stop the Wine prefix" >&2
 }
-[ "$STOP" = 1 ] && stop_game
-# always allow standalone stop when exe is up but no --stop given? no: leave running.
+
+stop_failed=0
+if [ "$STOP" = 1 ]; then
+  stop_game || stop_failed=1
+fi
 
 cat "$OUT/result.json"
+[ "$stop_failed" = 0 ] || exit 65
 case "$VERDICT" in running) exit 0 ;; crashed) exit 1 ;; *) exit 2 ;; esac
