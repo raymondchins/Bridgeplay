@@ -398,6 +398,75 @@ else
 fi
 cd "$root" || exit 1
 
+# Exercise the real aggregate target and local check/stamp block in a clean disposable tree.
+(
+	new_repo
+	repo=$PWD
+	cp "$root/Makefile" Makefile
+	mkdir -p dylib
+	cp "$root/dylib/version.h" dylib/
+	git add Makefile
+	gitq commit -qm makefile
+	mkdir -p build
+	cat >build/check-tail <<'EOF'
+set -eu
+repo=$PWD
+LOG_DIR=$repo/build
+JOBS=1
+run_checks=1
+timings=
+version=test
+sha=test
+app_out=missing.app
+zip_out=missing.zip
+print_timings() { :; }
+make() { command make "$@" CI_CHECKS=mincheck; }
+EOF
+	sed -n '/^checks_stamp=/,$p' "$root/scripts/build-local.sh" >>build/check-tail
+	if BRIDGEPLAY_FORCE_CHECKS=1 sh build/check-tail >build/result 2>&1; then
+		echo "missing app passed the check run"
+		exit 1
+	fi
+	grep -q '^==> checks incomplete: mincheck' build/result &&
+		[ ! -e build/.checks-passed ] &&
+		! grep -q 'all CI checks passed' build/result
+) && ok || bad "missing app must leave the local check run incomplete and unstamped"
+
+# Fake both process snapshots and the installing submake. All destinations stay in the fixture.
+(
+	set -e
+	cd "$work"
+	cp "$root/Makefile" Makefile
+	mkdir -p dylib
+	cp "$root/dylib/version.h" dylib/
+	mkdir -p "Fixture Steam.app/Contents/MacOS"
+	printf original >"Fixture Steam.app/Contents/MacOS/notproton.dylib"
+	printf update >fixture.dylib
+	cat >bin/pgrep <<'EOF'
+#!/bin/sh
+[ "$*" = "-x steam_osx" ] || exit 2
+[ -e running ]
+EOF
+	cat >bin/install-fixture <<'EOF'
+#!/bin/sh
+touch installed
+[ "${START_STEAM:-0}" != 1 ] || touch running
+EOF
+	chmod +x bin/pgrep bin/install-fixture
+	deploy() {
+		PATH="$work/bin:$PATH" make -sj2 deploy "STEAM_APP=Fixture Steam.app" \
+			SUPPORT_DIR=fixture-support TARGET=fixture.dylib "MAKE=$work/bin/install-fixture"
+	}
+	touch running
+	if deploy || [ -e installed ]; then exit 1; fi
+	rm running
+	if START_STEAM=1 deploy || [ ! -e installed ]; then exit 1; fi
+	[ "$(cat "Fixture Steam.app/Contents/MacOS/notproton.dylib")" = original ] || exit 1
+	rm running
+	START_STEAM=0 deploy || exit 1
+	[ "$(cat "Fixture Steam.app/Contents/MacOS/notproton.dylib")" = update ]
+) >"$work/deploy.log" 2>&1 && ok || bad "deploy Steam guard: $(cat "$work/deploy.log")"
+
 # --- the workflow files ------------------------------------------------------------
 
 app=$work/app.yml

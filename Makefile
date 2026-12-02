@@ -811,10 +811,23 @@ fonts-install:
 	@rsync -a --delete $(FONT_FILES) build/fonts/ "$(SUPPORT_DIR)/fonts/"
 	@echo "==> Installed: $(SUPPORT_DIR)/fonts"
 
-deploy: $(TARGET) dylib-install sigdb-install fonts-install helpers-install prefix-command-install
+# Check all users because Steam.app can be shared across login sessions.
+define require_steam_closed
+pgrep -x steam_osx >/dev/null; rc=$$?; \
+	if [ "$$rc" -eq 0 ]; then echo "==> deploy: quit Steam in all login sessions first" >&2; exit 1; fi; \
+	if [ "$$rc" -ne 1 ]; then echo "==> deploy: could not check whether Steam is running" >&2; exit 1; fi
+endef
+
+deploy:
 	@if [ ! -d "$(STEAM_APP)" ]; then \
 		echo "==> deploy: $(STEAM_APP) not found"; exit 1; fi
-	$(call install_atomically,$(TARGET),$(DEPLOY_DST))
+	@$(require_steam_closed)
+	+$(MAKE) dylib-install sigdb-install fonts-install helpers-install prefix-command-install
+	@tmp=$$(mktemp "$(DEPLOY_DST).XXXXXX") || exit 1; \
+	trap 'rm -f "$$tmp"' EXIT; \
+	cp -p "$(TARGET)" "$$tmp" || exit 1; \
+	$(require_steam_closed); \
+	mv -f "$$tmp" "$(DEPLOY_DST)"
 	@echo "==> Deployed: $(DEPLOY_DST) (restart Steam to load)"
 	@# The app's build record no longer matches Steam's dylib, and the app refuses to install over
 	@# a mismatch. Set it aside so the next app install sees an update instead.
@@ -1136,7 +1149,7 @@ ci-checks:
 	skipped=$$(cd $(CHECK_LOGS) && grep -l '^==> [^ ]*: .*skipped' $(addsuffix .log,$(CI_CHECKS)) 2>/dev/null | sed 's/\.log$$//' | tr '\n' ' '); \
 	[ -z "$$skipped" ] || echo "==> ci-checks: skipped, so not passed: $$skipped"; \
 	if [ -n "$$failed" ]; then echo "==> ci-checks failed:$$failed" >&2; exit 1; fi; \
-	if [ -n "$$skipped" ]; then echo "==> ci-checks: none failed, $$(echo $$skipped | wc -w | tr -d ' ') skipped"; \
+	if [ -n "$$skipped" ]; then exit 2; \
 	else echo "==> ci-checks: all $(words $(CI_CHECKS)) checks passed"; fi
 
 # One check for ci-checks: always succeeds, leaving the exit status and seconds in <check>.rc

@@ -73,7 +73,7 @@ FIX="$FIXDIR/$APPID.conf"
 STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 OUT="$REPO/compat/runs/${APPID}-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$OUT"
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" || exit 64
 
 # ---- candidate Windows exe names (from the install dir; extended from the run log) ----
 PATS="$WORK/exe-patterns"
@@ -92,30 +92,52 @@ add_exes_from_runlog() { # $1 = file with new run-log bytes
 }
 
 # ---- gamefix backup/restore ----
-WROTE_FIX=0; FIX_EXISTED=0; FIXDIR_CREATED=0; FIX_BACKUP=""
-restore_fix() {
-  [ "$WROTE_FIX" = 1 ] || return 0
-  WROTE_FIX=0
-  if [ "$FIX_EXISTED" = 1 ]; then
-    cp -p "$FIX_BACKUP" "$FIX"
-  else
-    rm -f "$FIX"
-    [ "$FIXDIR_CREATED" = 1 ] && rmdir "$FIXDIR" 2>/dev/null
+FIX_STAGE=""; FIXDIR_CREATED=0; PUBLISHING=0
+cleanup() {
+  trap '' INT TERM
+  trap - EXIT
+  rm -rf "$WORK"
+  if [ -n "$FIX_STAGE" ]; then
+    if [ "$PUBLISHING" = 1 ] && [ ! -e "$FIX_STAGE/override" ]; then
+      if [ -f "$FIX_STAGE/orig.conf" ]; then
+        if [ -d "$FIX" ] || ! mv -f "$FIX_STAGE/orig.conf" "$FIX"; then
+          echo "could not restore $FIX; original saved at $FIX_STAGE/orig.conf" >&2
+          return 1
+        fi
+      else
+        rm -f "$FIX" || return 1
+      fi
+    fi
+    rm -rf "$FIX_STAGE"
+  fi
+  if [ "$FIXDIR_CREATED" = 1 ]; then
+    rmdir "$FIXDIR" 2>/dev/null || true
   fi
 }
-cleanup() { restore_fix; rm -rf "$WORK"; }
-trap cleanup EXIT
+trap 'cleanup || exit 64' EXIT
 trap 'exit 130' INT TERM
 
 if [ -n "$BACKEND" ]; then
-  WROTE_FIX=1
-  [ -d "$FIXDIR" ] || { mkdir -p "$FIXDIR"; FIXDIR_CREATED=1; }
-  if [ -f "$FIX" ]; then
-    FIX_EXISTED=1; FIX_BACKUP="$WORK/orig.conf"; cp -p "$FIX" "$FIX_BACKUP"
-    { grep -v '^[[:space:]]*BACKEND=' "$FIX_BACKUP"; echo "BACKEND=$BACKEND"; } > "$FIX"
-  else
-    echo "BACKEND=$BACKEND" > "$FIX"
+  [ -d "$FIXDIR" ] || { mkdir -p "$FIXDIR" || exit 64; FIXDIR_CREATED=1; }
+  if [ -L "$FIX" ] || { [ -e "$FIX" ] && [ ! -f "$FIX" ]; }; then
+    echo "cannot override $FIX: expected a regular file" >&2
+    exit 64
   fi
+  stage="$FIXDIR/.$APPID.test"
+  mkdir -m 700 "$stage" || {
+    echo "cannot stage $FIX: check $stage for an active test or a backup" >&2
+    exit 64
+  }
+  FIX_STAGE="$stage"
+  {
+    if [ -f "$FIX" ]; then
+      cp -p "$FIX" "$FIX_STAGE/orig.conf" || exit 64
+      grep -v '^[[:space:]]*BACKEND=' "$FIX_STAGE/orig.conf" || [ "$?" = 1 ] || exit 64
+    fi
+    printf 'BACKEND=%s\n' "$BACKEND"
+  } > "$FIX_STAGE/override" || exit 64
+  PUBLISHING=1
+  mv -f "$FIX_STAGE/override" "$FIX" || exit 64
 else
   BACKEND="$(sed -n 's/^[[:space:]]*BACKEND=//p' "$FIX" 2>/dev/null | tail -1)"
   BACKEND="${BACKEND:-default}"
@@ -215,7 +237,8 @@ jq -n --arg appid "$APPID" --arg name "$NAME" --arg backend "$BACKEND" --arg eng
     top_errors:($errs|split("\n")|map(select(length>0)))}' > "$OUT/result.json"
 
 # restore gamefix before optional stop so a relaunch uses user config
-restore_fix
+cleanup || exit 64
+trap 'exit 130' INT TERM
 
 # ---- stop ----
 stop_game() {
@@ -225,17 +248,13 @@ stop_game() {
   [ -x "$ws" ] || ws="$(ls -d "$NP"/engines/*/Contents/SharedSupport/CrossOver/bin/wineserver{-arm64,,-x86} 2>/dev/null | head -1)"
   [ -x "$ws" ] || ws="$(ls "$NP"/runners/*/CrossOver/bin/wineserver{-arm64,,-x86} "$NP"/runners/current/bin/wineserver{-arm64,,-x86} 2>/dev/null | head -1)"
   if [ -x "$ws" ] && [ -d "$PFX" ]; then
-    WINEPREFIX="$PFX" "$ws" -k 2>/dev/null || true
-    sleep 2
+    if WINEPREFIX="$PFX" "$ws" -k 2>/dev/null; then
+      sleep 2
+      echo "[$APPID] sent stop request to the Wine prefix" >&2
+      return
+    fi
   fi
-  if [ -n "$(ps_game)" ]; then
-    ps_game | awk '{print $1}' | while read -r pid; do
-      cmd="$(ps -p "$pid" -o command= 2>/dev/null)"
-      case "$cmd" in *steam_osx*|*Steam.app*|*steamwebhelper*) continue ;; esac
-      kill "$pid" 2>/dev/null || true
-    done
-  fi
-  echo "[$APPID] stopped" >&2
+  echo "[$APPID] could not stop the Wine prefix" >&2
 }
 [ "$STOP" = 1 ] && stop_game
 # always allow standalone stop when exe is up but no --stop given? no: leave running.
