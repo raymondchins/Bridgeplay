@@ -756,6 +756,17 @@ struct StatusView: View {
                 value: String(localized: "Linked from \(source)."),
                 tone: .ok
             )
+        } else if snapshot.gptkWaiting != nil {
+            StatusRow(
+                title: "Game Porting Toolkit",
+                value: String(localized: "Added. It's used once the WineCX Engine is set up."),
+                tone: .neutral,
+                action: StatusAction(
+                    label: String(localized: "Rescan"),
+                    help: String(localized: "Look for the Game Porting Toolkit again."),
+                    isEnabled: status.canInstall
+                ) { Task { await status.rescanGameportingToolkit() } }
+            )
         } else {
             StatusRow(
                 title: "Game Porting Toolkit",

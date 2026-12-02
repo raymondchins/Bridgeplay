@@ -717,7 +717,7 @@ overlay-shim-tests: $(OVERLAY_SHIM)
 		$(call SKIP,overlay-shim-tests,$(OVERLAY_SHIM_TESTS)); exit 0; fi; \
 	mkdir -p $(OUT_DIR); \
 	fail=0; ran=0; skipped=0; \
-	for t in displaymode device bridge delivery framegen ownership perfhud perfhud-snapshot framelimit sustained scalefilter quicksettings quitkey battery-gauge handoff bench; do \
+	for t in displaymode device bridge delivery framegen ownership perfhud perfhud-snapshot framelimit sustained scalefilter quicksettings quitkey battery-gauge handoff bench racehook; do \
 		for a in arm64 x86_64; do \
 			$(CC) -arch $$a $(OVERLAY_SHIM_TEST_FLAGS) -o $(OUT_DIR)/$$t.$$a \
 				$(OVERLAY_SHIM_TESTS)/$$t.m || exit 1; \
