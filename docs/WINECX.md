@@ -672,9 +672,9 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `wined3d-winecx-11.23.dll` | `wined3d-patch/` | `34a5c8eca72d266fa255a89d4e6b68a0f7cf0e4ef3b0e443671b41305ddefa31` | `FreeEngineWinecx.v1123.nvidia` |
 | `winecoreaudio-winecx-11.23.so` | `winecoreaudio-patch/` over winecx-gptk `0005` | `be140096fc276bf49ecc1e4342add7fa662735aafd6cbbff0f791fb389c59a33` | `FreeEngineWinecx.v1123.audio` |
 | `mmdevapi-winecx-11.23.dll` | `mmdevapi-patch/winecx-11.23-follow-system-default.patch` over winecx-gptk `0006` | `3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47` | `FreeEngineWinecx.v1123.audio` |
-| `winmm-winecx-11.23.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `41fe84a2df8e7bcbe98948b89e18ca4d12e0d708ba15458dca8a26a5a308275c` | `FreeEngineWinecx.v1123.audio` |
+| `winmm-winecx-11.23.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `043cd0f0bb902533c9cbf50468accb37b4da68f437863e24a7de5070c2426d24` | `FreeEngineWinecx.v1123.audio` |
 | `mmdevapi-winecx-11.23-i386.dll` | `mmdevapi-patch/winecx-11.23-follow-system-default.patch` over winecx-gptk `0006` | `1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695` | `FreeEngineWinecx.v1123.audio` |
-| `winmm-winecx-11.23-i386.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `024c207ccc35cee3cfee88400c46a2a6caace953dc61e98bc0d9cdb743bfaaa7` | `FreeEngineWinecx.v1123.audio` |
+| `winmm-winecx-11.23-i386.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `e31b5471187f60542c54b843840cdf2ba78f4d52ab76e2709420afce5f20f82f` | `FreeEngineWinecx.v1123.audio` |
 | `ws2_32-winecx-11.23.dll` | `ws2_32-patch/winecx-11.23-own-hostname.patch` | `dff04a5d205a99c3bf311d35a9fce55d9df9bc1b091e5a7558eafd081be95c07` | `FreeEngineWinecx.v1123.network` |
 | `kernel32-winecx-11.23.dll` | `hide-wine-exports-patch/` | `5fb3a10309627934c9a6ab2024e7d6ce7eac7088d346c6c9cf77dfb99df07602` | `FreeEngineWinecx.v1123.loader` |
 | `ntdll-winecx-11.23.so` | `ntdll-patch/winecx-11.23-fiber-signal.patch` over winecx-gptk `0001` | `19bcf66cf4aebec20b1ebd9f18752351301e941a5447f30120ae8525bc572c87` | `FreeEngineWinecx.v1123.loader` |

@@ -428,13 +428,13 @@ enum FreeEngineWinecx {
                               sha256: "3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47"),
             WinecxBundledFile(resource: "winmm-winecx-11.23", ext: "dll",
                               path: "lib/wine/x86_64-windows/winmm.dll",
-                              sha256: "41fe84a2df8e7bcbe98948b89e18ca4d12e0d708ba15458dca8a26a5a308275c"),
+                              sha256: "043cd0f0bb902533c9cbf50468accb37b4da68f437863e24a7de5070c2426d24"),
             WinecxBundledFile(resource: "mmdevapi-winecx-11.23-i386", ext: "dll",
                               path: "lib/wine/i386-windows/mmdevapi.dll",
                               sha256: "1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695"),
             WinecxBundledFile(resource: "winmm-winecx-11.23-i386", ext: "dll",
                               path: "lib/wine/i386-windows/winmm.dll",
-                              sha256: "024c207ccc35cee3cfee88400c46a2a6caace953dc61e98bc0d9cdb743bfaaa7"),
+                              sha256: "e31b5471187f60542c54b843840cdf2ba78f4d52ab76e2709420afce5f20f82f"),
         ],
         // d3dx11-patch/ and d3dx9-patch/, both arches. The d3dx11 fallbacks are runtime 4.9.0's own.
         d3dx: [

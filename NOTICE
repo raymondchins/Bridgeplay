@@ -98,8 +98,8 @@ below for the current archive's name and sha256).
     be140096fc276bf49ecc1e4342add7fa662735aafd6cbbff0f791fb389c59a33  winecoreaudio-winecx-11.23.so
     3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47  mmdevapi-winecx-11.23.dll
     1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695  mmdevapi-winecx-11.23-i386.dll
-    41fe84a2df8e7bcbe98948b89e18ca4d12e0d708ba15458dca8a26a5a308275c  winmm-winecx-11.23.dll
-    024c207ccc35cee3cfee88400c46a2a6caace953dc61e98bc0d9cdb743bfaaa7  winmm-winecx-11.23-i386.dll
+    043cd0f0bb902533c9cbf50468accb37b4da68f437863e24a7de5070c2426d24  winmm-winecx-11.23.dll
+    e31b5471187f60542c54b843840cdf2ba78f4d52ab76e2709420afce5f20f82f  winmm-winecx-11.23-i386.dll
     dff04a5d205a99c3bf311d35a9fce55d9df9bc1b091e5a7558eafd081be95c07  ws2_32-winecx-11.23.dll
 
   WineCX 11.17 (winecx e0aa380780b73e20fabcfe78fd42713b94929a53, runtime 4.7.3):
