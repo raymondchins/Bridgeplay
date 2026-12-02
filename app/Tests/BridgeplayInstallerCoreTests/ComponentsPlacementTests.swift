@@ -108,6 +108,17 @@ struct ComponentsPlacementTests {
         #expect(text(f.support.appending(path: "gamecontrollerdb.txt")) != nil)
     }
 
+    @Test("A components archive without shipped defaults still installs")
+    func missingShippedDefaults() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        try FileManager.default.removeItem(at: f.source.appending(path: "config/gamefixes-default"))
+
+        try placement(f, Calls()).place()
+
+        #expect(!InstallerComponents.needed(home: f.home, applications: f.applications))
+    }
+
     @Test("Steam is installed first only when Applications has none")
     func steamWhenMissing() throws {
         let f = try fixture(steam: false)
