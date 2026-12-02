@@ -91,13 +91,39 @@ struct WinecxUpgradeTests {
     func olderReleasesStay() throws {
         let current = try #require(FreeEngineWinecx.currentTool)
         #expect(!FreeEngineWinecx.olderTools.contains(current))
-        #expect(FreeEngineWinecx.previousTool == FreeEngineWinecx.releases.dropFirst().first?.runner.tools.first?.name)
-        let tools = SupportedRunners.tools(for: FreeEngineWinecx.releases.map(\.runner)).map(\.name)
+        #expect(FreeEngineWinecx.previousTool == FreeEngineWinecx.upgradePath.dropFirst().first?.runner.tools.first?.name)
+        let tools = SupportedRunners.tools(for: FreeEngineWinecx.upgradePath.map(\.runner)).map(\.name)
         #expect(Set(tools) == FreeEngineWinecx.olderTools.union([current]))
         for release in FreeEngineWinecx.releases {
             #expect(SupportedRunners.build(id: release.build) == release.runner)
             #expect(!NtdllPatcher.patches(for: release.runner).isEmpty)
         }
+    }
+
+    // A candidate newer than current is installed only by name and never moves anyone.
+    @Test("A candidate release is installable beside the others but never offered or made the default")
+    func candidateIsOptIn() throws {
+        for candidate in FreeEngineWinecx.candidates {
+            #expect(FreeEngineWinecx.releases.contains { $0.build == candidate.build })
+            #expect(!FreeEngineWinecx.upgradePath.contains { $0.build == candidate.build })
+            let tool = try #require(candidate.runner.tools.first?.name)
+            #expect(!FreeEngineWinecx.olderTools.contains(tool))
+            #expect(tool != FreeEngineWinecx.currentTool && tool != FreeEngineWinecx.previousTool)
+            // Set up alone, or beside an older release, it offers nothing.
+            #expect(WinecxUpgrade.offer(installs: [Self.engine(candidate.build)]) == nil)
+            #expect(SupportedRunners.toolPreference.last == tool)
+        }
+    }
+
+    @Test("--setup-winecx installs the current release, or the one --build names")
+    func setupCommandRelease() {
+        #expect(SetupWinecxCommand.release(arguments: ["app", "--setup-winecx"])?.build == FreeEngineWinecx.current.build)
+        for release in FreeEngineWinecx.releases {
+            #expect(SetupWinecxCommand.release(arguments: ["app", "--setup-winecx", "--build", release.build])?.build
+                == release.build)
+        }
+        #expect(SetupWinecxCommand.release(arguments: ["app", "--setup-winecx", "--build", "winecx-9.99"]) == nil)
+        #expect(SetupWinecxCommand.release(arguments: ["app", "--setup-winecx", "--build"]) == nil)
     }
 
     @Test("A failed install of the current release leaves the older engine as it was")

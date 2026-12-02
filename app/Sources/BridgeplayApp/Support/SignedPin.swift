@@ -19,6 +19,9 @@ enum SignedPin {
         // win32u-winecx-11.17.so
         "b012382d09b2ff1b3c0750d93867f72dd04a7c902bc4179be406b6c558ab162d":
             "656c033cb8aa1c8b55117d68047e0d4c39aa0be90db60f366d54a1059abb2988",
+        // win32u-winecx-11.23.so
+        "73be648ace9b1879d706c62db2b33cfe3692fd6c287b89bab16ff1b3c63f1cc1":
+            "74b63614bb81429a40c82d5d85a40b6bf05cefae665ec19eb50591aab424b0ed",
         // winebus-winecx-11.15.so
         "1bc53184f5d026ab84a26cf6ef721348fc3b028c019ff969e69eb6cf9b9d1af9":
             "e57838d1adb71daf921748f2f9591cdcd2d25631a02b84cb9dddd9a110d81b27",
@@ -28,12 +31,18 @@ enum SignedPin {
         // winecoreaudio-winecx-11.17.so
         "680b267e8cf41af0868de4adf7f6760615a434a4be06b4ab0cfeece2d9240faa":
             "8a4888b841096cd321d0127a4831605125b38c6e634bdd0418db7b02dbe58c3a",
+        // winecoreaudio-winecx-11.23.so
+        "4260a8af52e263ebd566bbc8b6bf2d866564e9f957b72d97588e752e3903f17f":
+            "ee8f8e36fa732dcb503306288692b5c9f85ba47c2591a83b4f068d8aef7d6399",
         // winemac-winecx-11.15.so
         "76d8f93839386f37e8badf0c82bb31b5ead22ac580f17896f9d2a729af0fc147":
             "bb78304668d8e4098602285e7c0e4061aec627a8ab687aa576092fd2d82765bd",
         // winemac-winecx-11.17.so
         "aa192f846ad15d56de200fc92752eaf2d455700846ae2cf1ccc7b27b535f1c00":
             "2961137b297518ab99ca11f65d00388d3521bd1e9f7a118219f7617523dc841b",
+        // winemac-winecx-11.23.so
+        "452bb471f3af18bef1df3ad6379c6ec4d247c5b9133478f7e90c72ef8fc7deba":
+            "badbf9458b0e3f4ef213ff791b31da35c6078aa38c41a1416dc019ee37ef327e",
         // winemac-winehq-11.15.so
         "d95fe40b6321ba8a34933a6b394af6d75547220a7168896c357af3a32377b08f":
             "fe3188214322d862ca54761fd9ab70b95afe5b670684a99284dd0b0b5101c383",
