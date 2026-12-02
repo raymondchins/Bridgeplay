@@ -50,10 +50,16 @@ acf() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*\"\(.*\)\"[[:space:]]*$/\1/p" "
 NAME="$(acf name)"
 # A game with a native Mac version stays native: running it through Bridgeplay makes Steam
 # swap the Windows depot in over the Mac install.
-MAC_APPS="$("$NP/appinfo" "$SUP/Steam/appcache/appinfo.vdf" --platforms 2>/dev/null | sed -n 's/^mac=//p')"
-[ -n "$MAC_APPS" ] || { echo "can't read Steam's platform list with $NP/appinfo; not launching" >&2; exit 64; }
+PLATFORMS="$("$NP/appinfo" "$SUP/Steam/appcache/appinfo.vdf" --platforms 2>/dev/null)" || PLATFORMS=""
+MAC_APPS="$(printf '%s\n' "$PLATFORMS" | sed -n 's/^mac=//p')"
+WIN_APPS="$(printf '%s\n' "$PLATFORMS" | sed -n 's/^windows=//p')"
 case ",$MAC_APPS," in
   *",$APPID,"*) echo "$NAME ($APPID) has a native Mac version; it is never run through Bridgeplay" >&2; exit 64 ;;
+esac
+# Only a game Steam lists as Windows (and not Mac) runs; an unknown game could be native.
+case ",$WIN_APPS," in
+  *",$APPID,"*) ;;
+  *) echo "can't confirm $NAME ($APPID) is Windows-only from Steam's platform list; not launching" >&2; exit 64 ;;
 esac
 INSTALLDIR="$STEAMAPPS/common/$(acf installdir)"
 PFX="$STEAMAPPS/compatdata/$APPID/pfx"
