@@ -162,6 +162,7 @@ g1check:
 .PHONY: np-test-batch-check
 np-test-batch-check:
 	@sh scripts/tests/np-test-batch.sh
+	@sh scripts/tests/np-test-game-native.sh
 
 .PHONY: seedcheck
 seedcheck:
