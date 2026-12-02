@@ -801,6 +801,22 @@ static void tool_list_cases(void) {
           "the fallback is the first configured tool");
     check(np_compat_fex_tools(fex, 3) == 0, "a list with no FEX tool has no FEX names");
 
+    f = fopen(path, "w");
+    if (!f) {
+        check(0, "the opt-in tool list fixture can be written");
+        return;
+    }
+    fputs("bridgeplay-proton-winecx-11.23\twinecx-11.23\trosetta\tWineCX 11.23\topt-in\n", f);
+    fclose(f);
+    kept = np_compat_load_tool_list(path, "/tools");
+    unlink(path);
+    check(kept == 1 && g_tools[0].opt_in, "the opt-in tool stays registered in the tool list");
+    check(strcmp(np_compat_fallback_tool_name(), TOOL_DIR_NAME) == 0,
+          "an opt-in tool does not become the fallback name");
+    mgr = build_manager(1, -1);
+    *(const char **)(entries + COMPAT_TOOL_NAME_OFF) = "bridgeplay-proton-winecx-11.23";
+    check(np_compat_registered_tool(mgr) == NULL, "an opt-in tool is skipped for unmapped apps");
+
     check(np_compat_load_tool_list("out/compatcheck-missing", "/tools") == 0
           && !g_tool_list_present, "a missing list keeps no tools and says so");
 }

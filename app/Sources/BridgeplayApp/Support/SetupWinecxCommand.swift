@@ -53,7 +53,7 @@ enum SetupWinecxCommand {
 
             if !isCurrent {
                 say(String(localized: "\(release.runner.releaseVersion) is set up beside the current WineCX; Steam's default compatibility tool is unchanged."))
-                if let tool = release.runner.tools.first?.name {
+                if let tool = release.runner.tools.first?.display {
                     say(String(localized: "Pick \(tool) per game in Steam (Properties, Compatibility) after restarting Steam."))
                 }
                 return 0

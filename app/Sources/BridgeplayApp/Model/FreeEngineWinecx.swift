@@ -114,6 +114,7 @@ enum FreeEngineWinecx {
     // never made Steam's default, never offered as an upgrade. It becomes `current` once it is
     // verified on real games.
     static let candidates = [v1123]
+    static let candidateToolNames = Set(candidates.flatMap { $0.runner.tools.map(\.name) })
     // The releases a user is moved along, newest first (WinecxUpgrade, SteamDefaultTool).
     static let upgradePath = [current, previous]
     static let releases = upgradePath + candidates
@@ -421,19 +422,19 @@ enum FreeEngineWinecx {
         audio: [
             WinecxBundledFile(resource: "winecoreaudio-winecx-11.23", ext: "so",
                               path: "lib/wine/x86_64-unix/winecoreaudio.so",
-                              sha256: "6878c2f825c782bdf8297dde82ea1c45dc22e55d28b9cb19869f37fcd9f8ff40"),
+                              sha256: "be140096fc276bf49ecc1e4342add7fa662735aafd6cbbff0f791fb389c59a33"),
             WinecxBundledFile(resource: "mmdevapi-winecx-11.23", ext: "dll",
                               path: "lib/wine/x86_64-windows/mmdevapi.dll",
                               sha256: "3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47"),
             WinecxBundledFile(resource: "winmm-winecx-11.23", ext: "dll",
                               path: "lib/wine/x86_64-windows/winmm.dll",
-                              sha256: "b6b7001d31c8ef4215e2fe43eab86f5ddaa586f81f5d663a6ccf01a35aabc293"),
+                              sha256: "e9e0f5d8d46191083165ca7a2b9487f39537b4ad2403bef0f4d48ce095a4fd94"),
             WinecxBundledFile(resource: "mmdevapi-winecx-11.23-i386", ext: "dll",
                               path: "lib/wine/i386-windows/mmdevapi.dll",
                               sha256: "1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695"),
             WinecxBundledFile(resource: "winmm-winecx-11.23-i386", ext: "dll",
                               path: "lib/wine/i386-windows/winmm.dll",
-                              sha256: "448e67cfe2a09ba591bf3dc91d1c695761a1098a0fb99c187da6eb988a40265c"),
+                              sha256: "3e57f23cccb2d4c95409d40b96dbd6499a7518d04bf4e09d56bccac43e82fa75"),
         ],
         // d3dx11-patch/ and d3dx9-patch/, both arches. The d3dx11 fallbacks are runtime 4.9.0's own.
         d3dx: [
@@ -478,7 +479,7 @@ enum FreeEngineWinecx {
                               sha256: "3c7222d8b3b6de8a384d2a1bfe681fe102251b520039d206aa973e109c480980"),
             WinecxBundledFile(resource: "ntdll-winecx-11.23", ext: "so",
                               path: "lib/wine/x86_64-unix/ntdll.so",
-                              sha256: "0c55ac15f76b9099bd62d8eedae11ea4d7e796c67f95684680ada5f345b1fb74"),
+                              sha256: "6a096a42706523be32263b0f6a9a488bb682e1178ff9f1fb235885c9354c227c"),
         ],
         rockstar: v1117.rockstar,
         dxmt: v1117.dxmt,

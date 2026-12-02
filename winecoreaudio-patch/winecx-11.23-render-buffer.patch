@@ -1,5 +1,5 @@
 diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaudio.c
-index b8e600f..40b046d 100644
+index b8e600f..b8ae54c 100644
 --- a/dlls/winecoreaudio.drv/coreaudio.c
 +++ b/dlls/winecoreaudio.drv/coreaudio.c
 @@ -165,7 +165,7 @@ static AudioObjectPropertyScope get_scope(EDataFlow flow)
@@ -63,16 +63,17 @@ index b8e600f..40b046d 100644
      OSStatus sc;
      UniChar *ptr;
  
-@@ -239,7 +249,7 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
+@@ -239,7 +249,8 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
      sc = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, &default_id);
      if(sc != noErr){
          WARN("Getting _DefaultInputDevice property failed: %x\n", (int)sc);
 -        default_id = -1;
 +        default_id = kAudioObjectUnknown;
++        complete = FALSE;
      }
  
      addr.mSelector = kAudioHardwarePropertyDevices;
-@@ -269,11 +279,14 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
+@@ -269,11 +280,14 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
          return STATUS_SUCCESS;
      }
  
@@ -88,7 +89,7 @@ index b8e600f..40b046d 100644
  
          addr.mSelector = kAudioObjectPropertyName;
          size = sizeof(CFStringRef);
-@@ -281,6 +294,7 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
+@@ -281,6 +295,7 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
          if(sc != noErr){
              WARN("Unable to get _Name property for device %u: %x\n",
                   (unsigned int)devices[i], (int)sc);
@@ -96,7 +97,7 @@ index b8e600f..40b046d 100644
              continue;
          }
  
-@@ -290,9 +304,12 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
+@@ -290,9 +305,12 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
          if(sc != noErr){
              WARN("Unable to get UID property for device %u: %x\n",
                   (unsigned int)devices[i], (int)sc);
@@ -109,7 +110,7 @@ index b8e600f..40b046d 100644
          info[params->num++].id = devices[i];
      }
      free(devices);
-@@ -335,7 +352,9 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
+@@ -335,7 +353,9 @@ static NTSTATUS unix_get_endpoint_ids(void *args)
          params->size = needed;
          params->result = HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER);
      }
@@ -120,7 +121,7 @@ index b8e600f..40b046d 100644
  
      return STATUS_SUCCESS;
  }
-@@ -1280,7 +1299,7 @@ static void move_stream_to_device(struct coreaudio_stream *stream, AudioDeviceID
+@@ -1280,7 +1300,7 @@ static void move_stream_to_device(struct coreaudio_stream *stream, AudioDeviceID
      AudioComponentInstance unit, mixer = NULL;
      AudioComponentInstance old_unit = stream->unit, old_mixer = stream->mixer_unit;
      AURenderCallbackStruct callback = {ca_render_cb, stream};
@@ -129,7 +130,7 @@ index b8e600f..40b046d 100644
      AudioStreamBasicDescription dev_desc;
      OSStatus sc;
  
-@@ -1289,6 +1308,7 @@ static void move_stream_to_device(struct coreaudio_stream *stream, AudioDeviceID
+@@ -1289,6 +1309,7 @@ static void move_stream_to_device(struct coreaudio_stream *stream, AudioDeviceID
  
      if(SUCCEEDED(get_device_period_frame_range(dev_id, eRender, &min_frames, &max_frames)))
          period_frames = max(min_frames, min(period_frames, max_frames));
@@ -137,7 +138,7 @@ index b8e600f..40b046d 100644
      set_device_period_frame_size(dev_id, eRender, period_frames);
  
      if(!(unit = get_audiounit(eRender, dev_id))) return;
-@@ -1355,9 +1375,6 @@ static void follow_default_device(struct coreaudio_stream *stream)
+@@ -1355,9 +1376,6 @@ static void follow_default_device(struct coreaudio_stream *stream)
      };
      OSStatus sc;
  
@@ -147,7 +148,7 @@ index b8e600f..40b046d 100644
      pthread_mutex_lock(&default_follow_mutex);
  
      /* the listener runs on a queue of our own and not on the HAL's
-@@ -1374,6 +1391,10 @@ static void follow_default_device(struct coreaudio_stream *stream)
+@@ -1374,6 +1392,10 @@ static void follow_default_device(struct coreaudio_stream *stream)
      }
  
      if(default_follow_queue){
@@ -158,7 +159,7 @@ index b8e600f..40b046d 100644
          stream->follows_default = TRUE;
          list_add_tail(&default_follow_streams, &stream->default_entry);
      }
-@@ -1397,6 +1418,7 @@ static NTSTATUS unix_create_stream(void *args)
+@@ -1397,6 +1419,7 @@ static NTSTATUS unix_create_stream(void *args)
      unsigned int min_period_frames, max_period_frames;
      struct coreaudio_stream *stream;
      AURenderCallbackStruct input;
@@ -166,7 +167,7 @@ index b8e600f..40b046d 100644
      OSStatus sc;
      SIZE_T size;
  
-@@ -1424,6 +1446,8 @@ static NTSTATUS unix_create_stream(void *args)
+@@ -1424,6 +1447,8 @@ static NTSTATUS unix_create_stream(void *args)
      stream->flow = params->flow;
      stream->flags = params->flags;
      stream->share = params->share;
@@ -175,7 +176,7 @@ index b8e600f..40b046d 100644
  
      if (FAILED(params->result = get_device_period_frame_range(stream->dev_id, stream->flow,
                                                                &min_period_frames,
-@@ -1432,7 +1456,12 @@ static NTSTATUS unix_create_stream(void *args)
+@@ -1432,7 +1457,12 @@ static NTSTATUS unix_create_stream(void *args)
  
      stream->period_frames = max(min_period_frames, min(stream->period_frames, max_period_frames));
      stream->period = muldiv(stream->period_frames, 10000000, stream->fmt->nSamplesPerSec);
@@ -189,7 +190,7 @@ index b8e600f..40b046d 100644
          goto end;
  
      stream->bufsize_frames = muldiv(params->duration, stream->fmt->nSamplesPerSec, 10000000);
-@@ -1510,7 +1539,7 @@ static NTSTATUS unix_create_stream(void *args)
+@@ -1510,7 +1540,7 @@ static NTSTATUS unix_create_stream(void *args)
          stream->cap_bufsize_frames = muldiv(params->duration, stream->dev_desc.mSampleRate, 10000000);
          stream->cap_buffer = malloc(stream->cap_bufsize_frames * stream->fmt->nBlockAlign);
      }

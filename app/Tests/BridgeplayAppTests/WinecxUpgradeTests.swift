@@ -107,6 +107,10 @@ struct WinecxUpgradeTests {
             #expect(FreeEngineWinecx.releases.contains { $0.build == candidate.build })
             #expect(!FreeEngineWinecx.upgradePath.contains { $0.build == candidate.build })
             let tool = try #require(candidate.runner.tools.first?.name)
+            let installed = SupportedRunners.tools(for: [candidate.runner])
+            #expect(CompatToolList.contents(installed).hasSuffix("\topt-in\n"))
+            #expect(SteamDefaultTool.successor(of: "bridgeplay-proton-winecx-11.17",
+                                              installed: [tool], toolExists: { _ in false }) == nil)
             #expect(!FreeEngineWinecx.olderTools.contains(tool))
             #expect(tool != FreeEngineWinecx.currentTool && tool != FreeEngineWinecx.previousTool)
             // Set up alone, or beside an older release, it offers nothing.

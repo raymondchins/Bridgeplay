@@ -176,7 +176,8 @@ enum SteamDefaultTool {
     static func successor(of name: String, installed: [String], toolExists: (String) -> Bool) -> String? {
         guard let gone = family(name), !toolExists(name) else { return nil }
         let candidates = installed.compactMap { tool -> (name: String, build: Substring)? in
-            guard let candidate = family(tool), candidate.name == gone.name,
+            guard !FreeEngineWinecx.candidateToolNames.contains(tool),
+                  let candidate = family(tool), candidate.name == gone.name,
                   candidate.build.compare(gone.build, options: .numeric) != .orderedAscending
             else { return nil }
             return (tool, candidate.build)

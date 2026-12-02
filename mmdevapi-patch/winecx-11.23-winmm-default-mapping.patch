@@ -1,5 +1,5 @@
 diff --git a/dlls/winmm/waveform.c b/dlls/winmm/waveform.c
-index 5b9134d..3f0c550 100644
+index 5b9134d..70b33f4 100644
 --- a/dlls/winmm/waveform.c
 +++ b/dlls/winmm/waveform.c
 @@ -517,7 +517,7 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
@@ -73,7 +73,33 @@ index 5b9134d..3f0c550 100644
      return S_FALSE;
  }
  
-@@ -730,6 +726,8 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
+@@ -698,6 +694,8 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
+     info.handle = device->handle;
+     info.flags = (device->cb_info.flags << 16) | WAVE_FORMAT_DIRECT;
+ 
++    /* Keep the old format alive until the reopen has copied it. */
++    device->orig_fmt = NULL;
+     if(is_out){
+         WOD_Close((HWAVEOUT)device->handle);
+         device->parent = read_map(g_out_map, 0);
+@@ -708,14 +706,14 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
+         mr = WID_Open(&info);
+     }
+ 
++    free(info.format);
++
+     if(mr != MMSYSERR_NOERROR){
+         ERR("Opening new default device failed! %u\n", mr);
+         LeaveCriticalSection(&device->lock);
+         return E_FAIL;
+     }
+ 
+-    free(info.format);
+-
+     if(!stopped){
+         if(is_out)
+             WOD_PushData(device);
+@@ -730,6 +728,8 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
  static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
          EDataFlow flow, ERole role, const WCHAR *device_id)
  {
@@ -82,7 +108,7 @@ index 5b9134d..3f0c550 100644
      UINT i;
  
      TRACE("%u %u %s\n", flow, role, wine_dbgstr_w(device_id));
-@@ -739,16 +737,16 @@ static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
+@@ -739,16 +739,16 @@ static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
  
      EnterCriticalSection(&g_devthread_lock);
  
@@ -109,7 +135,7 @@ index 5b9134d..3f0c550 100644
  
      LeaveCriticalSection(&g_devthread_lock);
  
-@@ -786,10 +784,6 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
+@@ -786,10 +786,6 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
      if(FAILED(hr))
          goto exit;
  
@@ -120,7 +146,7 @@ index 5b9134d..3f0c550 100644
      hr = WINMM_EnumDevices(&g_out_mmdevices, &g_out_map, &g_outmmdevices_count, &g_out_voicecom_id,
              eRender, g_devenum);
      if(FAILED(hr)){
-@@ -805,6 +799,26 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
+@@ -805,6 +801,26 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
          goto exit;
      }
  

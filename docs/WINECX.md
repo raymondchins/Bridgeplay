@@ -380,7 +380,7 @@ files: `winemac-patch/winecx-11.23-d3dmetal-retina.patch` (Wine 11.23 replaced t
 `macdrv_*` typedefs in `macdrv_cocoa.h`, so the three proxy externs take `WineMetalView *`),
 `mmdevapi-patch/winecx-11.23-follow-system-default.patch` (commits endpoint states and the
 default together after a complete scan), `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch`
-(registers for notifications after both endpoint maps are ready), `ws2_32-patch/winecx-11.23-own-hostname.patch`
+(registers for notifications after both endpoint maps are ready and keeps the playback format alive during reroute), `ws2_32-patch/winecx-11.23-own-hostname.patch`
 (filters the DNS-only path too), and `winecoreaudio-patch/winecx-11.23-render-buffer.patch`
 (over winecx-gptk's `0005`, keeps the half-period buffer on output moves and flags incomplete scans).
 `ntdll-patch/winecx-11.23-fiber-signal.patch` layers over winecx-gptk's `0001` and preserves
@@ -670,14 +670,14 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `wintrust-winecx-11.23.dll` | `ngx-signer-patch/` | `ade87eb447a20fa06b93807c3747d5e107f4539fb95105681735b1a5a40b6529` | `FreeEngineWinecx.v1123.nvidia` |
 | `win32u-winecx-11.23.so` | `win32u-patch/patch-driver-version.sh` | `73be648ace9b1879d706c62db2b33cfe3692fd6c287b89bab16ff1b3c63f1cc1` | `FreeEngineWinecx.v1123.nvidia` |
 | `wined3d-winecx-11.23.dll` | `wined3d-patch/` | `34a5c8eca72d266fa255a89d4e6b68a0f7cf0e4ef3b0e443671b41305ddefa31` | `FreeEngineWinecx.v1123.nvidia` |
-| `winecoreaudio-winecx-11.23.so` | `winecoreaudio-patch/` over winecx-gptk `0005` | `6878c2f825c782bdf8297dde82ea1c45dc22e55d28b9cb19869f37fcd9f8ff40` | `FreeEngineWinecx.v1123.audio` |
+| `winecoreaudio-winecx-11.23.so` | `winecoreaudio-patch/` over winecx-gptk `0005` | `be140096fc276bf49ecc1e4342add7fa662735aafd6cbbff0f791fb389c59a33` | `FreeEngineWinecx.v1123.audio` |
 | `mmdevapi-winecx-11.23.dll` | `mmdevapi-patch/winecx-11.23-follow-system-default.patch` over winecx-gptk `0006` | `3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47` | `FreeEngineWinecx.v1123.audio` |
-| `winmm-winecx-11.23.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `b6b7001d31c8ef4215e2fe43eab86f5ddaa586f81f5d663a6ccf01a35aabc293` | `FreeEngineWinecx.v1123.audio` |
+| `winmm-winecx-11.23.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `e9e0f5d8d46191083165ca7a2b9487f39537b4ad2403bef0f4d48ce095a4fd94` | `FreeEngineWinecx.v1123.audio` |
 | `mmdevapi-winecx-11.23-i386.dll` | `mmdevapi-patch/winecx-11.23-follow-system-default.patch` over winecx-gptk `0006` | `1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695` | `FreeEngineWinecx.v1123.audio` |
-| `winmm-winecx-11.23-i386.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `448e67cfe2a09ba591bf3dc91d1c695761a1098a0fb99c187da6eb988a40265c` | `FreeEngineWinecx.v1123.audio` |
+| `winmm-winecx-11.23-i386.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `3e57f23cccb2d4c95409d40b96dbd6499a7518d04bf4e09d56bccac43e82fa75` | `FreeEngineWinecx.v1123.audio` |
 | `ws2_32-winecx-11.23.dll` | `ws2_32-patch/winecx-11.23-own-hostname.patch` | `dff04a5d205a99c3bf311d35a9fce55d9df9bc1b091e5a7558eafd081be95c07` | `FreeEngineWinecx.v1123.network` |
 | `kernel32-winecx-11.23.dll` | `hide-wine-exports-patch/` | `5fb3a10309627934c9a6ab2024e7d6ce7eac7088d346c6c9cf77dfb99df07602` | `FreeEngineWinecx.v1123.loader` |
-| `ntdll-winecx-11.23.so` | `ntdll-patch/winecx-11.23-fiber-signal.patch` over winecx-gptk `0001` | `0c55ac15f76b9099bd62d8eedae11ea4d7e796c67f95684680ada5f345b1fb74` | `FreeEngineWinecx.v1123.loader` |
+| `ntdll-winecx-11.23.so` | `ntdll-patch/winecx-11.23-fiber-signal.patch` over winecx-gptk `0001` | `6a096a42706523be32263b0f6a9a488bb682e1178ff9f1fb235885c9354c227c` | `FreeEngineWinecx.v1123.loader` |
 | `kernelbase-winecx-11.23.dll` | `hide-wine-exports-patch/` over winecx-gptk `0001` | `3c7222d8b3b6de8a384d2a1bfe681fe102251b520039d206aa973e109c480980` | `FreeEngineWinecx.v1123.loader` |
 | `d3dx11_43-winecx-11.23.dll` | `d3dx11-patch/` | `509d730030794867c34c12c76e219d437f52566add2fde80b4c2b4e0b396f13d` | `FreeEngineWinecx.v1123.d3dx` |
 | `d3dx11_43-winecx-11.23-i386.dll` | `d3dx11-patch/` | `5aec57a1451d06cd88e43f8f07b53c534b5e037754aa9588a7ab923e8b51dfd7` | `FreeEngineWinecx.v1123.d3dx` |
