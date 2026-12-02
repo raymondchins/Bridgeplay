@@ -412,8 +412,8 @@ private final class Carry {
         }
     }
 
-    private func entries(in folder: URL) throws -> Set<String> {
-        Set(try fm.contentsOfDirectory(atPath: folder.path(percentEncoded: false)))
+    private func entries(in folder: URL) throws -> [String] {
+        try fm.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
     }
 
     private func matches(_ source: URL, _ target: URL) -> Bool {
@@ -427,8 +427,9 @@ private final class Carry {
             guard let children = try? entries(in: source) else { return false }
             return children.allSatisfy { matches(source.appending(path: $0), target.appending(path: $0)) }
         case .symbolicLink:
-            guard let points = try? fm.destinationOfSymbolicLink(atPath: src) else { return false }
-            return points == (try? fm.destinationOfSymbolicLink(atPath: dst))
+            guard let oldLink = try? fm.destinationOfSymbolicLink(atPath: src),
+                  let newLink = try? fm.destinationOfSymbolicLink(atPath: dst) else { return false }
+            return oldLink.utf8.elementsEqual(newLink.utf8)
         case .regular:
             return fm.contentsEqual(atPath: src, andPath: dst)
         default:
