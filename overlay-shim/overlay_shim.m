@@ -236,7 +236,11 @@ static int interpose(Class target, const char *selector_name, IMP replacement, I
 	if (method == NULL)
 		return 0;
 
-	*previous = method_getImplementation(method);
+	// Already ours: saving it as the original would make the hook call itself.
+	IMP current = method_getImplementation(method);
+	if (current == replacement)
+		return 0;
+	*previous = current;
 	method_setImplementation(method, replacement);
 	return 1;
 }
@@ -272,19 +276,23 @@ static Class encoder_class;
 static Class drawable_class;
 static Class mtl4_queue_class;
 
+// Render threads race to the first queue, buffer or encoder: only one may claim a stage.
+static os_unfair_lock stage_lock = OS_UNFAIR_LOCK_INIT;
+
 static int stage_claimed(Class seen, Class *held, const char *stage)
 {
-	if (*held == seen)
-		return 0;
+	os_unfair_lock_lock(&stage_lock);
+	Class first = *held;
+	if (first == Nil)
+		*held = seen;
+	os_unfair_lock_unlock(&stage_lock);
 
-	if (*held != Nil) {
+	if (first == Nil)
+		return 1;
+	if (first != seen)
 		shim_log("overlay_shim stage_claimed: second %s class %s, first was %s\n",
-		        stage, class_getName(seen), class_getName(*held));
-		return 0;
-	}
-
-	*held = seen;
-	return 1;
+		        stage, class_getName(seen), class_getName(first));
+	return 0;
 }
 
 static int bench_wanted(void); // bench.m
