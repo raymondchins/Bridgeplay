@@ -101,6 +101,7 @@ import ctypes
 import filecmp
 import os
 import stat
+import subprocess
 import sys
 
 live, expected, identity, replacement, displaced = sys.argv[1:]
@@ -122,6 +123,12 @@ def matches(path):
     except OSError:
         return False
 
+def check_closed(path):
+    # A writer that opened the live name before the rename can still hold its inode.
+    opened = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fp", "--", path], capture_output=True)
+    if opened.returncode != 1 or opened.stdout or opened.stderr:
+        raise RuntimeError(f"could not verify the displaced gamefix is closed: {path}")
+
 try:
     if not expected:
         move(replacement, live, RENAME_EXCL)
@@ -130,11 +137,14 @@ try:
             raise RuntimeError("gamefix changed")
         if replacement:
             move(replacement, live, RENAME_SWAP)
+            if displaced:
+                check_closed(replacement)
             if not matches(replacement):
                 move(replacement, live, RENAME_SWAP)
                 raise RuntimeError("gamefix changed during exchange")
         else:
             move(live, displaced, RENAME_EXCL)
+            check_closed(displaced)
             if not matches(displaced):
                 move(displaced, live, RENAME_EXCL)
                 raise RuntimeError("gamefix changed during removal")
@@ -150,7 +160,7 @@ cleanup() {
     replacement=""
     [ ! -f "$FIX_STAGE/orig.conf" ] || replacement="$FIX_STAGE/override"
     if ! replace_fix "$FIX_STAGE/expected" "$override_id" "$replacement" "$FIX_STAGE/displaced"; then
-      echo "could not restore $FIX; recovery files are in $FIX_STAGE" >&2
+      echo "gamefix cleanup needs attention for $FIX; recovery files are in $FIX_STAGE" >&2
       return 1
     fi
   fi

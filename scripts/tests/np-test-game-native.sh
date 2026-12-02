@@ -81,9 +81,25 @@ exec /usr/bin/python3 "$@"
 EOF
 cat > "$work/bin/open" <<'EOF'
 #!/bin/sh
-cp "$HOME/Library/Application Support/bridgeplay/gamefixes/100.conf" "$HOME/opened"
+fix="$HOME/Library/Application Support/bridgeplay/gamefixes/100.conf"
+cp "$fix" "$HOME/opened"
 if [ "${EDIT_FIX:-0}" = 1 ]; then
-  printf 'USER=edit\n' >> "$HOME/Library/Application Support/bridgeplay/gamefixes/100.conf"
+  printf 'USER=edit\n' >> "$fix"
+fi
+if [ "${LATE_EDIT:-0}" = 1 ]; then
+  (
+    exec 3>>"$fix"
+    touch "$HOME/editor-open"
+    i=0
+    while [ ! -e "$HOME/write-edit" ] && [ "$i" -lt 600 ]; do
+      /bin/sleep .05
+      i=$((i + 1))
+    done
+    printf 'USER=late save\n' >&3
+    exec 3>&-
+    touch "$HOME/editor-done"
+  ) </dev/null >/dev/null 2>&1 &
+  until [ -e "$HOME/editor-open" ]; do /bin/sleep .05; done
 fi
 EOF
 cat > "$work/bin/mkdir" <<'EOF'
@@ -182,11 +198,38 @@ if [ "$rc" != 0 ] || [ -e "$fixdir/100.conf" ] || ! grep -qx 'BACKEND=dxmt' "$wo
 fi
 cp "$work/original" "$fixdir/100.conf"
 
+for existing in yes no; do
+  rm -f "$work/opened" "$work/editor-open" "$work/editor-done" "$work/write-edit"
+  if [ "$existing" = yes ]; then
+    captured="$fixdir/.100.test/override"
+  else
+    rm -f "$fixdir/100.conf"
+    captured="$fixdir/.100.test/displaced"
+  fi
+  out="$(LATE_EDIT=1 run 100 --backend dxmt)" && rc=0 || rc=$?
+  touch "$work/write-edit"
+  i=0
+  while [ ! -e "$work/editor-done" ] && [ "$i" -lt 100 ]; do
+    sleep .05
+    i=$((i + 1))
+  done
+  if [ "$rc" != 64 ] || ! grep -qx 'USER=late save' "$captured"; then
+    echo "FAIL late save (existing gamefix: $existing): $rc $out"; fail=1
+  fi
+  if [ "$existing" = yes ] && ! cmp -s "$work/original" "$fixdir/100.conf"; then
+    echo "FAIL late save: original gamefix was not restored"; fail=1
+  elif [ "$existing" = no ] && [ -e "$fixdir/100.conf" ]; then
+    echo "FAIL late save: temporary gamefix is still active"; fail=1
+  fi
+  rm -rf "$fixdir/.100.test"
+done
+cp "$work/original" "$fixdir/100.conf"
+
 rm -f "$work/opened"
 out="$(FAIL_RESTORE=1 run 100 --backend dxmt)" && rc=0 || rc=$?
 if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf"; then
   echo "FAIL recovery after failed restore: $rc $out"; fail=1
 fi
 
-[ "$fail" = 0 ] && echo "np-test-game: 13 passed (platform checks, backup, stop, restore)"
+[ "$fail" = 0 ] && echo "np-test-game: 15 passed (platform checks, backup, stop, restore)"
 exit "$fail"
