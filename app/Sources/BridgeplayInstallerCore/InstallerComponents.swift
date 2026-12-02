@@ -38,16 +38,17 @@ public struct InstallerComponents: Sendable, Equatable {
         self.verificationKey = verificationKey
     }
 
-    /// Needed on a Mac without Game Porting Toolkit in Bridgeplay's (or the older NotProton)
-    /// support folder, or without Steam.
+    /// Needed after an incomplete placement, or when the Mac lacks the toolkit or Steam.
     public static func needed(home: URL = FileManager.default.homeDirectoryForCurrentUser,
                               applications: URL = URL(fileURLWithPath: "/Applications")) -> Bool {
         let support = home.appending(path: "Library/Application Support")
+        let placementFolder = ComponentsPlacement.folder("Application Support", home: home)
+        let pending = FileManager.default.fileExists(atPath: placementFolder.appending(path: ComponentsPlacement.pendingPath).path)
         let gptk = ["bridgeplay", "notproton"].contains {
             FileManager.default.fileExists(atPath: support.appending(path: "\($0)/gptk").path)
         }
         let steam = FileManager.default.fileExists(atPath: applications.appending(path: "Steam.app").path)
-        return !gptk || !steam
+        return pending || !gptk || !steam
     }
 
     /// The signature published beside the archive. For testing an unpublished build, the

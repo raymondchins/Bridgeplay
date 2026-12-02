@@ -427,8 +427,8 @@ final class InstallLock {
     static let name = ".Bridgeplay.app.install.lock"
     private let descriptor: Int32
 
-    init(parent: URL) throws {
-        let path = parent.appending(path: Self.name).path
+    init(parent: URL, name: String = InstallLock.name) throws {
+        let path = parent.appending(path: name).path
         var fd = open(path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)
         let created = fd >= 0
         if created, fchmod(fd, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH) != 0 {

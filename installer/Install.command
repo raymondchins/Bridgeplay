@@ -56,6 +56,33 @@ die()  {
     exit 1
 }
 
+# Stage beside the destination so publishing and restoring are same-volume renames.
+# Keep the previous copy even if the installer is interrupted during publication.
+replace_tree() (
+    local source="$1" target="$2" parent name work staged previous changes
+    parent=${target%/*}
+    name=${target##*/}
+    work=$(mktemp -d "$parent/.$name.install.XXXXXX") || return 1
+    staged="$work/$name"
+    previous="$work/previous"
+    trap 'rm -rf "$staged"; rmdir "$previous" "$work" 2>/dev/null || true' EXIT
+    ditto "$source" "$staged" || return 1
+    [ -d "$staged" ] || return 1
+    changes=$(/usr/bin/rsync -rlnci --delete "$source/" "$staged/") || return 1
+    [ -z "$changes" ] || return 1
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        mkdir "$previous" || return 1
+        say "Salinan sebelumnya: $previous/$name"
+        mv -f "$target" "$previous/" || return 1
+    fi
+    if ! mv -f "$staged" "$parent/"; then
+        if [ ! -e "$target" ] && [ ! -L "$target" ] && { [ -e "$previous/$name" ] || [ -L "$previous/$name" ]; }; then
+            mv -f "$previous/$name" "$parent/"
+        fi
+        return 1
+    fi
+)
+
 # Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
 steam_url="https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg"
 valve_team="MXGJJ98X76"
@@ -110,8 +137,7 @@ if [ "$install_app" = 1 ]; then
         sleep 1
         waited=$((waited + 1))
     done
-    rm -rf /Applications/Bridgeplay.app || die "Bridgeplay lama tidak bisa dihapus dari Applications."
-    ditto "$app_src" /Applications/Bridgeplay.app || die "Bridgeplay gagal disalin ke Applications."
+    replace_tree "$app_src" /Applications/Bridgeplay.app || die "Bridgeplay gagal disalin ke Applications."
     xattr -dr com.apple.quarantine /Applications/Bridgeplay.app 2>/dev/null || true
 fi
 
@@ -146,8 +172,7 @@ mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer"
     || die "Folder Bridgeplay di Library tidak bisa dibuat."
 # A zip made with --no-gptk has no toolkit; the one already on this Mac stays.
 if [ -d "$here/gptk" ]; then
-    rm -rf "$support/gptk" || die "Game Porting Toolkit lama tidak bisa dihapus."
-    ditto "$here/gptk" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
+    replace_tree "$here/gptk" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
 fi
 # Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
 # downloaded again. The WineCX runtime is not in the zip; the app downloads it.
