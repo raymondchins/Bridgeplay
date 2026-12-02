@@ -93,13 +93,13 @@ below for the current archive's name and sha256).
                                   over winecx-gptk-patches/0001 (Hetthicker)
 
   SHA-256 for the rebuilt WineCX 11.23 files:
-    b6c0195a0025b20fb8a554ca6bd81de925b98eb76dbd93be502a7cef26ad25a9  ntdll-winecx-11.23.so
+    19bcf66cf4aebec20b1ebd9f18752351301e941a5447f30120ae8525bc572c87  ntdll-winecx-11.23.so
     ec6552a1316ec79db53e1a0cf492e2c8901ca5482aa0ef4b044076325b77a259  winemac-winecx-11.23.so
     be140096fc276bf49ecc1e4342add7fa662735aafd6cbbff0f791fb389c59a33  winecoreaudio-winecx-11.23.so
     3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47  mmdevapi-winecx-11.23.dll
     1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695  mmdevapi-winecx-11.23-i386.dll
-    51bd85a7330e1cd25bf9c4abee35df88aea6efd8f895bcc7e5846c14d4b0eba3  winmm-winecx-11.23.dll
-    0dac9e95a50c773aba4d16fc7139f0646ad19d26b1c711baf52fd29be31768d5  winmm-winecx-11.23-i386.dll
+    41fe84a2df8e7bcbe98948b89e18ca4d12e0d708ba15458dca8a26a5a308275c  winmm-winecx-11.23.dll
+    024c207ccc35cee3cfee88400c46a2a6caace953dc61e98bc0d9cdb743bfaaa7  winmm-winecx-11.23-i386.dll
     dff04a5d205a99c3bf311d35a9fce55d9df9bc1b091e5a7558eafd081be95c07  ws2_32-winecx-11.23.dll
 
   WineCX 11.17 (winecx e0aa380780b73e20fabcfe78fd42713b94929a53, runtime 4.7.3):
