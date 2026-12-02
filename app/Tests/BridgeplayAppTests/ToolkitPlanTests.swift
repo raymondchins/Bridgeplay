@@ -109,13 +109,24 @@ struct ToolkitPlanTests {
             located: { present ? Self.payload : nil },
             downloads: { [image] },
             importImage: { _ in present = true; return Self.payload },
-            relink: { nil })
+            relink: { nil }, hasEngine: { false })
         #expect(added == SystemStatus.ToolkitAdded(linked: nil, imported: image, failure: nil, found: "/fixture/gptk"))
         #expect(added.message.contains("added"))
         // Already imported earlier: found, not "not found".
         let again = SystemStatus.addGameportingToolkit(located: { Self.payload }, downloads: { [] },
-                                                      importImage: { _ in Self.payload }, relink: { nil })
+                                                      importImage: { _ in Self.payload }, relink: { nil },
+                                                      hasEngine: { false })
         #expect(again.found == "/fixture/gptk" && again.message == added.message)
         #expect(SystemStatus.ToolkitAdded(linked: "/fixture/gptk", found: nil).message.hasPrefix("Game Porting Toolkit linked"))
+    }
+
+    @Test("A WineCX engine is installed but the link fails: reported as a failure, not as waiting for setup")
+    func addLinkFails() {
+        let added = SystemStatus.addGameportingToolkit(located: { Self.payload }, downloads: { [] },
+                                                      importImage: { _ in Self.payload }, relink: { nil },
+                                                      hasEngine: { true })
+        #expect(added.found == nil && added.failure != nil)
+        #expect(added.message.hasPrefix("The Game Porting Toolkit wasn't added."))
+        #expect(!added.message.contains("once the WineCX Engine is set up"))
     }
 }

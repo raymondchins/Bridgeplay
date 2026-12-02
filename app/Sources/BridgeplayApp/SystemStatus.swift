@@ -713,7 +713,8 @@ final class SystemStatus {
         located: () -> WinecxD3DMetal.Payload? = { WinecxD3DMetal.locate() },
         downloads: () -> [URL] = { GPTKImport.candidates() },
         importImage: (URL) throws -> WinecxD3DMetal.Payload = { try GPTKImport.importImage($0) },
-        relink: () -> String? = { SystemStatus.relinkGameportingToolkit() }
+        relink: () -> String? = { SystemStatus.relinkGameportingToolkit() },
+        hasEngine: () -> Bool = { SystemStatus.winecxTrees().contains { FileManager.default.fileExists(atPath: $0.path) } }
     ) -> ToolkitAdded {
         var added = ToolkitAdded()
         if located() == nil, let image = downloads().first {
@@ -725,8 +726,24 @@ final class SystemStatus {
             }
         }
         added.linked = relink()
-        if added.linked == nil { added.found = located()?.libRoot.path(percentEncoded: false) }
+        if added.linked == nil, let payload = located() {
+            // With an engine on disk, no link means the link failed, not that setup is pending.
+            if hasEngine() {
+                added.failure = added.failure ?? String(localized: "It couldn't be linked into the installed WineCX Engine.")
+            } else {
+                added.found = payload.libRoot.path(percentEncoded: false)
+            }
+        }
         return added
+    }
+
+    // Every WineCX release's tree, engine and runner, so each carries the same Direct3D.
+    nonisolated static func winecxTrees(engines: URL = SupportPaths.engines,
+                                        runners: URL = SupportPaths.runners) -> [URL] {
+        FreeEngineWinecx.releases.flatMap { release in
+            [SupportPaths.crossOverRoot(inBundle: FreeEngineWinecx.bundle(for: release, engines: engines)),
+             SupportPaths.clonedRoot(forBuild: release.build, runners: runners)]
+        }
     }
 
     nonisolated static func relinkGameportingToolkit(
@@ -734,13 +751,8 @@ final class SystemStatus {
         runners: URL = SupportPaths.runners,
         roots: [URL] = WinecxD3DMetal.searchRoots()
     ) -> String? {
-        // Every WineCX release on disk, engine and runner, so each carries the same Direct3D.
-        let trees = FreeEngineWinecx.releases.flatMap { release in
-            [SupportPaths.crossOverRoot(inBundle: FreeEngineWinecx.bundle(for: release, engines: engines)),
-             SupportPaths.clonedRoot(forBuild: release.build, runners: runners)]
-        }
         var linked: String?
-        for root in trees {
+        for root in winecxTrees(engines: engines, runners: runners) {
             if let payload = WinecxD3DMetal.refresh(root: root, roots: roots) {
                 linked = linked ?? payload.libRoot.standardizedFileURL.path(percentEncoded: false)
             }
