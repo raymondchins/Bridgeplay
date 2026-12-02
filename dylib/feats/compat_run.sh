@@ -4977,13 +4977,6 @@ if [ -d "$bridge_src" ] && [ -n "$WINEPREFIX" ]; then
     stamp_key "$(bridge_inputs)"
     stamp_put bridge
   fi
-  for f in "$prefix_steam"/*.dll "$prefix_steam"/*.so "$prefix_steam"/*.exe; do
-    [ -f "$f" ] || continue
-    case " $bridge_files " in
-      *" ${f##*/} "*) ;;
-      *) rm -f "$f" && echo "=== pruned stale ${f##*/} ===" >> "$log" 2>&1 ;;
-    esac
-  done
   verify_runner
   if ! install_lsteamclient_trigger; then
     show_alert "Couldn't copy Steam files" "See this prefix's bridgeplay-run.log."

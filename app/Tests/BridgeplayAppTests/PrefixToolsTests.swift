@@ -672,6 +672,7 @@ struct PrefixToolsTests {
     func steamRebuildSelectedTool(keepBackup: Bool) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
         let runners = dir.appending(path: "runners")
         let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
@@ -853,6 +854,12 @@ struct PrefixToolsTests {
             at: pfx.appending(path: "drive_c/users/crossover/Documents"), withDestinationURL: home)
         try Data("0".utf8).write(to: library.compatdata.appending(path: "1574480/notproton-msync"))
         return try #require(PrefixStore.all(libraries: [library]).first)
+    }
+
+    private func makeSkippedContentsMatch(_ prefix: WinePrefix) throws {
+        try FileManager.default.removeItem(at: prefix.pfx.appending(path: "drive_c/windows/vcruntime.dll"))
+        try Data("fresh".utf8).write(to: prefix.pfx.appending(path: "drive_c/windows/system32/ntdll.dll"))
+        try Data((Self.wholeSystemRegistry + "\n").utf8).write(to: prefix.pfx.appending(path: "system.reg"))
     }
 
     @Test("A launch cannot start while a rebuild is running")
@@ -1671,6 +1678,7 @@ struct PrefixToolsTests {
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
 
         let prefix = try usedPrefix(in: dir, home: home)
+        try makeSkippedContentsMatch(prefix)
         let drive = prefix.pfx.appending(path: "drive_c")
         for (path, body) in [
             ("Program Files (x86)/Ubisoft/savegames/1.save", "ubi"),
@@ -1699,6 +1707,19 @@ struct PrefixToolsTests {
         #expect(PrefixStore.backups(of: prefix).isEmpty)
     }
 
+    @Test("A discard rebuild keeps a save in an untouched template directory")
+    func discardRebuildKeepsUnclassifiedSave() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let path = "drive_c/windows/system32/game.sav"
+        try Data("save".utf8).write(to: prefix.pfx.appending(path: path))
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        #expect(try String(contentsOf: backup.appending(path: path), encoding: .utf8) == "save")
+        #expect(!FileManager.default.fileExists(atPath: prefix.pfx.appending(path: path).path(percentEncoded: false)))
+    }
+
     @Test("A discard rebuild keeps the old prefix when Program Files cannot be carried")
     func discardRebuildKeepsBackupOnMiss() throws {
         let fm = FileManager.default
@@ -1708,6 +1729,7 @@ struct PrefixToolsTests {
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
 
         let prefix = try usedPrefix(in: dir, home: home)
+        try makeSkippedContentsMatch(prefix)
         let save = prefix.pfx.appending(path: "drive_c/Program Files/redist/thing.dll")
         try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: save.path(percentEncoded: false))
         defer {

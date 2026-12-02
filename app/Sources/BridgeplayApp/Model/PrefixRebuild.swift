@@ -131,7 +131,10 @@ extension PrefixTools {
         }
         // A miss here keeps the old prefix as the backup instead of blocking the rebuild.
         carry.installedFolders()
-        let discard = !keepBackup && carry.lost.isEmpty
+        let discard = !keepBackup && carry.lost.isEmpty && carry.skippedContentsMatch()
+        if !keepBackup && !discard && carry.lost.isEmpty {
+            AppLog.note("rebuild \(prefix.appID) kept backup, old prefix has contents outside the carry")
+        }
         if !carry.lost.isEmpty {
             AppLog.note("rebuild \(prefix.appID) kept backup, did not carry: \(carry.lost.joined(separator: ", "))")
         }
@@ -313,6 +316,7 @@ extension PrefixTools {
 }
 
 private final class Carry {
+    private static let installed = ["Program Files", "Program Files (x86)", "ProgramData"]
     private let old: URL
     private let fresh: URL
     private let wineUser: String?
@@ -323,6 +327,7 @@ private final class Carry {
     private var carried: Set<String> = []
 
     private var pendingLinks: [(from: URL, to: URL)] = []
+    private var skippedDriveEntries: Set<String> = []
 
     init(from old: URL, to fresh: URL, wineUser: String? = nil) {
         self.old = old
@@ -360,6 +365,7 @@ private final class Carry {
         attempt(source) {
             names = try fm.contentsOfDirectory(atPath: source.path(percentEncoded: false))
         }
+        skippedDriveEntries = template.intersection(names).subtracting(Self.installed + ["users"])
         for name in names where !template.contains(name) {
             let stray = source.appending(path: name)
             let landing = destination.appending(path: name)
@@ -374,11 +380,48 @@ private final class Carry {
 
     // Saves and launchers also live here. Fresh files win, and an old file that differs is parked.
     func installedFolders() {
-        for name in ["Program Files", "Program Files (x86)", "ProgramData"] {
+        for name in Self.installed {
             let source = old.appending(path: "drive_c/\(name)")
             let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey])
-            guard values?.isSymbolicLink != true else { continue }
+            guard values?.isSymbolicLink != true else {
+                skippedDriveEntries.insert(name)
+                continue
+            }
             fill(fresh.appending(path: "drive_c/\(name)"), from: source)
+        }
+    }
+
+    // Leave engine files fresh. Keep the old prefix if an untouched item differs or can't be read.
+    func skippedContentsMatch() -> Bool {
+        guard let names = try? entries(in: old) else { return false }
+        return names.subtracting(["drive_c", "user.reg"]).allSatisfy {
+            matches(old.appending(path: $0), fresh.appending(path: $0))
+        } && skippedDriveEntries.allSatisfy {
+            matches(old.appending(path: "drive_c/\($0)"), fresh.appending(path: "drive_c/\($0)"))
+        }
+    }
+
+    private func entries(in folder: URL) throws -> Set<String> {
+        Set(try fm.contentsOfDirectory(atPath: folder.path(percentEncoded: false)))
+    }
+
+    private func matches(_ source: URL, _ target: URL) -> Bool {
+        guard let sourceType = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType,
+              let targetType = try? target.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType,
+              sourceType == targetType else { return false }
+        let src = source.path(percentEncoded: false)
+        let dst = target.path(percentEncoded: false)
+        switch sourceType {
+        case .directory:
+            guard let children = try? entries(in: source) else { return false }
+            return children.allSatisfy { matches(source.appending(path: $0), target.appending(path: $0)) }
+        case .symbolicLink:
+            guard let points = try? fm.destinationOfSymbolicLink(atPath: src) else { return false }
+            return points == (try? fm.destinationOfSymbolicLink(atPath: dst))
+        case .regular:
+            return fm.contentsEqual(atPath: src, andPath: dst)
+        default:
+            return false
         }
     }
 
