@@ -714,7 +714,7 @@ final class SystemStatus {
         downloads: () -> [URL] = { GPTKImport.candidates() },
         importImage: (URL) throws -> WinecxD3DMetal.Payload = { try GPTKImport.importImage($0) },
         relink: () -> String? = { SystemStatus.relinkGameportingToolkit() },
-        hasEngine: () -> Bool = { SystemStatus.winecxTrees().contains { FileManager.default.fileExists(atPath: $0.path) } }
+        hasEngine: () -> Bool = { FreeEngineStatus.capture(CrossOverSource.discover()).hasWinecx }
     ) -> ToolkitAdded {
         var added = ToolkitAdded()
         if located() == nil, let image = downloads().first {
@@ -727,7 +727,7 @@ final class SystemStatus {
         }
         added.linked = relink()
         if added.linked == nil, let payload = located() {
-            // With an engine on disk, no link means the link failed, not that setup is pending.
+            // With a WineCX Engine installed (as Status counts it), no link means the link failed.
             if hasEngine() {
                 added.failure = added.failure ?? String(localized: "It couldn't be linked into the installed WineCX Engine.")
             } else {
