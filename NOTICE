@@ -58,6 +58,35 @@ provide that source, so Bridgeplay publishes a copy of it alongside the
 patches, built by scripts/package-wine-patch-sources.sh (see the written offer
 below for the current archive's name and sha256).
 
+  WineCX 11.23 (winecx aa8cf4ad623fcd7ae7b822bbba7a147bd96b4f27, runtime 4.9.0),
+  built after the patches dappermint/winecx-gptk a3346710023b42fd169409b8c43e202cb9fafcbc
+  applies to winecx, copied unchanged in winecx-gptk-patches/ (LGPL-2.1-or-later, by
+  Hetthicker, Adam Franke (frankea) and Suresh Hemal; authors in each file):
+    win32u-winecx-11.23.so        win32u-patch/patch-driver-version.sh (binary
+                                  string edit of the runtime's win32u.so)
+    winemac-winecx-11.23.so       winemac-patch/winecx-11.23-d3dmetal-retina.patch
+    winebus-winecx-11.23.sys      winebus-patch/winecx-sdl-mappings.patch
+    winecoreaudio-winecx-11.23.so winecoreaudio-patch/winecx-render-buffer.patch,
+                                  over winecx-gptk-patches/0005 (Adam Franke)
+    mmdevapi-winecx-11.23.dll     mmdevapi-patch/winecx-11.23-follow-system-default.patch,
+                                  over winecx-gptk-patches/0006 (Adam Franke)
+    mmdevapi-winecx-11.23-i386.dll   (same patches)
+    wined3d-winecx-11.23.dll      wined3d-patch/winecx-driver-version.patch
+    ws2_32-winecx-11.23.dll       ws2_32-patch/winecx-11.23-own-hostname.patch
+    d3dx11_43-winecx-11.23.dll    d3dx11-patch/winecx-create-thread-pump.patch
+    d3dx11_43-winecx-11.23-i386.dll  (same patch)
+    d3dx11_42-winecx-11.23.dll    (same patch)
+    d3dx11_42-winecx-11.23-i386.dll  (same patch)
+    d3dx9_41-winecx-11.23.dll     d3dx9-patch/winecx-gather-fragments.patch
+    d3dx9_41-winecx-11.23-i386.dll   (same patch)
+    d3dx9_36-winecx-11.23.dll     (same patch)
+    d3dx9_36-winecx-11.23-i386.dll   (same patch)
+    crypt32-winecx-11.23.dll      ngx-signer-patch/winecx-ngx-signer.patch
+    wintrust-winecx-11.23.dll     ngx-signer-patch/winecx-ngx-signer.patch
+    kernel32-winecx-11.23.dll     hide-wine-exports-patch/winecx-hide-wine-exports.patch
+    kernelbase-winecx-11.23.dll   hide-wine-exports-patch/winecx-hide-wine-exports.patch,
+                                  over winecx-gptk-patches/0001 (Hetthicker)
+
   WineCX 11.17 (winecx e0aa380780b73e20fabcfe78fd42713b94929a53, runtime 4.7.3):
     win32u-winecx-11.17.so        win32u-patch/patch-driver-version.sh (binary
                                   string edit of the runtime's win32u.so)
@@ -168,10 +197,11 @@ binaries it distributes, so Bridgeplay also publishes a copy of the winecx
 source behind the patched Wine files, packed with the patches and recipes by
 scripts/package-wine-patch-sources.sh:
 
-  wine-patch-sources-2d19f09dde5d.tar.gz, sha256
-  193b33d111f9bac6e3f544a219f9fdc8921c2cf4862f5a70d8b12cc78b1c09d2, published on
-  this project's release of the same name. Covers winecx e0aa380780b73e20fabcfe78fd42713b94929a53
-  and 5b45f4564c4f87fa9c0f958733a5e9bb3918a058 (the commits named above) plus the patch
+  wine-patch-sources-0deaa99a1f3b.tar.gz, sha256
+  d7bc9b73ccf1668f702ac226479c04b360400ac83bd42bd5d28b4832e7b180db, published on
+  this project's release of the same name. Covers winecx aa8cf4ad623fcd7ae7b822bbba7a147bd96b4f27,
+  e0aa380780b73e20fabcfe78fd42713b94929a53 and 5b45f4564c4f87fa9c0f958733a5e9bb3918a058
+  (the commits named above) plus the patch
   directories they are built from. Rebuild it (same id and sha256 for the same
   inputs) whenever those pins or patches change, and republish with --publish.
 
