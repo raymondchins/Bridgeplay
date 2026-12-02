@@ -422,6 +422,8 @@ private final class Carry {
               sourceType == targetType else { return false }
         let src = source.path(percentEncoded: false)
         let dst = target.path(percentEncoded: false)
+        // A data-fork comparison does not cover resource forks or other extended attributes.
+        guard listxattr(src, nil, 0, XATTR_NOFOLLOW) == 0 else { return false }
         switch sourceType {
         case .directory:
             guard let children = try? entries(in: source) else { return false }

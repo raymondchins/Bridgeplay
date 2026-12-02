@@ -1721,6 +1721,21 @@ struct PrefixToolsTests {
         #expect(!FileManager.default.fileExists(atPath: prefix.pfx.appending(path: path).path(percentEncoded: false)))
     }
 
+    @Test("A skipped file with a resource fork keeps the old prefix")
+    func discardRebuildKeepsResourceFork() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let path = "drive_c/windows/system32/ntdll.dll"
+        let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
+        let save = "save"
+        try #require(setxattr(old, "com.apple.ResourceFork", save, save.utf8.count, 0, 0) == 0)
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        let kept = backup.appending(path: path).path(percentEncoded: false)
+        #expect(getxattr(kept, "com.apple.ResourceFork", nil, 0, 0, 0) == save.utf8.count)
+    }
+
     @Test("A discard rebuild keeps the old prefix when Program Files cannot be carried")
     func discardRebuildKeepsBackupOnMiss() throws {
         let fm = FileManager.default
