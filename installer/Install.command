@@ -66,7 +66,7 @@ run_tree_locked() (
     local target="$1"
     shift
     export app_tmp app_requirement steam_requirement replace_helper
-    export -f recover_tree_locked discard_tree writable_tree app_is_closed replace_tree_locked verify_app verify_app_structure verify_recovery_app verify_toolkit verify_steam
+    export -f recover_tree_locked discard_tree writable_tree app_is_closed replace_tree_locked verify_app verify_app_structure verify_toolkit verify_steam
     "$replace_helper" lock "${target%/*}/.${target##*/}.install.lock" \
         /bin/bash -u -o pipefail -c '"$@"' replace-tree "$@"
 )
@@ -81,7 +81,7 @@ recover_tree_locked() {
         backup="$parent/.$name.previous"
         if [ ! -e "$target" ]; then
             candidate=""
-            if verify_recovery_app "$backup"; then
+            if verify_app "$backup"; then
                 candidate="$backup"
             else
                 # Older releases used a previous/ folder or a retired backup.
@@ -92,7 +92,7 @@ recover_tree_locked() {
                         [ ! -L "$stage/previous" ] || continue
                         legacy="$stage/previous/$name"
                     fi
-                    if verify_recovery_app "$legacy"; then candidate="$legacy"; break; fi
+                    if verify_app "$legacy"; then candidate="$legacy"; break; fi
                 done
             fi
             if [ -n "$candidate" ]; then
@@ -161,17 +161,23 @@ replace_tree_locked() {
             changes=$(/usr/bin/rsync -rlpnci --delete "$staged/" "$target/") || return 1
             [ -n "$changes" ] || return 0
             backup="$parent/.$name.previous"
-            [ ! -L "$backup" ] || return 1
-            if [ -e "$backup" ]; then verify_app_structure "$backup" || return 1; fi
-            # Leave protected backups in place. An unsigned or damaged app is never a backup.
-            if verify_recovery_app "$target"; then
-                if [ ! -e "$backup" ] || writable_tree "$backup"; then
+            local identity=""
+            if [ -d "$backup" ] && [ ! -L "$backup" ]; then
+                identity=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$backup/Contents/Info.plist" 2>/dev/null) || identity=""
+                [ -z "$identity" ] || [ "$identity" = com.bridgeplay.Bridgeplay ] || return 1
+            fi
+            # Leave protected backups in place. An untrusted app is never a backup.
+            if verify_app "$target"; then
+                if [ -z "$identity" ] || writable_tree "$backup"; then
                     copy="$work/backup"
                     "$replace_helper" clone "$target" "$copy" || ditto "$target" "$copy" || return 1
-                    verify_recovery_app "$copy" || return 1
+                    verify_app "$copy" || return 1
+                    if [ -z "$identity" ] && { [ -e "$backup" ] || [ -L "$backup" ]; }; then
+                        "$replace_helper" restore "$backup" "$parent/.BridgeplayUnverified-$(uuidgen)" || return 1
+                    fi
                     "$replace_helper" publish "$copy" "$backup" || return 1
                 else
-                    verify_recovery_app "$backup" || return 1
+                    verify_app "$backup" || return 1
                 fi
             fi
         fi
@@ -181,14 +187,9 @@ replace_tree_locked() {
 }
 
 # shellcheck disable=SC2329 # called under the transaction lock
-verify_recovery_app() {
-    [ -d "$1" ] && [ ! -L "$1" ] &&
-        verify_app_structure "$1" && /usr/bin/codesign --verify --strict --deep "$1" 2>/dev/null
-}
-
-# shellcheck disable=SC2329 # called by replace_tree
 verify_app() {
-    verify_recovery_app "$1" && { [ -z "$app_tmp" ] || /usr/bin/codesign --verify --strict -R "$app_requirement" "$1"; }
+    [ -d "$1" ] && [ ! -L "$1" ] && verify_app_structure "$1" &&
+        /usr/bin/codesign --verify --strict --deep -R "$app_requirement" "$1" 2>/dev/null
 }
 
 # shellcheck disable=SC2329 # called by app verification

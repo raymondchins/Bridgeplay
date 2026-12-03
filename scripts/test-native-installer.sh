@@ -30,6 +30,11 @@ import re
 import sys
 
 sources = Path(sys.argv[1]) / "app/Sources"
+shell = (Path(sys.argv[1]) / "installer/Install.command").read_text()
+service = (sources / "BridgeplayInstallerCore/InstallerService.swift").read_text()
+assert re.search(r"^app_requirement='(.*)'$", shell, re.M)[1] == re.search(
+    r'(?m)releaseSigningRequirement = #"(.*)"#$', service
+)[1], "Shell and native recovery must trust the same release signers"
 installer = sources / "BridgeplayInstaller"
 view = (installer / "InstallerView.swift").read_text()
 catalog = json.loads((installer / "Resources/Localization/Localizable.xcstrings").read_text())

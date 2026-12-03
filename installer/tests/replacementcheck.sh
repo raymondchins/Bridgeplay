@@ -8,7 +8,7 @@ sed -n '/^replace_tree() {/,/^# Valve/{ /^# Valve/!p; }' "${1:-installer/Install
 . "$work/block.sh"
 xcrun clang -Wall -Wextra -Werror installer/replace-tree.c -o "$work/replace-tree"
 export replace_helper="$work/replace-tree"
-export app_tmp="" app_requirement="" steam_requirement=""
+export app_tmp="" app_requirement='=identifier "com.bridgeplay.Bridgeplay"' steam_requirement=""
 export executable=Contents/MacOS/BridgeplayApp
 
 source="$work/new source.app"
@@ -224,7 +224,9 @@ echo "PASS fresh toolkit publication and required forwarders"
 entry="$work/entry"
 mkdir -p "$entry/Applications/.Bridgeplay.app.install.legacy/previous" "$entry/home" "$entry/tmp" "$entry/bin"
 command ditto "$old" "$entry/Applications/.Bridgeplay.app.install.legacy/previous/Bridgeplay.app"
-sed "s|/Applications|$entry/Applications|g" "${1:-installer/Install.command}" > "$entry/Install.command"
+sed -e "s|/Applications|$entry/Applications|g" \
+    -e "s|^app_requirement=.*|app_requirement='=identifier \"com.bridgeplay.Bridgeplay\"'|" \
+    "${1:-installer/Install.command}" > "$entry/Install.command"
 cp "$real_helper" "$entry/replace-tree"
 cat > "$entry/bin/curl" <<'STUB'
 #!/bin/bash
@@ -260,8 +262,17 @@ failed_app_download
 [ "$(cat "$entry/Applications/.Bridgeplay.app.previous")" = damaged ]
 same_tree "$old" "$entry/Applications/Bridgeplay.app"
 echo "PASS shell recovers from a legacy copy alongside an invalid canonical backup"
+replace_tree "$source" "$entry/Applications/Bridgeplay.app" verify_app
+same_tree "$source" "$entry/Applications/Bridgeplay.app"
+same_tree "$old" "$entry/Applications/.Bridgeplay.app.previous"
+preserved=$(find "$entry/Applications" -name '.BridgeplayUnverified-*' -type f)
+[ "$(cat "$preserved")" = damaged ]
+echo "PASS shell update after legacy recovery preserves the invalid canonical entry"
+rm -rf "$entry/Applications/Bridgeplay.app"
+command ditto "$old" "$entry/Applications/Bridgeplay.app"
 
-rm "$entry/Applications/.Bridgeplay.app.previous" "$entry/Applications/download-reached"
+
+rm -rf "$entry/Applications/.Bridgeplay.app.previous" "$entry/Applications/download-reached"
 command ditto "$source" "$entry/Applications/.Bridgeplay.app.previous"
 stale="$entry/Applications/.BridgeplayStage-$(uuidgen)"
 mkdir "$stale"

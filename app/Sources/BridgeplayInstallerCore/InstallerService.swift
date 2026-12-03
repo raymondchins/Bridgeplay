@@ -24,7 +24,11 @@ public struct InstallerService: Sendable {
     public static let bundleIdentifier = "com.bridgeplay.Bridgeplay"
     public static let applicationName = "Bridgeplay.app"
 
+    // Keep in sync with Install.command's release signer requirement.
+    static let releaseSigningRequirement = #"=identifier "com.bridgeplay.Bridgeplay" and (anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "AF38EA29BA" or certificate leaf = H"63cd686b8e4c1123ef885e90e1127fefd5bd42b1")"#
+
     public let destination: URL
+    private let recoveryRequirement: String?
     private let ensureAppIsClosed: @Sendable () throws -> Void
 
     public init(destination: URL = URL(fileURLWithPath: "/Applications/Bridgeplay.app", isDirectory: true)) {
@@ -33,9 +37,11 @@ public struct InstallerService: Sendable {
 
     init(
         destination: URL,
+        recoveryRequirement: String? = InstallerService.releaseSigningRequirement,
         ensureAppIsClosed: @escaping @Sendable () throws -> Void
     ) {
         self.destination = destination
+        self.recoveryRequirement = recoveryRequirement
         self.ensureAppIsClosed = ensureAppIsClosed
     }
 
@@ -102,10 +108,10 @@ public struct InstallerService: Sendable {
         let stage = parent.appending(path: ".BridgeplayStage-\(UUID().uuidString)")
         let payload = stage.appending(path: "payload")
         let stagedApp = payload.appending(path: Self.applicationName)
-        defer { Self.discard(stage) }
         guard mkdir(stage.path, 0o700) == 0 else {
             throw InstallerError.writeFailure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO).localizedDescription)
         }
+        defer { Self.discard(stage) }
         do { try fm.createDirectory(at: payload, withIntermediateDirectories: false) }
         catch { throw InstallerError.writeFailure(error.localizedDescription) }
         try Self.extract(archive, into: payload)
@@ -128,17 +134,15 @@ public struct InstallerService: Sendable {
             // Publish a verified copy of the live app before touching the live name.
             // Unsigned or damaged installs may be updated, but never replace a recovery copy.
             let backup = Self.backupURL(in: parent)
-            let hasBackup = try Self.pathExistsWithoutSymlink(backup)
-            if hasBackup, (try? Self.readBundle(at: backup))?.identifier != Self.bundleIdentifier {
+            let identity = try? Self.readBundle(at: backup).identifier
+            if let identity, identity != Self.bundleIdentifier {
                 throw InstallerError.invalidInstallation("A different app is occupying the saved recovery location.")
             }
-            let canReplaceBackup = !hasBackup || Self.canDiscardTree(backup)
-            if Self.isRecoveryApp(target) {
-                guard canReplaceBackup || Self.isRecoveryApp(backup) else {
+            if isRecoveryApp(target) {
+                if identity == nil || Self.canDiscardTree(backup) {
+                    try saveBackup(of: target, in: stage, at: backup, replacing: identity != nil)
+                } else if !isRecoveryApp(backup) {
                     throw InstallerError.replacementFailure("The protected recovery copy could not be verified.")
-                }
-                if canReplaceBackup {
-                    try Self.saveBackup(of: target, in: stage, at: backup, replacing: hasBackup)
                 }
             }
         }
@@ -147,7 +151,7 @@ public struct InstallerService: Sendable {
         return destination
     }
 
-    private static func saveBackup(of target: URL, in stage: URL, at backup: URL, replacing: Bool) throws {
+    private func saveBackup(of target: URL, in stage: URL, at backup: URL, replacing: Bool) throws {
         let copy = stage.appending(path: "backup")
         if clonefile(target.path, copy.path, 0) != 0 {
             try FileManager.default.copyItem(at: target, to: copy)
@@ -155,14 +159,19 @@ public struct InstallerService: Sendable {
         guard isRecoveryApp(copy) else {
             throw InstallerError.replacementFailure("The recovery copy could not be verified.")
         }
-        try publish(copy, at: backup, replacing: replacing)
+        var status = stat()
+        if !replacing, lstat(backup.path, &status) == 0 {
+            let preserved = backup.deletingLastPathComponent().appending(path: ".BridgeplayUnverified-\(UUID().uuidString)")
+            try Self.publish(backup, at: preserved, replacing: false)
+        }
+        try Self.publish(copy, at: backup, replacing: replacing)
     }
 
     private func recoverLocked(_ target: URL) throws {
         let parent = target.deletingLastPathComponent()
         let backup = Self.backupURL(in: parent)
         if try !Self.pathExistsWithoutSymlink(target) {
-            if let recovery = try Self.recoveryCopy(in: parent, backup: backup) {
+            if let recovery = try recoveryCopy(in: parent, backup: backup) {
                 try ensureAppIsClosed()
                 try Self.publish(recovery, at: target, replacing: false)
             }
@@ -170,17 +179,17 @@ public struct InstallerService: Sendable {
         for stage in Self.stages(in: parent) { Self.discard(stage) }
     }
 
-    private static func recoveryCopy(in parent: URL, backup: URL) throws -> URL? {
+    private func recoveryCopy(in parent: URL, backup: URL) throws -> URL? {
         if isRecoveryApp(backup) { return backup }
         let entries = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
         for entry in entries.sorted(by: { $0.path < $1.path }) {
             let name = entry.lastPathComponent
             let legacy = name.hasPrefix(".Bridgeplay.app.install.") && name.count == ".Bridgeplay.app.install.".count + 6
             guard legacy || name.hasPrefix(".Bridgeplay.app.previous-"),
-                  (try? pathExistsWithoutSymlink(entry)) == true else { continue }
+                  (try? Self.pathExistsWithoutSymlink(entry)) == true else { continue }
             let previous = entry.appending(path: "previous")
-            if legacy, (try? pathExistsWithoutSymlink(previous)) != true { continue }
-            let candidate = legacy ? previous.appending(path: applicationName) : entry
+            if legacy, (try? Self.pathExistsWithoutSymlink(previous)) != true { continue }
+            let candidate = legacy ? previous.appending(path: Self.applicationName) : entry
             if isRecoveryApp(candidate) { return candidate }
         }
         var status = stat()
@@ -190,9 +199,9 @@ public struct InstallerService: Sendable {
         return nil
     }
 
-    private static func isRecoveryApp(_ url: URL) -> Bool {
-        (try? readBundle(at: url))?.identifier == bundleIdentifier &&
-            (try? verifyInstalledSignature(at: url)) != nil
+    private func isRecoveryApp(_ url: URL) -> Bool {
+        (try? Self.readBundle(at: url))?.identifier == Self.bundleIdentifier &&
+            (try? Self.verifyInstalledSignature(at: url, requirement: recoveryRequirement)) != nil
     }
 
     private static func publish(_ source: URL, at target: URL, replacing: Bool) throws {
@@ -301,8 +310,9 @@ public struct InstallerService: Sendable {
         try verifyInstalledSignature(at: url)
     }
 
-    private static func verifyInstalledSignature(at url: URL) throws {
-        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", url.path], failure: InstallerError.appValidation("Its code signature is invalid."))
+    private static func verifyInstalledSignature(at url: URL, requirement: String? = nil) throws {
+        let filter = requirement.map { ["-R", $0] } ?? []
+        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep"] + filter + [url.path], failure: InstallerError.appValidation("Its code signature is invalid."))
     }
 
     private static func pathExistsWithoutSymlink(_ url: URL) throws -> Bool {
