@@ -44,7 +44,7 @@ def legacy(t):
 
 
 VDF_TOKEN = re.compile(r'\s+|//[^\r\n]*|"(?:[^"\\]|\\[\s\S])*"|[{}]|[^\s{}"]+|.')
-APPS_PATH = ["software", "valve", "steam", "apps"]
+APPS_PATH = ["userlocalconfigstore", "software", "valve", "steam", "apps"]
 
 
 def rewrite(text, token, ids):
@@ -65,7 +65,7 @@ def rewrite(text, token, ids):
 
         if raw in ('}', '"'):
             raise ValueError("Malformed Steam config.")
-        if key == "launchoptions" and len(stack) == 6 and stack[1:5] == APPS_PATH and stack[-1] in apps:
+        if key == "launchoptions" and stack[:-1] == APPS_PATH and stack[-1] in apps:
             app = stack[-1]
             opening, option = apps[app]
             if option is not None or not raw.startswith('"'):
@@ -73,7 +73,7 @@ def rewrite(text, token, ids):
             apps[app] = (opening, match)
         elif raw == "{":
             stack.append(key)
-            if len(stack) == 6 and stack[1:5] == APPS_PATH and key in ids:
+            if stack[:-1] == APPS_PATH and key in ids:
                 if key in apps:
                     raise ValueError(f"Duplicate app block for {key}")
                 apps[key] = (match.end(), None)

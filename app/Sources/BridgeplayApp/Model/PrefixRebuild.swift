@@ -441,7 +441,9 @@ extension PrefixTools {
         finishing()
         // A same-user process that discovers the random path after the checks
         // can still race deletion. The launch lock only excludes our own launches.
-        if let failure = firstFailure ?? discardAccessFailure(at: trash) ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion) {
+        if let failure = firstFailure ?? discardAccessFailure(at: trash)
+            ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion)
+            ?? openFileCheckFailure(in: trash) {
             noteRetainedBackup(prefix, because: failure)
             return trash
         }
@@ -709,13 +711,11 @@ private final class Carry {
             let source = old.appending(path: name)
             let target = fresh.appending(path: name)
             let type = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
-            // wineboot creates these exact root files. user.reg and arbitrary
-            // registry exports, caches and game files still need preserving.
-            if type == .regular, ["system.reg", "userdef.reg", ".update-timestamp"].contains(name) {
+            if type == .regular, name == ".update-timestamp" {
                 if let failure = PrefixTools.discardMetadataFailure(source, target) { return failure }
-                continue
-            }
-            if (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular) {
+            } else if type == .regular, name == "system.reg" || name == "userdef.reg" {
+                if let failure = registryContentFailure(source, target) { return failure }
+            } else if (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular) {
                 if let failure = PrefixTools.discardMetadataFailure(source, target) { return failure }
             } else if let failure = contentFailure(source, target) {
                 return failure
@@ -725,6 +725,20 @@ private final class Carry {
             if let failure = contentFailure(source, target) { return failure }
         }
         return nil
+    }
+
+    private func registryContentFailure(_ source: URL, _ target: URL) -> String? {
+        if let failure = PrefixTools.discardMetadataFailure(source, target) { return failure }
+        guard let before = try? String(contentsOf: source, encoding: .utf8),
+              let after = try? String(contentsOf: target, encoding: .utf8) else {
+            return "could not read the registry at \(source.path(percentEncoded: false))"
+        }
+        // Wine writes a timestamp on each key header and in optional #time lines.
+        // Preserve every key and value, including game settings in these hives.
+        let timestamps = #"(?m)^(\[.*\]) [0-9]+(?=\r?$)|^#time=[0-9a-fA-F]{16}(?=\r?$)"#
+        let old = before.replacingOccurrences(of: timestamps, with: "$1", options: .regularExpression)
+        let fresh = after.replacingOccurrences(of: timestamps, with: "$1", options: .regularExpression)
+        return old.utf8.elementsEqual(fresh.utf8) ? nil : "registry contents changed at \(source.path(percentEncoded: false))"
     }
 
     private func entries(in folder: URL) throws -> [String] {

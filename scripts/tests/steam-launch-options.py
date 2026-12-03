@@ -105,6 +105,14 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(),
                          config.replace(b"%command%", b"BRIDGEPLAY_TEST=1 %command%"))
 
+    def test_only_edit_the_user_local_config_store(self):
+        unrelated = CONFIG.replace(b'UserLocalConfigStore', b'AnotherStore')
+        self.path.write_bytes(unrelated + CONFIG)
+        with patch.object(helper, "require_steam_closed"):
+            self.update()
+        self.assertEqual(self.path.read_bytes(),
+                         unrelated + CONFIG.replace(b"%command%", b"BRIDGEPLAY_TEST=1 %command%"))
+
     def test_missing_options_are_inserted_in_the_app_not_in_a_nested_block(self):
         nested = b'\t\t\t\t\t\t"nested" { "LaunchOptions" "untouched" }'
         original = b'\t\t\t\t\t\t"LaunchOptions"\t\t"%command% -arg"'

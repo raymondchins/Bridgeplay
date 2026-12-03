@@ -815,7 +815,7 @@ struct PrefixToolsTests {
             cat > "$WINEPREFIX/system.reg" <<'REG'
             \(Self.wholeSystemRegistry)
             REG
-            printf 'fresh userdef' > "$WINEPREFIX/userdef.reg"
+            printf '%s\n' '[Software] 1800000000' '#time=01abcdef12345678' > "$WINEPREFIX/userdef.reg"
             printf 'new timestamp marker' > "$WINEPREFIX/.update-timestamp"
             TZ=UTC touch -t 202601011200 "$WINEPREFIX/drive_c/windows/system32/ntdll.dll" "$WINEPREFIX/system.reg" \
                 "$WINEPREFIX/userdef.reg" "$WINEPREFIX/.update-timestamp"
@@ -864,11 +864,15 @@ struct PrefixToolsTests {
         try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
         try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/windows/vcruntime.dll"))
         try Data("fresh".utf8).write(to: prefix.pfx.appending(path: "drive_c/windows/system32/ntdll.dll"))
-        try Data("old default registry".utf8).write(to: prefix.pfx.appending(path: "userdef.reg"))
+        let system = Self.wholeSystemRegistry.replacingOccurrences(of: "1792492724", with: "1792490000")
+        try Data((system + "\n").utf8).write(to: prefix.pfx.appending(path: "system.reg"))
+        try Data("[Software] 1700000000\n#time=01abcdef12345670\n".utf8)
+            .write(to: prefix.pfx.appending(path: "userdef.reg"))
         try Data("old timestamp marker".utf8).write(to: prefix.pfx.appending(path: ".update-timestamp"))
         if matchBookkeeping {
             for (path, data) in [
-                "system.reg": Self.wholeSystemRegistry + "\n", "userdef.reg": "fresh userdef",
+                "system.reg": Self.wholeSystemRegistry + "\n",
+                "userdef.reg": "[Software] 1800000000\n#time=01abcdef12345678\n",
                 ".update-timestamp": "new timestamp marker", "drive_c/windows/system32/ntdll.dll": "fresh"
             ] {
                 let file = prefix.pfx.appending(path: path)
@@ -1959,6 +1963,21 @@ struct PrefixToolsTests {
 
         let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
         #expect(try String(contentsOf: backup.appending(path: "custom.cache"), encoding: .utf8) == "mine")
+    }
+
+    @Test("A discard keeps game registry values that wineboot cannot recreate",
+          arguments: ["system.reg", "userdef.reg"])
+    func discardKeepsGameRegistryValues(hive: String) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try prepareDiscardFixture(prefix)
+        let file = prefix.pfx.appending(path: hive)
+        let value = "\n[Software\\Game] 1700000000\n\"SaveSlot\"=\"one\"\n"
+        let old = try String(contentsOf: file, encoding: .utf8) + value
+        try Data(old.utf8).write(to: file)
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        #expect(try String(contentsOf: backup.appending(path: hive), encoding: .utf8) == old)
     }
 
     @Test("A discard keeps the old prefix in a group-writable library")
