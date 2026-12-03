@@ -2582,7 +2582,13 @@ rebuild_prefix() {
   [ -f "$icon" ] || icon=""
   alert_language
   # The dialog answers in English whatever its language, so the choices below stay as they are.
-  choice=$(osascript - "$(alert_text "$1")" "$(alert_text "$2")" "$(alert_text "${3:-Cancel}")" "$icon" "${4:-}" \
+  rebuild_message=$(alert_text "$2")
+  if [ "${4:-}" != keep-backup ]; then
+    rebuild_message="$rebuild_message
+
+$(alert_text "Without a backup, the old prefix is deleted only if it can be verified safe to discard.")"
+  fi
+  choice=$(osascript - "$(alert_text "$1")" "$rebuild_message" "$(alert_text "${3:-Cancel}")" "$icon" "${4:-}" \
     "$(alert_text "Rebuild Prefix")" "$(alert_text "Backup & Rebuild Prefix")" <<'APPLESCRIPT'
 on run argv
   set rebuildLabel to item 6 of argv
@@ -4977,13 +4983,6 @@ if [ -d "$bridge_src" ] && [ -n "$WINEPREFIX" ]; then
     stamp_key "$(bridge_inputs)"
     stamp_put bridge
   fi
-  for f in "$prefix_steam"/*.dll "$prefix_steam"/*.so "$prefix_steam"/*.exe; do
-    [ -f "$f" ] || continue
-    case " $bridge_files " in
-      *" ${f##*/} "*) ;;
-      *) rm -f "$f" && echo "=== pruned stale ${f##*/} ===" >> "$log" 2>&1 ;;
-    esac
-  done
   verify_runner
   if ! install_lsteamclient_trigger; then
     show_alert "Couldn't copy Steam files" "See this prefix's bridgeplay-run.log."
