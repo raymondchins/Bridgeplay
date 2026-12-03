@@ -63,7 +63,7 @@ struct NativeInstallerCoreSmoke {
         try testProcessGate(release: release35, archive: archive35, root: root)
         try testRollback(release: release35, archive: archive35, root: root)
         try testBackupRecovery(release: release35, root: root)
-        try testRetiredBackupAfterFailedRetry(release: release35, archive: archive35, root: root)
+        try testLegacyRetiredRecovery(root: root)
         try testDanglingSymlink(root: root)
         try testInterruptedSwap(release: release35, archive: archive35, root: root)
         try testShellInteroperation(root: root)
@@ -103,34 +103,42 @@ struct NativeInstallerCoreSmoke {
         child.waitUntilExit()
         try require(child.terminationStatus == 137, "Shell stopped immediately after publication")
         try require(try installedBuild(at: target) == "35", "Interrupted shell publication installed the new app")
-        try require(!FileManager.default.fileExists(atPath: backup.path), "Shell stopped before rotating backup")
+        let service = InstallerService(destination: target, ensureAppIsClosed: {})
+        try service.recoverIfNeeded()
+        try require(try installedBuild(at: backup) == "34", "Native reconciliation immediately preserves shell's backup")
+        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
 
         let (release, archive) = try makeSignedArchive(in: root, build: "36", version: "3.6.0", key: .init())
-        let service = InstallerService(destination: target, ensureAppIsClosed: {})
         try service.install(release: release, archive: archive)
+        try shellRecover(target, tools: tools)
+        try require(try installedBuild(at: target) == "36", "Native update preserves the current app")
+        try require(try installedBuild(at: backup) == "35", "Shell retry preserves the newer native recovery app")
+        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+        print("PASS interrupted shell swap, immediate native reconciliation and newer native update")
+    }
+
+    private static func shellRecover(_ target: URL, tools: URL) throws {
         try run("/bin/bash", ["-ue", "-c", """
             . "$1"
+            pgrep() { return 1; }
+            export -f pgrep
             export app_tmp="" app_requirement="" steam_requirement="" replace_helper="$2"
             run_tree_locked "$3" recover_tree_locked "$3"
             """, "shell-interoperation", tools.appending(path: "shell-replacement.sh").path,
             tools.appending(path: "replace-tree").path, target.path])
-        try require(try installedBuild(at: target) == "36", "Native update preserves the current app")
-        try require(try installedBuild(at: backup) == "35", "Shell retry preserves the newer native recovery app")
-        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
-        print("PASS interrupted shell swap followed by native update preserves the newest recovery app")
     }
 
     private static func testInterruptedSwap(release: InstallerRelease, archive: URL, root: URL) throws {
         guard let hook = ProcessInfo.processInfo.environment["BRIDGEPLAY_TEST_SWAP_HOOK"] else {
             throw SmokeFailure("Missing native swap hook")
         }
-        for (point, expectedBuild) in [("before", "34"), ("after", "35"), ("first-update", "35"), ("backup-error", "35")] {
+        for point in ["stage", "backup-copy", "before-backup", "after-backup", "before-live", "after-live"] {
+            let expectedBuild = point == "after-live" ? "35" : "34"
             let parent = root.appending(path: "crash \(point)")
             let destination = parent.appending(path: "Bridgeplay.app")
             let backup = parent.appending(path: ".Bridgeplay.app.previous")
             try writeSignedApp(at: destination, version: "3.4.0", build: "34")
-            let hasBackup = point == "before" || point == "after"
-            if hasBackup { try writeSignedApp(at: backup, version: "3.3.0", build: "33") }
+            try writeSignedApp(at: backup, version: "3.3.0", build: "33")
 
             let child = Process()
             child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
@@ -139,22 +147,24 @@ struct NativeInstallerCoreSmoke {
             environment["DYLD_INSERT_LIBRARIES"] = hook
             environment["BRIDGEPLAY_TEST_SWAP_TARGET"] = parent.resolvingSymlinksInPath()
                 .appending(path: "Bridgeplay.app").path
-            environment["BRIDGEPLAY_TEST_SWAP_POINT"] = point == "first-update" ? "after" : point
+            environment["BRIDGEPLAY_TEST_SWAP_POINT"] = point
             child.environment = environment
             try child.run()
             child.waitUntilExit()
-            if point == "backup-error" {
-                try require(child.terminationReason == .exit && child.terminationStatus == 0,
-                            "Published app stays installed when backup rotation fails")
-            } else {
-                try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
-                            "Native publication child was killed at \(point)")
-            }
+            try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
+                        "Native publication child was killed at \(point)")
             try require(try installedBuild(at: destination) == expectedBuild, "Destination remains intact")
             try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", destination.path])
-            if hasBackup {
-                try require(try installedBuild(at: backup) == "33", "The known-good backup remains intact")
-                try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+            let expectedBackup = ["stage", "backup-copy", "before-backup"].contains(point) ? "33" : "34"
+            try require(try installedBuild(at: backup) == expectedBackup, "The known-good backup remains intact")
+            try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+            if point == "after-live" {
+                try shellRecover(destination, tools: root.deletingLastPathComponent())
+                try require(try installedBuild(at: backup) == "34", "Shell reconciliation preserves native's backup")
+                try require(try installedBuild(at: destination) == "35", "Shell reconciliation preserves native's live app")
+                try FileManager.default.removeItem(at: destination)
+                try shellRecover(destination, tools: root.deletingLastPathComponent())
+                try require(try installedBuild(at: destination) == "34", "Shell restores native's canonical backup")
             }
 
             let service = InstallerService(destination: destination, ensureAppIsClosed: {})
@@ -165,7 +175,7 @@ struct NativeInstallerCoreSmoke {
                 let state = try service.state(for: release)
                 try require(state.isCurrent, "Rerun finishes native install")
                 let entries = try FileManager.default.contentsOfDirectory(atPath: parent.path)
-                try require(!entries.contains { $0.hasPrefix(".BridgeplayInstaller-") }, "Rerun removes native staging")
+                try require(!entries.contains { $0.hasPrefix(".BridgeplayStage-") }, "Rerun removes native staging")
             }
             try require(try installedBuild(at: backup) == "34", "Retry retains the immediately previous app")
             try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
@@ -403,19 +413,16 @@ struct NativeInstallerCoreSmoke {
         let previousApp = updateDirectory.appending(path: ".Bridgeplay.app.previous", directoryHint: .isDirectory)
         try require(try installedBuild(at: updateDestination) == "35", "update installs offered build")
         try require(try installedBuild(at: previousApp) == "34", "update retains previous signed build")
-        let stale = updateDirectory.appending(path: ".BridgeplayInstaller-\(UUID().uuidString)")
-        let retired = updateDirectory.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
-        for entry in [stale, retired] {
-            try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: false)
-        }
+        let stale = updateDirectory.appending(path: ".BridgeplayStage-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: false)
         for _ in 1...2 {
             let state = try updateService.state(for: release)
             try require(state.isCurrent, "Interrupted cleanup leaves the published app current")
             try require(try installedBuild(at: previousApp) == "34", "Cleanup preserves the recovery app")
-            try require([stale, retired].allSatisfy { !FileManager.default.fileExists(atPath: $0.path) },
-                        "Current install clears writable staging and retired backups")
+            try require(!FileManager.default.fileExists(atPath: stale.path),
+                        "Current install clears writable staging")
         }
-        print("PASS current native app cleans stale staging and retired backup on retry")
+        print("PASS current native app cleans stale staging on retry")
 
         let unrelatedDirectory = root.appending(path: "unrelated-app", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: unrelatedDirectory, withIntermediateDirectories: true)
@@ -556,7 +563,7 @@ struct NativeInstallerCoreSmoke {
         let originalInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
         let service = InstallerService(destination: destination, ensureAppIsClosed: {
             let stage = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .first { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
+                .first { $0.lastPathComponent.hasPrefix(".BridgeplayStage-") }
             guard let stagedApp = stage?.appending(path: "payload/Bridgeplay.app") else {
                 throw SmokeFailure("Validated staging directory was not found.")
             }
@@ -570,28 +577,18 @@ struct NativeInstallerCoreSmoke {
         }
         try require(try Data(contentsOf: destination.appending(path: "Contents/Info.plist")) == originalInfo,
                     "failed replacement restores previous app")
-        try require(!FileManager.default.fileExists(atPath: directory.appending(path: ".Bridgeplay.app.previous").path),
-                    "rollback consumes recovery backup only after restoring it")
+        try require(try installedBuild(at: directory.appending(path: ".Bridgeplay.app.previous")) == "34",
+                    "failed publication keeps the verified backup")
     }
 
-    private static func testRetiredBackupAfterFailedRetry(release: InstallerRelease, archive: URL, root: URL) throws {
-        let parent = root.appending(path: "retired backup retry")
+    private static func testLegacyRetiredRecovery(root: URL) throws {
+        let parent = root.appending(path: "legacy retired backup")
         let destination = parent.appending(path: "Bridgeplay.app")
-        let backup = parent.appending(path: ".Bridgeplay.app.previous")
         let retired = parent.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
-        try writeSignedApp(at: destination, version: "3.4.0", build: "34")
         try writeSignedApp(at: retired, version: "3.3.0", build: "33")
-        let service = InstallerService(destination: destination, ensureAppIsClosed: { throw InstallerError.appIsRunning })
-        try expectInstallerError("blocked retry") {
-            try service.install(release: release, archive: archive)
-        } matches: {
-            if case .appIsRunning = $0 { return true }
-            return false
-        }
-        try require(try installedBuild(at: destination) == "34", "Blocked retry preserves current app")
-        try require(try installedBuild(at: backup) == "33", "Blocked retry restores sole retired recovery copy")
-        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
-        print("PASS failed native retry preserves the sole retired recovery copy")
+        try InstallerService(destination: destination, ensureAppIsClosed: {}).recoverIfNeeded()
+        try require(try installedBuild(at: destination) == "33", "Recovery restores the sole legacy retired copy")
+        print("PASS native recovery restores the sole legacy retired copy")
     }
 
     private static func testBackupRecovery(release: InstallerRelease, root: URL) throws {

@@ -69,29 +69,14 @@ public struct InstallerService: Sendable {
         }
         let target = transactionDestination
         let parent = target.deletingLastPathComponent()
-        let backup = Self.backupURL(in: parent)
-        let missing = try !Self.pathExistsWithoutSymlink(target)
-        let needsRestore = try missing && Self.pathExistsWithoutSymlink(backup)
-        guard needsRestore || !Self.staleCopies(in: parent).isEmpty else { return }
-
+        guard try !Self.pathExistsWithoutSymlink(target) || !Self.stages(in: parent).isEmpty else { return }
+        guard FileManager.default.fileExists(atPath: parent.path) else { return }
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
-        try Self.reconcileStaging(in: parent)
-
-        // Recheck after acquiring the cross-process lock.
-        guard try !Self.pathExistsWithoutSymlink(target),
-              try Self.pathExistsWithoutSymlink(backup) else { return }
-        try ensureAppIsClosed()
-        let previous = try Self.readBundle(at: backup)
-        guard previous.identifier == Self.bundleIdentifier else {
-            throw InstallerError.invalidInstallation("The saved recovery app has a different bundle identifier.")
-        }
-        try Self.verifyInstalledSignature(at: backup)
-        do { try FileManager.default.moveItem(at: backup, to: target) }
-        catch { throw InstallerError.replacementFailure("The saved copy could not be restored. \(error.localizedDescription)") }
+        try recoverLocked(target)
     }
 
-    /// Verify, stage and install a release archive. The prior app is restored if replacement fails.
+    /// Verify, stage and atomically publish a release archive.
     @discardableResult
     public func install(release: InstallerRelease, archive: URL) throws -> URL {
         try Self.checkSystem(release)
@@ -99,57 +84,38 @@ public struct InstallerService: Sendable {
               destination.lastPathComponent == Self.applicationName else {
             throw InstallerError.invalidDestination
         }
-        try release.verifyArchive(at: archive)
 
-        let fileManager = FileManager.default
+        let fm = FileManager.default
         let target = transactionDestination
         let parent = target.deletingLastPathComponent()
-        do { try fileManager.createDirectory(at: parent, withIntermediateDirectories: true) }
+        do { try fm.createDirectory(at: parent, withIntermediateDirectories: true) }
         catch { throw InstallerError.writeFailure(error.localizedDescription) }
-        guard fileManager.isWritableFile(atPath: parent.path) else {
+        guard fm.isWritableFile(atPath: parent.path) else {
             throw InstallerError.writeFailure(CocoaError(.fileWriteNoPermission).localizedDescription)
         }
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
-        try Self.reconcileStaging(in: parent)
-        let stage = parent.appending(path: ".BridgeplayInstaller-\(UUID().uuidString)", directoryHint: .isDirectory)
-        let payload = stage.appending(path: "payload", directoryHint: .isDirectory)
-        let stagedApp = payload.appending(path: Self.applicationName, directoryHint: .isDirectory)
-        let backup = Self.backupURL(in: parent)
-        var discardStage = true
-        defer { if discardStage { try? fileManager.removeItem(at: stage) } }
+        try recoverLocked(target)
+        try release.verifyArchive(at: archive)
 
-        do {
-            try fileManager.createDirectory(at: payload, withIntermediateDirectories: true)
-        } catch {
-            throw InstallerError.writeFailure(error.localizedDescription)
+        // Shared shell/native layout: only disposable copies enter .BridgeplayStage-*.
+        let stage = parent.appending(path: ".BridgeplayStage-\(UUID().uuidString)")
+        let payload = stage.appending(path: "payload")
+        let stagedApp = payload.appending(path: Self.applicationName)
+        defer { Self.discard(stage) }
+        guard mkdir(stage.path, 0o700) == 0 else {
+            throw InstallerError.writeFailure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO).localizedDescription)
         }
-
+        do { try fm.createDirectory(at: payload, withIntermediateDirectories: false) }
+        catch { throw InstallerError.writeFailure(error.localizedDescription) }
         try Self.extract(archive, into: payload)
-        let entries = try fileManager.contentsOfDirectory(atPath: payload.path)
-        guard entries == [Self.applicationName] else { throw InstallerError.appValidation("The archive does not contain a single Bridgeplay app.") }
+        guard try fm.contentsOfDirectory(atPath: payload.path) == [Self.applicationName] else {
+            throw InstallerError.appValidation("The archive does not contain a single Bridgeplay app.")
+        }
         try Self.validateBundle(at: stagedApp, expectedBuild: release.build, expectedVersion: release.shortVersion)
 
-        try ensureAppIsClosed()
-
-        var destinationExists = try Self.pathExistsWithoutSymlink(target)
-        var backupExists = try Self.pathExistsWithoutSymlink(backup)
-
-        // Recover an interrupted replacement before considering a new one. The backup is
-        // retained across successful installs so this also recovers a later disk failure.
-        if !destinationExists, backupExists {
-            let previous = try Self.readBundle(at: backup)
-            guard previous.identifier == Self.bundleIdentifier else {
-                throw InstallerError.invalidInstallation("The saved recovery app has a different bundle identifier.")
-            }
-            try Self.verifyInstalledSignature(at: backup)
-            do { try fileManager.moveItem(at: backup, to: target) }
-            catch { throw InstallerError.replacementFailure("The saved copy could not be restored. \(error.localizedDescription)") }
-            destinationExists = true
-            backupExists = false
-        }
-
-        if destinationExists {
+        let exists = try Self.pathExistsWithoutSymlink(target)
+        if exists {
             let current = try Self.readBundle(at: target)
             guard current.identifier == Self.bundleIdentifier else {
                 throw InstallerError.otherAppInstalled(current.identifier)
@@ -158,128 +124,92 @@ public struct InstallerService: Sendable {
                 if release.build == current.build { throw InstallerError.alreadyCurrent }
                 throw InstallerError.downgrade(current: current.build, offered: release.build)
             }
-        }
 
-        if backupExists {
-            let previous = try Self.readBundle(at: backup)
-            guard previous.identifier == Self.bundleIdentifier else {
-                throw InstallerError.invalidInstallation("A different app is occupying the saved recovery location.")
-            }
-            try Self.verifyInstalledSignature(at: backup)
-        }
-
-        if destinationExists {
-            // The recorded inode reaches staging only if publication commits.
-            let previousInode = try Self.inode(of: target)
-            do {
-                let publishedInode = try Self.inode(of: stagedApp)
-                try Data(String(publishedInode).utf8).write(to: stage.appending(path: "published-inode"), options: .atomic)
-                try Data(String(previousInode).utf8).write(to: stage.appending(path: "previous-inode"), options: .atomic)
-            } catch {
-                throw InstallerError.replacementFailure(error.localizedDescription)
+            // Publish a verified copy of the live app before touching the live name.
+            // Unsigned or damaged installs may be updated, but never replace a recovery copy.
+            let backup = Self.backupURL(in: parent)
+            let hasBackup = try Self.pathExistsWithoutSymlink(backup)
+            let canReplaceBackup = !hasBackup || Self.canDiscardTree(backup)
+            if Self.isRecoveryApp(target) {
+                guard canReplaceBackup || Self.isRecoveryApp(backup) else {
+                    throw InstallerError.replacementFailure("The protected recovery copy could not be verified.")
+                }
+                if canReplaceBackup {
+                    try Self.saveBackup(of: target, in: stage, at: backup, replacing: hasBackup)
+                }
             }
         }
-        let flags = destinationExists ? RENAME_SWAP : RENAME_EXCL
-        guard renamex_np(stagedApp.path, target.path, UInt32(flags)) == 0 else {
-            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            throw InstallerError.replacementFailure(error.localizedDescription)
-        }
-
-        if destinationExists {
-            do { try Self.rotateBackup(from: stagedApp, at: backup) }
-            catch { discardStage = false }
-        }
-        // Keep one verified previous app for recovery if the next launch fails.
+        try ensureAppIsClosed()
+        try Self.publish(stagedApp, at: target, replacing: exists)
         return destination
     }
 
-    private static func staleCopies(in parent: URL) -> [URL] {
+    private static func saveBackup(of target: URL, in stage: URL, at backup: URL, replacing: Bool) throws {
+        let copy = stage.appending(path: "backup")
+        if clonefile(target.path, copy.path, 0) != 0 {
+            try FileManager.default.copyItem(at: target, to: copy)
+        }
+        guard isRecoveryApp(copy) else {
+            throw InstallerError.replacementFailure("The recovery copy could not be verified.")
+        }
+        try publish(copy, at: backup, replacing: replacing)
+    }
+
+    private func recoverLocked(_ target: URL) throws {
+        let parent = target.deletingLastPathComponent()
+        let backup = Self.backupURL(in: parent)
+        if try !Self.pathExistsWithoutSymlink(target) {
+            if let recovery = try Self.recoveryCopy(in: parent, backup: backup) {
+                try ensureAppIsClosed()
+                try Self.publish(recovery, at: target, replacing: false)
+            }
+        }
+        for stage in Self.stages(in: parent) { Self.discard(stage) }
+    }
+
+    private static func recoveryCopy(in parent: URL, backup: URL) throws -> URL? {
+        if try pathExistsWithoutSymlink(backup) {
+            guard isRecoveryApp(backup) else {
+                throw InstallerError.invalidInstallation("The saved recovery app could not be verified.")
+            }
+            return backup
+        }
         let entries = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
-        return entries.filter { entry in
+        for entry in entries.sorted(by: { $0.path < $1.path }) {
             let name = entry.lastPathComponent
-            return [".BridgeplayInstaller-", ".Bridgeplay.app.previous-"].contains { prefix in
-                name.hasPrefix(prefix) && UUID(uuidString: String(name.dropFirst(prefix.count))) != nil
-            }
+            let legacy = name.hasPrefix(".Bridgeplay.app.install.") && name.count == ".Bridgeplay.app.install.".count + 6
+            guard legacy || name.hasPrefix(".Bridgeplay.app.previous-"),
+                  (try? pathExistsWithoutSymlink(entry)) == true else { continue }
+            let previous = entry.appending(path: "previous")
+            if legacy, (try? pathExistsWithoutSymlink(previous)) != true { continue }
+            let candidate = legacy ? previous.appending(path: applicationName) : entry
+            if isRecoveryApp(candidate) { return candidate }
+        }
+        return nil
+    }
+
+    private static func isRecoveryApp(_ url: URL) -> Bool {
+        (try? readBundle(at: url))?.identifier == bundleIdentifier &&
+            (try? verifyInstalledSignature(at: url)) != nil
+    }
+
+    private static func publish(_ source: URL, at target: URL, replacing: Bool) throws {
+        guard renamex_np(source.path, target.path, replacing ? UInt32(RENAME_SWAP) : UInt32(RENAME_EXCL)) == 0 else {
+            throw InstallerError.replacementFailure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO).localizedDescription)
         }
     }
 
-    private static func inode(of url: URL) throws -> UInt64 {
-        var status = stat()
-        guard lstat(url.path, &status) == 0, (status.st_mode & S_IFMT) == S_IFDIR else {
-            throw InstallerError.invalidDestination
-        }
-        return status.st_ino
+    private static func stages(in parent: URL) -> [URL] {
+        let prefix = ".BridgeplayStage-"
+        return ((try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? [])
+            .filter { $0.lastPathComponent.hasPrefix(prefix) && UUID(uuidString: String($0.lastPathComponent.dropFirst(prefix.count))) != nil }
     }
 
-    private static func rotateBackup(from stagedApp: URL, at backup: URL) throws {
-        let backupExists = try pathExistsWithoutSymlink(backup)
-        let flags = backupExists ? RENAME_SWAP : RENAME_EXCL
-        guard renamex_np(stagedApp.path, backup.path, UInt32(flags)) == 0 else {
-            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-            throw InstallerError.replacementFailure(error.localizedDescription)
-        }
-        if backupExists, !canDiscardRetiredBackup(stagedApp) {
-            let retired = backup.deletingLastPathComponent().appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
-            try FileManager.default.moveItem(at: stagedApp, to: retired)
-        }
+    private static func discard(_ stage: URL) {
+        if canDiscardTree(stage) { try? FileManager.default.removeItem(at: stage) }
     }
 
-    private static func reconcileStaging(in parent: URL) throws {
-        let target = parent.appending(path: applicationName)
-        let backup = backupURL(in: parent)
-        let copies = staleCopies(in: parent)
-        let stages = copies.filter { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
-        let retired = copies.filter { $0.lastPathComponent.hasPrefix(".Bridgeplay.app.previous-") }
-        for entry in stages {
-            if (try? inode(of: entry)) != nil,
-               (try? inode(of: entry.appending(path: "payload"))) != nil,
-               let marker = try? String(contentsOf: entry.appending(path: "previous-inode"), encoding: .utf8),
-               let previousInode = UInt64(marker) {
-                let stagedApp = entry.appending(path: "payload/\(applicationName)")
-                if (try? inode(of: stagedApp)) == previousInode {
-                    guard try readBundle(at: stagedApp).identifier == bundleIdentifier else {
-                        throw InstallerError.invalidInstallation("The saved recovery app has a different bundle identifier.")
-                    }
-                    try verifyInstalledSignature(at: stagedApp)
-                    if try pathExistsWithoutSymlink(backup) {
-                        let published = try? String(contentsOf: entry.appending(path: "published-inode"), encoding: .utf8)
-                        let publishedInode = published.flatMap(UInt64.init)
-                        if publishedInode == nil || publishedInode != (try? inode(of: target)) {
-                            let retained = parent.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
-                            try FileManager.default.moveItem(at: stagedApp, to: retained)
-                            if canDiscardRetiredBackup(entry) { try? FileManager.default.removeItem(at: entry) }
-                            continue
-                        }
-                        guard try readBundle(at: backup).identifier == bundleIdentifier else {
-                            throw InstallerError.invalidInstallation("A different app is occupying the saved recovery location.")
-                        }
-                        try verifyInstalledSignature(at: backup)
-                    }
-                    try rotateBackup(from: stagedApp, at: backup)
-                }
-            }
-            if canDiscardRetiredBackup(entry) { try? FileManager.default.removeItem(at: entry) }
-        }
-
-        guard !retired.isEmpty else { return }
-        if try !pathExistsWithoutSymlink(backup) {
-            // Older installers could die after moving the canonical backup aside.
-            let candidates = retired.compactMap { entry -> (URL, Int)? in
-                guard let bundle = try? readBundle(at: entry), bundle.identifier == bundleIdentifier,
-                      (try? verifyInstalledSignature(at: entry)) != nil else { return nil }
-                return (entry, bundle.build)
-            }
-            guard let newest = candidates.max(by: { $0.1 < $1.1 }) else { return }
-            try FileManager.default.moveItem(at: newest.0, to: backup)
-        }
-        guard (try? readBundle(at: backup))?.identifier == bundleIdentifier,
-              (try? verifyInstalledSignature(at: backup)) != nil else { return }
-        for entry in retired where canDiscardRetiredBackup(entry) {
-            try? FileManager.default.removeItem(at: entry)
-        }
-    }
-
-    private static func canDiscardRetiredBackup(_ url: URL) -> Bool {
+    private static func canDiscardTree(_ url: URL) -> Bool {
         let fm = FileManager.default
         func writableDirectories(_ directory: URL) -> Bool {
             var status = stat()

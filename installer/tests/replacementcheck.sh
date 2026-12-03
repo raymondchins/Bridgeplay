@@ -11,17 +11,18 @@ export replace_helper="$work/replace-tree"
 export app_tmp="" app_requirement="" steam_requirement=""
 export executable=Contents/MacOS/BridgeplayApp
 
-source="$work/new source"
-old="$work/old source"
+source="$work/new source.app"
+old="$work/old source.app"
 target="$work/Fake Applications/Bridgeplay.app"
 make_app() {
-    mkdir -p "$1/Contents/MacOS"
-    printf '%s' "$2" > "$1/$executable"
-    printf '%s' "$2" > "$1/Contents/$2 only"
-    ln -s "MacOS/BridgeplayApp" "$1/Contents/link"
+    mkdir -p "$1/Contents/MacOS" "$1/Contents/Resources"
+    cp /usr/bin/true "$1/$executable"
+    printf '%s' "$2" > "$1/Contents/Resources/$2 only"
+    ln -s "../MacOS/BridgeplayApp" "$1/Contents/Resources/link"
     chmod +x "$1/$executable"
     /usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.bridgeplay.Bridgeplay' \
         -c 'Add :CFBundleExecutable string BridgeplayApp' "$1/Contents/Info.plist" >/dev/null
+    /usr/bin/codesign --force --deep --sign - "$1"
 }
 make_app "$source" new
 make_app "$old" old
@@ -40,7 +41,7 @@ mktemp() {
 }
 mkdir() {
     command mkdir "$@" || return 1
-    case "$*" in */.BridgeplayInstaller-*/payload) checkpoint stage ;; esac
+    case "$*" in */.BridgeplayStage-*/payload) checkpoint stage ;; esac
 }
 ditto() {
     mkdir -p "$2"
@@ -58,24 +59,36 @@ ditto() {
 export real_helper="$replace_helper"
 cat > "$work/publish-wrapper" <<'WRAPPER'
 #!/bin/bash
-if [ "$1" = publish ]; then
-    case "$mode" in
-        checked) kill -KILL "$PPID"; exit ;;
-        publish-fails) exit 1 ;;
-        backup-fails) if [[ "$3" == */.Bridgeplay.app.previous ]]; then exit 1; fi ;;
-        published)
+case "$1:$3" in
+    clone:*/backup)
+        if [ "$mode" = backup-copied ]; then
+            "$real_helper" "$@" || /usr/bin/ditto "$2" "$3" || exit
+            kill -KILL "$PPID"
+            exit
+        fi ;;
+    publish:*/.Bridgeplay.app.previous)
+        if [ "$mode" = backup-published ]; then
             "$real_helper" "$@" || exit
             kill -KILL "$PPID"
-            exit ;;
-    esac
-fi
+            exit
+        fi ;;
+    publish:*/Bridgeplay.app)
+        case "$mode" in
+            checked) kill -KILL "$PPID"; exit ;;
+            publish-fails) exit 1 ;;
+            published)
+                "$real_helper" "$@" || exit
+                kill -KILL "$PPID"
+                exit ;;
+        esac ;;
+esac
 exec "$real_helper" "$@"
 WRAPPER
 chmod +x "$work/publish-wrapper"
 replace_helper="$work/publish-wrapper"
 rm() {
     case "$*" in
-        *install.??????|*/.BridgeplayInstaller-*) checkpoint cleanup ;;
+        *install.??????|*/.BridgeplayStage-*) checkpoint cleanup ;;
     esac
     command rm "$@"
 }
@@ -92,7 +105,7 @@ same_tree() {
 }
 clean() {
     local entries
-    entries=$(find "${target%/*}" -maxdepth 1 \( -name '.Bridgeplay.app.install.??????' -o -name '.BridgeplayInstaller-*' \))
+    entries=$(find "${target%/*}" -maxdepth 1 -name '.BridgeplayStage-*')
     [ -z "$entries" ]
 }
 
@@ -111,7 +124,9 @@ clean
 echo "PASS refuse publication after Bridgeplay relaunches during staging"
 
 backup="${target%/*}/.Bridgeplay.app.previous"
-for point in stage partial-copy copied checked published cleanup; do
+for point in stage partial-copy copied backup-copied backup-published checked published cleanup; do
+    rm -rf "$backup"
+    command ditto "$source" "$backup"
     export mode="$point"
     rc=0
     replace_tree "$source" "$target" verify_app || rc=$?
@@ -119,6 +134,7 @@ for point in stage partial-copy copied checked published cleanup; do
     expected="$old"
     if [ "$point" = published ] || [ "$point" = cleanup ]; then expected="$source"; fi
     same_tree "$expected" "$target"
+    /usr/bin/codesign --verify --strict --deep "$backup"
     mode=success
     replace_tree "$source" "$target" verify_app
     same_tree "$source" "$target"
@@ -131,18 +147,6 @@ for point in stage partial-copy copied checked published cleanup; do
     command ditto "$old" "$target"
     echo "PASS SIGKILL after $point, recovery and idempotent rerun"
 done
-
-mode='backup-fails'
-replace_tree "$source" "$target" verify_app
-same_tree "$source" "$target"
-[ ! -e "$backup" ]
-mode=success
-replace_tree "$source" "$target" verify_app
-same_tree "$old" "$backup"
-clean
-rm -rf "$target" "$backup"
-command ditto "$old" "$target"
-echo "PASS shell backup rotation retries after publication"
 
 # The fixture cannot carry Valve's signing identity. Use the bundle check as the test verifier.
 verify_steam() { verify_app "$1"; }
@@ -160,35 +164,22 @@ if replace_tree "$old" "$steam_target" verify_steam; then exit 1; fi
 same_tree "$source" "$steam_target"
 echo "PASS Steam copy SIGKILL leaves no partial app, and retry publishes only when absent"
 
-# A pending native-format transaction must never replace a newer canonical backup.
-pending="${target%/*}/.BridgeplayInstaller-$(uuidgen)"
-mkdir -p "$pending/payload"
-command ditto "$old" "$pending/payload/Bridgeplay.app"
-stat -f %i "$pending/payload/Bridgeplay.app" > "$pending/previous-inode"
-stat -f %i "$target" > "$pending/published-inode"
-rm -rf "$target"
-command ditto "$source" "$target"
 command ditto "$source" "$backup"
-run_tree_locked "$target" recover_tree_locked "$target"
+chmod u-w "$backup/Contents/MacOS"
+replace_tree "$source" "$target" verify_app
+[ ! -w "$backup/Contents/MacOS" ]
+/usr/bin/codesign --verify --strict --deep "$backup"
+chmod u+w "$backup/Contents/MacOS"
+clean
+rm -rf "$target"
+command ditto "$old" "$target"
+printf damaged > "$target/Contents/Resources/old only"
+replace_tree "$source" "$target" verify_app
 same_tree "$source" "$backup"
 clean
 rm -rf "$target" "$backup"
 command ditto "$old" "$target"
-echo "PASS shell leaves a newer canonical backup when reconciling a superseded transaction"
-
-command ditto "$old" "$backup"
-chmod u-w "$backup/Contents/MacOS"
-replace_tree "$source" "$target" verify_app
-same_tree "$old" "$backup"
-retired=$(find "${target%/*}" -maxdepth 1 -name '.Bridgeplay.app.previous-*' -type d -print |
-    while IFS= read -r path; do [ -w "$path/Contents/MacOS" ] || printf '%s\n' "$path"; done)
-[ -n "$retired" ]
-[ "$(cat "$retired/$executable")" = old ]
-chmod u+w "$retired/Contents/MacOS"
-clean
-rm -rf "$target" "$backup"
-command ditto "$old" "$target"
-echo "PASS shell retires a protected backup without deleting its contents"
+echo "PASS shell preserves protected backups and never promotes a damaged bundle"
 
 legacy="${target%/*}/.Bridgeplay.app.install.legacy"
 mkdir -p "$legacy/previous"
@@ -253,10 +244,20 @@ if env HOME="$entry/home" TMPDIR="$entry/tmp" PATH="$entry/bin:$PATH" ENTRY_APPS
 fi
 [ -f "$entry/Applications/download-reached" ]
 same_tree "$old" "$entry/Applications/Bridgeplay.app"
-[ ! -e "$entry/Applications/.Bridgeplay.app.install.legacy" ]
+[ ! -e "$entry/Applications/.Bridgeplay.app.install.legacy/previous/Bridgeplay.app" ]
 scratch="$entry/tmp/bridgeplay-installer-$(id -u)"
 [ ! -e "$scratch/work" ]
 echo "PASS shell entry restores legacy app before a failed download"
+
+mv "$entry/Applications/Bridgeplay.app" "$entry/Applications/.Bridgeplay.app.previous"
+rm "$entry/Applications/download-reached"
+if env HOME="$entry/home" TMPDIR="$entry/tmp" PATH="$entry/bin:$PATH" ENTRY_APPS="$entry/Applications" \
+    BRIDGEPLAY_INSTALL_APP=1 BRIDGEPLAY_NONINTERACTIVE=1 /bin/bash "$entry/Install.command"; then
+    exit 1
+fi
+[ -f "$entry/Applications/download-reached" ]
+same_tree "$old" "$entry/Applications/Bridgeplay.app"
+echo "PASS shell entry restores the canonical backup before a failed download"
 
 cat > "$entry/bin/curl" <<'STUB'
 #!/bin/bash

@@ -66,91 +66,75 @@ run_tree_locked() (
     local target="$1"
     shift
     export app_tmp app_requirement steam_requirement replace_helper
-    export -f recover_tree_locked reconcile_app_stage replace_tree_locked verify_app verify_toolkit verify_steam
+    export -f recover_tree_locked discard_tree writable_tree app_is_closed replace_tree_locked verify_app verify_app_structure verify_recovery_app verify_toolkit verify_steam
     "$replace_helper" lock "${target%/*}/.${target##*/}.install.lock" \
         /bin/bash -u -o pipefail -c '"$@"' replace-tree "$@"
 )
 
 # shellcheck disable=SC2329 # called by the lock helper
 recover_tree_locked() {
-    local target="$1" parent name stale previous="" backup
+    local target="$1" parent name backup candidate stage
     parent=${target%/*}
     name=${target##*/}
     [ ! -L "$target" ] && { [ ! -e "$target" ] || [ -d "$target" ]; } || return 1
-
-    for stale in "$parent/.$name.install."??????; do
-        [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
-        if [ ! -e "$target" ] && [ -d "$stale/previous" ] && [ ! -L "$stale/previous" ] &&
-            [ -e "$stale/previous/$name" ]; then
-            [ -z "$previous" ] && [ ! -L "$stale/previous/$name" ] || return 1
-            previous="$stale/previous/$name"
-        fi
-    done
-    if [ -n "$previous" ]; then
-        # Earlier installers moved the old tree aside before publication.
-        "$replace_helper" restore "$previous" "$target" || return 1
-    fi
-    for stale in "$parent/.$name.install."??????; do
-        [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
-        if [ "$name" = Bridgeplay.app ]; then
-            backup="$parent/.$name.previous"
-            if [ ! -e "$backup" ] && [ ! -L "$backup" ] && [ -d "$stale/previous" ] &&
-               [ ! -L "$stale/previous" ] && [ -d "$stale/previous/$name" ] && [ ! -L "$stale/previous/$name" ]; then
-                "$replace_helper" restore "$stale/previous/$name" "$backup" || return 1
-            fi
-        fi
-        rm -rf "$stale" || return 1
-    done
-
     if [ "$name" = Bridgeplay.app ]; then
-        for stale in "$parent"/.BridgeplayInstaller-*; do
-            [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
-            [[ "${stale##*/}" =~ ^\.BridgeplayInstaller-[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || continue
-            reconcile_app_stage "$target" "$stale" || return 1
-        done
-    fi
-}
-
-# shellcheck disable=SC2329 # called by recover_tree_locked
-reconcile_app_stage() {
-    local target="$1" stage="$2" payload candidate backup previous published live retained
-    payload="$stage/payload"
-    candidate="$payload/Bridgeplay.app"
-    backup="${target%/*}/.Bridgeplay.app.previous"
-    if [ -d "$payload" ] && [ ! -L "$payload" ] && [ -d "$candidate" ] && [ ! -L "$candidate" ] &&
-       [ -f "$stage/previous-inode" ]; then
-        previous=$(cat "$stage/previous-inode") || return 1
-        if [ "$(stat -f %i "$candidate")" = "$previous" ]; then
-            [ ! -L "$backup" ] || return 1
-            if [ -e "$backup" ]; then app_tmp="" verify_app "$backup" || return 1; fi
-            published=$(cat "$stage/published-inode" 2>/dev/null) || published=""
-            live=$(stat -f %i "$target" 2>/dev/null) || live=""
-            if [ ! -e "$backup" ] || { [ -n "$published" ] && [ "$published" = "$live" ]; }; then
-                "$replace_helper" publish "$candidate" "$backup" || return 1
+        backup="$parent/.$name.previous"
+        if [ ! -e "$target" ]; then
+            if [ -e "$backup" ] || [ -L "$backup" ]; then
+                verify_recovery_app "$backup" || return 1
+                app_is_closed && "$replace_helper" restore "$backup" "$target" || return 1
+            else
+                # Older releases used a previous/ folder or a retired backup.
+                for stage in "$parent/.$name.install."?????? "$backup-"*; do
+                    [ -d "$stage" ] && [ ! -L "$stage" ] || continue
+                    candidate="$stage"
+                    if [[ "$stage" == "$parent/.$name.install."* ]]; then
+                        [ ! -L "$stage/previous" ] || continue
+                        candidate="$stage/previous/$name"
+                    fi
+                    verify_recovery_app "$candidate" || continue
+                    app_is_closed && "$replace_helper" restore "$candidate" "$target" || return 1
+                    break
+                done
             fi
         fi
+        for stage in "$parent"/.BridgeplayStage-*; do
+            [[ "${stage##*/}" =~ ^\.BridgeplayStage-[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || continue
+            discard_tree "$stage"
+        done
+    else
+        for stage in "$parent/.$name.install."??????; do discard_tree "$stage"; done
     fi
-    # Keep protected or superseded backups out of staging before recursive cleanup.
-    # shellcheck disable=SC2016 # the find child receives paths as positional arguments
-    if [ -d "$candidate" ] && [ ! -L "$candidate" ] &&
-       { [ -n "${previous:-}" ] && [ "$(stat -f %i "$candidate")" = "$previous" ] ||
-         ! find "$candidate" -type d -exec /bin/bash -c 'for dir; do [ -O "$dir" ] && [ -w "$dir" ] || exit 1; done' check {} +; }; then
-        retained="${target%/*}/.Bridgeplay.app.previous-$(uuidgen)"
-        "$replace_helper" restore "$candidate" "$retained" || return 1
-    fi
-    rm -rf "$stage"
-
 }
 
-# Stage beside the destination so the kernel can publish the complete tree atomically.
+# shellcheck disable=SC2329,SC2016 # the find child receives directory paths as arguments
+writable_tree() {
+    [ -d "$1" ] && [ ! -L "$1" ] &&
+        find "$1" -type d -exec /bin/bash -c 'for dir; do [ -O "$dir" ] && [ -w "$dir" ] || exit 1; done' check {} +
+}
+
+# shellcheck disable=SC2329 # called under the transaction lock
+discard_tree() {
+    if writable_tree "$1"; then rm -rf "$1"; fi
+}
+
+# shellcheck disable=SC2329 # called immediately before a live rename
+app_is_closed() {
+    local status
+    pgrep -qx BridgeplayApp
+    status=$?
+    [ "$status" = 1 ]
+}
+
+# Only disposable copies enter .BridgeplayStage-*. The signed backup is installed before the live swap.
 # shellcheck disable=SC2329 # called by the lock helper
 replace_tree_locked() {
-    local source="$1" target="$2" verify="$3" parent name work staged changes
+    local source="$1" target="$2" verify="$3" parent name work staged changes backup copy
     parent=${target%/*}
     name=${target##*/}
     recover_tree_locked "$target" || return 1
     if [ "$name" = Bridgeplay.app ]; then
-        work="$parent/.BridgeplayInstaller-$(uuidgen)"
+        work="$parent/.BridgeplayStage-$(uuidgen)"
         mkdir -m 700 "$work" || return 1
         mkdir "$work/payload" || return 1
         staged="$work/payload/$name"
@@ -159,7 +143,7 @@ replace_tree_locked() {
         staged="$work/$name"
     fi
     # shellcheck disable=SC2064 # capture the local path before the function returns
-    trap "recover_tree_locked $(printf '%q' "$target")" EXIT
+    trap "discard_tree $(printf '%q' "$work")" EXIT
     ditto "$source" "$staged" || return 1
     "$verify" "$staged" || return 1
     changes=$(/usr/bin/rsync -rlpnci --delete "$source/" "$staged/") || return 1
@@ -170,29 +154,47 @@ replace_tree_locked() {
     fi
     if [ "$verify" = verify_app ]; then
         if [ -d "$target" ]; then
-            app_tmp="" verify_app "$target" || return 1
+            verify_app_structure "$target" || return 1
             changes=$(/usr/bin/rsync -rlpnci --delete "$staged/" "$target/") || return 1
             [ -n "$changes" ] || return 0
-            stat -f %i "$staged" > "$work/published-inode" || return 1
-            stat -f %i "$target" > "$work/previous-inode" || return 1
+            backup="$parent/.$name.previous"
+            [ ! -L "$backup" ] || return 1
+            # Leave protected backups in place. An unsigned or damaged app is never a backup.
+            if verify_recovery_app "$target"; then
+                if [ ! -e "$backup" ] || writable_tree "$backup"; then
+                    copy="$work/backup"
+                    "$replace_helper" clone "$target" "$copy" || ditto "$target" "$copy" || return 1
+                    verify_recovery_app "$copy" || return 1
+                    "$replace_helper" publish "$copy" "$backup" || return 1
+                else
+                    verify_recovery_app "$backup" || return 1
+                fi
+            fi
         fi
-        local running
-        pgrep -qx BridgeplayApp
-        running=$?
-        [ "$running" = 1 ] || return 1
+        app_is_closed || return 1
     fi
     "$replace_helper" publish "$staged" "$target"
 }
 
+# shellcheck disable=SC2329 # called under the transaction lock
+verify_recovery_app() {
+    [ -d "$1" ] && [ ! -L "$1" ] &&
+        verify_app_structure "$1" && /usr/bin/codesign --verify --strict --deep "$1" 2>/dev/null
+}
+
 # shellcheck disable=SC2329 # called by replace_tree
 verify_app() {
+    verify_recovery_app "$1" && { [ -z "$app_tmp" ] || /usr/bin/codesign --verify --strict -R "$app_requirement" "$1"; }
+}
+
+# shellcheck disable=SC2329 # called by app verification
+verify_app_structure() {
     local plist="$1/Contents/Info.plist" executable
     [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null)" = "com.bridgeplay.Bridgeplay" ] || return 1
     executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null) || return 1
     case "$executable" in ''|*/*) return 1 ;; esac
     executable="$1/Contents/MacOS/$executable"
-    [ -f "$executable" ] && [ -s "$executable" ] && [ -x "$executable" ] || return 1
-    [ -z "$app_tmp" ] || codesign --verify --strict -R "$app_requirement" "$1"
+    [ ! -L "$executable" ] && [ -f "$executable" ] && [ -s "$executable" ] && [ -x "$executable" ]
 }
 
 # shellcheck disable=SC2329 # called by replace_tree
@@ -247,6 +249,10 @@ if [ "$0" != bridgeplay-scratch-locked ]; then
     exec "$replace_helper" lock "$scratch_root/install.lock" \
         /bin/bash -u -o pipefail -c '. "$1"' bridgeplay-scratch-locked "$here/Install.command"
 fi
+if [ "$install_app" = 1 ] && [ ! -e /Applications/Bridgeplay.app ]; then
+    run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app \
+        || die "Salinan Bridgeplay sebelumnya gagal dipulihkan."
+fi
 stale_mount="$scratch_root/work/steam/mnt"
 for path in "$scratch_root/work" "$scratch_root/work/steam" "$stale_mount"; do
     [ ! -L "$path" ] || die "Folder sementara tidak aman."
@@ -257,10 +263,6 @@ if [ -d "$stale_mount" ] && ! rmdir "$stale_mount" 2>/dev/null; then
 fi
 rm -rf "$scratch_root/work" || die "Folder sementara lama tidak bisa dihapus."
 trap cleanup EXIT
-if [ "$install_app" = 1 ] && [ ! -e /Applications/Bridgeplay.app ]; then
-    run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app \
-        || die "Salinan Bridgeplay sebelumnya gagal dipulihkan."
-fi
 for stale in /Applications/.Steam.app.install.??????; do
     [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
     run_tree_locked /Applications/Steam.app recover_tree_locked /Applications/Steam.app \
