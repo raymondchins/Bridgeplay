@@ -194,15 +194,19 @@ prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm st
 A rebuild without a backup discards the old prefix only after verifying that
 its data was carried over or matches the replacement. A regenerated
 `.update-timestamp` marker may differ, as may the timestamps inside
-`system.reg` and `userdef.reg`. Registry keys and values still have to match. A change to a parked regular file's
-timestamps triggers a size and SHA-256 comparison with the pre-swap snapshot.
-The old prefix moves to a unique path before the final checks. Discard also
-requires a private directory on a local volume with ownership enabled, since
-the open-file query may miss another user's descriptors. If a check fails,
-the old prefix stays in Backups and the app log records the reason. The launch
-lock excludes Bridgeplay launches throughout cleanup. A same-user process
-outside Bridgeplay that discovers the renamed directory can still race the
-final checks.
+`system.reg` and `userdef.reg`. Registry keys and values still have to match.
+If a parked file's timestamps changed, its bytes must match both the pre-swap
+snapshot and the live copy.
+
+Discard moves the old prefix to a unique location on a local volume with
+private access. The open-file query comes before the content scan so a write
+that finishes during the query is still visible. Each file's identity and
+version are checked again just before unlinking it. If a check fails, the
+remaining old files stay in Backups and the app log records the reason. Only
+empty directories are removed. The launch lock excludes Bridgeplay launches.
+macOS cannot check a file version and unlink it atomically, so a same-user
+writer outside Bridgeplay can still write in the interval between the
+per-file check and unlink.
 
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;
@@ -241,8 +245,11 @@ Close Steam before using the launch-options helper. Steam does not share the
 helper's file lock. If it starts during the exchange, the helper reports an
 error and leaves the live file and the recovery copies in place. Steam may
 already have read the complete edit and can write that cached version on
-exit. If verification detects a concurrent edit, the helper reports an
-error and preserves the original backup and displaced config for inspection
-after Steam closes.
+exit. The helper checks the live config after the last pre-exchange process
+check. If it has changed, the live config stays in place and the helper
+reports the path to the unpublished edit. A replacement between the live
+check and exchange can still move the competing version to the recovery
+path. The helper reports the conflict and preserves that version and the
+original backup for inspection after Steam closes.
 
 The inherited NotProton README is kept in [UPSTREAM.md](UPSTREAM.md).

@@ -1917,6 +1917,57 @@ struct PrefixToolsTests {
         }
     }
 
+    @Test("A discard keeps a save written and closed during the final open-file observation")
+    func discardKeepsWriteDuringOpenFileObservation() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try prepareDiscardFixture(prefix)
+        let path = "drive_c/users/crossover/AppData/Roaming/game/save.dat"
+        var finishing = false
+        var observations = 0
+        var wrote = false
+        let backup = try PrefixTools.rebuild(
+            prefix, runner: runner, flavor: .fex, now: .now, keepBackup: false,
+            progress: { finishing = $0 == .finishing },
+            inspectOpenFiles: { parked in
+                observations += 1
+                // With the old three observations, write in the one that followed the scan.
+                guard finishing, observations != 2 else { return nil }
+                #expect(throws: Never.self) {
+                    let file = try FileHandle(forWritingTo: parked.appending(path: path))
+                    try file.write(contentsOf: Data("late change".utf8))
+                    try file.close()
+                    wrote = true
+                }
+                return nil
+            })
+        #expect(wrote)
+        let kept = try #require(backup)
+        #expect(try String(contentsOf: kept.appending(path: path), encoding: .utf8) == "late change")
+    }
+
+    @Test("A discard checks the carried destination when a save returns to its snapshot bytes")
+    func discardKeepsRestoredSaveWhenCarrySawOtherBytes() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try prepareDiscardFixture(prefix)
+        let path = "drive_c/users/crossover/AppData/Roaming/game/save.dat"
+        let save = prefix.pfx.appending(path: path)
+        let initial = try Data(contentsOf: save)
+        let backup = try PrefixTools.rebuild(
+            prefix, runner: runner, flavor: .fex, now: .now, keepBackup: false,
+            beforeCarry: {
+                #expect(throws: Never.self) { try Data("else".utf8).write(to: save) }
+            },
+            inspectOpenFiles: { parked in
+                #expect(throws: Never.self) { try initial.write(to: parked.appending(path: path)) }
+                return nil
+            })
+        let kept = try #require(backup)
+        #expect(try Data(contentsOf: kept.appending(path: path)) == initial)
+        #expect(try String(contentsOf: prefix.pfx.appending(path: path), encoding: .utf8) == "else")
+    }
+
     @Test("A discard keeps the quarantined root when its metadata changes during cleanup")
     func discardKeepsRootMetadataChange() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()

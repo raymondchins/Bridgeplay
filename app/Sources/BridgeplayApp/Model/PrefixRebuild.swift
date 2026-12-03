@@ -45,11 +45,13 @@ extension PrefixTools {
     // A wineboot whose wineserver died never exits. Slow runs on a loaded Mac take under a minute.
     private static let wineTimeLimit: DispatchTimeInterval = .seconds(300)
 
-    private static func rebuild(
+    static func rebuild(
         _ prefix: WinePrefix, runner: URL, flavor: CompatTool.Flavor,
         now: Date, keepBackup: Bool, record: InstalledTool? = nil,
         wineTimeout: DispatchTimeInterval = wineTimeLimit,
-        progress: (RebuildPhase) -> Void = { _ in }
+        progress: (RebuildPhase) -> Void = { _ in },
+        beforeCarry: () -> Void = {},
+        inspectOpenFiles: (URL) -> String? = openFileCheckFailure
     ) throws -> URL? {
         guard let claim = PrefixStore.claim(prefix) else {
             throw StepFailure(
@@ -121,6 +123,7 @@ extension PrefixTools {
         progress(.copying)
         let accessFailure = keepBackup ? nil : discardAccessFailure(at: prefix.pfx)
         let originalVersions = keepBackup || accessFailure != nil ? nil : entryVersions(in: prefix.pfx, capturingContents: true)
+        beforeCarry()
         let carry = Carry(from: prefix.pfx, to: fresh, wineUser: wineUser)
         carry.userData()
         carry.strayFolders()
@@ -177,7 +180,7 @@ extension PrefixTools {
             }
             return previous
         }
-        return discardParkedPrefix(previous, for: prefix, original: originalVersions) {
+        return discardParkedPrefix(previous, for: prefix, original: originalVersions, inspectOpenFiles: inspectOpenFiles) {
             progress(.finishing)
         }
     }
@@ -194,6 +197,11 @@ extension PrefixTools {
         let mtimeNanoseconds: Int
         let ctimeSeconds: Int
         let ctimeNanoseconds: Int
+
+        func sameIdentityAndPermissions(as other: EntryVersion) -> Bool {
+            device == other.device && inode == other.inode && mode == other.mode
+                && owner == other.owner && group == other.group && flags == other.flags
+        }
 
         init(_ info: stat) {
             device = info.st_dev
@@ -355,28 +363,54 @@ extension PrefixTools {
         return result.status == 1 ? nil : "the open-file query returned status \(result.status)"
     }
 
-    private static func discardCheckFailure(
-        in root: URL, original: [Data: ScannedEntry], rootVersion: EntryVersion
+    private static func changedEntry(
+        _ current: [Data: ScannedEntry], original: [Data: ScannedEntry], liveRoot: URL
     ) -> String? {
-        // Scan after lsof so a write that finishes during the query is caught.
-        if let failure = openFileCheckFailure(in: root) { return failure }
-        guard let current = entryVersions(in: root, comparing: original) else {
-            return "the parked tree could not be read or contains shared entries"
+        guard current.count == original.count else { return "the parked tree gained or lost entries" }
+        let livePath = liveRoot.resolvingSymlinksInPath().path(percentEncoded: false)
+        for (key, entry) in current {
+            let relative = String(decoding: key, as: UTF8.self)
+            let failure = "entry contents or metadata changed at \(relative)"
+            guard let old = original[key] else { return failure }
+            if old.version == entry.version { continue }
+            guard old.version.sameIdentityAndPermissions(as: entry.version),
+                  old.version.size == entry.version.size,
+                  let digest = entry.digest, old.digest == digest else { return failure }
+
+            // The source can return to its snapshot bytes after we copied a
+            // different version. Require the live file to contain these bytes too.
+            let target = liveRoot.appending(path: relative).resolvingSymlinksInPath()
+            let path = target.path(percentEncoded: false)
+            guard path.utf8.starts(with: (livePath + "/").utf8),
+                  let version = versionOfRoot(target), version.mode & S_IFMT == S_IFREG,
+                  version.size == entry.version.size,
+                  contentDigest(path, version: version) == digest else { return failure }
         }
-        if current.count != original.count { return "the parked tree gained or lost entries" }
-        if let changed = current.first(where: { path, entry in
-            guard let old = original[path] else { return true }
-            let before = old.version, after = entry.version
-            if before == after { return false }
-            return before.device != after.device || before.inode != after.inode || before.size != after.size
-                || before.mode != after.mode || before.owner != after.owner || before.group != after.group
-                || before.flags != after.flags || old.digest == nil || old.digest != entry.digest
-        }) {
-            let path = String(decoding: changed.key, as: UTF8.self)
-            return "entry contents or metadata changed at \(path)"
-        }
-        guard versionOfRoot(root) == rootVersion else { return "the parked root directory changed or became unreadable" }
         return nil
+    }
+
+    private static func unlinkVerifiedEntries(
+        in root: URL, entries: [Data: ScannedEntry], rootVersion: EntryVersion
+    ) -> String? {
+        // A parent path is shorter than every path below it. Remove directories
+        // last and use rmdir so newly created children are never removed here.
+        for (key, entry) in entries.sorted(by: { $0.key.count > $1.key.count }) {
+            let relative = String(decoding: key, as: UTF8.self)
+            let file = root.appending(path: relative)
+            let path = file.path(percentEncoded: false)
+            let directory = entry.version.mode & S_IFMT == S_IFDIR
+            guard let current = versionOfRoot(file),
+                  directory ? current.sameIdentityAndPermissions(as: entry.version) : current == entry.version else {
+                return "the parked entry changed before removal at \(relative)"
+            }
+            if (directory ? rmdir(path) : unlink(path)) != 0 {
+                return "discard failed at \(relative) (errno \(errno))"
+            }
+        }
+        guard let current = versionOfRoot(root), current.sameIdentityAndPermissions(as: rootVersion) else {
+            return "the parked root directory changed before removal"
+        }
+        return rmdir(root.path(percentEncoded: false)) == 0 ? nil : "discard could not remove the parked directory (errno \(errno))"
     }
 
     private static func versionOfRoot(_ root: URL) -> EntryVersion? {
@@ -418,7 +452,8 @@ extension PrefixTools {
     }
 
     private static func discardParkedPrefix(
-        _ previous: URL, for prefix: WinePrefix, original: [Data: ScannedEntry], finishing: () -> Void
+        _ previous: URL, for prefix: WinePrefix, original: [Data: ScannedEntry],
+        inspectOpenFiles: (URL) -> String?, finishing: () -> Void
     ) -> URL? {
         // Keep an interrupted discard discoverable by the Backups page.
         let trash = prefix.root.appending(path: "\(previous.lastPathComponent)-discard-\(UUID().uuidString)")
@@ -436,24 +471,30 @@ extension PrefixTools {
             noteRetainedBackup(prefix, because: "the parked root directory could not be read")
             return trash
         }
-        let firstFailure = discardAccessFailure(at: trash) ?? discardMetadataFailure(trash, prefix.pfx)
-            ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion)
         finishing()
-        // A same-user process that discovers the random path after the checks
-        // can still race deletion. The launch lock only excludes our own launches.
-        if let failure = firstFailure ?? discardAccessFailure(at: trash)
-            ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion)
-            ?? openFileCheckFailure(in: trash) {
+        let failure = discardAccessFailure(at: trash) ?? discardMetadataFailure(trash, prefix.pfx)
+            ?? inspectOpenFiles(trash) ?? verifyAndDiscard(trash, for: prefix, original: original, rootVersion: rootVersion)
+        if let failure {
             noteRetainedBackup(prefix, because: failure)
             return trash
         }
-        do {
-            try FileManager.default.removeItem(at: trash)
-            return nil
-        } catch {
-            noteRetainedBackup(prefix, because: "discard failed: \(error.localizedDescription)")
-            return trash
+        return nil
+    }
+
+    private static func verifyAndDiscard(
+        _ trash: URL, for prefix: WinePrefix, original: [Data: ScannedEntry], rootVersion: EntryVersion
+    ) -> String? {
+        // Scan after the open-file query, including writes that finish during it.
+        guard let current = entryVersions(in: trash, comparing: original) else {
+            return "the parked tree could not be read or contains shared entries"
         }
+        if let failure = changedEntry(current, original: original, liveRoot: prefix.pfx) { return failure }
+        guard versionOfRoot(trash) == rootVersion else { return "the parked root directory changed or became unreadable" }
+
+        // POSIX offers no conditional unlink. The launch lock excludes our own
+        // writers; a same-user writer can still race the per-entry check and unlink.
+        // Stop at a changed entry, preserving it and anything not yet removed.
+        return unlinkVerifiedEntries(in: trash, entries: current, rootVersion: rootVersion)
     }
 
     @discardableResult

@@ -9,6 +9,8 @@ backup and the displaced file beside the config to preserve concurrent writes.
 If Steam starts during the exchange, the helper reports an error and keeps
 the recovery copies without swapping the live file again. Steam may already
 have read the complete edit and can write it back on exit.
+If the live config changes during the last Steam process check, the helper
+leaves it in place and reports the location of the unpublished edit.
 An existing token is left alone.
 An app with no launch options gets "<TOKEN> %command%".
 
@@ -197,6 +199,19 @@ def config_version(path):
         return snapshot(os.fstat(handle.fileno())), security_metadata(handle), handle.read()
 
 
+def still_current(path, info, data):
+    def version(stat_info):
+        return snapshot(stat_info), stat_info.st_ctime_ns
+
+    expected = version(info)
+    try:
+        with open(path, "rb") as live:
+            return (version(os.fstat(live.fileno())) == expected and live.read() == data
+                    and version(os.stat(path)) == expected)
+    except OSError:
+        return False
+
+
 @contextmanager
 def lock_live_config(path):
     for _ in range(3):
@@ -231,6 +246,7 @@ def update(path, token, ids):
             raise
         with replacement:
             published = snapshot(os.fstat(replacement.fileno()))
+            preserve_edit = False
             try:
                 fcntl.flock(replacement, fcntl.LOCK_EX)
                 # A writer can still hold the original inode after the exchange.
@@ -239,15 +255,17 @@ def update(path, token, ids):
                 original_version = (backup_identity + snapshot(info)[2:], metadata, before)
                 if config_version(backup) != original_version:
                     raise OSError("The original backup failed verification. The live config was left alone.")
-                current = os.stat(path)
-                if snapshot(info) != snapshot(current) or info.st_ctime_ns != current.st_ctime_ns:
-                    raise ValueError("The config changed during the edit. Run the command again.")
-                # Steam does not take our file locks. Check just before the swap.
                 require_steam_closed()
+                if not still_current(path, info, before):
+                    preserve_edit = True
+                    raise ValueError(f"The config changed during the edit. Original copy at {backup}. "
+                                     f"Unpublished edit at {staged}.")
+                # macOS has no compare-and-exchange for pathnames; keep both
+                # complete versions if a writer wins the remaining race.
                 exchange(staged, path)
             except BaseException:
                 # A signal can arrive after the exchange but before it returns to Python.
-                if os.path.samestat(os.fstat(replacement.fileno()), os.stat(staged)):
+                if not preserve_edit and os.path.samestat(os.fstat(replacement.fileno()), os.stat(staged)):
                     os.unlink(staged)
                     if backup is not None:
                         os.unlink(backup)

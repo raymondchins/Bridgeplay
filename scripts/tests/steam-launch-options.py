@@ -230,6 +230,29 @@ class LaunchOptionsTests(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), CONFIG)
                     self.assertEqual(list(path.parent.iterdir()), [path])
 
+    def test_preserves_a_complete_replacement_during_the_final_process_check(self):
+        latest = CONFIG + b"\r\n"
+        replacement = self.path.with_name("steam-new.vdf")
+        replacement.write_bytes(latest)
+        checks = 0
+
+        def check():
+            nonlocal checks
+            checks += 1
+            if checks == 2:
+                replacement.replace(self.path)
+
+        with patch.object(helper, "require_steam_closed", check), patch.object(
+            helper, "exchange", wraps=helper.exchange
+        ) as swap:
+            with self.assertRaisesRegex(ValueError, "config changed"):
+                self.update()
+            swap.assert_not_called()
+        self.assertEqual(checks, 2)
+        self.assertEqual(self.path.read_bytes(), latest)
+        edit, = self.path.parent.glob("*.displaced-bridgeplay-*")
+        self.assertEqual(edit.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
+
     def test_refuses_to_overwrite_config_changed_during_staging(self):
         latest = CONFIG + b"\r\n"
 
