@@ -131,7 +131,6 @@ extension PrefixTools {
         }
         // A miss here keeps the old prefix as the backup instead of blocking the rebuild.
         carry.installedFolders()
-        progress(.finishing)
         let registryMatches = keepBackup || carry.registryMatches()
         let rerun = InstallScriptMarkers.clear(
             userReg: fresh.appending(path: "user.reg"),
@@ -158,6 +157,8 @@ extension PrefixTools {
             if parked { try? fm.moveItem(at: previous, to: prefix.pfx) }
             throw error
         }
+        // The callback can now see the same live prefix the next launch will use.
+        progress(.finishing)
         if let record { try writeBuildRecord(record, for: prefix) }
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))

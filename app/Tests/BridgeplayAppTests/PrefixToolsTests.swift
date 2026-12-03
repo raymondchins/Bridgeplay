@@ -1777,8 +1777,9 @@ struct PrefixToolsTests {
         #expect(permissions.contains("everyone allow readattr"))
     }
 
-    @Test("A discard rebuild keeps changes made to the old registry during the rebuild")
-    func discardRebuildKeepsLateRegistryChanges() throws {
+    @Test("Changes made while a discard rebuild finishes reach the live prefix",
+          arguments: ["user.reg", "drive_c/users/crossover/AppData/Roaming/game/save.dat"])
+    func discardRebuildKeepsFinishingChanges(path: String) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
         try makeSkippedContentsMatch(prefix)
@@ -1787,18 +1788,18 @@ struct PrefixToolsTests {
         let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
         try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.moveItem(at: runner, to: target)
-        let registry = prefix.pfx.appending(path: "user.reg")
+        let file = prefix.pfx.appending(path: path)
 
         var wrote = false
         let backup = try PrefixTools.recreate(
             prefix, as: tool, runners: runners, keepBackup: false, progress: { phase in
                 if phase == .finishing {
-                    wrote = (try? Data("new registry value".utf8).write(to: registry)) != nil
+                    wrote = (try? Data("new value".utf8).write(to: file)) != nil
                 }
             })
         #expect(wrote)
-        let kept = try #require(backup).appending(path: "user.reg")
-        #expect(try String(contentsOf: kept, encoding: .utf8) == "new registry value")
+        #expect(backup == nil)
+        #expect(try String(contentsOf: file, encoding: .utf8) == "new value")
     }
 
     @Test("A discard rebuild preserves file flags on skipped files")

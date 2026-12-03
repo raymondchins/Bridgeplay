@@ -216,6 +216,29 @@ class LaunchOptionsTests(unittest.TestCase):
         backup, = self.path.parent.glob("*.bak-bridgeplay-*")
         self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
 
+    def test_verification_error_restores_displaced_config(self):
+        exchange = helper.exchange
+        swapped = False
+
+        def exchange_then_fail_verification(staged, path):
+            nonlocal swapped
+            exchange(staged, path)
+            swapped = True
+
+        def open_fixture(path, mode):
+            if swapped and ".bak-bridgeplay-" in str(path):
+                raise PermissionError("displaced config cannot be read")
+            return open(path, mode)
+
+        with patch.object(helper, "require_steam_closed"), patch.object(
+            helper, "exchange", exchange_then_fail_verification
+        ), patch.object(helper, "open", open_fixture, create=True):
+            with self.assertRaises(OSError):
+                self.update()
+        self.assertEqual(self.path.read_bytes(), CONFIG)
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertIn(TOKEN.encode(), backup.read_bytes())
+
     def test_interrupted_exchange_keeps_the_displaced_config(self):
         exchange = helper.exchange
 

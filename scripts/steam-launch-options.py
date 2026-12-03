@@ -217,15 +217,21 @@ def update(path, token, ids):
                     os.unlink(staged)
                 raise
             # The displaced inode is the backup, including writes made just before the swap.
+            verification_error = None
             try:
                 with open(staged, "rb") as displaced:
                     unchanged = (snapshot(info) == snapshot(os.fstat(displaced.fileno()))
                                  and before == displaced.read() and metadata == security_metadata(displaced))
-                if not unchanged:
-                    recover_exchange(staged, path, published)
             except OSError as error:
-                raise OSError(f"Could not verify or recover the config. Other version at {staged}: {error}") from error
+                unchanged = False
+                verification_error = error
             if not unchanged:
+                try:
+                    recover_exchange(staged, path, published)
+                except OSError as error:
+                    raise OSError(f"Could not recover the config. Other version at {staged}: {error}") from error
+                if verification_error is not None:
+                    raise OSError(f"Could not verify the config. Both versions were kept; see {staged}") from verification_error
                 raise ValueError(f"The config changed during the edit. Both versions were kept; see {staged}")
     return done, staged
 
