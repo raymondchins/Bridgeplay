@@ -6,11 +6,9 @@ usage: steam-launch-options.py <localconfig.vdf> <TOKEN> <appid...>
 Edits userdata/<id>/config/localconfig.vdf in place. Run it only while Steam
 is fully closed (Steam rewrites the file on exit). Writes keep an independent
 backup and the displaced file beside the config to preserve concurrent writes.
-If Steam starts during the exchange, the edit fails. The original is restored
-from the verified backup if the last check still sees this edit. If a write
-races that check and the rollback swap, the original becomes live and the
-newer file is retained at the reported rollback path. Steam may already have
-read the complete edit and can write it back on exit.
+If Steam starts during the exchange, the helper reports an error and keeps
+the recovery copies without swapping the live file again. Steam may already
+have read the complete edit and can write it back on exit.
 An existing token is left alone.
 An app with no launch options gets "<TOKEN> %command%".
 
@@ -219,8 +217,7 @@ def recover_exchange(path, backup, expected, published, replacement):
             raise OSError("The staged rollback failed verification. The live config was left alone.")
         if config_version(path, (replacement,)) != published:
             return None
-        # Rollback is the only write allowed after a late Steam start. A swap
-        # publishes complete bytes and keeps anything displaced by recovery.
+        require_steam_closed()
         exchange(rollback, path)
         return rollback
     finally:
@@ -273,8 +270,7 @@ def update(path, token, ids):
                 current = os.stat(path)
                 if snapshot(info) != snapshot(current) or info.st_ctime_ns != current.st_ctime_ns:
                     raise ValueError("The config changed during the edit. Run the command again.")
-                # Steam does not take our file locks. Check just before the swap,
-                # then roll back a detected late start from the verified backup.
+                # Steam does not take our file locks. Check just before the swap.
                 require_steam_closed()
                 exchange(staged, path)
             except BaseException:
@@ -299,14 +295,16 @@ def update(path, token, ids):
                 unchanged = False
                 verification_error = error
             if not unchanged:
+                if isinstance(verification_error, ValueError):
+                    raise ValueError(f"{verification_error} {versions}") from verification_error
                 try:
                     rollback = recover_exchange(path, backup, original_version, (published, metadata, after), replacement)
                     if rollback:
                         versions += f" Rollback displaced file at {rollback}."
                 except OSError as error:
                     raise OSError(f"Could not recover the config. {versions} {error}") from error
-                if isinstance(verification_error, ValueError):
-                    raise ValueError(f"{verification_error} {versions}") from verification_error
+                except ValueError as error:
+                    raise ValueError(f"{error} {versions}") from error
                 if verification_error is not None:
                     raise OSError(f"Could not verify the config. {versions}") from verification_error
                 raise ValueError(f"The config changed during the edit. {versions}")

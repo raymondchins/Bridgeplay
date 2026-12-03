@@ -210,15 +210,16 @@ class LaunchOptionsTests(unittest.TestCase):
                 ):
                     with self.assertRaisesRegex(ValueError, "Steam started"):
                         helper.update(path, TOKEN, {"480"})
-                self.assertEqual(path.read_bytes(), CONFIG)
                 if point in ("during swap", "after swap"):
-                    self.assertEqual(swaps, 2)
+                    self.assertEqual(swaps, 1)
+                    self.assertEqual(path.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
                     backup, = path.parent.glob("*.bak-bridgeplay-*")
                     self.assertEqual(backup.read_bytes(), CONFIG)
-                    edited, = path.parent.glob("*.rollback-bridgeplay-*")
-                    self.assertEqual(edited.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
+                    displaced, = path.parent.glob("*.displaced-bridgeplay-*")
+                    self.assertEqual(displaced.read_bytes(), CONFIG)
                 else:
                     self.assertEqual(swaps, 0)
+                    self.assertEqual(path.read_bytes(), CONFIG)
                     self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_refuses_to_overwrite_config_changed_during_staging(self):
