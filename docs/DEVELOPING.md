@@ -200,8 +200,9 @@ snapshot and the live copy.
 
 Discard moves the old prefix to a unique location on a local volume with
 private access. The open-file query comes before the content scan so a write
-that finishes during the query is still visible. Each file's identity and
-version are checked again just before unlinking it. If a check fails, the
+that finishes during the query is still visible. The replacement tree must
+also match its pre-swap versions so a removed or changed live copy keeps the
+parked original. Each parked file's identity and version are checked again just before unlinking it. If a check fails, the
 remaining old files stay in Backups and the app log records the reason. Only
 empty directories are removed. The launch lock excludes Bridgeplay launches.
 macOS cannot check a file version and unlink it atomically, so a same-user
@@ -245,8 +246,9 @@ Close Steam before using the launch-options helper. Steam does not share the
 helper's file lock. If it starts during the exchange, the helper reports an
 error and leaves the live file and the recovery copies in place. Steam may
 already have read the complete edit and can write that cached version on
-exit. The helper checks the live config after the last pre-exchange process
-check. If it has changed, the live config stays in place and the helper
+exit. The helper rereads the live config, checks Steam again, then checks
+the pathname's identity and version before exchange. If the live config
+has changed, it stays in place and the helper
 reports the path to the unpublished edit. A replacement between the live
 check and exchange can still move the competing version to the recovery
 path. The helper reports the conflict and preserves that version and the

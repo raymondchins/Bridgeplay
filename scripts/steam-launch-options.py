@@ -199,10 +199,11 @@ def config_version(path):
         return snapshot(os.fstat(handle.fileno())), security_metadata(handle), handle.read()
 
 
-def still_current(path, info, data):
-    def version(stat_info):
-        return snapshot(stat_info), stat_info.st_ctime_ns
+def version(stat_info):
+    return snapshot(stat_info), stat_info.st_ctime_ns
 
+
+def still_current(path, info, data):
     expected = version(info)
     try:
         with open(path, "rb") as live:
@@ -256,7 +257,14 @@ def update(path, token, ids):
                 if config_version(backup) != original_version:
                     raise OSError("The original backup failed verification. The live config was left alone.")
                 require_steam_closed()
-                if not still_current(path, info, before):
+                matches = still_current(path, info, before)
+                if matches:
+                    require_steam_closed()
+                    try:
+                        matches = version(os.stat(path)) == version(info)
+                    except OSError:
+                        matches = False
+                if not matches:
                     preserve_edit = True
                     raise ValueError(f"The config changed during the edit. Original copy at {backup}. "
                                      f"Unpublished edit at {staged}.")

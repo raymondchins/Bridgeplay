@@ -1817,7 +1817,8 @@ struct PrefixToolsTests {
                 }
             })
         #expect(wrote)
-        #expect(backup == nil)
+        let kept = try #require(backup).appending(path: path)
+        #expect(try String(contentsOf: kept, encoding: .utf8) == (path == "user.reg" ? "mine" : "save"))
         #expect(try String(contentsOf: file, encoding: .utf8) == "new value")
     }
 
@@ -1915,6 +1916,24 @@ struct PrefixToolsTests {
             let kept = try #require(backup).appending(path: path + "/save.dat")
             #expect(try String(contentsOf: kept, encoding: .utf8) == (append ? "save" + write : write))
         }
+    }
+
+    @Test("A discard keeps the parked save when the live copy disappears during finishing")
+    func discardKeepsSaveWhenLiveCopyDisappears() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try prepareDiscardFixture(prefix)
+        let path = "drive_c/users/crossover/AppData/Roaming/game/save.dat"
+        let live = prefix.pfx.appending(path: path)
+        let backup = try PrefixTools.rebuild(
+            prefix, runner: runner, flavor: .fex, now: .now, keepBackup: false,
+            progress: { phase in
+                if phase == .finishing {
+                    #expect(throws: Never.self) { try FileManager.default.removeItem(at: live) }
+                }
+            })
+        let kept = try #require(backup)
+        #expect(try String(contentsOf: kept.appending(path: path), encoding: .utf8) == "save")
     }
 
     @Test("A discard keeps a save written and closed during the final open-file observation")

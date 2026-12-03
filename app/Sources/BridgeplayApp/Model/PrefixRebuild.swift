@@ -155,6 +155,9 @@ extension PrefixTools {
             AppLog.note("rebuild \(prefix.appID) Steam will rerun: \(rerun.joined(separator: ", "))")
         }
 
+        // The carried paths can be renamed or parked beside template files.
+        // Snapshot the entire replacement so the check covers those copies too.
+        let carriedVersions = keepBackup || retainedBecause != nil ? nil : entryVersions(in: fresh)
         let parked = fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false))
         let previous = backupSlot(in: prefix.root, at: now)
         if parked {
@@ -173,14 +176,16 @@ extension PrefixTools {
             progress(.finishing)
             return nil
         }
-        guard !keepBackup, retainedBecause == nil, let originalVersions else {
+        guard !keepBackup, retainedBecause == nil, let originalVersions, let carriedVersions else {
             progress(.finishing)
             if !keepBackup {
-                noteRetainedBackup(prefix, because: retainedBecause ?? "the original tree could not be read")
+                noteRetainedBackup(prefix, because: retainedBecause ?? "the original or rebuilt tree could not be read")
             }
             return previous
         }
-        return discardParkedPrefix(previous, for: prefix, original: originalVersions, inspectOpenFiles: inspectOpenFiles) {
+        return discardParkedPrefix(
+            previous, for: prefix, original: originalVersions, carried: carriedVersions, inspectOpenFiles: inspectOpenFiles
+        ) {
             progress(.finishing)
         }
     }
@@ -224,7 +229,7 @@ extension PrefixTools {
     }
 
     private static func entryVersions(
-        in root: URL, capturingContents: Bool = false, comparing original: [Data: ScannedEntry] = [:]
+        in root: URL, capturingContents: Bool = false, comparing original: [Data: ScannedEntry]? = nil
     ) -> [Data: ScannedEntry]? {
         var complete = true
         guard let path = discardDirectoryPath(root), let rootVersion = versionOfRoot(root) else { return nil }
@@ -245,9 +250,9 @@ extension PrefixTools {
                   info.st_mode & S_IFMT != S_IFREG || info.st_nlink == 1 else { return nil }
             let relative = Data(path.utf8.dropFirst(parent.utf8.count))
             let version = EntryVersion(info)
-            let prior = original[relative]
+            let prior = original?[relative]
             var digest: SHA256.Digest?
-            if version.mode & S_IFMT == S_IFREG, capturingContents || prior?.version != version {
+            if version.mode & S_IFMT == S_IFREG, capturingContents || (original != nil && prior?.version != version) {
                 // A stamp change can also signal a resource fork, ACL or other metadata change.
                 // Only use the content fallback when neither snapshot has extra metadata.
                 if extraMetadataFailure(path) == nil {
@@ -453,7 +458,7 @@ extension PrefixTools {
 
     private static func discardParkedPrefix(
         _ previous: URL, for prefix: WinePrefix, original: [Data: ScannedEntry],
-        inspectOpenFiles: (URL) -> String?, finishing: () -> Void
+        carried: [Data: ScannedEntry], inspectOpenFiles: (URL) -> String?, finishing: () -> Void
     ) -> URL? {
         // Keep an interrupted discard discoverable by the Backups page.
         let trash = prefix.root.appending(path: "\(previous.lastPathComponent)-discard-\(UUID().uuidString)")
@@ -473,7 +478,8 @@ extension PrefixTools {
         }
         finishing()
         let failure = discardAccessFailure(at: trash) ?? discardMetadataFailure(trash, prefix.pfx)
-            ?? inspectOpenFiles(trash) ?? verifyAndDiscard(trash, for: prefix, original: original, rootVersion: rootVersion)
+            ?? inspectOpenFiles(trash)
+            ?? verifyAndDiscard(trash, for: prefix, original: original, carried: carried, rootVersion: rootVersion)
         if let failure {
             noteRetainedBackup(prefix, because: failure)
             return trash
@@ -482,9 +488,13 @@ extension PrefixTools {
     }
 
     private static func verifyAndDiscard(
-        _ trash: URL, for prefix: WinePrefix, original: [Data: ScannedEntry], rootVersion: EntryVersion
+        _ trash: URL, for prefix: WinePrefix, original: [Data: ScannedEntry],
+        carried: [Data: ScannedEntry], rootVersion: EntryVersion
     ) -> String? {
         // Scan after the open-file query, including writes that finish during it.
+        guard let live = entryVersions(in: prefix.pfx), live.mapValues(\.version) == carried.mapValues(\.version) else {
+            return "the rebuilt tree changed after the copy or could not be read"
+        }
         guard let current = entryVersions(in: trash, comparing: original) else {
             return "the parked tree could not be read or contains shared entries"
         }
