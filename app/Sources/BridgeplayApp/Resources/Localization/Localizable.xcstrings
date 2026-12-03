@@ -23818,6 +23818,7 @@
       "shouldTranslate" : false
     },
     "Without a backup, the old prefix is deleted only if it can be verified safe to discard." : {
+      "comment" : "Run script and app rebuild dialog explaining conditional discard.",
       "localizations" : {
         "it" : {
           "stringUnit" : {
