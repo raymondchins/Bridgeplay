@@ -202,7 +202,8 @@ Discard moves the old prefix to a unique location on a local volume with
 private access. The open-file query comes before the content scan so a write
 that finishes during the query is still visible. The replacement tree must
 also match its pre-swap versions so a removed or changed live copy keeps the
-parked original. Each parked file's identity and version are checked again just before unlinking it. If a check fails, the
+parked original. Before unlinking a parked file, cleanup rechecks that file
+and its live counterpart, including names changed to preserve conflicts. If a check fails, the
 remaining old files stay in Backups and the app log records the reason. Only
 empty directories are removed. The launch lock excludes Bridgeplay launches.
 macOS cannot check a file version and unlink it atomically, so a same-user
@@ -252,6 +253,7 @@ has changed, it stays in place and the helper
 reports the path to the unpublished edit. A replacement between the live
 check and exchange can still move the competing version to the recovery
 path. The helper reports the conflict and preserves that version and the
-original backup for inspection after Steam closes.
+original backup for inspection after Steam closes. The helper verifies the
+live file after its last process and backup checks.
 
 The inherited NotProton README is kept in [UPSTREAM.md](UPSTREAM.md).

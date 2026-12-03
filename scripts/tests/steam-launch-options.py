@@ -230,6 +230,23 @@ class LaunchOptionsTests(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), CONFIG)
                     self.assertEqual(list(path.parent.iterdir()), [path])
 
+    def test_concurrent_write_during_the_post_exchange_process_check_reports_conflict(self):
+        newer = CONFIG + b"\r\n"
+        replacement = self.path.with_name("steam-new.vdf")
+        replacement.write_bytes(newer)
+        edited = CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%")
+
+        def replace_after_exchange():
+            if self.path.read_bytes() == edited:
+                replacement.replace(self.path)
+
+        with patch.object(helper, "require_steam_closed", replace_after_exchange):
+            with self.assertRaisesRegex(ValueError, "config changed"):
+                self.update()
+        self.assertEqual(self.path.read_bytes(), newer)
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertEqual(backup.read_bytes(), CONFIG)
+
     def test_steam_starting_during_the_config_reread_refuses_exchange(self):
         reread = helper.still_current
         running = False

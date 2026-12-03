@@ -51,7 +51,8 @@ extension PrefixTools {
         wineTimeout: DispatchTimeInterval = wineTimeLimit,
         progress: (RebuildPhase) -> Void = { _ in },
         beforeCarry: () -> Void = {},
-        inspectOpenFiles: (URL) -> String? = openFileCheckFailure
+        inspectOpenFiles: (URL) -> String? = openFileCheckFailure,
+        beforeUnlink: (URL) -> Void = { _ in }
     ) throws -> URL? {
         guard let claim = PrefixStore.claim(prefix) else {
             throw StepFailure(
@@ -184,7 +185,8 @@ extension PrefixTools {
             return previous
         }
         return discardParkedPrefix(
-            previous, for: prefix, original: originalVersions, carried: carriedVersions, inspectOpenFiles: inspectOpenFiles
+            previous, for: prefix, original: originalVersions, carried: carriedVersions, carry: carry,
+            inspectOpenFiles: inspectOpenFiles, beforeUnlink: beforeUnlink
         ) {
             progress(.finishing)
         }
@@ -369,7 +371,7 @@ extension PrefixTools {
     }
 
     private static func changedEntry(
-        _ current: [Data: ScannedEntry], original: [Data: ScannedEntry], liveRoot: URL
+        _ current: [Data: ScannedEntry], original: [Data: ScannedEntry], liveRoot: URL, carry: Carry
     ) -> String? {
         guard current.count == original.count else { return "the parked tree gained or lost entries" }
         let livePath = liveRoot.resolvingSymlinksInPath().path(percentEncoded: false)
@@ -384,9 +386,9 @@ extension PrefixTools {
 
             // The source can return to its snapshot bytes after we copied a
             // different version. Require the live file to contain these bytes too.
-            let target = liveRoot.appending(path: relative).resolvingSymlinksInPath()
+            guard let target = carriedFile(relative, in: livePath, carry: carry) else { return failure }
             let path = target.path(percentEncoded: false)
-            guard path.utf8.starts(with: (livePath + "/").utf8),
+            guard
                   let version = versionOfRoot(target), version.mode & S_IFMT == S_IFREG,
                   version.size == entry.version.size,
                   contentDigest(path, version: version) == digest else { return failure }
@@ -394,9 +396,19 @@ extension PrefixTools {
         return nil
     }
 
+    private static func carriedFile(_ relative: String, in livePath: String, carry: Carry) -> URL? {
+        let target = URL(filePath: livePath).appending(path: carry.carriedPath(for: relative))
+        let parent = target.deletingLastPathComponent().resolvingSymlinksInPath()
+        let file = parent.appending(path: target.lastPathComponent)
+        return file.path(percentEncoded: false).utf8.starts(with: (livePath + "/").utf8) ? file : nil
+    }
+
     private static func unlinkVerifiedEntries(
-        in root: URL, entries: [Data: ScannedEntry], rootVersion: EntryVersion
+        in root: URL, entries: [Data: ScannedEntry], rootVersion: EntryVersion,
+        liveRoot: URL, carried: [Data: ScannedEntry], carry: Carry, beforeUnlink: (URL) -> Void
     ) -> String? {
+        let livePath = liveRoot.resolvingSymlinksInPath().path(percentEncoded: false)
+        let livePrefix = (livePath + "/").utf8
         // A parent path is shorter than every path below it. Remove directories
         // last and use rmdir so newly created children are never removed here.
         for (key, entry) in entries.sorted(by: { $0.key.count > $1.key.count }) {
@@ -404,6 +416,14 @@ extension PrefixTools {
             let file = root.appending(path: relative)
             let path = file.path(percentEncoded: false)
             let directory = entry.version.mode & S_IFMT == S_IFDIR
+            beforeUnlink(file)
+            if !directory {
+                guard let target = carriedFile(relative, in: livePath, carry: carry),
+                      let expected = carried[Data(target.path(percentEncoded: false).utf8.dropFirst(livePrefix.count))],
+                      versionOfRoot(target) == expected.version else {
+                    return "the carried copy changed before removal at \(relative)"
+                }
+            }
             guard let current = versionOfRoot(file),
                   directory ? current.sameIdentityAndPermissions(as: entry.version) : current == entry.version else {
                 return "the parked entry changed before removal at \(relative)"
@@ -458,7 +478,8 @@ extension PrefixTools {
 
     private static func discardParkedPrefix(
         _ previous: URL, for prefix: WinePrefix, original: [Data: ScannedEntry],
-        carried: [Data: ScannedEntry], inspectOpenFiles: (URL) -> String?, finishing: () -> Void
+        carried: [Data: ScannedEntry], carry: Carry, inspectOpenFiles: (URL) -> String?,
+        beforeUnlink: (URL) -> Void, finishing: () -> Void
     ) -> URL? {
         // Keep an interrupted discard discoverable by the Backups page.
         let trash = prefix.root.appending(path: "\(previous.lastPathComponent)-discard-\(UUID().uuidString)")
@@ -479,7 +500,8 @@ extension PrefixTools {
         finishing()
         let failure = discardAccessFailure(at: trash) ?? discardMetadataFailure(trash, prefix.pfx)
             ?? inspectOpenFiles(trash)
-            ?? verifyAndDiscard(trash, for: prefix, original: original, carried: carried, rootVersion: rootVersion)
+            ?? verifyAndDiscard(trash, for: prefix, original: original, carried: carried, carry: carry,
+                                rootVersion: rootVersion, beforeUnlink: beforeUnlink)
         if let failure {
             noteRetainedBackup(prefix, because: failure)
             return trash
@@ -489,7 +511,7 @@ extension PrefixTools {
 
     private static func verifyAndDiscard(
         _ trash: URL, for prefix: WinePrefix, original: [Data: ScannedEntry],
-        carried: [Data: ScannedEntry], rootVersion: EntryVersion
+        carried: [Data: ScannedEntry], carry: Carry, rootVersion: EntryVersion, beforeUnlink: (URL) -> Void
     ) -> String? {
         // Scan after the open-file query, including writes that finish during it.
         guard let live = entryVersions(in: prefix.pfx), live.mapValues(\.version) == carried.mapValues(\.version) else {
@@ -498,13 +520,14 @@ extension PrefixTools {
         guard let current = entryVersions(in: trash, comparing: original) else {
             return "the parked tree could not be read or contains shared entries"
         }
-        if let failure = changedEntry(current, original: original, liveRoot: prefix.pfx) { return failure }
+        if let failure = changedEntry(current, original: original, liveRoot: prefix.pfx, carry: carry) { return failure }
         guard versionOfRoot(trash) == rootVersion else { return "the parked root directory changed or became unreadable" }
 
         // POSIX offers no conditional unlink. The launch lock excludes our own
         // writers; a same-user writer can still race the per-entry check and unlink.
         // Stop at a changed entry, preserving it and anything not yet removed.
-        return unlinkVerifiedEntries(in: trash, entries: current, rootVersion: rootVersion)
+        return unlinkVerifiedEntries(in: trash, entries: current, rootVersion: rootVersion,
+                                     liveRoot: prefix.pfx, carried: carried, carry: carry, beforeUnlink: beforeUnlink)
     }
 
     @discardableResult
@@ -666,6 +689,7 @@ private final class Carry {
 
     private var pendingLinks: [(from: URL, to: URL)] = []
     private var skipped: [(source: URL, target: URL)] = []
+    private var carriedPaths: [Data: String] = [:]
     private var unverifiedMetadata: String?
 
     init(from old: URL, to fresh: URL, wineUser: String? = nil) {
@@ -696,7 +720,7 @@ private final class Carry {
         guard fm.fileExists(atPath: registry.path(percentEncoded: false)) else { return }
         let landing = fresh.appending(path: "user.reg")
         try? fm.removeItem(at: landing)
-        attempt(registry) { try fm.copyItem(at: registry, to: landing) }
+        copy(registry, to: landing)
     }
 
     func strayFolders() {
@@ -725,7 +749,7 @@ private final class Carry {
                 park(stray, beside: landing)
                 continue
             }
-            attempt(stray) { try fm.copyItem(at: stray, to: landing) }
+            copy(stray, to: landing)
         }
     }
 
@@ -831,7 +855,7 @@ private final class Carry {
             if isBrokenLink(target) { try? fm.removeItem(at: target) }
             var isDirectory: ObjCBool = false
             if !fm.fileExists(atPath: target.path(percentEncoded: false), isDirectory: &isDirectory) {
-                attempt(entry) { try fm.copyItem(at: entry, to: target) }
+                copy(entry, to: target)
             } else if escapes(target) || isDirectory.boolValue != directoryExists(entry) {
                 park(entry, beside: target)
             } else if isDirectory.boolValue {
@@ -852,7 +876,34 @@ private final class Carry {
         do { try work() } catch { lost.append(source.path(percentEncoded: false)) }
     }
 
+    private func copy(_ source: URL, to target: URL) {
+        attempt(source) { try fm.copyItem(at: source, to: target) }
+        recordDestination(source, target)
+    }
+
+    private func recordDestination(_ source: URL, _ target: URL) {
+        let oldPrefix = (old.path(percentEncoded: false) + "/").utf8
+        let newPrefix = (fresh.path(percentEncoded: false) + "/").utf8
+        let from = source.path(percentEncoded: false).utf8
+        let to = target.path(percentEncoded: false).utf8
+        guard from.starts(with: oldPrefix), to.starts(with: newPrefix) else { return }
+        carriedPaths[Data(from.dropFirst(oldPrefix.count))] = String(decoding: to.dropFirst(newPrefix.count), as: UTF8.self)
+    }
+
+    // Bulk copies record the directory's route, which applies to its descendants too.
+    func carriedPath(for relative: String) -> String {
+        var component = relative[...]
+        while true {
+            if let destination = carriedPaths[Data(component.utf8)] {
+                return destination + relative[component.endIndex...]
+            }
+            guard let separator = component.lastIndex(of: "/") else { return relative }
+            component = component[..<separator]
+        }
+    }
+
     private func noteRecreatedEntry(_ source: URL, at target: URL) {
+        recordDestination(source, target)
         if unverifiedMetadata == nil { unverifiedMetadata = PrefixTools.discardMetadataFailure(source, target) }
     }
 
@@ -884,7 +935,7 @@ private final class Carry {
                 }
                 try? fm.removeItem(at: landing)
             }
-            attempt(source) { try fm.copyItem(at: source, to: landing) }
+            copy(source, to: landing)
             carried.insert(identity(of: landing))
             return
         }
@@ -915,6 +966,7 @@ private final class Carry {
             fm.contentsEqual(atPath: source.path(percentEncoded: false), andPath: $0.path(percentEncoded: false))
         }) {
             skipped.append((source, same))
+            recordDestination(source, same)
             carried.insert(identity(of: same))
             return
         }
@@ -925,7 +977,7 @@ private final class Carry {
             next += 1
         }
         let parked = parent.appending(path: name)
-        attempt(source) { try fm.copyItem(at: source, to: parked) }
+        copy(source, to: parked)
         carried.insert(identity(of: parked))
     }
 

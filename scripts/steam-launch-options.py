@@ -283,12 +283,13 @@ def update(path, token, ids):
                 with open(staged, "rb") as displaced:
                     unchanged = (snapshot(info) == snapshot(os.fstat(displaced.fileno()))
                                  and before == displaced.read() and metadata == security_metadata(displaced))
-                with open(path, "rb") as live:
-                    verified = (snapshot(os.fstat(live.fileno())) == published and live.read() == after
-                                and security_metadata(live) == metadata and snapshot(os.stat(path)) == published)
                 require_steam_closed()
                 if config_version(backup) != original_version:
                     raise OSError("The original backup failed verification.")
+                with open(path, "rb") as live:
+                    opened = os.fstat(live.fileno())
+                    verified = (snapshot(opened) == published and live.read() == after
+                                and security_metadata(live) == metadata and version(os.stat(path)) == version(opened))
             except OSError as error:
                 raise OSError(f"Could not verify the config. {versions} {error}") from error
             except ValueError as error:
