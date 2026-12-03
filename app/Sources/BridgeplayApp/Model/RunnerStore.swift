@@ -97,7 +97,10 @@ enum RunnerStore {
 enum CompatToolList {
 
     static func contents(_ tools: [InstalledTool]) -> String {
-        tools.map { "\($0.name)\t\($0.build)\t\($0.tool.flavor.rawValue)\t\($0.display)\n" }.joined()
+        tools.map { tool in
+            let optIn = FreeEngineWinecx.candidateToolNames.contains(tool.name) ? "\topt-in" : ""
+            return "\(tool.name)\t\(tool.build)\t\(tool.tool.flavor.rawValue)\t\(tool.display)\(optIn)\n"
+        }.joined()
     }
 
     static func installed(

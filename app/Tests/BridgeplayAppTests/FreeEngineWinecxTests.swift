@@ -148,8 +148,10 @@ struct FreeEngineWinecxTests {
         let release = try #require(FreeEngineWinecx.release(build: id))
         let files = release.gamepad
         var paths: Set<String> = ["lib/wine/x86_64-unix/winebus.so", "lib/libSDL2-2.0.0.dylib"]
-        // 11.17 also ships winebus.sys with sdl_bus_load_mappings fixed (winebus-patch/).
-        if release.build == "winecx-11.17" { paths.insert("lib/wine/x86_64-windows/winebus.sys") }
+        // 11.17 and 11.23 also ship winebus.sys with sdl_bus_load_mappings fixed (winebus-patch/).
+        if release.build != "winecx-11.15" { paths.insert("lib/wine/x86_64-windows/winebus.sys") }
+        // 11.23's runtime builds winebus.so with SDL2 itself, so its own stays.
+        if release.build == "winecx-11.23" { paths.remove("lib/wine/x86_64-unix/winebus.so") }
         #expect(Set(files.map(\.path)) == paths)
         let table = FreeEngineWinecx.expectedFiles(release)
         for file in files {
@@ -180,12 +182,12 @@ struct FreeEngineWinecxTests {
 
     // docs/WINECX.md, Own host name: 11.17 ships ws2_32.dll with getaddrinfo on the local
     // host name returning no loopback first (ws2_32-patch/); 11.15 keeps the runtime's.
-    @Test("The own-host-name ws2_32 ships with the app and is laid into the 11.17 engine",
+    @Test("The own-host-name ws2_32 ships with the app and is laid into the 11.17 and 11.23 engines",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func ownHostNameNetwork(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
         let files = release.network
-        let expected: Set<String> = release.build == "winecx-11.17" ? ["lib/wine/x86_64-windows/ws2_32.dll"] : []
+        let expected: Set<String> = release.build != "winecx-11.15" ? ["lib/wine/x86_64-windows/ws2_32.dll"] : []
         #expect(Set(files.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)
         for file in files {
@@ -209,11 +211,11 @@ struct FreeEngineWinecxTests {
 
     // ngx-signer-patch: 11.17 ships crypt32 and wintrust that let Streamline accept Apple's
     // NGX bridge; 11.15 keeps the runtime's.
-    @Test("The NGX signer crypt32 and wintrust ship with the app and are pinned for 11.17",
+    @Test("The NGX signer crypt32 and wintrust ship with the app and are pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func ngxSigner(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build == "winecx-11.17"
+        let expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/wine/x86_64-windows/crypt32.dll", "lib/wine/x86_64-windows/wintrust.dll",
                "lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll",
                "lib/wine/x86_64-unix/win32u.so", "lib/wine/x86_64-windows/wined3d.dll"] : []
@@ -228,12 +230,13 @@ struct FreeEngineWinecxTests {
 
     // hide-wine-exports-patch: 11.17 ships kernel32 and kernelbase that can hide ntdll's
     // wine_* exports; 11.15 keeps the runtime's.
-    @Test("The hide-Wine-exports kernel32 and kernelbase ship with the app and are pinned for 11.17",
+    @Test("The patched loader files ship with the app and are pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func hideWineExports(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build == "winecx-11.17"
+        var expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/wine/x86_64-windows/kernel32.dll", "lib/wine/x86_64-windows/kernelbase.dll"] : []
+        if id == "winecx-11.23" { expected.insert("lib/wine/x86_64-unix/ntdll.so") }
         #expect(Set(release.loader.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)
         for file in release.loader {
@@ -245,12 +248,22 @@ struct FreeEngineWinecxTests {
 
     // winecoreaudio-patch: 11.17 ships a winecoreaudio.so with half-period output pulls;
     // mmdevapi-patch: mmdevapi that follows the system's default device.
-    @Test("The patched audio files ship with the app and are pinned for 11.17",
+    @Test("The patched audio files ship with the app and are pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func audio(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build == "winecx-11.17" ? ["lib/wine/x86_64-unix/winecoreaudio.so", "lib/wine/x86_64-windows/mmdevapi.dll",
-               "lib/wine/i386-windows/mmdevapi.dll"] : []
+        let expected: Set<String>
+        switch id {
+        case "winecx-11.23":
+            expected = ["lib/wine/x86_64-unix/winecoreaudio.so",
+                        "lib/wine/x86_64-windows/mmdevapi.dll", "lib/wine/i386-windows/mmdevapi.dll",
+                        "lib/wine/x86_64-windows/winmm.dll", "lib/wine/i386-windows/winmm.dll"]
+        case "winecx-11.17":
+            expected = ["lib/wine/x86_64-unix/winecoreaudio.so",
+                        "lib/wine/x86_64-windows/mmdevapi.dll", "lib/wine/i386-windows/mmdevapi.dll"]
+        default:
+            expected = []
+        }
         #expect(Set(release.audio.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)
         for file in release.audio {
@@ -262,11 +275,11 @@ struct FreeEngineWinecxTests {
 
     // d3dx11-patch: 11.17 ships d3dx11_43 and d3dx11_42 exporting D3DX11CreateThreadPump;
     // d3dx9-patch: d3dx9_41 and d3dx9_36 whose D3DXGatherFragments fails instead of aborting.
-    @Test("The patched d3dx DLLs ship with the app and are pinned for 11.17",
+    @Test("The patched d3dx DLLs ship with the app and are pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func d3dx(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build == "winecx-11.17"
+        let expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/wine/x86_64-windows/d3dx11_43.dll", "lib/wine/i386-windows/d3dx11_43.dll",
                "lib/wine/x86_64-windows/d3dx11_42.dll", "lib/wine/i386-windows/d3dx11_42.dll",
                "lib/wine/x86_64-windows/d3dx9_41.dll", "lib/wine/i386-windows/d3dx9_41.dll",
@@ -282,11 +295,11 @@ struct FreeEngineWinecxTests {
 
     // rockstar-shim: 11.17 ships the shim and DXVK's dxgi beside the backends, outside any
     // backend folder the run script stages into system32.
-    @Test("rockstar-shim ships with the app and is pinned for 11.17",
+    @Test("rockstar-shim ships with the app and is pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func rockstar(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build == "winecx-11.17"
+        let expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/notproton-backends/rockstar-shim/x86_64-windows/version.dll",
                "lib/notproton-backends/rockstar-shim/x86_64-windows/dxgx.dll"] : []
         #expect(Set(release.rockstar.map(\.path)) == expected)
@@ -299,11 +312,11 @@ struct FreeEngineWinecxTests {
     }
 
     // d3d12-stub: 11.17 ships it in its own folder, which the run script stages only for dxmt.
-    @Test("d3d12-stub ships with the app and is pinned for 11.17",
+    @Test("d3d12-stub ships with the app and is pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func d3d12Stub(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build == "winecx-11.17"
+        let expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/notproton-backends/d3d12-stub/x86_64-windows/d3d12.dll"] : []
         #expect(Set(release.dxmt.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)
@@ -315,11 +328,11 @@ struct FreeEngineWinecxTests {
     }
 
     // int2e-shim: 11.17 ships a version.dll proxy for games that execute int 0x2e directly.
-    @Test("int2e-shim ships with the app and is pinned for 11.17",
+    @Test("int2e-shim ships with the app and is pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
     func int2eShim(id: String) throws {
         let release = try #require(FreeEngineWinecx.release(build: id))
-        let expected: Set<String> = release.build == "winecx-11.17"
+        let expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/notproton-backends/int2e-shim/x86_64-windows/version.dll"] : []
         #expect(Set(release.int2e.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)

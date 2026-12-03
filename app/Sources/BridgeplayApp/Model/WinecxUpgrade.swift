@@ -13,10 +13,10 @@ enum WinecxUpgrade {
     }
 
     // The current release, when it isn't unpacked and an older one is. `builds` runs from
-    // the current release to the oldest, as FreeEngineWinecx.releases does.
+    // the current release to the oldest, as FreeEngineWinecx.upgradePath does.
     static func offer(
         installs: [CrossOverInstall],
-        builds: [String] = FreeEngineWinecx.releases.map(\.build)
+        builds: [String] = FreeEngineWinecx.upgradePath.map(\.build)
     ) -> Offer? {
         let unpacked = Set(installs.filter(\.isFree).compactMap(FreeEngineStatus.buildID(of:)))
         guard let current = builds.first, !unpacked.contains(current),
@@ -35,11 +35,12 @@ extension FreeEngineWinecx {
 
     // The tool of the release that was current before this one.
     static var previousTool: String? {
-        releases.first { $0.build != current.build }?.runner.tools.first?.name
+        upgradePath.first { $0.build != current.build }?.runner.tools.first?.name
     }
 
-    // The tools of every release but the current one.
+    // The tools of every older release. A candidate newer than current is not one: a default
+    // the user set to it stays.
     static var olderTools: Set<String> {
-        Set(releases.filter { $0.build != current.build }.flatMap { $0.runner.tools.map(\.name) })
+        Set(upgradePath.filter { $0.build != current.build }.flatMap { $0.runner.tools.map(\.name) })
     }
 }

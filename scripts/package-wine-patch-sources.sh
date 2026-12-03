@@ -27,23 +27,24 @@ case "${1:-}" in
 esac
 
 # Keep this list in step with the "Patched Wine (WineCX) binaries" section of NOTICE.
-patch_dirs="win32u-patch winemac-patch winebus-patch winecoreaudio-patch mmdevapi-patch wined3d-patch ws2_32-patch d3dx11-patch d3dx9-patch ngx-signer-patch hide-wine-exports-patch ntdll-patch"
+patch_dirs="winecx-gptk-patches win32u-patch winemac-patch winebus-patch winecoreaudio-patch mmdevapi-patch wined3d-patch ws2_32-patch d3dx11-patch d3dx9-patch ngx-signer-patch hide-wine-exports-patch ntdll-patch"
 for d in $patch_dirs; do
 	[ -d "$d" ] || die "missing $d; update patch_dirs in $0 to match NOTICE"
 done
 
 winecx_url=https://github.com/dappermint/winecx.git
+sha_1123=$(sed -n 's/^  WineCX 11\.23 (winecx \([0-9a-f]\{40\}\), runtime.*/\1/p' NOTICE)
 sha_1117=$(sed -n 's/^  WineCX 11\.17 (winecx \([0-9a-f]\{40\}\), runtime.*/\1/p' NOTICE)
 sha_1115=$(sed -n 's/^  WineCX 11\.15 (winecx \([0-9a-f]\{40\}\), runtime.*/\1/p' NOTICE)
-[ -n "$sha_1117" ] && [ -n "$sha_1115" ] || die "could not read the winecx pins from NOTICE"
+[ -n "$sha_1123" ] && [ -n "$sha_1117" ] && [ -n "$sha_1115" ] || die "could not read the winecx pins from NOTICE"
 # docs/WINECX.md holds the pins the binaries are built from, so NOTICE must agree with it.
-for sha in "$sha_1117" "$sha_1115"; do
+for sha in "$sha_1123" "$sha_1117" "$sha_1115"; do
 	grep -qF "winecx \`$sha\`" docs/WINECX.md || die "winecx $sha in NOTICE is not pinned in docs/WINECX.md"
 done
 
 # The id covers every input that determines the archive's bytes (except the generated
-# README.md, whose only variables -- $id and the two short shas -- are themselves already
-# hashed below): the two commits, every patch file's content and executable bit, the two
+# README.md, whose only variables -- $id and the short shas -- are themselves already
+# hashed below): the three commits, every patch file's content and executable bit, the two
 # recipe/license files copied in below, and this script itself (its README template and
 # winecx_url are otherwise invisible to the hash). So any of them changing gives a new id,
 # and --publish never mistakes stale content for what's already published under an
@@ -51,7 +52,7 @@ done
 # change the id or end up in the archive.
 id=$(
 	{
-		printf '%s\n%s\n' "$sha_1117" "$sha_1115"
+		printf '%s\n%s\n%s\n' "$sha_1123" "$sha_1117" "$sha_1115"
 		for d in $patch_dirs; do
 			git ls-files "$d" | LC_ALL=C sort | while read -r f; do
 				stat -f '%Lp' "$f"
@@ -68,10 +69,10 @@ trap 'rm -rf "$work"' EXIT
 mirror="$repo/scratch/wine-patch-sources-build/winecx.git"
 mkdir -p "$(dirname "$mirror")"
 if [ ! -d "$mirror" ]; then
-	echo "==> cloning winecx (bare, shared by both pins)"
+	echo "==> cloning winecx (bare, shared by every pin)"
 	git clone --quiet --bare "$winecx_url" "$mirror"
 fi
-for sha in "$sha_1117" "$sha_1115"; do
+for sha in "$sha_1123" "$sha_1117" "$sha_1115"; do
 	git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null \
 		|| git -C "$mirror" fetch --quiet origin "$sha"
 	git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null || die "winecx $sha not found"
@@ -105,6 +106,7 @@ extract() {
 	git -c tar.umask=0022 -c core.attributesFile=/dev/null \
 		-C "$mirror" archive --format=tar "$1" | tar -x -C "$dest"
 }
+extract "$sha_1123" 11.23
 extract "$sha_1117" 11.17
 extract "$sha_1115" 11.15
 
@@ -114,10 +116,14 @@ cat >"$stage/README.md" <<EOF
 The LGPL-2.1-or-later Corresponding Source for the patched Wine (WineCX) binaries that
 NOTICE lists under "Patched Wine (WineCX) binaries" ($id):
 
-- \`winecx-11.17-$(git -C "$mirror" rev-parse --short=12 "$sha_1117")/\` and
+- \`winecx-11.23-$(git -C "$mirror" rev-parse --short=12 "$sha_1123")/\`,
+  \`winecx-11.17-$(git -C "$mirror" rev-parse --short=12 "$sha_1117")/\` and
   \`winecx-11.15-$(git -C "$mirror" rev-parse --short=12 "$sha_1115")/\`: the unmodified
   winecx source at the commit each binary is built from (dappermint/winecx,
   $winecx_url).
+- \`patches/winecx-gptk-patches/\`: the patches dappermint/winecx-gptk applies to winecx
+  before building runtime 4.9.0, which the 11.23 binaries are built after (their authors
+  are in each file).
 - \`patches/\`: this repository's patches and build recipes, one directory per binary,
   copied as of this archive.
 - \`WINECX.md\`: how Bridgeplay lays the binaries over the engine and the per-binary build

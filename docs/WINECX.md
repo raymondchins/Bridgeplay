@@ -5,12 +5,26 @@ Wine changes, rebased by dappermint onto upstream Wine
 ([dappermint/winecx](https://github.com/dappermint/winecx)). It is built in CI into a Whisky
 runtime by [dappermint/winecx-gptk](https://github.com/dappermint/winecx-gptk).
 
-Two releases are pinned side by side (`FreeEngineWinecx.releases`):
+Three releases are pinned side by side (`FreeEngineWinecx.releases`):
 
 | Build | Runtime | winecx | Wine | Tool | Bundle |
 |---|---|---|---|---|---|
+| `winecx-11.23` (candidate) | 4.9.0 | `aa8cf4a` | 11.23 | `bridgeplay-proton-winecx-11.23` | `WineCX 11.23.app` |
 | `winecx-11.17` (current) | 4.7.3 | `e0aa380` | 11.17 | `bridgeplay-proton-winecx-11.17` | `WineCX 11.17.app` |
 | `winecx-11.15` | 4.5.125 | `5b45f45` | 11.15 | `bridgeplay-proton-winecx` | `WineCX 11.15.app` |
+
+11.23 is a candidate (`FreeEngineWinecx.candidates`): nothing installs it unasked, it is never
+offered as an upgrade and never made Steam's default. Install it beside the others with the
+app's command line, with Steam closed:
+
+```sh
+/Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp --setup-winecx --build winecx-11.23
+```
+
+That downloads and unpacks runtime 4.9.0 into its own engine bundle, links the Game Porting
+Toolkit, clones its runner and installs its tool; Steam's default tool, the other engines and
+every prefix stay as they are. Pick "WineCX 11.23 (msync, D3DMetal)" per game in Steam. A
+prefix made by 11.17 or 11.15 runs on it as is (`note_other_build`).
 
 The WineCX row installs the current one, and setup makes its tool Steam's default
 compatibility tool. Each release is its own runner build with its own pins, ntdll detours and
@@ -44,6 +58,25 @@ treats it as free only because the loader hash matches the pinned one, so a Cros
 can never pass as it.
 
 ## Artifact
+
+### 4.9.0 (candidate)
+
+| | |
+|---|---|
+| File | `Libraries.tar.gz`, 478,481,396 bytes |
+| URL | https://github.com/dappermint/winecx-gptk/releases/download/runtime-v4.9.0/Libraries.tar.gz |
+| sha256 | `9842da3ec082536a8b872dced01575eeb67fab42a2834bf9b00db82bdeba1717` |
+| Source | winecx `aa8cf4ad623fcd7ae7b822bbba7a147bd96b4f27`, built by winecx-gptk `a3346710023b42fd169409b8c43e202cb9fafcbc` at `-O3` (`buildOptimization` in its `WhiskyWineVersion.plist`) |
+| Base | Wine 11.23 (`VERSION`) |
+| Arch, target | x86_64 only, minos 26.0, same layout as 4.7.3 |
+
+The first runtime built with winecx-gptk's `patches/` applied (copied to
+[winecx-gptk-patches/](../winecx-gptk-patches/README.md)). Its CI builds `winebus.so` with
+SDL2 and ships a `libSDL2-2.0.0.dylib`, so Bridgeplay keeps the runtime's `winebus.so` and lays
+only its own `libSDL2` (with the IOKit patches) and `winebus.sys` over it. Its DXVK repack is
+byte-identical to 4.7.3's; it adds DXVK 1.10.3's own 32-bit `dxgi.dll`, which Bridgeplay does
+not use. Wine 11.23 moved ntdll's preferred image bases: x86_64 `0x180000000`, i386
+`0x10000000`.
 
 ### 4.7.3 (current)
 
@@ -99,26 +132,30 @@ lib/wine/{x86_64,i386}-windows/winemetal.dll      DXMT master, replacing the arc
 lib/notproton-backends/dxmt/{x86_64,i386}-windows/{d3d11,d3d10core,dxgi}.dll   DXMT master, marker stripped
 lib/notproton-backends/dxvk/{x86_64,i386}-windows/{d3d11,d3d10core}.dll        from the archive
 lib/wine/x86_64-unix/winemac.so                   Retina fix, replacing the archive's (below)
-lib/wine/x86_64-unix/winebus.so                   built with SDL2, replacing the archive's (Controllers)
-lib/wine/x86_64-windows/winebus.sys               11.17 only: map-key fix, replacing the archive's (Controllers)
-lib/wine/x86_64-windows/ws2_32.dll                11.17 only: own host name without loopback, replacing the archive's (Own host name)
-lib/wine/x86_64-windows/kernel{32,base}.dll       11.17 only: GetProcAddress can hide ntdll's wine_* exports, replacing the archive's (Hidden Wine exports)
-lib/wine/{x86_64,i386}-windows/d3dx11_4{2,3}.dll  11.17 only: D3DX11CreateThreadPump stub, replacing the archive's (D3DX11 thread pump)
-lib/wine/{x86_64,i386}-windows/d3dx9_{36,41}.dll   11.17 only: D3DXGatherFragments fails, replacing the archive's (D3DX9 fragment gathering)
-lib/wine/x86_64-windows/{crypt32,wintrust}.dll    11.17 only: NGX signer (ngx-signer-patch/)
-lib/wine/x86_64-unix/win32u.so                    11.17 only: NVIDIA driver version (win32u-patch/)
-lib/wine/x86_64-windows/wined3d.dll               11.17 only: driver version (wined3d-patch/)
-lib/wine/x86_64-unix/winecoreaudio.so             11.17 only: render buffer (winecoreaudio-patch/)
-lib/wine/{x86_64,i386}-windows/mmdevapi.dll       11.17 only: follows the system's default device, replacing the archive's (Default audio device)
-lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll       11.17 only (nvapi-shim/)
-lib/notproton-backends/rockstar-shim/x86_64-windows/{version,dxgx}.dll   11.17 only (rockstar-shim/)
-lib/notproton-backends/int2e-shim/x86_64-windows/version.dll         11.17 only (int2e-shim/)
-lib/notproton-backends/d3d12-stub/x86_64-windows/d3d12.dll         11.17 only (d3d12-stub/)
+lib/wine/x86_64-unix/winebus.so                   11.15, 11.17: built with SDL2, replacing the archive's (Controllers)
+lib/wine/x86_64-windows/winebus.sys               11.17, 11.23: map-key fix, replacing the archive's (Controllers)
+lib/wine/x86_64-windows/ws2_32.dll                11.17, 11.23: own host name without loopback, replacing the archive's (Own host name)
+lib/wine/x86_64-unix/ntdll.so                     11.23: macOS fiber signal return ordering
+lib/wine/x86_64-windows/kernel{32,base}.dll       11.17, 11.23: GetProcAddress can hide ntdll's wine_* exports, replacing the archive's (Hidden Wine exports)
+lib/wine/{x86_64,i386}-windows/d3dx11_4{2,3}.dll  11.17, 11.23: D3DX11CreateThreadPump stub, replacing the archive's (D3DX11 thread pump)
+lib/wine/{x86_64,i386}-windows/d3dx9_{36,41}.dll   11.17, 11.23: D3DXGatherFragments fails, replacing the archive's (D3DX9 fragment gathering)
+lib/wine/x86_64-windows/{crypt32,wintrust}.dll    11.17, 11.23: NGX signer (ngx-signer-patch/)
+lib/wine/x86_64-unix/win32u.so                    11.17, 11.23: NVIDIA driver version (win32u-patch/)
+lib/wine/x86_64-windows/wined3d.dll               11.17, 11.23: driver version (wined3d-patch/)
+lib/wine/x86_64-unix/winecoreaudio.so             11.17, 11.23: render buffer (winecoreaudio-patch/)
+lib/wine/{x86_64,i386}-windows/mmdevapi.dll       11.17, 11.23: follows the system's default device, replacing the archive's (Default audio device)
+lib/wine/{x86_64,i386}-windows/winmm.dll          11.23: reroute mapped endpoints after initialization (Default audio device)
+lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll       11.17, 11.23 (nvapi-shim/)
+lib/notproton-backends/rockstar-shim/x86_64-windows/{version,dxgx}.dll   11.17, 11.23 (rockstar-shim/)
+lib/notproton-backends/int2e-shim/x86_64-windows/version.dll         11.17, 11.23 (int2e-shim/)
+lib/notproton-backends/d3d12-stub/x86_64-windows/d3d12.dll         11.17, 11.23 (d3d12-stub/)
 lib/libSDL2-2.0.0.dylib                           SDL 2.32.10, x86_64, for winebus.so (Controllers)
 ```
 
 The 11.17-only files are pinned in `FreeEngineWinecx.v1117`; [Shipped binaries](#shipped-binaries)
-lists each with its source.
+lists each with its source. 11.23 lays out the same files from its own `*-winecx-11.23*` builds
+(`FreeEngineWinecx.v1123`), except `winebus.so`, which is the runtime's own; the shims
+(`nvapi64-shim`, `rockstar-shim`, `int2e-shim`, `d3d12-stub`) and `libSDL2` are shared.
 
 DXMT comes from `dxmt-e94c312.tar.gz` (the WineHQ engine's pin, shared download cache).
 `winemetal.so` and both `winemetal.dll` files are replaced together, since they share one unix-call
@@ -334,6 +371,69 @@ default, its audio moved to a newly created output within 4 s of it becoming the
 and back again; with the runtime's mmdevapi it stayed where it was. A game that picks a fixed
 device in its own settings (Deadlock's `sound_device_override`) keeps that device, as on Windows.
 
+## Building the 11.23 files
+
+Every `*-winecx-11.23*` file is built from one tree: winecx `aa8cf4a` with
+[winecx-gptk-patches/](../winecx-gptk-patches/README.md) applied in file order, as the runtime's
+CI does, then Bridgeplay's patches. The Wine 11.23 variants have their own
+files: `winemac-patch/winecx-11.23-d3dmetal-retina.patch` (Wine 11.23 replaced the opaque
+`macdrv_*` typedefs in `macdrv_cocoa.h`, so the three proxy externs take `WineMetalView *`),
+`mmdevapi-patch/winecx-11.23-follow-system-default.patch` (commits endpoint states and the
+default together after a complete scan), `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch`
+(registers for notifications after both endpoint maps are ready and keeps the playback format alive during reroute), `ws2_32-patch/winecx-11.23-own-hostname.patch`
+(filters the DNS-only path too), and `winecoreaudio-patch/winecx-11.23-render-buffer.patch`
+(over winecx-gptk's `0005`, keeps the half-period buffer on output moves and flags incomplete scans).
+`ntdll-patch/winecx-11.23-fiber-signal.patch` layers over winecx-gptk's `0001` and preserves
+the native QoS slot when a signal interrupts a return to PE code.
+The remaining Bridgeplay patches apply as they are.
+
+```sh
+git -C winecx checkout aa8cf4ad623fcd7ae7b822bbba7a147bd96b4f27
+for p in "$bridgeplay_repo"/winecx-gptk-patches/*.patch; do git -C winecx apply "$p"; done
+for p in winemac-patch/winecx-11.23-d3dmetal-retina.patch ngx-signer-patch/winecx-ngx-signer.patch \
+    d3dx11-patch/winecx-create-thread-pump.patch d3dx9-patch/winecx-gather-fragments.patch \
+    wined3d-patch/winecx-driver-version.patch winebus-patch/winecx-sdl-mappings.patch \
+    hide-wine-exports-patch/winecx-hide-wine-exports.patch winecoreaudio-patch/winecx-11.23-render-buffer.patch \
+    mmdevapi-patch/winecx-11.23-follow-system-default.patch mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch \
+    ws2_32-patch/winecx-11.23-own-hostname.patch ntdll-patch/winecx-11.23-fiber-signal.patch; do
+  git -C winecx apply "$bridgeplay_repo/$p"
+done
+mkdir build && cd build
+export DEVELOPER_DIR=/Applications/Xcode-beta.app/Contents/Developer MACOSX_DEPLOYMENT_TARGET=26.0
+export PATH="$(brew --prefix bison)/bin:$PATH"
+ac_cv_func_pipe2=no ../winecx/configure --host=x86_64-apple-darwin24 --enable-archs=i386,x86_64 \
+  --disable-tests --without-x --without-wayland --without-oss --without-alsa --without-pulse \
+  --without-sane --without-usb --without-v4l2 --without-pcap --without-capi --without-opencl \
+  --without-cups --without-freetype --without-gstreamer --without-ffmpeg \
+  CC="/usr/bin/clang -arch x86_64" CXX="/usr/bin/clang++ -arch x86_64" \
+  CFLAGS="-O3 -Wno-error=implicit-function-declaration" CROSSCFLAGS="-O3"
+```
+
+The source must sit at `../winecx` (critical-section names carry the path) and the PE half
+needs `CROSSCFLAGS=-O3`, the level the runtime was built at.
+
+- **PE files:** `make dlls/<name>/x86_64-windows/<name>.dll` for crypt32, wintrust, wined3d,
+  ws2_32, kernel32, kernelbase, d3dx11_43, d3dx11_42, d3dx9_41, d3dx9_36, winmm and mmdevapi,
+  `dlls/winebus.sys/x86_64-windows/winebus.sys`, and the `i386-windows` d3dx11_43, d3dx11_42,
+  d3dx9_41, d3dx9_36, winmm and mmdevapi, then `{x86_64,i686}-w64-mingw32-strip --strip-debug`. The
+  runtime's CI has no gettext, so its resources are English with the message contexts removed:
+  make `dlls/kernel32/version.res`, `dlls/kernelbase/{kernelbase,winerror}.res` and
+  `dlls/crypt32/crypt32.res` with the `make -n` command minus `--po-dir=po` before linking.
+- **ntdll.so:** `make dlls/ntdll/ntdll.so`, add `@loader_path/../../` with `install_name_tool -add_rpath`,
+  and sign ad hoc under the runtime file's identifier as below.
+- **winemac.so, winecoreaudio.so:** `make` the objects of each Makefile rule, link with that
+  rule's command against the runtime's own `ntdll.so` and `win32u.so` instead of the tree's,
+  then `install_name_tool -add_rpath @loader_path/../../` as the CI does and sign ad hoc,
+  using each runtime file's identifier (`codesign -d --verbose=2 <runtime-file>`).
+  Pass it to `codesign -fs - -i <identifier> <rebuilt-file>`.
+- **win32u.so:** `win32u-patch/patch-driver-version.sh` on runtime 4.9.0's `win32u.so`.
+
+Built this way without Bridgeplay's patches (winecx-gptk's only), every section of sixteen of
+the seventeen PE files, and of `winemac.so` and `winecoreaudio.so` with all their symbols, is
+byte-identical to the runtime's (checked 2026-12-02). The exception is wined3d, whose `.text`
+is 416 bytes longer than the runtime's with the same strings and function count; the cause
+was not found. A second build of the two Mach-O files gave the same bytes.
+
 ## D3DMetal: the builtin model
 
 Apple's forwarders only work as builtins: only a builtin gets its unix half
@@ -479,6 +579,17 @@ python3 apply.py <ntdll.dll> <out> <detour bin>   # patched hashes
 
 A new or bumped engine also needs the 32-bit smoke test in [ntdll-patch/AGENTS.md](../ntdll-patch/AGENTS.md).
 
+4.9.0 (`winecx-11.23`): both detours fit in `.text` padding. Image bases are
+`0x180000000` and `0x10000000`.
+
+| Pin | sha256 |
+|---|---|
+| loader `lib/wine/x86_64-unix/wine` | `93babb5f703e40001bbdf420f762c3d8ecb1512a8a0c1d4817b436d4c39ddd78` |
+| clean x86_64 ntdll | `a444ced659a870557bf167dda8704f566cdc2a8c676657232e56e7bb8d7fb534` |
+| patched x86_64 ntdll | `03c22b684917d248f696e3c9cec1ca41085fd039c53ab178716722a57410c910` |
+| clean i386 ntdll | `65e02a40cb24f6111d97d15b725440b4370c7b4f1803b588520dfdb46a38ef62` |
+| patched i386 ntdll | `84c5015dd3b996ed66ecc4f0670f0744ba203f2bcec2ec5c65d14bfcd2129647` |
+
 4.7.3 (`winecx-11.17`): both detours fit in `.text` padding. The detour payloads and
 every other shipped file are in [Shipped binaries](#shipped-binaries).
 
@@ -507,7 +618,8 @@ Bridgeplay's download cache.
 ## Corresponding Source
 
 Every patched binary below (LGPL-2.1-or-later) is built from winecx (`dappermint/winecx`) at
-the commit pinned at the top of this page plus one of the patches above. The license asks
+the commit pinned at the top of this page plus one of the patches above (for 11.23, after
+[winecx-gptk-patches/](../winecx-gptk-patches/README.md)). The license asks
 whoever distributes these binaries to also provide that source, so
 `scripts/package-wine-patch-sources.sh` publishes winecx's source at those commits with the
 patches and recipes onto a `wine-patch-sources-<id>` release of this project, pinned in
@@ -554,9 +666,32 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `winemac-winecx-11.17.so` | `winemac-patch/winecx-11.17-d3dmetal-retina.patch` | `aa192f846ad15d56de200fc92752eaf2d455700846ae2cf1ccc7b27b535f1c00` | `FreeEngineWinecx.v1117.macDriver` |
 | `winebus-winecx-11.17.so` | Controllers (SDL2 build) | `6223c035c824c90708abbc3e733f8d1d6ed6b8b4e9a3e1a5c813493ceba50473` | `FreeEngineWinecx.v1117.gamepad` |
 | `winebus-winecx-11.17.sys` | `winebus-patch/` | `da108d1c3788fa32807ef08c4d26d8a89812c230317ffa7ba5111e126bda607c` | `FreeEngineWinecx.v1117.gamepad` |
+| `crypt32-winecx-11.23.dll` | `ngx-signer-patch/` | `cdab16127287c9986ae492ed95dd9ef7e389788a7008ab642f8529b0d0e8068e` | `FreeEngineWinecx.v1123.nvidia` |
+| `wintrust-winecx-11.23.dll` | `ngx-signer-patch/` | `ade87eb447a20fa06b93807c3747d5e107f4539fb95105681735b1a5a40b6529` | `FreeEngineWinecx.v1123.nvidia` |
+| `win32u-winecx-11.23.so` | `win32u-patch/patch-driver-version.sh` | `73be648ace9b1879d706c62db2b33cfe3692fd6c287b89bab16ff1b3c63f1cc1` | `FreeEngineWinecx.v1123.nvidia` |
+| `wined3d-winecx-11.23.dll` | `wined3d-patch/` | `34a5c8eca72d266fa255a89d4e6b68a0f7cf0e4ef3b0e443671b41305ddefa31` | `FreeEngineWinecx.v1123.nvidia` |
+| `winecoreaudio-winecx-11.23.so` | `winecoreaudio-patch/` over winecx-gptk `0005` | `be140096fc276bf49ecc1e4342add7fa662735aafd6cbbff0f791fb389c59a33` | `FreeEngineWinecx.v1123.audio` |
+| `mmdevapi-winecx-11.23.dll` | `mmdevapi-patch/winecx-11.23-follow-system-default.patch` over winecx-gptk `0006` | `3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47` | `FreeEngineWinecx.v1123.audio` |
+| `winmm-winecx-11.23.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `043cd0f0bb902533c9cbf50468accb37b4da68f437863e24a7de5070c2426d24` | `FreeEngineWinecx.v1123.audio` |
+| `mmdevapi-winecx-11.23-i386.dll` | `mmdevapi-patch/winecx-11.23-follow-system-default.patch` over winecx-gptk `0006` | `1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695` | `FreeEngineWinecx.v1123.audio` |
+| `winmm-winecx-11.23-i386.dll` | `mmdevapi-patch/winecx-11.23-winmm-default-mapping.patch` | `e31b5471187f60542c54b843840cdf2ba78f4d52ab76e2709420afce5f20f82f` | `FreeEngineWinecx.v1123.audio` |
+| `ws2_32-winecx-11.23.dll` | `ws2_32-patch/winecx-11.23-own-hostname.patch` | `dff04a5d205a99c3bf311d35a9fce55d9df9bc1b091e5a7558eafd081be95c07` | `FreeEngineWinecx.v1123.network` |
+| `kernel32-winecx-11.23.dll` | `hide-wine-exports-patch/` | `5fb3a10309627934c9a6ab2024e7d6ce7eac7088d346c6c9cf77dfb99df07602` | `FreeEngineWinecx.v1123.loader` |
+| `ntdll-winecx-11.23.so` | `ntdll-patch/winecx-11.23-fiber-signal.patch` over winecx-gptk `0001` | `19bcf66cf4aebec20b1ebd9f18752351301e941a5447f30120ae8525bc572c87` | `FreeEngineWinecx.v1123.loader` |
+| `kernelbase-winecx-11.23.dll` | `hide-wine-exports-patch/` over winecx-gptk `0001` | `3c7222d8b3b6de8a384d2a1bfe681fe102251b520039d206aa973e109c480980` | `FreeEngineWinecx.v1123.loader` |
+| `d3dx11_43-winecx-11.23.dll` | `d3dx11-patch/` | `509d730030794867c34c12c76e219d437f52566add2fde80b4c2b4e0b396f13d` | `FreeEngineWinecx.v1123.d3dx` |
+| `d3dx11_43-winecx-11.23-i386.dll` | `d3dx11-patch/` | `5aec57a1451d06cd88e43f8f07b53c534b5e037754aa9588a7ab923e8b51dfd7` | `FreeEngineWinecx.v1123.d3dx` |
+| `d3dx11_42-winecx-11.23.dll` | `d3dx11-patch/` | `eabbcf237371193a95e9eea4a8a1f30a47c662d4ece809efe3be041946861271` | `FreeEngineWinecx.v1123.d3dx` |
+| `d3dx11_42-winecx-11.23-i386.dll` | `d3dx11-patch/` | `f72e3ec89fedd65beb51b625306a956b74d3bad9018a100734eec87c114d9602` | `FreeEngineWinecx.v1123.d3dx` |
+| `d3dx9_41-winecx-11.23.dll` | `d3dx9-patch/` | `48d6731db8a8fc044cf01ed867f4ff5417a98a9696777a69c1f4312b48c93ea0` | `FreeEngineWinecx.v1123.d3dx` |
+| `d3dx9_41-winecx-11.23-i386.dll` | `d3dx9-patch/` | `d820d611fa296a474ebe62ac67326234cef981a76f4d1a68feb498a1ec8ad094` | `FreeEngineWinecx.v1123.d3dx` |
+| `d3dx9_36-winecx-11.23.dll` | `d3dx9-patch/` | `c35fdc3f4cdf07731eba3b3838e6c3450c58b0fbba8698fda71621aefc344766` | `FreeEngineWinecx.v1123.d3dx` |
+| `d3dx9_36-winecx-11.23-i386.dll` | `d3dx9-patch/` | `57a437e049f31cedf1dff5fb0496f88f0dd376aa2fd6251fef2f67d817aeb424` | `FreeEngineWinecx.v1123.d3dx` |
+| `winemac-winecx-11.23.so` | `winemac-patch/winecx-11.23-d3dmetal-retina.patch` | `ec6552a1316ec79db53e1a0cf492e2c8901ca5482aa0ef4b044076325b77a259` | `FreeEngineWinecx.v1123.macDriver` |
+| `winebus-winecx-11.23.sys` | `winebus-patch/` | `5c7aab46da14c0a74cd3a64ef1d820e4288399ee41df2ed1268af0bf1872d5ce` | `FreeEngineWinecx.v1123.gamepad` |
 | `winemac-winecx-11.15.so` | `winemac-patch/winecx-d3dmetal-retina.patch` | `76d8f93839386f37e8badf0c82bb31b5ead22ac580f17896f9d2a729af0fc147` | `FreeEngineWinecx.v1115.macDriver` |
 | `winebus-winecx-11.15.so` | Controllers (SDL2 build) | `1bc53184f5d026ab84a26cf6ef721348fc3b028c019ff969e69eb6cf9b9d1af9` | `FreeEngineWinecx.v1115.gamepad` |
-| `libSDL2-2.0.0.dylib` | SDL 2.32.10, `winemac-patch/sdl2-iokit-gamepad-collection.patch`, `winemac-patch/sdl2-iousb-xinput.patch` | `80473a9522672afd69b8b68ce2305120b930084787c08a051b02809a2a0291d2` | `FreeEngineWinecx` `sdl` (both releases) |
+| `libSDL2-2.0.0.dylib` | SDL 2.32.10, `winemac-patch/sdl2-iokit-gamepad-collection.patch`, `winemac-patch/sdl2-iousb-xinput.patch` | `80473a9522672afd69b8b68ce2305120b930084787c08a051b02809a2a0291d2` | `FreeEngineWinecx` `sdl` (every release) |
 | `cabextract` | cabextract 1.12, `scripts/build-cabextract.sh` | `8c8f3b80ce8998b952df3638abcacd44161793646376fa549d9f33ab8aeea171` | `PrefixTools.cabextractSHA256`, `SignedPin` (Winetricks PATH, not laid into engines) |
 | `winemac-winehq-11.15.so` | `winemac-patch/dxmt_export.c` | `d95fe40b6321ba8a34933a6b394af6d75547220a7168896c357af3a32377b08f` | `FreeEngine` `macDriver` |
 | `detour2-41069.bin` | `ntdll-patch/build.sh` (41069) | `660ea7c935620e620a45a46e552c0a3de9292e031bf93ef676968154d45e78d5` | `NtdllPatcher.byBuild` |
@@ -568,6 +703,7 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `detour2-fex.bin` | `ntdll-patch/build.sh` (fex) | `6af3f36658907cc94c096e432006807d6997bd970560f2579df748d6fd6e2bc6` | `NtdllPatcher.byBuild` |
 | `detour2-winecx-11.15.bin` | `ntdll-patch/build.sh` (winecx-11.15) | `fde56854b9a7a32da19babe2427d19ff6a6b83de1917fe8d32aaddd2991fc6b9` | `FreeEngineWinecx.v1115.ntdllPatches` |
 | `detour2-winecx-11.17.bin` | `ntdll-patch/build.sh` (winecx-11.17) | `e1bbd185b19de3e23d627ae3a8bf25ed1b767bff5690102c5312a5ed3813e736` | `FreeEngineWinecx.v1117.ntdllPatches` |
+| `detour2-winecx-11.23.bin` | `ntdll-patch/build.sh` (winecx-11.23) | `bafb31879a0a1e3483e160308c6bd0c24d3102717377dbf030d40ecf608df55d` | `FreeEngineWinecx.v1123.ntdllPatches` |
 | `detour2-winehq-11.15.bin` | `ntdll-patch/build.sh` (winehq-11.15) | `d394a6b7f4c55e2bb8b99aeb51cd4555527f8e10fa49339e95a8156486c5e2e5` | `NtdllPatcher.byBuild` |
 | `detour2.bin` | `ntdll-patch/build.sh` (rosetta) | `8504714bba0195439cb5b44c89f25c68dbb7f01bae6f72ca0a258a0daec3e244` | `NtdllPatcher.byBuild` |
 | `detour32-41069.bin` | `ntdll-patch/build32.sh` (41069) | `3eaa5021add0c8e30e324d6b1a6392a32720f5f73596418a2086b7f8081eb1bd` | `NtdllPatcher.byBuild` |
@@ -579,6 +715,7 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `detour32-fex.bin` | `ntdll-patch/build32.sh` (fex) | `b4c697ba396ecb59125c505666ad3465d1208b8a1e3e53a0c457657b341376b9` | `NtdllPatcher.byBuild` |
 | `detour32-winecx-11.15.bin` | `ntdll-patch/build32.sh` (winecx-11.15) | `b8363acbaeedeb5f22379e0ec6394cf721c384f484b80e1f51a08fb74e41d13b` | `FreeEngineWinecx.v1115.ntdllPatches` |
 | `detour32-winecx-11.17.bin` | `ntdll-patch/build32.sh` (winecx-11.17) | `085df281ffe81c2803f44dd30df885248e5510c8560f0f20a5ae36e8446f7559` | `FreeEngineWinecx.v1117.ntdllPatches` |
+| `detour32-winecx-11.23.bin` | `ntdll-patch/build32.sh` (winecx-11.23) | `c9787852fd0c8563589d37719da29922a3287912d2bd0e51591a522377f0cf87` | `FreeEngineWinecx.v1123.ntdllPatches` |
 | `detour32-winehq-11.15.bin` | `ntdll-patch/build32.sh` (winehq-11.15) | `527431a3a74e9dff7bc3582277ddfa7b44bcac6fba285c028fd2c94fd9202418` | `NtdllPatcher.byBuild` |
 | `detour32.bin` | `ntdll-patch/build32.sh` (rosetta) | `2758d4f6783c853c460187f83f4fb9b1105380d194126ef83fc85e2596d3036a` | `NtdllPatcher.byBuild` |
 | `detour64-fex-41069.bin` | `ntdll-patch/build64.sh` (fex-41069) | `b27484eaed592366ddd3a5b3c565c2dc05e8fa255fbd7e19d9d8eb619ff57c23` | `NtdllPatcher.byBuild` |
