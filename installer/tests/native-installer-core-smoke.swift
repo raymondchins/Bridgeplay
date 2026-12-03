@@ -64,6 +64,7 @@ struct NativeInstallerCoreSmoke {
         try testRollback(release: release35, archive: archive35, root: root)
         try testBackupRecovery(release: release35, root: root)
         try testLegacyRetiredRecovery(root: root)
+        try testUnrelatedBackup(release: release35, archive: archive35, root: root)
         try testDanglingSymlink(root: root)
         try testInterruptedSwap(release: release35, archive: archive35, root: root)
         try testShellInteroperation(root: root)
@@ -585,10 +586,31 @@ struct NativeInstallerCoreSmoke {
         let parent = root.appending(path: "legacy retired backup")
         let destination = parent.appending(path: "Bridgeplay.app")
         let retired = parent.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
+        let backup = parent.appending(path: ".Bridgeplay.app.previous")
         try writeSignedApp(at: retired, version: "3.3.0", build: "33")
+        let damaged = Data("damaged".utf8)
+        try damaged.write(to: backup)
         try InstallerService(destination: destination, ensureAppIsClosed: {}).recoverIfNeeded()
         try require(try installedBuild(at: destination) == "33", "Recovery restores the sole legacy retired copy")
-        print("PASS native recovery restores the sole legacy retired copy")
+        try require(try Data(contentsOf: backup) == damaged, "Recovery leaves invalid canonical entry alone")
+        print("PASS native recovery restores the legacy copy alongside an invalid canonical backup")
+    }
+
+    private static func testUnrelatedBackup(release: InstallerRelease, archive: URL, root: URL) throws {
+        let parent = root.appending(path: "unrelated backup")
+        let target = parent.appending(path: "Bridgeplay.app")
+        let backup = parent.appending(path: ".Bridgeplay.app.previous")
+        try writeSignedApp(at: target, version: "3.4.0", build: "34")
+        try writeApp(at: backup, identifier: "com.example.Unrelated", version: "1.0", build: "1")
+        try expectInstallerError("unrelated backup") {
+            try InstallerService(destination: target, ensureAppIsClosed: {}).install(release: release, archive: archive)
+        } matches: {
+            if case .invalidInstallation = $0 { return true }
+            return false
+        }
+        try require(try installedBuild(at: target) == "34", "The current app stays intact")
+        try require(try installedBuild(at: backup) == "1", "The unrelated bundle stays intact")
+        print("PASS native installer refuses to recycle an unrelated backup bundle")
     }
 
     private static func testBackupRecovery(release: InstallerRelease, root: URL) throws {

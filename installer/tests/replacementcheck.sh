@@ -32,13 +32,6 @@ command ditto "$old" "$target"
 checkpoint() {
     if [ "${mode:-}" = "$1" ]; then kill -KILL "$$"; fi
 }
-mktemp() {
-    local path
-    path=$(command mktemp "$@") || return 1
-    # The command substitution has the transaction shell's $$ on Bash 3.2.
-    checkpoint stage
-    printf '%s\n' "$path"
-}
 mkdir() {
     command mkdir "$@" || return 1
     case "$*" in */.BridgeplayStage-*/payload) checkpoint stage ;; esac
@@ -96,7 +89,7 @@ pgrep() {
     if [ "${mode:-}" = relaunch ]; then return 0; fi
     return 1
 }
-export -f checkpoint mktemp mkdir ditto rm pgrep
+export -f checkpoint mkdir ditto rm pgrep
 
 same_tree() {
     local changes
@@ -181,13 +174,15 @@ rm -rf "$target" "$backup"
 command ditto "$old" "$target"
 echo "PASS shell preserves protected backups and never promotes a damaged bundle"
 
-legacy="${target%/*}/.Bridgeplay.app.install.legacy"
-mkdir -p "$legacy/previous"
-mv "$target" "$legacy/previous/"
-replace_tree "$work/missing" "$target" verify_app && exit 1
+command ditto "$source" "$backup"
+/usr/libexec/PlistBuddy -c 'Set :CFBundleIdentifier com.example.Unrelated' "$backup/Contents/Info.plist"
+/usr/bin/codesign --force --sign - "$backup" 2>/dev/null
+if replace_tree "$source" "$target" verify_app; then exit 1; fi
 same_tree "$old" "$target"
-clean
-echo "PASS recover old two-rename staging after missing source"
+[ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$backup/Contents/Info.plist")" = com.example.Unrelated ]
+/usr/bin/codesign --verify --strict --deep "$backup"
+rm -rf "$backup"
+echo "PASS shell refuses to recycle an unrelated backup bundle"
 
 mkdir "$work/empty"
 for verify in verify_app verify_toolkit; do
@@ -238,11 +233,14 @@ printf reached > "$ENTRY_APPS/download-reached"
 exit 22
 STUB
 chmod +x "$entry/bin/curl"
-if env HOME="$entry/home" TMPDIR="$entry/tmp" PATH="$entry/bin:$PATH" ENTRY_APPS="$entry/Applications" \
-    BRIDGEPLAY_INSTALL_APP=1 BRIDGEPLAY_NONINTERACTIVE=1 /bin/bash "$entry/Install.command"; then
-    exit 1
-fi
-[ -f "$entry/Applications/download-reached" ]
+failed_app_download() {
+    if env HOME="$entry/home" TMPDIR="$entry/tmp" PATH="$entry/bin:$PATH" ENTRY_APPS="$entry/Applications" \
+        BRIDGEPLAY_INSTALL_APP=1 BRIDGEPLAY_NONINTERACTIVE=1 /bin/bash "$entry/Install.command"; then
+        return 1
+    fi
+    [ -f "$entry/Applications/download-reached" ]
+}
+failed_app_download
 same_tree "$old" "$entry/Applications/Bridgeplay.app"
 [ ! -e "$entry/Applications/.Bridgeplay.app.install.legacy/previous/Bridgeplay.app" ]
 scratch="$entry/tmp/bridgeplay-installer-$(id -u)"
@@ -251,13 +249,29 @@ echo "PASS shell entry restores legacy app before a failed download"
 
 mv "$entry/Applications/Bridgeplay.app" "$entry/Applications/.Bridgeplay.app.previous"
 rm "$entry/Applications/download-reached"
-if env HOME="$entry/home" TMPDIR="$entry/tmp" PATH="$entry/bin:$PATH" ENTRY_APPS="$entry/Applications" \
-    BRIDGEPLAY_INSTALL_APP=1 BRIDGEPLAY_NONINTERACTIVE=1 /bin/bash "$entry/Install.command"; then
-    exit 1
-fi
-[ -f "$entry/Applications/download-reached" ]
+failed_app_download
 same_tree "$old" "$entry/Applications/Bridgeplay.app"
 echo "PASS shell entry restores the canonical backup before a failed download"
+
+mv "$entry/Applications/Bridgeplay.app" "$entry/Applications/.Bridgeplay.app.previous-$(uuidgen)"
+printf damaged > "$entry/Applications/.Bridgeplay.app.previous"
+rm "$entry/Applications/download-reached"
+failed_app_download
+[ "$(cat "$entry/Applications/.Bridgeplay.app.previous")" = damaged ]
+same_tree "$old" "$entry/Applications/Bridgeplay.app"
+echo "PASS shell recovers from a legacy copy alongside an invalid canonical backup"
+
+rm "$entry/Applications/.Bridgeplay.app.previous" "$entry/Applications/download-reached"
+command ditto "$source" "$entry/Applications/.Bridgeplay.app.previous"
+stale="$entry/Applications/.BridgeplayStage-$(uuidgen)"
+mkdir "$stale"
+printf partial > "$stale/payload"
+failed_app_download
+[ ! -e "$stale" ]
+same_tree "$old" "$entry/Applications/Bridgeplay.app"
+same_tree "$source" "$entry/Applications/.Bridgeplay.app.previous"
+echo "PASS shell removes inactive staging even when the next download fails"
+
 
 cat > "$entry/bin/curl" <<'STUB'
 #!/bin/bash

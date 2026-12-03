@@ -129,6 +129,9 @@ public struct InstallerService: Sendable {
             // Unsigned or damaged installs may be updated, but never replace a recovery copy.
             let backup = Self.backupURL(in: parent)
             let hasBackup = try Self.pathExistsWithoutSymlink(backup)
+            if hasBackup, (try? Self.readBundle(at: backup))?.identifier != Self.bundleIdentifier {
+                throw InstallerError.invalidInstallation("A different app is occupying the saved recovery location.")
+            }
             let canReplaceBackup = !hasBackup || Self.canDiscardTree(backup)
             if Self.isRecoveryApp(target) {
                 guard canReplaceBackup || Self.isRecoveryApp(backup) else {
@@ -168,12 +171,7 @@ public struct InstallerService: Sendable {
     }
 
     private static func recoveryCopy(in parent: URL, backup: URL) throws -> URL? {
-        if try pathExistsWithoutSymlink(backup) {
-            guard isRecoveryApp(backup) else {
-                throw InstallerError.invalidInstallation("The saved recovery app could not be verified.")
-            }
-            return backup
-        }
+        if isRecoveryApp(backup) { return backup }
         let entries = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
         for entry in entries.sorted(by: { $0.path < $1.path }) {
             let name = entry.lastPathComponent
@@ -184,6 +182,10 @@ public struct InstallerService: Sendable {
             if legacy, (try? pathExistsWithoutSymlink(previous)) != true { continue }
             let candidate = legacy ? previous.appending(path: applicationName) : entry
             if isRecoveryApp(candidate) { return candidate }
+        }
+        var status = stat()
+        if lstat(backup.path, &status) == 0 {
+            throw InstallerError.invalidInstallation("The saved recovery app could not be verified.")
         }
         return nil
     }

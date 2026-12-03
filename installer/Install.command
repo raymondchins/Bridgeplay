@@ -80,22 +80,25 @@ recover_tree_locked() {
     if [ "$name" = Bridgeplay.app ]; then
         backup="$parent/.$name.previous"
         if [ ! -e "$target" ]; then
-            if [ -e "$backup" ] || [ -L "$backup" ]; then
-                verify_recovery_app "$backup" || return 1
-                app_is_closed && "$replace_helper" restore "$backup" "$target" || return 1
+            candidate=""
+            if verify_recovery_app "$backup"; then
+                candidate="$backup"
             else
                 # Older releases used a previous/ folder or a retired backup.
                 for stage in "$parent/.$name.install."?????? "$backup-"*; do
                     [ -d "$stage" ] && [ ! -L "$stage" ] || continue
-                    candidate="$stage"
+                    local legacy="$stage"
                     if [[ "$stage" == "$parent/.$name.install."* ]]; then
                         [ ! -L "$stage/previous" ] || continue
-                        candidate="$stage/previous/$name"
+                        legacy="$stage/previous/$name"
                     fi
-                    verify_recovery_app "$candidate" || continue
-                    app_is_closed && "$replace_helper" restore "$candidate" "$target" || return 1
-                    break
+                    if verify_recovery_app "$legacy"; then candidate="$legacy"; break; fi
                 done
+            fi
+            if [ -n "$candidate" ]; then
+                app_is_closed && "$replace_helper" restore "$candidate" "$target" || return 1
+            elif [ -e "$backup" ] || [ -L "$backup" ]; then
+                return 1
             fi
         fi
         for stage in "$parent"/.BridgeplayStage-*; do
@@ -159,6 +162,7 @@ replace_tree_locked() {
             [ -n "$changes" ] || return 0
             backup="$parent/.$name.previous"
             [ ! -L "$backup" ] || return 1
+            if [ -e "$backup" ]; then verify_app_structure "$backup" || return 1; fi
             # Leave protected backups in place. An unsigned or damaged app is never a backup.
             if verify_recovery_app "$target"; then
                 if [ ! -e "$backup" ] || writable_tree "$backup"; then
@@ -249,9 +253,18 @@ if [ "$0" != bridgeplay-scratch-locked ]; then
     exec "$replace_helper" lock "$scratch_root/install.lock" \
         /bin/bash -u -o pipefail -c '. "$1"' bridgeplay-scratch-locked "$here/Install.command"
 fi
-if [ "$install_app" = 1 ] && [ ! -e /Applications/Bridgeplay.app ]; then
-    run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app \
-        || die "Salinan Bridgeplay sebelumnya gagal dipulihkan."
+if [ "$install_app" = 1 ]; then
+    if [ ! -e /Applications/Bridgeplay.app ]; then
+        run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app \
+            || die "Salinan Bridgeplay sebelumnya gagal dipulihkan."
+    else
+        for stale in /Applications/.BridgeplayStage-*; do
+            [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
+            # A running app can hold the shared lock. Retry cleanup after it quits.
+            run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app || true
+            break
+        done
+    fi
 fi
 stale_mount="$scratch_root/work/steam/mnt"
 for path in "$scratch_root/work" "$scratch_root/work/steam" "$stale_mount"; do
