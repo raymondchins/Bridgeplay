@@ -15159,28 +15159,6 @@
         }
       }
     },
-    "Rebuild %lld Without Backup" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ricostruisci %lld senza backup"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пересоздать (%lld) без копии"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重建 %lld 个且不备份"
-          }
-        }
-      }
-    },
     "Rebuild %lld prefixes%@?" : {
       "localizations" : {
         "it" : {
@@ -15244,28 +15222,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重建前缀…"
-          }
-        }
-      }
-    },
-    "Rebuild Without Backup" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ricostruisci senza backup"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пересоздать без копии"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重建且不备份"
           }
         }
       }
