@@ -15159,6 +15159,28 @@
         }
       }
     },
+    "Rebuild %lld Without Backup" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ricostruisci %lld senza backup"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пересоздать (%lld) без копии"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重建 %lld 个且不备份"
+          }
+        }
+      }
+    },
     "Rebuild %lld prefixes%@?" : {
       "localizations" : {
         "it" : {
@@ -15222,6 +15244,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重建前缀…"
+          }
+        }
+      }
+    },
+    "Rebuild Without Backup" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ricostruisci senza backup"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пересоздать без копии"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重建且不备份"
           }
         }
       }
@@ -23772,6 +23816,28 @@
     },
     "Winetricks…" : {
       "shouldTranslate" : false
+    },
+    "Without a backup, the old prefix is deleted only if it can be verified safe to discard." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Senza backup, il vecchio prefisso viene eliminato solo se è possibile verificare che sia sicuro farlo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При пересоздании без резервной копии старый префикс удаляется только после проверки безопасности удаления."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择不备份时，只有确认可以安全丢弃旧容器后才会删除它。"
+          }
+        }
+      }
     },
     "Working…" : {
       "localizations" : {

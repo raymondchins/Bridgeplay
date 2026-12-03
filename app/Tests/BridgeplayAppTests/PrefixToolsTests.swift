@@ -689,8 +689,8 @@ struct PrefixToolsTests {
         let backup = try PrefixTools.recreate(
             prefix, as: tool, runners: runners, keepBackup: keepBackup, progress: { phases.append($0) })
         #expect(phases == [.settingUp, .copying, .finishing])
-        #expect(backup != nil)
-        #expect(PrefixStore.backups(of: prefix).count == 1)
+        #expect((backup != nil) == keepBackup)
+        #expect(PrefixStore.backups(of: prefix).count == (keepBackup ? 1 : 0))
         #expect(PrefixTools.buildRecord(of: prefix)?.build == tool.build)
         let save = prefix.pfx.appending(path: "drive_c/users/steamuser/AppData/Roaming/game/save.dat")
         #expect(try String(contentsOf: save, encoding: .utf8) == "save")
@@ -1677,7 +1677,7 @@ struct PrefixToolsTests {
     }
 
     // Ubisoft Connect keeps saves under Program Files (x86), and the discard path deleted them.
-    @Test("A rebuild retains the original prefix and carries Program Files and ProgramData")
+    @Test("A discard rebuild carries Program Files and ProgramData, fresh files win")
     func discardRebuildCarriesProgramFiles() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appending(path: "np-progfiles-\(UUID().uuidString)")
@@ -1703,9 +1703,7 @@ struct PrefixToolsTests {
             printf fresh > "$WINEPREFIX/drive_c/ProgramData/Shared/both.ini"
             """)
 
-        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
-        let original = backup.appending(path: "drive_c/ProgramData/Shared/both.ini")
-        #expect(try String(contentsOf: original, encoding: .utf8) == "old")
+        #expect(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false) == nil)
 
         func text(_ path: String) -> String? {
             try? String(contentsOf: prefix.pfx.appending(path: "drive_c/\(path)"), encoding: .utf8)
@@ -1714,7 +1712,7 @@ struct PrefixToolsTests {
         #expect(text("ProgramData/Foo/x.dat") == "foo")
         #expect(text("ProgramData/Shared/both.ini") == "fresh")
         #expect(text("windows/system32/ntdll.dll") == "fresh")
-        #expect(PrefixStore.backups(of: prefix).count == 1)
+        #expect(PrefixStore.backups(of: prefix).isEmpty)
     }
 
     @Test("A discard rebuild keeps an unclassified save", arguments: [
@@ -1785,7 +1783,7 @@ struct PrefixToolsTests {
         #expect(permissions.contains("everyone allow readattr"))
     }
 
-    @Test("Changes made while a rebuild finishes reach the live prefix",
+    @Test("Changes made while a discard rebuild finishes reach the live prefix",
           arguments: ["user.reg", "drive_c/users/crossover/AppData/Roaming/game/save.dat"])
     func discardRebuildKeepsFinishingChanges(path: String) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
@@ -1806,7 +1804,7 @@ struct PrefixToolsTests {
                 }
             })
         #expect(wrote)
-        #expect(backup != nil)
+        #expect(backup == nil)
         #expect(try String(contentsOf: file, encoding: .utf8) == "new value")
     }
 
@@ -1837,7 +1835,33 @@ struct PrefixToolsTests {
         #expect(try String(contentsOf: kept, encoding: .utf8) == "save updated")
     }
 
-    @Test("A rebuild preserves a save opened in the parked prefix at the former cleanup boundary")
+    @Test("A quiet discard removes the old prefix", arguments: [false, true])
+    func discardRemovesQuietPrefix(resolveLibrary: Bool) throws {
+        let (dir, runner, original) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let root = resolveLibrary ? original.library.root.resolvingSymlinksInPath() : original.library.root
+        let prefix = try #require(PrefixStore.all(libraries: [SteamLibrary(root: root)]).first)
+        try makeSkippedContentsMatch(prefix)
+
+        #expect(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false) == nil)
+        #expect(PrefixStore.backups(of: prefix).isEmpty)
+    }
+
+    @Test("A discard reports a backup when a quiet save is still open")
+    func discardReportsBackupWhenSaveIsOpen() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let path = "drive_c/users/crossover/AppData/Roaming/game/save.dat"
+        let handle = try FileHandle(forReadingFrom: prefix.pfx.appending(path: path))
+        defer { try? handle.close() }
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        #expect(PrefixStore.backups(of: prefix).map { $0.lastPathComponent } == [backup.lastPathComponent])
+        #expect(try String(contentsOf: backup.appending(path: path), encoding: .utf8) == "save")
+    }
+
+    @Test("A rebuild preserves a save opened at the discard cleanup boundary")
     func rebuildKeepsSaveOpenedAtCleanupBoundary() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -1853,6 +1877,7 @@ struct PrefixToolsTests {
             guard phase == .finishing else { return }
             #expect(throws: Never.self) {
                 let parked = try #require(PrefixStore.backups(of: prefix).first)
+                #expect(parked.lastPathComponent.contains("-discard-"))
                 let directory = open(parked.appending(path: path).path(percentEncoded: false), O_RDONLY | O_DIRECTORY)
                 try #require(directory >= 0)
                 defer { close(directory) }

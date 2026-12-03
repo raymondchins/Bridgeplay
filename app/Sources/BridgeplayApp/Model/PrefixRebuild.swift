@@ -11,19 +11,18 @@ enum RebuildPhase: String {
 }
 
 extension PrefixTools {
-    // Keep the legacy backup argument for callers. Rebuilds always retain the old prefix.
     @discardableResult
     static func recreate(
         _ prefix: WinePrefix,
         as tool: InstalledTool,
         runners: URL = SupportPaths.runners,
         now: Date = .now,
-        keepBackup _: Bool = true,
+        keepBackup: Bool = true,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
         try rebuild(
             prefix, runner: SupportPaths.clonedRoot(forBuild: tool.build, runners: runners),
-            flavor: tool.tool.flavor, now: now, record: tool,
+            flavor: tool.tool.flavor, now: now, keepBackup: keepBackup, record: tool,
             progress: progress
         )
     }
@@ -34,11 +33,11 @@ extension PrefixTools {
         runner: URL,
         flavor: CompatTool.Flavor = .fex,
         now: Date = .now,
-        keepBackup _: Bool = true,
+        keepBackup: Bool = true,
         wineTimeout: DispatchTimeInterval = wineTimeLimit
     ) throws -> URL? {
         try rebuild(
-            prefix, runner: runner, flavor: flavor, now: now,
+            prefix, runner: runner, flavor: flavor, now: now, keepBackup: keepBackup,
             wineTimeout: wineTimeout)
     }
 
@@ -47,7 +46,7 @@ extension PrefixTools {
 
     private static func rebuild(
         _ prefix: WinePrefix, runner: URL, flavor: CompatTool.Flavor,
-        now: Date, record: InstalledTool? = nil,
+        now: Date, keepBackup: Bool, record: InstalledTool? = nil,
         wineTimeout: DispatchTimeInterval = wineTimeLimit,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
@@ -119,6 +118,7 @@ extension PrefixTools {
         }
 
         progress(.copying)
+        let originalVersions = keepBackup ? nil : entryVersions(in: prefix.pfx)
         let carry = Carry(from: prefix.pfx, to: fresh, wineUser: wineUser)
         carry.userData()
         carry.strayFolders()
@@ -132,14 +132,22 @@ extension PrefixTools {
         }
         // A miss here keeps the old prefix as the backup instead of blocking the rebuild.
         carry.installedFolders()
+        let registryMatches = keepBackup || carry.registryMatches()
+        let retainedBecause: String?
+        if keepBackup {
+            retainedBecause = nil
+        } else if !carry.lost.isEmpty {
+            retainedBecause = "could not carry \(carry.lost.joined(separator: ", "))"
+        } else if !registryMatches {
+            retainedBecause = "the copied registry did not match"
+        } else {
+            retainedBecause = carry.unverifiedContent()
+        }
         let rerun = InstallScriptMarkers.clear(
             userReg: fresh.appending(path: "user.reg"),
             installDirectory: PrefixStore.installDirectory(of: prefix))
         if !rerun.isEmpty {
             AppLog.note("rebuild \(prefix.appID) Steam will rerun: \(rerun.joined(separator: ", "))")
-        }
-        if !carry.lost.isEmpty {
-            AppLog.note("rebuild \(prefix.appID) kept backup, did not carry: \(carry.lost.joined(separator: ", "))")
         }
 
         let parked = fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false))
@@ -156,9 +164,128 @@ extension PrefixTools {
         if let record { try writeBuildRecord(record, for: prefix) }
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
-        // The launch lock cannot exclude other writers from the parked directory.
-        progress(.finishing)
-        return parked ? previous : nil
+        guard parked else {
+            progress(.finishing)
+            return nil
+        }
+        guard !keepBackup, retainedBecause == nil, let originalVersions else {
+            progress(.finishing)
+            if !keepBackup {
+                noteRetainedBackup(prefix, because: retainedBecause ?? "the original tree could not be read")
+            }
+            return previous
+        }
+        return discardParkedPrefix(previous, for: prefix, original: originalVersions) {
+            progress(.finishing)
+        }
+    }
+
+    private struct EntryVersion: Equatable {
+        let device: dev_t
+        let inode: ino_t
+        let size: off_t
+        let mtimeSeconds: Int
+        let mtimeNanoseconds: Int
+        let ctimeSeconds: Int
+        let ctimeNanoseconds: Int
+    }
+
+    private static func entryVersions(in root: URL) -> [Data: EntryVersion]? {
+        var complete = true
+        guard let path = discardDirectoryPath(root) else { return nil }
+        let parent = path + "/"
+        guard let entries = FileManager.default.enumerator(
+            at: URL(filePath: path), includingPropertiesForKeys: [], errorHandler: { _, _ in
+                complete = false
+                return false
+            }) else { return nil }
+        var versions: [Data: EntryVersion] = [:]
+        for case let entry as URL in entries {
+            let path = entry.path(percentEncoded: false)
+            var info = stat()
+            guard path.utf8.starts(with: parent.utf8), lstat(path, &info) == 0 else { return nil }
+            let relative = path.utf8.dropFirst(parent.utf8.count)
+            versions[Data(relative)] = EntryVersion(
+                device: info.st_dev, inode: info.st_ino, size: info.st_size,
+                mtimeSeconds: info.st_mtimespec.tv_sec, mtimeNanoseconds: info.st_mtimespec.tv_nsec,
+                ctimeSeconds: info.st_ctimespec.tv_sec,
+                ctimeNanoseconds: info.st_ctimespec.tv_nsec)
+        }
+        return complete ? versions : nil
+    }
+
+    private static func discardDirectoryPath(_ root: URL) -> String? {
+        let path = root.path(percentEncoded: false)
+        var info = stat()
+        guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFDIR,
+              let resolved = realpath(path, nil) else { return nil }
+        defer { free(resolved) }
+        return String(cString: resolved)
+    }
+
+    private static func openFileCheckFailure(in root: URL) -> String? {
+        guard let path = discardDirectoryPath(root) else { return "the parked directory could not be resolved" }
+        guard let result = try? Shell.run(
+            "/usr/sbin/lsof", ["-nP", "-t", "+D", path],
+            drainTimeout: .seconds(3), timeout: .seconds(15)
+        ) else { return "the open-file query could not run" }
+        if result.timedOut { return "the open-file query timed out" }
+        if result.outputLost { return "the open-file query output was incomplete" }
+        if !result.stderr.isEmpty {
+            return "the open-file query reported \(result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))"
+        }
+        if !result.stdout.isEmpty { return "the parked prefix has open files or directories" }
+        return result.status == 1 ? nil : "the open-file query returned status \(result.status)"
+    }
+
+    private static func discardCheckFailure(
+        in root: URL, original: [Data: EntryVersion]
+    ) -> String? {
+        // Renaming changes the root ctime. The snapshots compare its children.
+        guard let current = entryVersions(in: root) else { return "the parked tree could not be read" }
+        if current.count != original.count { return "the parked tree gained or lost entries" }
+        if let changed = current.first(where: { original[$0.key] != $0.value }) {
+            let path = String(decoding: changed.key, as: UTF8.self)
+            return "inode, size, mtime or ctime changed at \(path)"
+        }
+        // This gate catches existing descriptors, including open directories.
+        return openFileCheckFailure(in: root)
+    }
+
+    private static func noteRetainedBackup(_ prefix: WinePrefix, because reason: String) {
+        let message = "rebuild \(prefix.appID) kept the old prefix as a backup because \(reason)"
+        AppLog.note(message)
+        NSLog("%@", message)
+    }
+
+    private static func discardParkedPrefix(
+        _ previous: URL, for prefix: WinePrefix, original: [Data: EntryVersion], finishing: () -> Void
+    ) -> URL? {
+        // Keep an interrupted discard discoverable by the Backups page.
+        let trash = prefix.root.appending(path: "\(previous.lastPathComponent)-discard-\(UUID().uuidString)")
+        let moved = renamex_np(previous.path(percentEncoded: false), trash.path(percentEncoded: false), UInt32(RENAME_EXCL))
+        if moved != 0 {
+            let error = errno
+            finishing()
+            noteRetainedBackup(prefix, because: "the discard rename failed (errno \(error))")
+            return previous
+        }
+
+        let firstFailure = discardCheckFailure(in: trash, original: original)
+        finishing()
+        // An unrelated process that discovers the random path after the checks
+        // can still race deletion. The launch lock only excludes our own launches.
+        if let failure = firstFailure ?? discardCheckFailure(in: trash, original: original) {
+            noteRetainedBackup(prefix, because: failure)
+            return trash
+        }
+        do {
+            try FileManager.default.removeItem(at: trash)
+            return nil
+        } catch {
+            noteRetainedBackup(prefix, because: "discard failed: \(error.localizedDescription)")
+            return trash
+        }
     }
 
     @discardableResult
@@ -319,6 +446,8 @@ private final class Carry {
     private var carried: Set<String> = []
 
     private var pendingLinks: [(from: URL, to: URL)] = []
+    private var skipped: [(source: URL, target: URL)] = []
+    private var unverifiedMetadata: String?
 
     init(from old: URL, to fresh: URL, wineUser: String? = nil) {
         self.old = old
@@ -329,6 +458,7 @@ private final class Carry {
     func userData() {
         let source = old.appending(path: "drive_c/users")
         let destination = fresh.appending(path: "drive_c/users")
+        if directoryExists(source) { noteRecreatedEntry(source, at: destination) }
 
         // Stock Wine's profile goes after steamuser's, so Steam Cloud's copy stays the live one.
         let real = realEntries(in: source)
@@ -336,6 +466,9 @@ private final class Carry {
         let profiles = folders.filter { !isWineUser($0) } + folders.filter(isWineUser)
         for profile in profiles {
             merge(profile, into: landing(forProfile: profile, under: destination))
+        }
+        for file in real where !directoryExists(file) {
+            skipped.append((file, destination.appending(path: file.lastPathComponent)))
         }
         for link in pendingLinks { carryLinks(from: link.from, to: link.to) }
         carryLinks(from: source, to: destination)
@@ -360,7 +493,14 @@ private final class Carry {
         for name in names {
             let stray = source.appending(path: name)
             let landing = destination.appending(path: name)
-            if template.contains(name) { continue }
+            if template.contains(name) {
+                let type = try? stray.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
+                let handled = type == .directory && (name == "users" || Self.installed.contains(name))
+                if !handled {
+                    skipped.append((stray, landing))
+                }
+                continue
+            }
             // A template folder under another case, on a volume that folds them.
             if fm.fileExists(atPath: landing.path(percentEncoded: false)) {
                 park(stray, beside: landing)
@@ -377,12 +517,78 @@ private final class Carry {
             let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey])
             guard values?.isSymbolicLink != true, directoryExists(source) else { continue }
             let landing = fresh.appending(path: "drive_c/\(name)")
-            guard !escapes(landing) else { continue }
-            fill(landing, from: source)
+            if escapes(landing) {
+                skipped.append((source, landing))
+            } else {
+                fill(landing, from: source)
+            }
+        }
+    }
+
+    // Verify the carried registry before install-script cleanup changes its contents.
+    func registryMatches() -> Bool {
+        let source = old.appending(path: "user.reg")
+        guard (try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType) == .regular
+        else { return true }
+        return fm.contentsEqual(atPath: source.path(percentEncoded: false),
+                                andPath: fresh.appending(path: "user.reg").path(percentEncoded: false))
+    }
+
+    // Leave engine files fresh. Keep the old prefix if an untouched item differs or can't be read.
+    func unverifiedContent() -> String? {
+        if let unverifiedMetadata { return unverifiedMetadata }
+        if let failure = metadataFailure(old, fresh) { return failure }
+        guard let names = try? entries(in: old) else { return "the prefix root could not be read" }
+        for name in names.sorted() {
+            let source = old.appending(path: name)
+            let target = fresh.appending(path: name)
+            let type = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
+            if (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular) {
+                if let failure = metadataFailure(source, target) { return failure }
+            } else if let failure = contentFailure(source, target) {
+                return failure
+            }
+        }
+        for (source, target) in skipped {
+            if let failure = contentFailure(source, target) { return failure }
+        }
+        return nil
+    }
+
+    private func entries(in folder: URL) throws -> [String] {
+        try fm.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
+    }
+
+    private func contentFailure(_ source: URL, _ target: URL) -> String? {
+        let src = source.path(percentEncoded: false)
+        let dst = target.path(percentEncoded: false)
+        guard let sourceType = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType,
+              let targetType = try? target.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType,
+              sourceType == targetType else { return "entry type changed or could not be read at \(src)" }
+        if let failure = metadataFailure(source, target) { return failure }
+        switch sourceType {
+        case .directory:
+            guard let children = try? entries(in: source) else { return "could not list \(src)" }
+            for name in children {
+                if let failure = contentFailure(source.appending(path: name), target.appending(path: name)) {
+                    return failure
+                }
+            }
+            return nil
+        case .symbolicLink:
+            guard let oldLink = try? fm.destinationOfSymbolicLink(atPath: src),
+                  let newLink = try? fm.destinationOfSymbolicLink(atPath: dst),
+                  oldLink.utf8.elementsEqual(newLink.utf8) else { return "link destination changed at \(src)" }
+            return nil
+        case .regular:
+            return fm.contentsEqual(atPath: src, andPath: dst) ? nil : "file contents changed at \(src)"
+        default:
+            return "unsupported file type at \(src)"
         }
     }
 
     private func fill(_ landing: URL, from source: URL) {
+        noteRecreatedEntry(source, at: landing)
         for entry in realEntries(in: source) {
             let target = landing.appending(path: entry.lastPathComponent)
             if isBrokenLink(target) { try? fm.removeItem(at: target) }
@@ -398,6 +604,8 @@ private final class Carry {
                 andPath: target.path(percentEncoded: false))
             {
                 park(entry, beside: target)
+            } else {
+                noteRecreatedEntry(entry, at: target)
             }
         }
         carryLinks(from: source, to: landing)
@@ -405,6 +613,37 @@ private final class Carry {
 
     private func attempt(_ source: URL, _ work: () throws -> Void) {
         do { try work() } catch { lost.append(source.path(percentEncoded: false)) }
+    }
+
+    private func metadataFailure(_ source: URL, _ target: URL) -> String? {
+        let path = source.path(percentEncoded: false)
+        var original = stat(), replacement = stat()
+        guard lstat(path, &original) == 0,
+              lstat(target.path(percentEncoded: false), &replacement) == 0 else {
+            return "could not stat \(path) or its replacement (errno \(errno))"
+        }
+        if original.st_mode != replacement.st_mode { return "file mode changed at \(path)" }
+        if original.st_flags != replacement.st_flags { return "file flags changed at \(path)" }
+        if original.st_uid != replacement.st_uid || original.st_gid != replacement.st_gid {
+            return "file ownership changed at \(path)"
+        }
+        let attributes = listxattr(path, nil, 0, XATTR_NOFOLLOW)
+        if attributes < 0 { return "could not read extended attributes at \(path) (errno \(errno))" }
+        if attributes > 0 { return "extended attributes need preserving at \(path)" }
+        if original.st_mode & S_IFMT == S_IFREG,
+           original.st_mtimespec.tv_sec != replacement.st_mtimespec.tv_sec
+               || original.st_mtimespec.tv_nsec != replacement.st_mtimespec.tv_nsec {
+            return "file mtime changed at \(path)"
+        }
+        if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(acl))
+            return "an ACL needs preserving at \(path)"
+        }
+        return errno == ENOENT || errno == ENOTSUP ? nil : "could not read the ACL at \(path) (errno \(errno))"
+    }
+
+    private func noteRecreatedEntry(_ source: URL, at target: URL) {
+        if unverifiedMetadata == nil { unverifiedMetadata = metadataFailure(source, target) }
     }
 
     private func landing(forProfile profile: URL, under users: URL) -> URL {
@@ -451,6 +690,7 @@ private final class Carry {
             park(source, beside: landing)
             return
         }
+        noteRecreatedEntry(source, at: landing)
         for entry in realEntries(in: source) {
             merge(entry, into: landing.appending(path: entry.lastPathComponent))
         }
@@ -464,6 +704,7 @@ private final class Carry {
         if let same = family(of: landing).first(where: {
             fm.contentsEqual(atPath: source.path(percentEncoded: false), andPath: $0.path(percentEncoded: false))
         }) {
+            skipped.append((source, same))
             carried.insert(identity(of: same))
             return
         }
@@ -555,12 +796,14 @@ private final class Carry {
             guard !fm.fileExists(atPath: landing.path(percentEncoded: false)),
                   let points = try? fm.destinationOfSymbolicLink(atPath: entry.path(percentEncoded: false))
             else {
+                skipped.append((entry, landing))
                 continue
             }
             attempt(entry) {
                 try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false),
                                           withDestinationPath: points)
             }
+            noteRecreatedEntry(entry, at: landing)
         }
     }
 }

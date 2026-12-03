@@ -191,6 +191,14 @@ the backend DLLs, the PE import scan and the launcher bundle
 `launch stamps: every step runs in full (<why>)`, after any other outcome, a failed helper, a
 prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm start off.
 
+A rebuild without a backup discards the old prefix only after verifying that
+its data was carried over or matches the replacement, that its entries did
+not change during the rebuild, and that it has no open files or directories.
+The old prefix moves to a unique path before the final checks. If a check
+fails, it stays in Backups and the app log records the reason. The launch lock
+excludes Bridgeplay launches throughout cleanup. A process outside Bridgeplay
+that discovers the renamed directory can still race the final checks.
+
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;
 `sh dylib/tests/warmcheck.sh dylib/feats/compat_run.sh --bench <old script>` prints the boots
