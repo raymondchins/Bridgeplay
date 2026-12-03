@@ -78,6 +78,17 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.assertEqual(self.path.read_bytes(), CONFIG)
                 self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
+    def test_quoted_token_with_spaces_is_idempotent(self):
+        token = r'BRIDGEPLAY_TEST=\"a b\"'
+        with patch.object(helper, "require_steam_closed"):
+            _, backup = self.update(token=token)
+            self.assertIsNotNone(backup)
+            expected = CONFIG.replace(b"%command%", token.encode() + b" %command%")
+            self.assertEqual(self.path.read_bytes(), expected)
+            self.assertEqual(self.update(token=token), ({"480"}, None))
+        self.assertEqual(self.path.read_bytes(), expected)
+        self.assertEqual(list(self.path.parent.glob("*.bak-bridgeplay-*")), [Path(backup)])
+
     def test_existing_options_are_edited_without_reformatting_the_config(self):
         config = CONFIG.replace(b'"LaunchOptions"', b'  "LaunchOptions"').replace(
             b'-arg"\r\n', b'-arg" // keep\r\n'
@@ -119,22 +130,131 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.update()
         self.assertEqual(self.path.read_bytes(), latest)
 
-    def test_failed_backup_or_replace_leaves_config_intact(self):
-        for operation, attribute in ((helper, "stage"), (helper.os, "replace")):
-            with self.subTest(attribute=attribute), patch.object(helper, "require_steam_closed"):
-                stage = helper.stage
-
-                def fail_backup(*args):
-                    if args[1] == ".localconfig.":
-                        return stage(*args)
-                    raise OSError("backup failed")
-
-                failure = fail_backup if attribute == "stage" else OSError("replace failed")
-                with patch.object(operation, attribute, side_effect=failure):
+    def test_failed_stage_or_exchange_leaves_config_intact(self):
+        for operation in ("stage", "exchange"):
+            with self.subTest(operation=operation), patch.object(helper, "require_steam_closed"):
+                with patch.object(helper, operation, side_effect=OSError("edit failed")):
                     with self.assertRaises(OSError):
                         self.update()
                 self.assertEqual(self.path.read_bytes(), CONFIG)
-                self.assertFalse(list(self.path.parent.glob(".localconfig.*")))
+                self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_keeps_config_written_at_the_replacement_boundary(self):
+        latest = CONFIG + b"\r\n"
+        replacement = self.path.with_name("steam-new.vdf")
+        replacement.write_bytes(latest)
+        exchange = helper.exchange
+
+        def replace_then_exchange(staged, path):
+            if replacement.exists():
+                replacement.replace(path)
+            exchange(staged, path)
+
+        with patch.object(helper, "require_steam_closed"), patch.object(
+            helper, "exchange", side_effect=replace_then_exchange
+        ) as swap:
+            with self.assertRaisesRegex(ValueError, "config changed"):
+                self.update()
+        self.assertEqual(swap.call_count, 2)
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertEqual(self.path.read_bytes(), latest)
+        self.assertIn(TOKEN.encode(), backup.read_bytes())
+
+    def test_live_config_and_backup_keep_extended_attributes_and_acl(self):
+        subprocess.run(["/usr/bin/xattr", "-w", "dev.bridgeplay.config", "metadata", self.path], check=True)
+        subprocess.run(["/bin/chmod", "+a", "everyone allow readattr", self.path], check=True)
+
+        with patch.object(helper, "require_steam_closed"):
+            _, backup = self.update()
+        for path in [self.path, backup]:
+            self.assertEqual(subprocess.check_output(
+                ["/usr/bin/xattr", "-p", "dev.bridgeplay.config", path]), b"metadata\n")
+            self.assertIn(b"everyone allow readattr", subprocess.check_output(["/bin/ls", "-le", path]))
+
+    def test_concurrent_edit_leaves_a_later_live_replacement_in_place(self):
+        first = self.path.with_name("steam-first.vdf")
+        first.write_bytes(CONFIG + b"\r\n")
+        later = self.path.with_name("steam-later.vdf")
+        latest = CONFIG + b"\r\n\r\n"
+        later.write_bytes(latest)
+        exchange = helper.exchange
+
+        def exchange_with_two_writes(staged, path):
+            if first.exists():
+                first.replace(path)
+                exchange(staged, path)
+                later.replace(path)
+            else:
+                exchange(staged, path)
+
+        with patch.object(helper, "require_steam_closed"), patch.object(helper, "exchange", exchange_with_two_writes):
+            with self.assertRaisesRegex(ValueError, "config changed"):
+                self.update()
+        self.assertEqual(self.path.read_bytes(), latest)
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
+
+    def test_concurrent_edit_restores_a_write_that_races_with_recovery(self):
+        first = self.path.with_name("steam-first.vdf")
+        first.write_bytes(CONFIG + b"\r\n")
+        later = self.path.with_name("steam-later.vdf")
+        latest = CONFIG + b"\r\n\r\n"
+        later.write_bytes(latest)
+        exchange = helper.exchange
+
+        def write_before_swap(staged, path):
+            for update in (first, later):
+                if update.exists():
+                    update.replace(path)
+                    break
+            exchange(staged, path)
+
+        with patch.object(helper, "require_steam_closed"), patch.object(helper, "exchange", write_before_swap):
+            with self.assertRaisesRegex(ValueError, "config changed"):
+                self.update()
+        self.assertEqual(self.path.read_bytes(), latest)
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
+
+    def test_interrupted_exchange_keeps_the_displaced_config(self):
+        exchange = helper.exchange
+
+        def exchange_then_interrupt(staged, path):
+            exchange(staged, path)
+            raise KeyboardInterrupt
+
+        with patch.object(helper, "require_steam_closed"), patch.object(helper, "exchange", exchange_then_interrupt):
+            with self.assertRaises(KeyboardInterrupt):
+                self.update()
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertEqual(backup.read_bytes(), CONFIG)
+        self.assertIn(TOKEN.encode(), self.path.read_bytes())
+
+    def test_metadata_only_change_at_swap_is_recovered(self):
+        exchange = helper.exchange
+        for command, verify, expected in [
+            (["/bin/chmod", "600"], ["/usr/bin/stat", "-f", "%Lp"], b"600"),
+            (["/bin/chmod", "+a", "everyone allow readattr"], ["/bin/ls", "-le"], b"everyone allow readattr"),
+            (["/usr/bin/xattr", "-w", "dev.bridgeplay.config", "new"], ["/usr/bin/xattr", "-p", "dev.bridgeplay.config"], b"new"),
+        ]:
+            with self.subTest(command=command):
+                self.path.unlink()
+                self.path.write_bytes(CONFIG)
+                self.path.chmod(0o640)
+                changed = False
+
+                def change_then_exchange(staged, path):
+                    nonlocal changed
+                    if not changed:
+                        subprocess.run([*command, path], check=True)
+                        changed = True
+                    exchange(staged, path)
+
+                with patch.object(helper, "require_steam_closed"), patch.object(helper, "exchange", change_then_exchange):
+                    with self.assertRaisesRegex(ValueError, "config changed"):
+                        self.update()
+                self.assertEqual(self.path.read_bytes(), CONFIG)
+                self.assertIn(expected, subprocess.check_output([*verify, self.path]))
 
 
 if __name__ == "__main__":

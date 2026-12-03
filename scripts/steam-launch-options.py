@@ -5,21 +5,29 @@ usage: steam-launch-options.py <localconfig.vdf> <TOKEN> <appid...>
 
 Edits userdata/<id>/config/localconfig.vdf in place. Run it only while Steam
 is fully closed (Steam rewrites the file on exit). Writes keep a backup beside
-the original. A token already present is left alone; an app with no launch
-options gets "<TOKEN> %command%".
+the original. If an edit races with a config change at the swap, the command
+reports the location of the displaced version. An existing token is left alone.
+An app with no launch options gets "<TOKEN> %command%".
 
 A token is written with the public 3.0.0 spelling (BRIDGEPLAY_*, ~/.bridgeplay/...)
 even when given as NOTPROTON_* or ~/.notproton/...; either spelling already in the
 launch options counts as present.
 """
+import ctypes
+import errno
 import fcntl
 import os
-from pathlib import Path
 import re
 import stat
 import subprocess
 import sys
 import tempfile
+
+
+LIBC = ctypes.CDLL(None, use_errno=True)
+COPYFILE_METADATA = 0x7  # ACL, stat, extended attributes
+ACL_TYPE_EXTENDED = 0x100
+RENAME_SWAP = 0x2
 
 
 def public(t):
@@ -35,7 +43,7 @@ APPS_PATH = ["software", "valve", "steam", "apps"]
 
 
 def rewrite(text, token, ids):
-    spellings = {token, legacy(token)}
+    spellings = re.compile(r"(?<!\S)(?:" + "|".join(map(re.escape, {token, legacy(token)})) + r")(?!\S)")
     stack, apps, key = [], {}, None
     for match in VDF_TOKEN.finditer(text, int(text.startswith("\ufeff"))):
         raw = match[0]
@@ -76,7 +84,7 @@ def rewrite(text, token, ids):
             edits.append((opening, opening, f'{eol}\t\t\t\t\t\t"LaunchOptions"\t\t"{token} %command%"'))
         else:
             val = option[0][1:-1]
-            if not spellings & set(val.split()):
+            if not spellings.search(val):
                 rest = val if "%command%" in val else (val + " %command%").strip()
                 edits.append((option.start() + 1, option.end() - 1, f"{token} {rest}"))
     for start, end, replacement in sorted(edits, reverse=True):
@@ -93,10 +101,55 @@ def require_steam_closed():
 
 
 def snapshot(info):
-    return info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns
+    return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns,
+            info.st_mode, info.st_uid, info.st_gid, info.st_flags)
 
 
-def stage(path, prefix, data, info):
+def read_attribute_bytes(read):
+    size = read(None, 0)
+    if size == 0:
+        return b""
+    if size > 0:
+        buffer = ctypes.create_string_buffer(size)
+        count = read(buffer, size)
+        if count >= 0:
+            return buffer.raw[:count]
+    error = ctypes.get_errno()
+    raise OSError(error, os.strerror(error))
+
+
+def security_metadata(file):
+    fd = file.fileno()
+    LIBC.flistxattr.restype = ctypes.c_ssize_t
+    LIBC.fgetxattr.restype = ctypes.c_ssize_t
+    names = read_attribute_bytes(lambda buf, size: LIBC.flistxattr(fd, buf, size, 0))
+    attributes = {
+        name: read_attribute_bytes(lambda buf, size: LIBC.fgetxattr(fd, name, buf, size, 0, 0))
+        for name in names.split(b"\0") if name
+    }
+    LIBC.acl_get_fd_np.restype = ctypes.c_void_p
+    LIBC.acl_to_text.restype = ctypes.c_void_p
+    acl = LIBC.acl_get_fd_np(fd, ACL_TYPE_EXTENDED)
+    if not acl:
+        error = ctypes.get_errno()
+        if error in (errno.ENOENT, errno.ENOTSUP):
+            return attributes, None
+        raise OSError(error, os.strerror(error))
+    try:
+        text = LIBC.acl_to_text(ctypes.c_void_p(acl), None)
+        if not text:
+            error = ctypes.get_errno()
+            raise OSError(error, os.strerror(error))
+        try:
+            return attributes, ctypes.string_at(text)
+        finally:
+            LIBC.acl_free(ctypes.c_void_p(text))
+    finally:
+        LIBC.acl_free(ctypes.c_void_p(acl))
+
+
+def stage(path, original, data, info):
+    prefix = os.path.basename(path) + ".bak-bridgeplay-"
     with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), prefix=prefix, delete=False) as file:
         try:
             file.write(data)
@@ -104,12 +157,33 @@ def stage(path, prefix, data, info):
             staged = os.fstat(file.fileno())
             if (staged.st_uid, staged.st_gid) != (info.st_uid, info.st_gid):
                 os.fchown(file.fileno(), info.st_uid, info.st_gid)
+            if LIBC.fcopyfile(original.fileno(), file.fileno(), None, COPYFILE_METADATA) != 0:
+                error = ctypes.get_errno()
+                raise OSError(error, os.strerror(error), path)
             os.fchmod(file.fileno(), stat.S_IMODE(info.st_mode))
             os.fsync(file.fileno())
         except BaseException:
             os.unlink(file.name)
             raise
         return file.name
+
+
+def exchange(staged, path):
+    if LIBC.renamex_np(os.fsencode(staged), os.fsencode(path), RENAME_SWAP) != 0:
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), path)
+
+
+def recover_exchange(staged, path, published):
+    # If a newer write races recovery itself, the swap retains it for the next try.
+    for _ in range(3):
+        if snapshot(os.stat(path)) != published:
+            return
+        restoring = snapshot(os.stat(staged))
+        exchange(staged, path)
+        if snapshot(os.stat(staged)) == published:
+            return
+        published = restoring
 
 
 def update(path, token, ids):
@@ -126,16 +200,34 @@ def update(path, token, ids):
             return done, None
 
         require_steam_closed()
-        staged = stage(path, ".localconfig.", after, info)
-        try:
-            backup = stage(path, os.path.basename(path) + ".bak-bridgeplay-", before, info)
-            require_steam_closed()
-            if snapshot(info) != snapshot(os.stat(path)):
-                raise ValueError("The config changed during the edit. Run the command again.")
-            os.replace(staged, path)
-        finally:
-            Path(staged).unlink(missing_ok=True)
-    return done, backup
+        metadata = security_metadata(original)
+        staged = stage(path, original, after, info)
+        with open(staged, "rb") as replacement:
+            published = snapshot(os.fstat(replacement.fileno()))
+            try:
+                fcntl.flock(replacement, fcntl.LOCK_EX)
+                require_steam_closed()
+                current = os.stat(path)
+                if snapshot(info) != snapshot(current) or info.st_ctime_ns != current.st_ctime_ns:
+                    raise ValueError("The config changed during the edit. Run the command again.")
+                exchange(staged, path)
+            except BaseException:
+                # A signal can arrive after the exchange but before it returns to Python.
+                if os.path.samestat(os.fstat(replacement.fileno()), os.stat(staged)):
+                    os.unlink(staged)
+                raise
+            # The displaced inode is the backup, including writes made just before the swap.
+            try:
+                with open(staged, "rb") as displaced:
+                    unchanged = (snapshot(info) == snapshot(os.fstat(displaced.fileno()))
+                                 and before == displaced.read() and metadata == security_metadata(displaced))
+                if not unchanged:
+                    recover_exchange(staged, path, published)
+            except OSError as error:
+                raise OSError(f"Could not verify or recover the config. Other version at {staged}: {error}") from error
+            if not unchanged:
+                raise ValueError(f"The config changed during the edit. Both versions were kept; see {staged}")
+    return done, staged
 
 
 def main():
