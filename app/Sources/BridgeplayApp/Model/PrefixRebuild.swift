@@ -11,18 +11,19 @@ enum RebuildPhase: String {
 }
 
 extension PrefixTools {
+    // Keep the legacy backup argument for callers. Rebuilds always retain the old prefix.
     @discardableResult
     static func recreate(
         _ prefix: WinePrefix,
         as tool: InstalledTool,
         runners: URL = SupportPaths.runners,
         now: Date = .now,
-        keepBackup: Bool = true,
+        keepBackup _: Bool = true,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
         try rebuild(
             prefix, runner: SupportPaths.clonedRoot(forBuild: tool.build, runners: runners),
-            flavor: tool.tool.flavor, now: now, keepBackup: keepBackup, record: tool,
+            flavor: tool.tool.flavor, now: now, record: tool,
             progress: progress
         )
     }
@@ -33,11 +34,11 @@ extension PrefixTools {
         runner: URL,
         flavor: CompatTool.Flavor = .fex,
         now: Date = .now,
-        keepBackup: Bool = true,
+        keepBackup _: Bool = true,
         wineTimeout: DispatchTimeInterval = wineTimeLimit
     ) throws -> URL? {
         try rebuild(
-            prefix, runner: runner, flavor: flavor, now: now, keepBackup: keepBackup,
+            prefix, runner: runner, flavor: flavor, now: now,
             wineTimeout: wineTimeout)
     }
 
@@ -46,7 +47,7 @@ extension PrefixTools {
 
     private static func rebuild(
         _ prefix: WinePrefix, runner: URL, flavor: CompatTool.Flavor,
-        now: Date, keepBackup: Bool, record: InstalledTool? = nil,
+        now: Date, record: InstalledTool? = nil,
         wineTimeout: DispatchTimeInterval = wineTimeLimit,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
@@ -118,7 +119,6 @@ extension PrefixTools {
         }
 
         progress(.copying)
-        let originalVersions = keepBackup ? nil : entryVersions(in: prefix.pfx)
         let carry = Carry(from: prefix.pfx, to: fresh, wineUser: wineUser)
         carry.userData()
         carry.strayFolders()
@@ -132,16 +132,11 @@ extension PrefixTools {
         }
         // A miss here keeps the old prefix as the backup instead of blocking the rebuild.
         carry.installedFolders()
-        let registryMatches = keepBackup || carry.registryMatches()
         let rerun = InstallScriptMarkers.clear(
             userReg: fresh.appending(path: "user.reg"),
             installDirectory: PrefixStore.installDirectory(of: prefix))
         if !rerun.isEmpty {
             AppLog.note("rebuild \(prefix.appID) Steam will rerun: \(rerun.joined(separator: ", "))")
-        }
-        let discard = !keepBackup && carry.lost.isEmpty && registryMatches && carry.skippedContentsMatch()
-        if !keepBackup && !discard && carry.lost.isEmpty {
-            AppLog.note("rebuild \(prefix.appID) kept backup, old prefix has contents outside the carry")
         }
         if !carry.lost.isEmpty {
             AppLog.note("rebuild \(prefix.appID) kept backup, did not carry: \(carry.lost.joined(separator: ", "))")
@@ -158,56 +153,12 @@ extension PrefixTools {
             if parked { try? fm.moveItem(at: previous, to: prefix.pfx) }
             throw error
         }
-        // The callback can now see the same live prefix the next launch will use.
-        progress(.finishing)
         if let record { try writeBuildRecord(record, for: prefix) }
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
-        guard parked else { return nil }
-        guard discard, let originalVersions,
-              parkedPrefixHasNoOpenFiles(previous),
-              entryVersions(in: previous) == originalVersions else { return previous }
-        do {
-            try fm.removeItem(at: previous)
-            return nil
-        } catch {
-            return previous
-        }
-    }
-
-    private struct EntryVersion: Equatable {
-        let inode: ino_t
-        let ctimeSeconds: Int
-        let ctimeNanoseconds: Int
-    }
-
-    private static func entryVersions(in root: URL) -> [Data: EntryVersion]? {
-        var complete = true
-        guard let entries = FileManager.default.enumerator(
-            at: root, includingPropertiesForKeys: [], errorHandler: { _, _ in
-                complete = false
-                return false
-            }) else { return nil }
-        let parentLength = root.pathComponents.count
-        var versions: [Data: EntryVersion] = [:]
-        for case let entry as URL in entries {
-            var info = stat()
-            guard lstat(entry.path(percentEncoded: false), &info) == 0 else { return nil }
-            let relative = entry.pathComponents.dropFirst(parentLength).joined(separator: "/")
-            versions[Data(relative.utf8)] = EntryVersion(
-                inode: info.st_ino, ctimeSeconds: info.st_ctimespec.tv_sec,
-                ctimeNanoseconds: info.st_ctimespec.tv_nsec)
-        }
-        return complete ? versions : nil
-    }
-
-    private static func parkedPrefixHasNoOpenFiles(_ root: URL) -> Bool {
-        guard let result = try? Shell.run(
-            "/usr/sbin/lsof", ["-nP", "-t", "+D", root.path(percentEncoded: false)],
-            drainTimeout: .seconds(2), timeout: .seconds(3)
-        ) else { return false }
-        return result.status == 1 && !result.outputLost && !result.timedOut
-            && result.stdout.isEmpty && result.stderr.isEmpty
+        // The launch lock cannot exclude other writers from the parked directory.
+        progress(.finishing)
+        return parked ? previous : nil
     }
 
     @discardableResult
@@ -368,8 +319,6 @@ private final class Carry {
     private var carried: Set<String> = []
 
     private var pendingLinks: [(from: URL, to: URL)] = []
-    private var skipped: [(source: URL, target: URL)] = []
-    private var unverifiedMetadata = false
 
     init(from old: URL, to fresh: URL, wineUser: String? = nil) {
         self.old = old
@@ -380,7 +329,6 @@ private final class Carry {
     func userData() {
         let source = old.appending(path: "drive_c/users")
         let destination = fresh.appending(path: "drive_c/users")
-        if directoryExists(source) { noteRecreatedEntry(source, at: destination) }
 
         // Stock Wine's profile goes after steamuser's, so Steam Cloud's copy stays the live one.
         let real = realEntries(in: source)
@@ -388,9 +336,6 @@ private final class Carry {
         let profiles = folders.filter { !isWineUser($0) } + folders.filter(isWineUser)
         for profile in profiles {
             merge(profile, into: landing(forProfile: profile, under: destination))
-        }
-        for file in real where !directoryExists(file) {
-            skipped.append((file, destination.appending(path: file.lastPathComponent)))
         }
         for link in pendingLinks { carryLinks(from: link.from, to: link.to) }
         carryLinks(from: source, to: destination)
@@ -415,14 +360,7 @@ private final class Carry {
         for name in names {
             let stray = source.appending(path: name)
             let landing = destination.appending(path: name)
-            if template.contains(name) {
-                let type = try? stray.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
-                let handled = type == .directory && (name == "users" || Self.installed.contains(name))
-                if !handled {
-                    skipped.append((stray, landing))
-                }
-                continue
-            }
+            if template.contains(name) { continue }
             // A template folder under another case, on a volume that folds them.
             if fm.fileExists(atPath: landing.path(percentEncoded: false)) {
                 park(stray, beside: landing)
@@ -439,68 +377,12 @@ private final class Carry {
             let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey])
             guard values?.isSymbolicLink != true, directoryExists(source) else { continue }
             let landing = fresh.appending(path: "drive_c/\(name)")
-            if escapes(landing) {
-                skipped.append((source, landing))
-            } else {
-                fill(landing, from: source)
-            }
-        }
-    }
-
-    // Verify the carried registry before install-script cleanup changes its contents.
-    func registryMatches() -> Bool {
-        let source = old.appending(path: "user.reg")
-        guard (try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType) == .regular
-        else { return true }
-        return fm.contentsEqual(atPath: source.path(percentEncoded: false),
-                                andPath: fresh.appending(path: "user.reg").path(percentEncoded: false))
-    }
-
-    // Leave engine files fresh. Keep the old prefix if an untouched item differs or can't be read.
-    func skippedContentsMatch() -> Bool {
-        guard !unverifiedMetadata, metadataMatches(old, fresh),
-              let names = try? entries(in: old) else { return false }
-        return names.allSatisfy { name in
-            let source = old.appending(path: name)
-            let target = fresh.appending(path: name)
-            let type = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
-            if (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular) {
-                return metadataMatches(source, target)
-            }
-            return matches(source, target)
-        } && skipped.allSatisfy {
-            matches($0.source, $0.target)
-        }
-    }
-
-    private func entries(in folder: URL) throws -> [String] {
-        try fm.contentsOfDirectory(atPath: folder.path(percentEncoded: false))
-    }
-
-    private func matches(_ source: URL, _ target: URL) -> Bool {
-        guard let sourceType = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType,
-              let targetType = try? target.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType,
-              sourceType == targetType else { return false }
-        let src = source.path(percentEncoded: false)
-        let dst = target.path(percentEncoded: false)
-        guard metadataMatches(source, target) else { return false }
-        switch sourceType {
-        case .directory:
-            guard let children = try? entries(in: source) else { return false }
-            return children.allSatisfy { matches(source.appending(path: $0), target.appending(path: $0)) }
-        case .symbolicLink:
-            guard let oldLink = try? fm.destinationOfSymbolicLink(atPath: src),
-                  let newLink = try? fm.destinationOfSymbolicLink(atPath: dst) else { return false }
-            return oldLink.utf8.elementsEqual(newLink.utf8)
-        case .regular:
-            return fm.contentsEqual(atPath: src, andPath: dst)
-        default:
-            return false
+            guard !escapes(landing) else { continue }
+            fill(landing, from: source)
         }
     }
 
     private func fill(_ landing: URL, from source: URL) {
-        noteRecreatedEntry(source, at: landing)
         for entry in realEntries(in: source) {
             let target = landing.appending(path: entry.lastPathComponent)
             if isBrokenLink(target) { try? fm.removeItem(at: target) }
@@ -516,8 +398,6 @@ private final class Carry {
                 andPath: target.path(percentEncoded: false))
             {
                 park(entry, beside: target)
-            } else {
-                noteRecreatedEntry(entry, at: target)
             }
         }
         carryLinks(from: source, to: landing)
@@ -525,32 +405,6 @@ private final class Carry {
 
     private func attempt(_ source: URL, _ work: () throws -> Void) {
         do { try work() } catch { lost.append(source.path(percentEncoded: false)) }
-    }
-
-    private func metadataMatches(_ source: URL, _ target: URL) -> Bool {
-        let path = source.path(percentEncoded: false)
-        var original = stat(), replacement = stat()
-        guard lstat(path, &original) == 0,
-              lstat(target.path(percentEncoded: false), &replacement) == 0,
-              original.st_mode == replacement.st_mode,
-              original.st_flags == replacement.st_flags,
-              original.st_uid == replacement.st_uid, original.st_gid == replacement.st_gid,
-              listxattr(path, nil, 0, XATTR_NOFOLLOW) == 0 else { return false }
-        if original.st_mode & S_IFMT == S_IFREG,
-           original.st_mtimespec.tv_sec != replacement.st_mtimespec.tv_sec
-               || original.st_mtimespec.tv_nsec != replacement.st_mtimespec.tv_nsec {
-            return false
-        }
-        // Keep the old prefix whenever an ACL or extended attribute needs preserving.
-        if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
-            acl_free(UnsafeMutableRawPointer(acl))
-            return false
-        }
-        return errno == ENOENT || errno == ENOTSUP
-    }
-
-    private func noteRecreatedEntry(_ source: URL, at target: URL) {
-        unverifiedMetadata = unverifiedMetadata || !metadataMatches(source, target)
     }
 
     private func landing(forProfile profile: URL, under users: URL) -> URL {
@@ -597,7 +451,6 @@ private final class Carry {
             park(source, beside: landing)
             return
         }
-        noteRecreatedEntry(source, at: landing)
         for entry in realEntries(in: source) {
             merge(entry, into: landing.appending(path: entry.lastPathComponent))
         }
@@ -611,7 +464,6 @@ private final class Carry {
         if let same = family(of: landing).first(where: {
             fm.contentsEqual(atPath: source.path(percentEncoded: false), andPath: $0.path(percentEncoded: false))
         }) {
-            skipped.append((source, same))
             carried.insert(identity(of: same))
             return
         }
@@ -703,14 +555,12 @@ private final class Carry {
             guard !fm.fileExists(atPath: landing.path(percentEncoded: false)),
                   let points = try? fm.destinationOfSymbolicLink(atPath: entry.path(percentEncoded: false))
             else {
-                skipped.append((entry, landing))
                 continue
             }
             attempt(entry) {
                 try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false),
                                           withDestinationPath: points)
             }
-            noteRecreatedEntry(entry, at: landing)
         }
     }
 }

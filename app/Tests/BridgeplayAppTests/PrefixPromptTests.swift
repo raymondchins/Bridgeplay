@@ -113,14 +113,12 @@ struct PrefixPromptTests {
         #expect(PrefixPrompt.deleteBackupsButton([one, two]) == "Move 2 to Trash")
     }
 
-    @Test("The rebuild prompt offers the backup choice and counts both ways")
-    func rebuildOffersTheBackupChoice() {
+    @Test("The rebuild prompt offers to back up and rebuild")
+    func rebuildOffersBackup() {
         let targets = [agent, ikaruga, orphan]
 
         #expect(PrefixPrompt.rebuildWithBackupButton([agent]) == "Back Up and Rebuild")
-        #expect(PrefixPrompt.rebuildWithoutBackupButton([agent]) == "Rebuild Without Backup")
         #expect(PrefixPrompt.rebuildWithBackupButton(targets) == "Back Up and Rebuild 3")
-        #expect(PrefixPrompt.rebuildWithoutBackupButton(targets) == "Rebuild 3 Without Backup")
     }
 
     @Test("Backing up names the game for one and counts many")

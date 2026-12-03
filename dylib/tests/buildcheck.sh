@@ -208,7 +208,7 @@ chmod +x "$work/app with spaces/NotProtonApp"
 printf '%s' "$work/app with spaces/NotProtonApp" > "$np_support/app-executable"
 
 rebuild_case() {
-	choice=$1 command_status=$2 launch_verb=$3 skip=${4:-} mode=${5:-}
+	choice=$1 command_status=$2 launch_verb=$3 skip=${4:-}
 	data=$(mktemp -d "$work/compat data.XXXXXX")
 	(
 		export TEST_LEAK=1
@@ -233,20 +233,15 @@ in its name'
 		prepare_prefix_directory
 		: > "$data/checks"
 		echo stale > "$data/notproton-switch"
-		if [ -n "$mode" ]; then
-			rebuild_prefix 'A title' 'Previous "tool" with \ and a newline
-in its name' "$skip" "$mode"
-		else
-			rebuild_prefix 'A title' 'Previous "tool" with \ and a newline
+		rebuild_prefix 'A title' 'Previous "tool" with \ and a newline
 in its name' ${skip:+"$skip"}
-		fi
-		[ -z "${second_rebuild:-}" ] || rebuild_prefix 'A title' 'Still broken' "$skip" "$mode"
+		[ -z "${second_rebuild:-}" ] || rebuild_prefix 'A title' 'Still broken' "$skip"
 		echo launched >> "$data/checks"
 	) && status=0 || status=$?
 }
 rebuild_case 'Backup & Rebuild Prefix' 0 waitforexitandrun
 is "backup rebuild succeeds with lock released for the app" 0 "$status"
-is "selected tool and backup choice reach the app as arguments" "--rebuild-prefix
+is "selected tool and backup request reach the app as arguments" "--rebuild-prefix
 $data
 chosen
 selected-build
@@ -256,17 +251,14 @@ is "launch retakes its lock and rechecks both mismatches" "locked
 build
 arch
 launched" "$(cat "$data/checks")"
-rebuild_case 'Rebuild Prefix' 0 waitforexitandrun
-is "rebuild without backup succeeds" 0 "$status"
-is "rebuild without backup passes discard-backup" discard-backup "$(tail -1 "$data/arguments")"
 rebuild_case cancel 0 waitforexitandrun
 is "cancel stops the launch" 1 "$status"
 is "cancel never calls the app" no "$([ -f "$data/arguments" ] && echo yes || echo no)"
-rebuild_case 'Rebuild Prefix' 7 waitforexitandrun
+rebuild_case 'Backup & Rebuild Prefix' 7 waitforexitandrun
 is "a failed rebuild stops the launch" 1 "$status"
 is "a failed rebuild never continues launch preparation" "" "$(cat "$data/checks")"
 is "a failed rebuild says so" "rebuild failed" "$(cat "$data/alerts")"
-rebuild_case 'Rebuild Prefix' 0 run
+rebuild_case 'Backup & Rebuild Prefix' 0 run
 is "install helpers refuse silently" 1 "$status"
 is "install helpers never prompt" no "$([ -f "$data/prompt" ] && echo yes || echo no)"
 rebuild_case cancel 0 waitforexitandrun 'Launch Anyway'
@@ -274,34 +266,28 @@ is "skipping an offered rebuild goes on with the launch" 0 "$status"
 is "a skipped rebuild retakes the lock and launches" "locked
 launched" "$(cat "$data/checks")"
 is "a skipped rebuild never calls the app" no "$([ -f "$data/arguments" ] && echo yes || echo no)"
-is "the skip button is labelled as asked" "Launch Anyway" "$(tail -5 "$data/prompt-args" | head -1)"
-is "a missing Bridgeplay icon falls back to caution" "" "$(tail -4 "$data/prompt-args" | head -1)"
-is "an offered rebuild keeps the backup choice" "" "$(tail -3 "$data/prompt-args" | head -1)"
-is "the rebuild buttons are labelled in the player's language" "Rebuild Prefix
-Backup & Rebuild Prefix" "$(tail -2 "$data/prompt-args")"
+is "the skip button is labelled as asked" "Launch Anyway" "$(tail -3 "$data/prompt-args" | head -1)"
+is "a missing Bridgeplay icon falls back to caution" "" "$(tail -2 "$data/prompt-args" | head -1)"
+is "the rebuild button is labelled in the player's language" "Backup & Rebuild Prefix" "$(tail -1 "$data/prompt-args")"
 is "a translated button answers in English" yes "$(grep -q -F 'if button returned of answer is backupLabel then return "Backup & Rebuild Prefix"' "$data/prompt" && echo yes || echo no)"
-rebuild_case 'Rebuild Prefix' 0 waitforexitandrun '' keep-backup
-is "single-choice rebuild succeeds" 0 "$status"
-is "single-choice rebuild passes keep-backup to the prompt" keep-backup "$(tail -3 "$data/prompt-args" | head -1)"
-is "single-choice rebuild keeps the original prefix" keep-backup "$(tail -1 "$data/arguments")"
 second_rebuild=1
-rebuild_case 'Rebuild Prefix' 0 waitforexitandrun '' keep-backup
+rebuild_case 'Backup & Rebuild Prefix' 0 waitforexitandrun
 second_rebuild=
 is "a second rebuild in one launch stops" 1 "$status"
 is "a second rebuild reports rebuild failure" "rebuild failed" "$(cat "$data/alerts")"
-rebuild_case 'Rebuild Prefix' 0 run 'Launch Anyway'
+rebuild_case 'Backup & Rebuild Prefix' 0 run 'Launch Anyway'
 is "install helpers skip an offered rebuild silently" 0 "$status"
-rebuild_case 'Rebuild Prefix' 0 waitforexitandrun
+rebuild_case 'Backup & Rebuild Prefix' 0 waitforexitandrun
 is "the app gets none of Steam's environment" 0 "$status"
 is "a rebuild from Play asks the app for its progress window" 1 "$(cat "$data/window")"
 is "a finished rebuild clears the switch record" no "$([ -f "$data/notproton-switch" ] && echo yes || echo no)"
 relock_fails=1
-rebuild_case 'Rebuild Prefix' 0 waitforexitandrun
+rebuild_case 'Backup & Rebuild Prefix' 0 waitforexitandrun
 relock_fails=
 is "a launch that cannot retake its lock after a rebuild stops" 1 "$status"
 is "and says another launch has the prefix" "Prefix rebuilt" "$(cat "$data/alerts")"
 printf '%s' "$work/missing" > "$np_support/app-executable"
-rebuild_case 'Rebuild Prefix' 0 waitforexitandrun
+rebuild_case 'Backup & Rebuild Prefix' 0 waitforexitandrun
 is "a moved or missing app stops the launch" 1 "$status"
 is "a missing app explains how to repair" "Couldn't find the Bridgeplay app" "$(cat "$data/alerts")"
 

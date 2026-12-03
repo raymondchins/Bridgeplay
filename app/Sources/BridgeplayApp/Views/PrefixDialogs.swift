@@ -36,9 +36,6 @@ struct PrefixDialogs: ViewModifier {
                     model.confirmRebuild()
                 }
                 .keyboardShortcut(.defaultAction)
-                Button(PrefixPrompt.rebuildWithoutBackupButton(rebuilding)) {
-                    model.confirmRebuild(keepBackup: false)
-                }
                 Button("Cancel", role: .cancel) { model.pendingConfirmation = nil }
             } message: {
                 Text(PrefixPrompt.rebuildMessage())

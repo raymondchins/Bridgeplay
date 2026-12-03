@@ -70,12 +70,6 @@ enum PrefixPrompt {
             ? String(localized: "Back Up and Rebuild \(targets.count)") : String(localized: "Back Up and Rebuild")
     }
 
-    static func rebuildWithoutBackupButton(_ targets: [WinePrefix]) -> String {
-        targets.count > 1
-            ? String(localized: "Rebuild \(targets.count) Without Backup")
-            : String(localized: "Rebuild Without Backup")
-    }
-
     static func backUpTitle(_ targets: [WinePrefix]) -> String {
         switch targets.count {
         case 0: String(localized: "Back up prefix?")
