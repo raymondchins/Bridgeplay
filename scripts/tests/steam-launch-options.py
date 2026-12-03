@@ -88,7 +88,10 @@ class LaunchOptionsTests(unittest.TestCase):
             self.assertEqual(self.path.read_bytes(), expected)
             self.assertEqual(self.update(token=token), ({"480"}, None))
         self.assertEqual(self.path.read_bytes(), expected)
-        self.assertEqual(list(self.path.parent.glob("*.bak-bridgeplay-*")), [Path(backup)])
+        self.assertEqual(
+            [path.resolve() for path in self.path.parent.glob("*.bak-bridgeplay-*")],
+            [Path(backup).resolve()],
+        )
 
     def test_existing_options_are_edited_without_reformatting_the_config(self):
         config = CONFIG.replace(b'"LaunchOptions"', b'  "LaunchOptions"').replace(
