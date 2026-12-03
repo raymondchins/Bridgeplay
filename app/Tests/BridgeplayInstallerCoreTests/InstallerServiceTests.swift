@@ -16,7 +16,7 @@ struct InstallerServiceTests {
     }
 
     private func service(at destination: URL, gate: @escaping @Sendable () throws -> Void = {}) -> InstallerService {
-        InstallerService(destination: destination, ensureAppIsClosed: gate)
+        InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: gate)
     }
 
     private func writeApp(at url: URL, identifier: String = InstallerService.bundleIdentifier,
@@ -359,7 +359,7 @@ struct InstallerServiceTests {
         #expect(try Data(contentsOf: save) == Data("keep this save".utf8))
     }
 
-    @Test func rotatesReadOnlyPreviousBundleWithoutDeletingItsContents() throws {
+    @Test func preservesReadOnlyCanonicalBackup() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let key = Curve25519.Signing.PrivateKey()
@@ -371,24 +371,13 @@ struct InstallerServiceTests {
         try writeSignedApp(at: backup, version: "3.3.0", build: "33")
         let contents = backup.appending(path: "Contents", directoryHint: .isDirectory)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: contents.path)
-        defer {
-            for entry in (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? [] {
-                if entry.lastPathComponent.hasPrefix(".Bridgeplay.app.previous-") {
-                    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entry.appending(path: "Contents").path)
-                }
-            }
-        }
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: contents.path) }
 
         try service(at: destination).install(release: release, archive: archive)
 
         #expect(try installedBuild(at: destination) == "35")
-        #expect(try installedBuild(at: backup) == "34")
-        let retired = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix(".Bridgeplay.app.previous-") }
-        #expect(retired.count == 1)
-        let preserved = try #require(retired.first)
-        #expect(try installedBuild(at: preserved) == "33")
-        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", preserved.path])
+        #expect(try installedBuild(at: backup) == "33")
+        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
     }
 
     @Test func recoversPreviousBundleBeforeUpdatingAndPreservesUserData() throws {
@@ -520,9 +509,9 @@ struct InstallerServiceTests {
         let destination = parent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeSignedApp(at: destination, version: "3.4.1", build: "34")
         let oldInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {
             let stages = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-                .filter { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
+                .filter { $0.lastPathComponent.hasPrefix(".BridgeplayStage-") }
             guard let stagedApp = stages.first?.appending(path: "payload/Bridgeplay.app") else {
                 throw InstallerError.appValidation("The staged app fixture is missing.")
             }
@@ -540,7 +529,7 @@ struct InstallerServiceTests {
         }
 
         #expect(try Data(contentsOf: destination.appending(path: "Contents/Info.plist")) == oldInfo)
-        #expect(!FileManager.default.fileExists(atPath: parent.appending(path: ".Bridgeplay.app.previous").path))
+        #expect(try installedBuild(at: parent.appending(path: ".Bridgeplay.app.previous")) == "34")
     }
 
     @Test func onlyBridgeplaysOwnUpdaterBlocksInstall() {

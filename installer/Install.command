@@ -13,7 +13,9 @@ set -uo pipefail
 install_app=${BRIDGEPLAY_INSTALL_APP:-1}
 noninteractive=${BRIDGEPLAY_NONINTERACTIVE:-0}
 
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+replace_helper="$here/replace-tree"
+scratch_root="${TMPDIR:-/tmp}/bridgeplay-installer-$(id -u)"
 support="$HOME/Library/Application Support/bridgeplay"
 caches="$HOME/Library/Caches/bridgeplay"
 # Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to
@@ -56,6 +58,165 @@ die()  {
     exit 1
 }
 
+replace_tree() {
+    run_tree_locked "$2" replace_tree_locked "$@"
+}
+
+run_tree_locked() (
+    local target="$1"
+    shift
+    export app_tmp app_requirement steam_requirement replace_helper
+    export -f recover_tree_locked discard_tree writable_tree app_is_closed replace_tree_locked verify_app verify_app_structure verify_toolkit verify_steam
+    "$replace_helper" lock "${target%/*}/.${target##*/}.install.lock" \
+        /bin/bash -u -o pipefail -c '"$@"' replace-tree "$@"
+)
+
+# shellcheck disable=SC2329 # called by the lock helper
+recover_tree_locked() {
+    local target="$1" parent name backup candidate stage
+    parent=${target%/*}
+    name=${target##*/}
+    [ ! -L "$target" ] && { [ ! -e "$target" ] || [ -d "$target" ]; } || return 1
+    if [ "$name" = Bridgeplay.app ]; then
+        backup="$parent/.$name.previous"
+        if [ ! -e "$target" ]; then
+            candidate=""
+            if verify_app "$backup"; then
+                candidate="$backup"
+            else
+                # Older releases used a previous/ folder or a retired backup.
+                for stage in "$parent/.$name.install."?????? "$backup-"*; do
+                    [ -d "$stage" ] && [ ! -L "$stage" ] || continue
+                    local legacy="$stage"
+                    if [[ "$stage" == "$parent/.$name.install."* ]]; then
+                        [ ! -L "$stage/previous" ] || continue
+                        legacy="$stage/previous/$name"
+                    fi
+                    if verify_app "$legacy"; then candidate="$legacy"; break; fi
+                done
+            fi
+            if [ -n "$candidate" ]; then
+                app_is_closed && "$replace_helper" restore "$candidate" "$target" || return 1
+            elif [ -e "$backup" ] || [ -L "$backup" ]; then
+                return 1
+            fi
+        fi
+        for stage in "$parent"/.BridgeplayStage-*; do
+            [[ "${stage##*/}" =~ ^\.BridgeplayStage-[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$ ]] || continue
+            discard_tree "$stage"
+        done
+    else
+        for stage in "$parent/.$name.install."??????; do discard_tree "$stage"; done
+    fi
+}
+
+# shellcheck disable=SC2329,SC2016 # the find child receives directory paths as arguments
+writable_tree() {
+    [ -d "$1" ] && [ ! -L "$1" ] &&
+        find "$1" -type d -exec /bin/bash -c 'for dir; do [ -O "$dir" ] && [ -w "$dir" ] || exit 1; done' check {} +
+}
+
+# shellcheck disable=SC2329 # called under the transaction lock
+discard_tree() {
+    if writable_tree "$1"; then rm -rf "$1"; fi
+}
+
+# shellcheck disable=SC2329 # called immediately before a live rename
+app_is_closed() {
+    local status
+    pgrep -qx BridgeplayApp
+    status=$?
+    [ "$status" = 1 ]
+}
+
+# Only disposable copies enter .BridgeplayStage-*. The signed backup is installed before the live swap.
+# shellcheck disable=SC2329 # called by the lock helper
+replace_tree_locked() {
+    local source="$1" target="$2" verify="$3" parent name work staged changes backup copy
+    parent=${target%/*}
+    name=${target##*/}
+    recover_tree_locked "$target" || return 1
+    if [ "$name" = Bridgeplay.app ]; then
+        work="$parent/.BridgeplayStage-$(uuidgen)"
+        mkdir -m 700 "$work" || return 1
+        mkdir "$work/payload" || return 1
+        staged="$work/payload/$name"
+    else
+        work=$(mktemp -d "$parent/.$name.install.XXXXXX") || return 1
+        staged="$work/$name"
+    fi
+    # shellcheck disable=SC2064 # capture the local path before the function returns
+    trap "discard_tree $(printf '%q' "$work")" EXIT
+    ditto "$source" "$staged" || return 1
+    "$verify" "$staged" || return 1
+    changes=$(/usr/bin/rsync -rlpnci --delete "$source/" "$staged/") || return 1
+    [ -z "$changes" ] || return 1
+    if [ "$verify" = verify_steam ]; then
+        "$replace_helper" restore "$staged" "$target"
+        return $?
+    fi
+    if [ "$verify" = verify_app ]; then
+        if [ -d "$target" ]; then
+            verify_app_structure "$target" || return 1
+            changes=$(/usr/bin/rsync -rlpnci --delete "$staged/" "$target/") || return 1
+            [ -n "$changes" ] || return 0
+            backup="$parent/.$name.previous"
+            local identity=""
+            if [ -d "$backup" ] && [ ! -L "$backup" ]; then
+                identity=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$backup/Contents/Info.plist" 2>/dev/null) || identity=""
+                [ -z "$identity" ] || [ "$identity" = com.bridgeplay.Bridgeplay ] || return 1
+            fi
+            # Leave protected backups in place. An untrusted app is never a backup.
+            if verify_app "$target"; then
+                if [ -z "$identity" ] || writable_tree "$backup"; then
+                    copy="$work/backup"
+                    "$replace_helper" clone "$target" "$copy" || ditto "$target" "$copy" || return 1
+                    verify_app "$copy" || return 1
+                    if [ -z "$identity" ] && { [ -e "$backup" ] || [ -L "$backup" ]; }; then
+                        "$replace_helper" restore "$backup" "$parent/.BridgeplayUnverified-$(uuidgen)" || return 1
+                    fi
+                    "$replace_helper" publish "$copy" "$backup" || return 1
+                else
+                    verify_app "$backup" || return 1
+                fi
+            fi
+        fi
+        app_is_closed || return 1
+    fi
+    "$replace_helper" publish "$staged" "$target"
+}
+
+# shellcheck disable=SC2329 # called under the transaction lock
+verify_app() {
+    [ -d "$1" ] && [ ! -L "$1" ] && verify_app_structure "$1" &&
+        /usr/bin/codesign --verify --strict --deep -R "$app_requirement" "$1" 2>/dev/null
+}
+
+# shellcheck disable=SC2329 # called by app verification
+verify_app_structure() {
+    local plist="$1/Contents/Info.plist" executable
+    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$plist" 2>/dev/null)" = "com.bridgeplay.Bridgeplay" ] || return 1
+    executable=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$plist" 2>/dev/null) || return 1
+    case "$executable" in ''|*/*) return 1 ;; esac
+    executable="$1/Contents/MacOS/$executable"
+    [ ! -L "$executable" ] && [ -f "$executable" ] && [ -s "$executable" ] && [ -x "$executable" ]
+}
+
+# shellcheck disable=SC2329 # called by replace_tree
+verify_toolkit() {
+    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib" dll
+    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ] || return 1
+    # Match WinecxD3DMetal.isBuiltin, including the NUL at the end of the marker.
+    for dll in "$1/wine/x86_64-windows/"{d3d10,d3d11,d3d12,dxgi}.dll; do
+        [ -f "$dll" ] && printf 'Wine builtin DLL\0' | cmp -s - <(dd if="$dll" bs=1 skip=64 count=17 2>/dev/null) || return 1
+    done
+}
+
+# shellcheck disable=SC2329 # called by replace_tree
+verify_steam() {
+    /usr/bin/codesign --verify --strict -R "$steam_requirement" "$1" 2>/dev/null
+}
+
 # Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
 steam_url="https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg"
 valve_team="MXGJJ98X76"
@@ -74,30 +235,65 @@ app_tmp=""
 # shellcheck disable=SC2329 # runs from the EXIT trap
 cleanup() {
     if [ -n "$steam_mnt" ]; then hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1; fi
-    if [ -n "$steam_tmp" ]; then rm -rf "$steam_tmp"; fi
-    if [ -n "$app_tmp" ]; then rm -rf "$app_tmp"; fi
+    if [ -z "$steam_mnt" ] || [ ! -d "$steam_mnt" ] || rmdir "$steam_mnt"; then
+        rm -rf "$scratch_root/work"
+    fi
     return 0
 }
-trap cleanup EXIT
 
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] || die "Mac ini bukan Apple Silicon (M1/M2/M3/...). Bridgeplay tidak jalan di Mac Intel."
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [ "$major" -ge 26 ] || die "Butuh macOS 26 atau lebih baru (sekarang $(sw_vers -productVersion)). Update macOS dulu."
 [ -w /Applications ] || die "Akun ini tidak bisa menulis ke folder Applications. Login dengan akun admin, lalu jalankan Install.command lagi."
+# The re-executed shell and its download children inherit the scratch lock.
+if [ "$0" != bridgeplay-scratch-locked ]; then
+    mkdir -m 700 "$scratch_root" 2>/dev/null || true
+    [ -d "$scratch_root" ] && [ ! -L "$scratch_root" ] && [ -O "$scratch_root" ] &&
+        [ "$(stat -f %Lp "$scratch_root")" = 700 ] || die "Folder sementara tidak aman."
+    # shellcheck disable=SC2016 # the new shell expands its own argument
+    exec "$replace_helper" lock "$scratch_root/install.lock" \
+        /bin/bash -u -o pipefail -c '. "$1"' bridgeplay-scratch-locked "$here/Install.command"
+fi
+if [ "$install_app" = 1 ]; then
+    if [ ! -e /Applications/Bridgeplay.app ]; then
+        run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app \
+            || die "Salinan Bridgeplay sebelumnya gagal dipulihkan."
+    else
+        for stale in /Applications/.BridgeplayStage-*; do
+            [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
+            # A running app can hold the shared lock. Retry cleanup after it quits.
+            run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app || true
+            break
+        done
+    fi
+fi
+stale_mount="$scratch_root/work/steam/mnt"
+for path in "$scratch_root/work" "$scratch_root/work/steam" "$stale_mount"; do
+    [ ! -L "$path" ] || die "Folder sementara tidak aman."
+done
+if [ -d "$stale_mount" ] && ! rmdir "$stale_mount" 2>/dev/null; then
+    hdiutil detach -quiet "$stale_mount" >/dev/null 2>&1 || die "Installer Steam sebelumnya gagal dilepas."
+    rmdir "$stale_mount" || die "Folder sementara lama tidak bisa dihapus."
+fi
+rm -rf "$scratch_root/work" || die "Folder sementara lama tidak bisa dihapus."
+trap cleanup EXIT
+for stale in /Applications/.Steam.app.install.??????; do
+    [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
+    run_tree_locked /Applications/Steam.app recover_tree_locked /Applications/Steam.app \
+        || die "Salinan sementara Steam gagal dihapus."
+    break
+done
 # An installer from before the app was left out still carries Bridgeplay.app; use it.
 app_src="$here/Bridgeplay.app"
 if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
     say "Mengunduh Bridgeplay versi terbaru..."
-    app_tmp="$(mktemp -d)"
+    app_tmp="$scratch_root/work/app"
+    mkdir -p "$app_tmp" || die "Folder sementara tidak bisa dibuat."
     curl -fL --retry 3 --connect-timeout 20 -o "$app_tmp/Bridgeplay.zip" "$app_url" \
         || die "Bridgeplay gagal diunduh. Cek koneksi internet, lalu jalankan Install.command lagi."
     ditto -x -k "$app_tmp/Bridgeplay.zip" "$app_tmp" || die "File Bridgeplay yang diunduh rusak. Jalankan Install.command lagi."
     app_src="$app_tmp/Bridgeplay.app"
     [ -d "$app_src" ] || die "File Bridgeplay yang diunduh tidak berisi Bridgeplay.app. Jalankan Install.command lagi."
-    [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$app_src/Contents/Info.plist" 2>/dev/null)" = "com.bridgeplay.Bridgeplay" ] \
-        || die "File yang diunduh bukan Bridgeplay. Jalankan Install.command lagi."
-    codesign --verify --strict -R "$app_requirement" "$app_src" 2>/dev/null \
-        || die "Tanda tangan Bridgeplay yang diunduh tidak valid. Jalankan Install.command lagi."
 fi
 
 if [ "$install_app" = 1 ]; then
@@ -110,14 +306,14 @@ if [ "$install_app" = 1 ]; then
         sleep 1
         waited=$((waited + 1))
     done
-    rm -rf /Applications/Bridgeplay.app || die "Bridgeplay lama tidak bisa dihapus dari Applications."
-    ditto "$app_src" /Applications/Bridgeplay.app || die "Bridgeplay gagal disalin ke Applications."
+    replace_tree "$app_src" /Applications/Bridgeplay.app verify_app || die "Bridgeplay gagal disalin atau diverifikasi."
     xattr -dr com.apple.quarantine /Applications/Bridgeplay.app 2>/dev/null || true
 fi
 
 if [ ! -d /Applications/Steam.app ]; then
     say "Steam belum terpasang. Mengunduh installer Steam resmi dari Valve..."
-    steam_tmp="$(mktemp -d)" || die "Folder sementara tidak bisa dibuat."
+    steam_tmp="$scratch_root/work/steam"
+    mkdir -p "$steam_tmp" || die "Folder sementara tidak bisa dibuat."
     dmg="$steam_tmp/steam.dmg"
     curl -fL --retry 3 --connect-timeout 20 -o "$dmg" "$steam_url" \
         || die "Steam gagal diunduh. Pastikan Mac tersambung ke internet, lalu jalankan Install.command lagi."
@@ -129,11 +325,12 @@ if [ ! -d /Applications/Steam.app ]; then
     mkdir "$steam_mnt" || die "Folder sementara tidak bisa dibuat."
     hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$steam_mnt" "$dmg" </dev/null \
         || { steam_mnt=""; die "Installer Steam tidak bisa dibuka."; }
-    if ! codesign --verify --strict -R "$steam_requirement" "$steam_mnt/Steam.app" 2>/dev/null; then
+    if ! verify_steam "$steam_mnt/Steam.app"; then
         die "Steam yang diunduh tidak ditandatangani Valve. Instalasi dibatalkan."
     fi
-    ditto "$steam_mnt/Steam.app" /Applications/Steam.app || die "Steam gagal disalin ke Applications."
-    hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1
+    replace_tree "$steam_mnt/Steam.app" /Applications/Steam.app verify_steam \
+        || die "Steam gagal disalin atau diverifikasi di Applications."
+    hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1 || die "Installer Steam gagal dilepas."
     steam_mnt=""
     xattr -dr com.apple.quarantine /Applications/Steam.app 2>/dev/null || true
 fi
@@ -146,8 +343,7 @@ mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer"
     || die "Folder Bridgeplay di Library tidak bisa dibuat."
 # A zip made with --no-gptk has no toolkit; the one already on this Mac stays.
 if [ -d "$here/gptk" ]; then
-    rm -rf "$support/gptk" || die "Game Porting Toolkit lama tidak bisa dihapus."
-    ditto "$here/gptk" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
+    replace_tree "$here/gptk" "$support/gptk" verify_toolkit || die "Game Porting Toolkit gagal disalin atau diverifikasi."
 fi
 # Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
 # downloaded again. The WineCX runtime is not in the zip; the app downloads it.

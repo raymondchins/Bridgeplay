@@ -1177,3 +1177,4 @@ native-installer:
 native-installercheck:
 	sh scripts/test-native-installer.sh
 	sh scripts/test-installer-cleanup.sh
+	bash installer/tests/replacementcheck.sh
