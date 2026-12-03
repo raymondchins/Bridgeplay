@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 import importlib.util
+import os
 from pathlib import Path
 import stat
 import subprocess
@@ -117,6 +118,27 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.update()
         self.assertEqual(self.path.read_bytes(), CONFIG)
         self.assertFalse(list(self.path.parent.glob(".localconfig.*")))
+
+    def test_recovery_leaves_a_same_size_rewrite_with_restored_mtime_live(self):
+        exchange = helper.exchange
+        newer = CONFIG.replace(b"%command%", b"BRIDGEPLAY_TEST=2 %command%")
+        swapped = False
+
+        def exchange_then_rewrite(staged, path):
+            nonlocal swapped
+            exchange(staged, path)
+            if not swapped:
+                swapped = True
+                info = os.stat(path)
+                Path(path).write_bytes(newer)
+                os.utime(path, ns=(info.st_atime_ns, info.st_mtime_ns))
+
+        with patch.object(helper, "require_steam_closed"), patch.object(
+            helper, "exchange", exchange_then_rewrite
+        ):
+            with self.assertRaisesRegex(ValueError, "config changed"):
+                self.update()
+        self.assertEqual(self.path.read_bytes(), newer)
 
     def test_recovery_leaves_later_metadata_on_the_live_config(self):
         exchange = helper.exchange

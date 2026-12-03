@@ -175,12 +175,16 @@ def exchange(staged, path):
 
 
 def config_version(path, handles):
+    def read_version(handle):
+        handle.seek(0)
+        return snapshot(os.fstat(handle.fileno())), security_metadata(handle), handle.read()
+
     info = os.stat(path)
     for handle in handles:
         if os.path.samestat(info, os.fstat(handle.fileno())):
-            return snapshot(info), security_metadata(handle)
+            return read_version(handle)
     with open(path, "rb") as handle:
-        return snapshot(os.fstat(handle.fileno())), security_metadata(handle)
+        return read_version(handle)
 
 
 def recover_exchange(staged, path, published, handles):
@@ -241,7 +245,7 @@ def update(path, token, ids):
                 verification_error = error
             if not unchanged:
                 try:
-                    recover_exchange(staged, path, (published, metadata), (original, replacement))
+                    recover_exchange(staged, path, (published, metadata, after), (original, replacement))
                 except OSError as error:
                     raise OSError(f"Could not recover the config. Other version at {staged}: {error}") from error
                 if isinstance(verification_error, ValueError):
