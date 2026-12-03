@@ -25,7 +25,7 @@ make_app() {
 }
 make_app "$source" new
 make_app "$old" old
-mkdir -p "${target%/*}"
+command mkdir -p "${target%/*}"
 command ditto "$old" "$target"
 
 checkpoint() {
@@ -37,6 +37,10 @@ mktemp() {
     # The command substitution has the transaction shell's $$ on Bash 3.2.
     checkpoint stage
     printf '%s\n' "$path"
+}
+mkdir() {
+    command mkdir "$@" || return 1
+    case "$*" in */.BridgeplayInstaller-*/payload) checkpoint stage ;; esac
 }
 ditto() {
     mkdir -p "$2"
@@ -71,7 +75,7 @@ chmod +x "$work/publish-wrapper"
 replace_helper="$work/publish-wrapper"
 rm() {
     case "$*" in
-        *install.??????) checkpoint cleanup ;;
+        *install.??????|*/.BridgeplayInstaller-*) checkpoint cleanup ;;
     esac
     command rm "$@"
 }
@@ -79,7 +83,7 @@ pgrep() {
     if [ "${mode:-}" = relaunch ]; then return 0; fi
     return 1
 }
-export -f checkpoint mktemp ditto rm pgrep
+export -f checkpoint mktemp mkdir ditto rm pgrep
 
 same_tree() {
     local changes
@@ -88,7 +92,7 @@ same_tree() {
 }
 clean() {
     local entries
-    entries=$(find "${target%/*}" -maxdepth 1 -name '.Bridgeplay.app.install.??????')
+    entries=$(find "${target%/*}" -maxdepth 1 \( -name '.Bridgeplay.app.install.??????' -o -name '.BridgeplayInstaller-*' \))
     [ -z "$entries" ]
 }
 
@@ -155,6 +159,36 @@ same_tree "$source" "$steam_target"
 if replace_tree "$old" "$steam_target" verify_steam; then exit 1; fi
 same_tree "$source" "$steam_target"
 echo "PASS Steam copy SIGKILL leaves no partial app, and retry publishes only when absent"
+
+# A pending native-format transaction must never replace a newer canonical backup.
+pending="${target%/*}/.BridgeplayInstaller-$(uuidgen)"
+mkdir -p "$pending/payload"
+command ditto "$old" "$pending/payload/Bridgeplay.app"
+stat -f %i "$pending/payload/Bridgeplay.app" > "$pending/previous-inode"
+stat -f %i "$target" > "$pending/published-inode"
+rm -rf "$target"
+command ditto "$source" "$target"
+command ditto "$source" "$backup"
+run_tree_locked "$target" recover_tree_locked "$target"
+same_tree "$source" "$backup"
+clean
+rm -rf "$target" "$backup"
+command ditto "$old" "$target"
+echo "PASS shell leaves a newer canonical backup when reconciling a superseded transaction"
+
+command ditto "$old" "$backup"
+chmod u-w "$backup/Contents/MacOS"
+replace_tree "$source" "$target" verify_app
+same_tree "$old" "$backup"
+retired=$(find "${target%/*}" -maxdepth 1 -name '.Bridgeplay.app.previous-*' -type d -print |
+    while IFS= read -r path; do [ -w "$path/Contents/MacOS" ] || printf '%s\n' "$path"; done)
+[ -n "$retired" ]
+[ "$(cat "$retired/$executable")" = old ]
+chmod u+w "$retired/Contents/MacOS"
+clean
+rm -rf "$target" "$backup"
+command ditto "$old" "$target"
+echo "PASS shell retires a protected backup without deleting its contents"
 
 legacy="${target%/*}/.Bridgeplay.app.install.legacy"
 mkdir -p "$legacy/previous"

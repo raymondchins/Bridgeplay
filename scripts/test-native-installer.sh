@@ -17,6 +17,8 @@ xcrun swiftc -swift-version 6 \
     -o "$work_dir/native-installer-core-smoke"
 
 xcrun clang -Wall -Wextra -Werror -dynamiclib "$repo_root/installer/tests/kill-swap.c" -o "$work_dir/kill-swap.dylib"
+xcrun clang -Wall -Wextra -Werror "$repo_root/installer/replace-tree.c" -o "$work_dir/replace-tree"
+sed -n '/^replace_tree() {/,/^# Valve/{ /^# Valve/!p; }' "$repo_root/installer/Install.command" > "$work_dir/shell-replacement.sh"
 BRIDGEPLAY_TEST_SWAP_HOOK="$work_dir/kill-swap.dylib" "$work_dir/native-installer-core-smoke" "$work_dir/fixtures"
 CFFIXED_USER_HOME="$work_dir" python3 "$repo_root/installer/tests/download-server.py" \
     "$work_dir/native-installer-core-smoke" "$work_dir/downloads"

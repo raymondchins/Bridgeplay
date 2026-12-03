@@ -171,7 +171,13 @@ public struct InstallerService: Sendable {
         if destinationExists {
             // The recorded inode reaches staging only if publication commits.
             let previousInode = try Self.inode(of: target)
-            try Data(String(previousInode).utf8).write(to: stage.appending(path: "previous-inode"), options: .atomic)
+            do {
+                let publishedInode = try Self.inode(of: stagedApp)
+                try Data(String(publishedInode).utf8).write(to: stage.appending(path: "published-inode"), options: .atomic)
+                try Data(String(previousInode).utf8).write(to: stage.appending(path: "previous-inode"), options: .atomic)
+            } catch {
+                throw InstallerError.replacementFailure(error.localizedDescription)
+            }
         }
         let flags = destinationExists ? RENAME_SWAP : RENAME_EXCL
         guard renamex_np(stagedApp.path, target.path, UInt32(flags)) == 0 else {
@@ -219,6 +225,7 @@ public struct InstallerService: Sendable {
     }
 
     private static func reconcileStaging(in parent: URL) throws {
+        let target = parent.appending(path: applicationName)
         let backup = backupURL(in: parent)
         let copies = staleCopies(in: parent)
         let stages = copies.filter { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
@@ -235,6 +242,14 @@ public struct InstallerService: Sendable {
                     }
                     try verifyInstalledSignature(at: stagedApp)
                     if try pathExistsWithoutSymlink(backup) {
+                        let published = try? String(contentsOf: entry.appending(path: "published-inode"), encoding: .utf8)
+                        let publishedInode = published.flatMap(UInt64.init)
+                        if publishedInode == nil || publishedInode != (try? inode(of: target)) {
+                            let retained = parent.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
+                            try FileManager.default.moveItem(at: stagedApp, to: retained)
+                            if canDiscardRetiredBackup(entry) { try? FileManager.default.removeItem(at: entry) }
+                            continue
+                        }
                         guard try readBundle(at: backup).identifier == bundleIdentifier else {
                             throw InstallerError.invalidInstallation("A different app is occupying the saved recovery location.")
                         }

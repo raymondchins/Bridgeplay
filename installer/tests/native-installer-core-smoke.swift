@@ -66,9 +66,58 @@ struct NativeInstallerCoreSmoke {
         try testRetiredBackupAfterFailedRetry(release: release35, archive: archive35, root: root)
         try testDanglingSymlink(root: root)
         try testInterruptedSwap(release: release35, archive: archive35, root: root)
+        try testShellInteroperation(root: root)
 
         print("PASS isolated fresh install, update detection, user-data preservation, backup recovery, rollback, lock, and destination checks")
         print("PASS all native installer core smoke checks")
+    }
+
+    private static func testShellInteroperation(root: URL) throws {
+        let tools = root.deletingLastPathComponent()
+        let parent = root.appending(path: "switch installers")
+        let target = parent.appending(path: "Bridgeplay.app")
+        let backup = parent.appending(path: ".Bridgeplay.app.previous")
+        let source = root.appending(path: "source-35/Bridgeplay.app")
+        try writeSignedApp(at: target, version: "3.4.0", build: "34")
+        let wrapper = root.appending(path: "kill-shell-publish")
+        let script = """
+            #!/bin/bash
+            "$REAL_REPLACE_HELPER" "$@" || exit
+            if [ "$1" = publish ] && [ "$3" = "$KILL_TARGET" ]; then kill -KILL "$PPID"; fi
+            """
+        try Data(script.utf8).write(to: wrapper)
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
+
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: "/bin/bash")
+        child.arguments = ["-ue", "-c", """
+            . "$1"
+            pgrep() { return 1; }
+            export -f pgrep
+            export app_tmp="" app_requirement="" steam_requirement="" replace_helper="$2"
+            export REAL_REPLACE_HELPER="$3" KILL_TARGET="$5"
+            replace_tree "$4" "$5" verify_app
+            """, "shell-interoperation", tools.appending(path: "shell-replacement.sh").path,
+            wrapper.path, tools.appending(path: "replace-tree").path, source.path, target.path]
+        try child.run()
+        child.waitUntilExit()
+        try require(child.terminationStatus == 137, "Shell stopped immediately after publication")
+        try require(try installedBuild(at: target) == "35", "Interrupted shell publication installed the new app")
+        try require(!FileManager.default.fileExists(atPath: backup.path), "Shell stopped before rotating backup")
+
+        let (release, archive) = try makeSignedArchive(in: root, build: "36", version: "3.6.0", key: .init())
+        let service = InstallerService(destination: target, ensureAppIsClosed: {})
+        try service.install(release: release, archive: archive)
+        try run("/bin/bash", ["-ue", "-c", """
+            . "$1"
+            export app_tmp="" app_requirement="" steam_requirement="" replace_helper="$2"
+            run_tree_locked "$3" recover_tree_locked "$3"
+            """, "shell-interoperation", tools.appending(path: "shell-replacement.sh").path,
+            tools.appending(path: "replace-tree").path, target.path])
+        try require(try installedBuild(at: target) == "36", "Native update preserves the current app")
+        try require(try installedBuild(at: backup) == "35", "Shell retry preserves the newer native recovery app")
+        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+        print("PASS interrupted shell swap followed by native update preserves the newest recovery app")
     }
 
     private static func testInterruptedSwap(release: InstallerRelease, archive: URL, root: URL) throws {
