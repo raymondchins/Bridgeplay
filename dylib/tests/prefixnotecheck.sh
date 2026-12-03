@@ -23,7 +23,7 @@ notify_user() { printf "%s|%s\n" "$1" "$(filled "$2" "${3:-}")" >> "$notes"; }
 show_alert() { printf "%s|%s\n" "$1" "$(filled "$2" "${3:-}")" >> "$notes"; }
 show_rebuild_failure() { echo "rebuild failed" >> "$notes"; }
 # The player cancels unless the case sets rebuild=ok.
-rebuild_prefix() { printf "%s|%s|%s\n" "$1" "$2" "$4" >> "$notes"; [ "${rebuild:-}" = ok ] || exit 1; }'
+rebuild_prefix() { printf "%s|%s\n" "$1" "$2" >> "$notes"; [ "${rebuild:-}" = ok ] || exit 1; }'
 
 # a failed mktemp must not leave work at the current folder, which the trap deletes
 work=$(mktemp -d) && work=$(cd "$work" && pwd -P) || exit 1
@@ -115,7 +115,7 @@ check_prefix() { # check_prefix FS [FREE_KB]: prints the exit status
 is "no dosdevices stops the launch" 1 "$(check_prefix apfs)"
 has "it is logged" "Wine did not finish building it" "$work/log"
 has "the player is offered a rebuild" "Prefix setup failed|The game can't start. Rebuild it now?" "$work/notes"
-has "the rebuild keeps a backup" "|keep-backup" "$work/notes"
+has "the player is told the old prefix is kept" "The old prefix is backed up." "$work/notes"
 is "a rebuild lets the launch go on" 0 "$(rebuild=ok check_prefix apfs)"
 has "the rebuild is reported" "rebuilt=1" "$work/log"
 cat > "$work/wineserver" <<'SH'
@@ -126,7 +126,7 @@ chmod +x "$work/wineserver"
 ( WINESERVER="$work/wineserver" rebuild=ok check_prefix apfs >/dev/null )
 is "wineserver is stopped before offering a rebuild" "server -k
 server -w
-Prefix setup failed|The game can't start. Rebuild it now? The old prefix is backed up.|keep-backup" "$(cat "$work/notes")"
+Prefix setup failed|The game can't start. Rebuild it now? The old prefix is backed up." "$(cat "$work/notes")"
 is "install helpers stop silently on a broken prefix" 1 "$(verb=run WINESERVER="$work/wineserver" rebuild=ok check_prefix apfs)"
 is "install helpers skip both the rebuild and its server shutdown" "" "$(cat "$work/notes")"
 
