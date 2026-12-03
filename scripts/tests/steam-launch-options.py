@@ -163,7 +163,26 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertIn(TOKEN.encode(), self.path.read_bytes())
         self.assertEqual(subprocess.check_output(["/usr/bin/xattr", "-p", name, self.path]), b"new\n")
 
-    def test_steam_starting_at_swap_restores_original(self):
+    def test_waiting_for_a_displaced_inode_retries_the_live_path(self):
+        original = CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%")
+        self.path.write_bytes(original)
+        latest = self.path.with_name("live.vdf")
+        latest.write_bytes(CONFIG)
+        flock = helper.fcntl.flock
+
+        def move_live_before_lock(fd, operation):
+            if latest.exists():
+                latest.replace(self.path)
+            flock(fd, operation)
+
+        with patch.object(helper, "require_steam_closed"), patch.object(
+            helper.fcntl, "flock", move_live_before_lock
+        ):
+            _, backup = self.update()
+        self.assertIsNotNone(backup)
+        self.assertEqual(self.path.read_bytes(), original)
+
+    def test_steam_starting_at_swap_refuses_further_writes(self):
         exchange = helper.exchange
         running = False
 
@@ -177,11 +196,13 @@ class LaunchOptionsTests(unittest.TestCase):
                 raise ValueError("Steam started")
 
         with patch.object(helper, "require_steam_closed", check_steam), patch.object(
-            helper, "exchange", start_steam_then_exchange
-        ):
+            helper, "exchange", side_effect=start_steam_then_exchange
+        ) as swap:
             with self.assertRaisesRegex(ValueError, "Steam started"):
                 self.update()
-        self.assertEqual(self.path.read_bytes(), CONFIG)
+        self.assertEqual(swap.call_count, 1)
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertEqual(backup.read_bytes(), CONFIG)
 
     def test_refuses_to_overwrite_config_changed_during_staging(self):
         latest = CONFIG + b"\r\n"

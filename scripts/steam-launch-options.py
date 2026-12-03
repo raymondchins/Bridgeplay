@@ -13,6 +13,7 @@ A token is written with the public 3.0.0 spelling (BRIDGEPLAY_*, ~/.bridgeplay/.
 even when given as NOTPROTON_* or ~/.notproton/...; either spelling already in the
 launch options counts as present.
 """
+from contextlib import contextmanager
 import ctypes
 import errno
 import fcntl
@@ -193,18 +194,29 @@ def recover_exchange(staged, path, published, handles):
         if config_version(path, handles) != published:
             return
         restoring = config_version(staged, handles)
+        require_steam_closed()
         exchange(staged, path)
         if config_version(staged, handles) == published:
             return
         published = restoring
 
 
+@contextmanager
+def lock_live_config(path):
+    for _ in range(3):
+        with open(path, "rb") as original:
+            fcntl.flock(original, fcntl.LOCK_EX)
+            if os.path.samestat(os.fstat(original.fileno()), os.stat(path)):
+                yield original
+                return
+    raise ValueError("The config kept changing before it could be locked. Run the command again.")
+
+
 def update(path, token, ids):
     path = os.path.realpath(path)
     if not re.fullmatch(r'(?:[^"\\\r\n\x00]|\\[^\r\n\x00])+', token):
         raise ValueError("Expected a nonempty launch token with any quotes and backslashes VDF-escaped.")
-    with open(path, "rb") as original:
-        fcntl.flock(original, fcntl.LOCK_EX)
+    with lock_live_config(path) as original:
         info = os.fstat(original.fileno())
         before = original.read()
         after, done = rewrite(before.decode("utf-8"), token, ids)
@@ -249,12 +261,14 @@ def update(path, token, ids):
                 unchanged = False
                 verification_error = error
             if not unchanged:
-                try:
-                    recover_exchange(staged, path, (published, metadata, after), (original, replacement))
-                except OSError as error:
-                    raise OSError(f"Could not recover the config. {versions} {error}") from error
                 if isinstance(verification_error, ValueError):
                     raise ValueError(f"{verification_error} {versions}") from verification_error
+                try:
+                    recover_exchange(staged, path, (published, metadata, after), (original, replacement))
+                except ValueError as error:
+                    raise ValueError(f"{error} {versions}") from error
+                except OSError as error:
+                    raise OSError(f"Could not recover the config. {versions} {error}") from error
                 if verification_error is not None:
                     raise OSError(f"Could not verify the config. {versions}") from verification_error
                 raise ValueError(f"The config changed during the edit. {versions}")
