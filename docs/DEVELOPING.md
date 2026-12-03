@@ -236,8 +236,8 @@ Close Steam before using the launch-options helper. Steam does not share the
 helper's file lock. If it starts during the exchange, the helper reports an
 error and leaves the live file and the recovery copies in place. Steam may
 already have read the complete edit and can write that cached version on
-exit. While Steam is closed, recovery restores the verified original only
-if the final check sees the helper's edit. A write that races that final
-check is preserved at the reported rollback path.
+exit. If verification detects a concurrent edit, the helper reports an
+error and preserves the original backup and displaced config for inspection
+after Steam closes.
 
 The inherited NotProton README is kept in [UPSTREAM.md](UPSTREAM.md).

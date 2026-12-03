@@ -262,9 +262,9 @@ class LaunchOptionsTests(unittest.TestCase):
         ) as swap:
             with self.assertRaisesRegex(ValueError, "config changed"):
                 self.update()
-        self.assertEqual(swap.call_count, 2)
+        self.assertEqual(swap.call_count, 1)
         backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
-        self.assertEqual(self.path.read_bytes(), CONFIG)
+        self.assertEqual(self.path.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
         self.assertEqual(backup.read_bytes(), latest)
 
     def test_live_config_and_backup_keep_extended_attributes_and_acl(self):
@@ -301,31 +301,7 @@ class LaunchOptionsTests(unittest.TestCase):
         backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
 
-    def test_concurrent_edit_preserves_a_write_that_races_with_recovery(self):
-        first = self.path.with_name("steam-first.vdf")
-        first.write_bytes(CONFIG + b"\r\n")
-        later = self.path.with_name("steam-later.vdf")
-        latest = CONFIG + b"\r\n\r\n"
-        later.write_bytes(latest)
-        exchange = helper.exchange
-
-        def write_before_swap(staged, path):
-            for update in (first, later):
-                if update.exists():
-                    update.replace(path)
-                    break
-            exchange(staged, path)
-
-        with patch.object(helper, "require_steam_closed"), patch.object(helper, "exchange", write_before_swap):
-            with self.assertRaisesRegex(ValueError, "config changed"):
-                self.update()
-        self.assertEqual(self.path.read_bytes(), CONFIG)
-        displaced_during_rollback, = self.path.parent.glob("*.rollback-bridgeplay-*")
-        self.assertEqual(displaced_during_rollback.read_bytes(), latest)
-        backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
-        self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
-
-    def test_verification_error_restores_verified_backup(self):
+    def test_verification_error_preserves_live_file_and_backup(self):
         exchange = helper.exchange
         swapped = False
 
@@ -344,9 +320,9 @@ class LaunchOptionsTests(unittest.TestCase):
         ), patch.object(helper, "open", open_fixture, create=True):
             with self.assertRaises(OSError):
                 self.update()
-        self.assertEqual(self.path.read_bytes(), CONFIG)
-        backup, = self.path.parent.glob("*.rollback-bridgeplay-*")
-        self.assertIn(TOKEN.encode(), backup.read_bytes())
+        self.assertEqual(self.path.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertEqual(backup.read_bytes(), CONFIG)
 
     def test_partial_write_to_displaced_inode_keeps_an_independent_backup(self):
         exchange = helper.exchange
@@ -368,7 +344,7 @@ class LaunchOptionsTests(unittest.TestCase):
                     self.update()
         backup, = self.path.parent.glob("*.bak-bridgeplay-*")
         self.assertEqual(backup.read_bytes(), CONFIG)
-        self.assertEqual(self.path.read_bytes(), CONFIG)
+        self.assertEqual(self.path.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
         displaced, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertEqual(displaced.read_bytes(), b"partial")
 
@@ -456,7 +432,7 @@ class LaunchOptionsTests(unittest.TestCase):
                 with patch.object(helper, "require_steam_closed"), patch.object(helper, "exchange", change_then_exchange):
                     with self.assertRaisesRegex(ValueError, "config changed"):
                         self.update()
-                self.assertEqual(self.path.read_bytes(), CONFIG)
+                self.assertEqual(self.path.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
                 displaced, = self.path.parent.glob("*.displaced-bridgeplay-*")
                 self.assertIn(expected, subprocess.check_output([*verify, displaced]))
 

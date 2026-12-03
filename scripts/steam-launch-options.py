@@ -192,37 +192,9 @@ def publish_backup(path, original, data, info):
     return backup
 
 
-def config_version(path, handles):
-    def read_version(handle):
-        handle.seek(0)
-        return snapshot(os.fstat(handle.fileno())), security_metadata(handle), handle.read()
-
-    info = os.stat(path)
-    for handle in handles:
-        if os.path.samestat(info, os.fstat(handle.fileno())):
-            return read_version(handle)
+def config_version(path):
     with open(path, "rb") as handle:
-        return read_version(handle)
-
-
-def recover_exchange(path, backup, expected, published, replacement):
-    with open(backup, "rb") as saved:
-        if config_version(backup, (saved,)) != expected:
-            raise OSError("The original backup failed verification. The live config was left alone.")
-        rollback = stage(path, saved, expected[2], os.fstat(saved.fileno()), ".rollback-bridgeplay-")
-    rollback_info = os.stat(rollback)
-    try:
-        version = config_version(rollback, ())
-        if version[0][2:] != expected[0][2:] or version[1:] != expected[1:]:
-            raise OSError("The staged rollback failed verification. The live config was left alone.")
-        if config_version(path, (replacement,)) != published:
-            return None
-        require_steam_closed()
-        exchange(rollback, path)
-        return rollback
-    finally:
-        if os.path.samestat(rollback_info, os.stat(rollback)):
-            os.unlink(rollback)
+        return snapshot(os.fstat(handle.fileno())), security_metadata(handle), handle.read()
 
 
 @contextmanager
@@ -265,7 +237,7 @@ def update(path, token, ids):
                 backup = publish_backup(path, original, before, info)
                 backup_identity = snapshot(os.stat(backup))[:2]
                 original_version = (backup_identity + snapshot(info)[2:], metadata, before)
-                if config_version(backup, ()) != original_version:
+                if config_version(backup) != original_version:
                     raise OSError("The original backup failed verification. The live config was left alone.")
                 current = os.stat(path)
                 if snapshot(info) != snapshot(current) or info.st_ctime_ns != current.st_ctime_ns:
@@ -281,7 +253,6 @@ def update(path, token, ids):
                         os.unlink(backup)
                 raise
             versions = f"Original copy at {backup}. Other version at {staged}."
-            verification_error = None
             try:
                 with open(staged, "rb") as displaced:
                     unchanged = (snapshot(info) == snapshot(os.fstat(displaced.fileno()))
@@ -290,23 +261,15 @@ def update(path, token, ids):
                     verified = (snapshot(os.fstat(live.fileno())) == published and live.read() == after
                                 and security_metadata(live) == metadata and snapshot(os.stat(path)) == published)
                 require_steam_closed()
-                unchanged = unchanged and verified
-            except (OSError, ValueError) as error:
-                unchanged = False
-                verification_error = error
-            if not unchanged:
-                if isinstance(verification_error, ValueError):
-                    raise ValueError(f"{verification_error} {versions}") from verification_error
-                try:
-                    rollback = recover_exchange(path, backup, original_version, (published, metadata, after), replacement)
-                    if rollback:
-                        versions += f" Rollback displaced file at {rollback}."
-                except OSError as error:
-                    raise OSError(f"Could not recover the config. {versions} {error}") from error
-                except ValueError as error:
-                    raise ValueError(f"{error} {versions}") from error
-                if verification_error is not None:
-                    raise OSError(f"Could not verify the config. {versions}") from verification_error
+                if config_version(backup) != original_version:
+                    raise OSError("The original backup failed verification.")
+            except OSError as error:
+                raise OSError(f"Could not verify the config. {versions} {error}") from error
+            except ValueError as error:
+                raise ValueError(f"{error} {versions}") from error
+            # Another exchange could displace a newer write. Keep both
+            # recovery copies for inspection while Steam is closed.
+            if not unchanged or not verified:
                 raise ValueError(f"The config changed during the edit. {versions}")
     return done, backup
 
