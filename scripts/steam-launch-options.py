@@ -174,14 +174,23 @@ def exchange(staged, path):
         raise OSError(error, os.strerror(error), path)
 
 
-def recover_exchange(staged, path, published):
+def config_version(path, handles):
+    info = os.stat(path)
+    for handle in handles:
+        if os.path.samestat(info, os.fstat(handle.fileno())):
+            return snapshot(info), security_metadata(handle)
+    with open(path, "rb") as handle:
+        return snapshot(os.fstat(handle.fileno())), security_metadata(handle)
+
+
+def recover_exchange(staged, path, published, handles):
     # If a newer write races recovery itself, the swap retains it for the next try.
     for _ in range(3):
-        if snapshot(os.stat(path)) != published:
+        if config_version(path, handles) != published:
             return
-        restoring = snapshot(os.stat(staged))
+        restoring = config_version(staged, handles)
         exchange(staged, path)
-        if snapshot(os.stat(staged)) == published:
+        if config_version(staged, handles) == published:
             return
         published = restoring
 
@@ -232,7 +241,7 @@ def update(path, token, ids):
                 verification_error = error
             if not unchanged:
                 try:
-                    recover_exchange(staged, path, published)
+                    recover_exchange(staged, path, (published, metadata), (original, replacement))
                 except OSError as error:
                     raise OSError(f"Could not recover the config. Other version at {staged}: {error}") from error
                 if isinstance(verification_error, ValueError):

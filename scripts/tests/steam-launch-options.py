@@ -118,6 +118,26 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), CONFIG)
         self.assertFalse(list(self.path.parent.glob(".localconfig.*")))
 
+    def test_recovery_leaves_later_metadata_on_the_live_config(self):
+        exchange = helper.exchange
+        name = "dev.bridgeplay.config"
+        swapped = False
+
+        def exchange_then_change_metadata(staged, path):
+            nonlocal swapped
+            exchange(staged, path)
+            if not swapped:
+                swapped = True
+                subprocess.run(["/usr/bin/xattr", "-w", name, "new", path], check=True)
+
+        with patch.object(helper, "require_steam_closed"), patch.object(
+            helper, "exchange", exchange_then_change_metadata
+        ):
+            with self.assertRaisesRegex(ValueError, "config changed"):
+                self.update()
+        self.assertIn(TOKEN.encode(), self.path.read_bytes())
+        self.assertEqual(subprocess.check_output(["/usr/bin/xattr", "-p", name, self.path]), b"new\n")
+
     def test_steam_starting_at_swap_restores_original(self):
         exchange = helper.exchange
         running = False
