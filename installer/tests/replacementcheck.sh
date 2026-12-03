@@ -3,7 +3,7 @@ set -eu
 
 work=$(command mktemp -d "${TMPDIR:-/tmp}/bridgeplay-replacement.XXXXXX")
 trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
-sed -n '/^replace_tree() (/,/^# Valve/{ /^# Valve/!p; }' "${1:-installer/Install.command}" > "$work/block.sh"
+sed -n '/^replace_tree() {/,/^# Valve/{ /^# Valve/!p; }' "${1:-installer/Install.command}" > "$work/block.sh"
 # shellcheck disable=SC1091
 . "$work/block.sh"
 xcrun clang -Wall -Wextra -Werror installer/replace-tree.c -o "$work/replace-tree"
@@ -159,3 +159,25 @@ done
 replace_tree "$toolkit" "$work/Fake Applications/gptk" verify_toolkit
 verify_toolkit "$work/Fake Applications/gptk"
 echo "PASS fresh toolkit publication and required forwarders"
+
+entry="$work/entry"
+mkdir -p "$entry/Applications/.Bridgeplay.app.install.legacy/previous" "$entry/home" "$entry/tmp" "$entry/bin"
+command ditto "$old" "$entry/Applications/.Bridgeplay.app.install.legacy/previous/Bridgeplay.app"
+sed "s|/Applications|$entry/Applications|g" "${1:-installer/Install.command}" > "$entry/Install.command"
+cp "$real_helper" "$entry/replace-tree"
+cat > "$entry/bin/curl" <<'STUB'
+#!/bin/bash
+[ -d "$ENTRY_APPS/Bridgeplay.app/Contents" ] || exit 98
+printf reached > "$ENTRY_APPS/download-reached"
+exit 22
+STUB
+chmod +x "$entry/bin/curl"
+if env HOME="$entry/home" TMPDIR="$entry/tmp" PATH="$entry/bin:$PATH" ENTRY_APPS="$entry/Applications" \
+    BRIDGEPLAY_INSTALL_APP=1 BRIDGEPLAY_NONINTERACTIVE=1 /bin/bash "$entry/Install.command"; then
+    exit 1
+fi
+[ -f "$entry/Applications/download-reached" ]
+same_tree "$old" "$entry/Applications/Bridgeplay.app"
+[ ! -e "$entry/Applications/.Bridgeplay.app.install.legacy" ]
+[ -z "$(ls -A "$entry/tmp")" ]
+echo "PASS shell entry restores legacy app before a failed download"

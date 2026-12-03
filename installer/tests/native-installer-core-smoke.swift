@@ -74,12 +74,13 @@ struct NativeInstallerCoreSmoke {
         guard let hook = ProcessInfo.processInfo.environment["BRIDGEPLAY_TEST_SWAP_HOOK"] else {
             throw SmokeFailure("Missing native swap hook")
         }
-        for (point, expectedBuild) in [("before", "34"), ("after", "35")] {
+        for (point, expectedBuild) in [("before", "34"), ("after", "35"), ("first-update", "35"), ("backup-error", "35")] {
             let parent = root.appending(path: "crash \(point)")
             let destination = parent.appending(path: "Bridgeplay.app")
             let backup = parent.appending(path: ".Bridgeplay.app.previous")
             try writeSignedApp(at: destination, version: "3.4.0", build: "34")
-            try writeSignedApp(at: backup, version: "3.3.0", build: "33")
+            let hasBackup = point == "before" || point == "after"
+            if hasBackup { try writeSignedApp(at: backup, version: "3.3.0", build: "33") }
 
             let child = Process()
             child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
@@ -88,16 +89,23 @@ struct NativeInstallerCoreSmoke {
             environment["DYLD_INSERT_LIBRARIES"] = hook
             environment["BRIDGEPLAY_TEST_SWAP_TARGET"] = parent.resolvingSymlinksInPath()
                 .appending(path: "Bridgeplay.app").path
-            environment["BRIDGEPLAY_TEST_SWAP_POINT"] = point
+            environment["BRIDGEPLAY_TEST_SWAP_POINT"] = point == "first-update" ? "after" : point
             child.environment = environment
             try child.run()
             child.waitUntilExit()
-            try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
-                        "Native publication child was killed \(point) swap")
+            if point == "backup-error" {
+                try require(child.terminationReason == .exit && child.terminationStatus == 0,
+                            "Published app stays installed when backup rotation fails")
+            } else {
+                try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
+                            "Native publication child was killed at \(point)")
+            }
             try require(try installedBuild(at: destination) == expectedBuild, "Destination remains intact")
             try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", destination.path])
-            try require(try installedBuild(at: backup) == "33", "The known-good backup remains intact")
-            try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+            if hasBackup {
+                try require(try installedBuild(at: backup) == "33", "The known-good backup remains intact")
+                try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+            }
 
             let service = InstallerService(destination: destination, ensureAppIsClosed: {})
             if try !service.state(for: release).isCurrent {
@@ -109,7 +117,9 @@ struct NativeInstallerCoreSmoke {
                 let entries = try FileManager.default.contentsOfDirectory(atPath: parent.path)
                 try require(!entries.contains { $0.hasPrefix(".BridgeplayInstaller-") }, "Rerun removes native staging")
             }
-            print("PASS native SIGKILL \(point) swap, backup preservation and idempotent retry")
+            try require(try installedBuild(at: backup) == "34", "Retry retains the immediately previous app")
+            try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+            print("PASS native \(point): backup preservation and idempotent retry")
         }
     }
 

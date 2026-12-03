@@ -57,18 +57,22 @@ die()  {
     exit 1
 }
 
-replace_tree() (
-    local target="$2"
+replace_tree() {
+    run_tree_locked "$2" replace_tree_locked "$@"
+}
+
+run_tree_locked() (
+    local target="$1"
+    shift
     export app_tmp app_requirement replace_helper
-    export -f replace_tree_locked verify_app verify_toolkit
+    export -f recover_tree_locked replace_tree_locked verify_app verify_toolkit
     "$replace_helper" lock "${target%/*}/.${target##*/}.install.lock" \
-        /bin/bash -u -o pipefail -c 'replace_tree_locked "$@"' replace-tree "$@"
+        /bin/bash -u -o pipefail -c '"$@"' replace-tree "$@"
 )
 
-# Stage beside the destination so the kernel can publish the complete tree atomically.
 # shellcheck disable=SC2329 # called by the lock helper
-replace_tree_locked() {
-    local source="$1" target="$2" verify="$3" parent name work staged stale previous="" changes
+recover_tree_locked() {
+    local target="$1" parent name stale previous=""
     parent=${target%/*}
     name=${target##*/}
     [ ! -L "$target" ] && { [ ! -e "$target" ] || [ -d "$target" ]; } || return 1
@@ -90,6 +94,15 @@ replace_tree_locked() {
         rm -rf "$stale" || return 1
     done
 
+}
+
+# Stage beside the destination so the kernel can publish the complete tree atomically.
+# shellcheck disable=SC2329 # called by the lock helper
+replace_tree_locked() {
+    local source="$1" target="$2" verify="$3" parent name work staged changes
+    parent=${target%/*}
+    name=${target##*/}
+    recover_tree_locked "$target" || return 1
     work=$(mktemp -d "$parent/.$name.install.XXXXXX") || return 1
     staged="$work/$name"
     # shellcheck disable=SC2064 # capture the local path before the function returns
@@ -150,11 +163,15 @@ trap cleanup EXIT
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [ "$major" -ge 26 ] || die "Butuh macOS 26 atau lebih baru (sekarang $(sw_vers -productVersion)). Update macOS dulu."
 [ -w /Applications ] || die "Akun ini tidak bisa menulis ke folder Applications. Login dengan akun admin, lalu jalankan Install.command lagi."
+if [ "$install_app" = 1 ] && [ ! -e /Applications/Bridgeplay.app ]; then
+    run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app \
+        || die "Salinan Bridgeplay sebelumnya gagal dipulihkan."
+fi
 # An installer from before the app was left out still carries Bridgeplay.app; use it.
 app_src="$here/Bridgeplay.app"
 if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
     say "Mengunduh Bridgeplay versi terbaru..."
-    app_tmp="$(mktemp -d)" || die "Folder sementara tidak bisa dibuat."
+    app_tmp="$(mktemp -d "${TMPDIR:-/tmp}/bridgeplay-install.XXXXXX")" || die "Folder sementara tidak bisa dibuat."
     curl -fL --retry 3 --connect-timeout 20 -o "$app_tmp/Bridgeplay.zip" "$app_url" \
         || die "Bridgeplay gagal diunduh. Cek koneksi internet, lalu jalankan Install.command lagi."
     ditto -x -k "$app_tmp/Bridgeplay.zip" "$app_tmp" || die "File Bridgeplay yang diunduh rusak. Jalankan Install.command lagi."
@@ -178,7 +195,7 @@ fi
 
 if [ ! -d /Applications/Steam.app ]; then
     say "Steam belum terpasang. Mengunduh installer Steam resmi dari Valve..."
-    steam_tmp="$(mktemp -d)" || die "Folder sementara tidak bisa dibuat."
+    steam_tmp="$(mktemp -d "${TMPDIR:-/tmp}/bridgeplay-install.XXXXXX")" || die "Folder sementara tidak bisa dibuat."
     dmg="$steam_tmp/steam.dmg"
     curl -fL --retry 3 --connect-timeout 20 -o "$dmg" "$steam_url" \
         || die "Steam gagal diunduh. Pastikan Mac tersambung ke internet, lalu jalankan Install.command lagi."

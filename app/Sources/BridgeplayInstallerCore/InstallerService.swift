@@ -76,7 +76,7 @@ public struct InstallerService: Sendable {
 
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
-        Self.cleanStaleCopies(in: parent)
+        try Self.reconcileStaging(in: parent)
 
         // Recheck after acquiring the cross-process lock.
         guard try !Self.pathExistsWithoutSymlink(target),
@@ -111,7 +111,7 @@ public struct InstallerService: Sendable {
         }
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
-        Self.cleanStaleCopies(in: parent)
+        try Self.reconcileStaging(in: parent)
         let stage = parent.appending(path: ".BridgeplayInstaller-\(UUID().uuidString)", directoryHint: .isDirectory)
         let payload = stage.appending(path: "payload", directoryHint: .isDirectory)
         let stagedApp = payload.appending(path: Self.applicationName, directoryHint: .isDirectory)
@@ -168,6 +168,11 @@ public struct InstallerService: Sendable {
             try Self.verifyInstalledSignature(at: backup)
         }
 
+        if destinationExists {
+            // The recorded inode reaches staging only if publication commits.
+            let previousInode = try Self.inode(of: target)
+            try Data(String(previousInode).utf8).write(to: stage.appending(path: "previous-inode"), options: .atomic)
+        }
         let flags = destinationExists ? RENAME_SWAP : RENAME_EXCL
         guard renamex_np(stagedApp.path, target.path, UInt32(flags)) == 0 else {
             let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -175,15 +180,8 @@ public struct InstallerService: Sendable {
         }
 
         if destinationExists {
-            // Keep the existing recovery app until the new app is already live.
-            let backupFlags = backupExists ? RENAME_SWAP : RENAME_EXCL
-            if renamex_np(stagedApp.path, backup.path, UInt32(backupFlags)) != 0 {
-                discardStage = false
-            } else if backupExists, !Self.canDiscardRetiredBackup(stagedApp) {
-                let retired = parent.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
-                do { try fileManager.moveItem(at: stagedApp, to: retired) }
-                catch { discardStage = false }
-            }
+            do { try Self.rotateBackup(from: stagedApp, at: backup) }
+            catch { discardStage = false }
         }
         // Keep one verified previous app for recovery if the next launch fails.
         return destination
@@ -199,9 +197,51 @@ public struct InstallerService: Sendable {
         }
     }
 
-    private static func cleanStaleCopies(in parent: URL) {
-        for entry in staleCopies(in: parent) where canDiscardRetiredBackup(entry) {
-            try? FileManager.default.removeItem(at: entry)
+    private static func inode(of url: URL) throws -> UInt64 {
+        var status = stat()
+        guard lstat(url.path, &status) == 0, (status.st_mode & S_IFMT) == S_IFDIR else {
+            throw InstallerError.invalidDestination
+        }
+        return status.st_ino
+    }
+
+    private static func rotateBackup(from stagedApp: URL, at backup: URL) throws {
+        let backupExists = try pathExistsWithoutSymlink(backup)
+        let flags = backupExists ? RENAME_SWAP : RENAME_EXCL
+        guard renamex_np(stagedApp.path, backup.path, UInt32(flags)) == 0 else {
+            let error = POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+            throw InstallerError.replacementFailure(error.localizedDescription)
+        }
+        if backupExists, !canDiscardRetiredBackup(stagedApp) {
+            let retired = backup.deletingLastPathComponent().appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
+            try FileManager.default.moveItem(at: stagedApp, to: retired)
+        }
+    }
+
+    private static func reconcileStaging(in parent: URL) throws {
+        let backup = backupURL(in: parent)
+        for entry in staleCopies(in: parent) {
+            if entry.lastPathComponent.hasPrefix(".BridgeplayInstaller-"),
+               (try? inode(of: entry)) != nil,
+               (try? inode(of: entry.appending(path: "payload"))) != nil,
+               let marker = try? String(contentsOf: entry.appending(path: "previous-inode"), encoding: .utf8),
+               let previousInode = UInt64(marker) {
+                let stagedApp = entry.appending(path: "payload/\(applicationName)")
+                if (try? inode(of: stagedApp)) == previousInode {
+                    guard try readBundle(at: stagedApp).identifier == bundleIdentifier else {
+                        throw InstallerError.invalidInstallation("The saved recovery app has a different bundle identifier.")
+                    }
+                    try verifyInstalledSignature(at: stagedApp)
+                    if try pathExistsWithoutSymlink(backup) {
+                        guard try readBundle(at: backup).identifier == bundleIdentifier else {
+                            throw InstallerError.invalidInstallation("A different app is occupying the saved recovery location.")
+                        }
+                        try verifyInstalledSignature(at: backup)
+                    }
+                    try rotateBackup(from: stagedApp, at: backup)
+                }
+            }
+            if canDiscardRetiredBackup(entry) { try? FileManager.default.removeItem(at: entry) }
         }
     }
 
