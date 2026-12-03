@@ -11,12 +11,11 @@ struct NativeInstallerCoreSmoke {
     static func main() async {
         do {
             if CommandLine.arguments.dropFirst().first == "--crash-native" {
+                // dyld has loaded the hook. Do not inject it into codesign or ditto.
+                unsetenv("DYLD_INSERT_LIBRARIES")
                 let root = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
-                let archiveRoot = root.appending(path: "archive")
-                try FileManager.default.createDirectory(at: archiveRoot, withIntermediateDirectories: false)
-                let (release, archive) = try makeSignedArchive(
-                    in: archiveRoot, build: "35", version: "3.5.0", key: .init()
-                )
+                let archive = URL(fileURLWithPath: CommandLine.arguments[3])
+                let release = try makeRelease(build: 35, version: "3.5.0", archive: archive, key: .init())
                 try InstallerService(destination: root.appending(path: "Bridgeplay.app"), recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
                     .install(release: release, archive: archive)
             } else if CommandLine.arguments.count >= 3 {
@@ -155,7 +154,7 @@ struct NativeInstallerCoreSmoke {
 
             let child = Process()
             child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-            child.arguments = ["--crash-native", parent.path]
+            child.arguments = ["--crash-native", parent.path, archive.path]
             var environment = ProcessInfo.processInfo.environment
             environment["DYLD_INSERT_LIBRARIES"] = hook
             environment["BRIDGEPLAY_TEST_SWAP_TARGET"] = parent.resolvingSymlinksInPath()
@@ -763,7 +762,6 @@ struct NativeInstallerCoreSmoke {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
-        process.standardError = FileHandle.nullDevice
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {
