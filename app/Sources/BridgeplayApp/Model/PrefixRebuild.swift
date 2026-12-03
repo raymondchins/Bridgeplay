@@ -131,7 +131,15 @@ extension PrefixTools {
         }
         // A miss here keeps the old prefix as the backup instead of blocking the rebuild.
         carry.installedFolders()
-        let discard = !keepBackup && carry.lost.isEmpty && carry.skippedContentsMatch()
+        progress(.finishing)
+        let registryMatches = keepBackup || carry.registryMatches()
+        let rerun = InstallScriptMarkers.clear(
+            userReg: fresh.appending(path: "user.reg"),
+            installDirectory: PrefixStore.installDirectory(of: prefix))
+        if !rerun.isEmpty {
+            AppLog.note("rebuild \(prefix.appID) Steam will rerun: \(rerun.joined(separator: ", "))")
+        }
+        let discard = !keepBackup && carry.lost.isEmpty && registryMatches && carry.skippedContentsMatch()
         if !keepBackup && !discard && carry.lost.isEmpty {
             AppLog.note("rebuild \(prefix.appID) kept backup, old prefix has contents outside the carry")
         }
@@ -139,14 +147,6 @@ extension PrefixTools {
             AppLog.note("rebuild \(prefix.appID) kept backup, did not carry: \(carry.lost.joined(separator: ", "))")
         }
 
-        let rerun = InstallScriptMarkers.clear(
-            userReg: fresh.appending(path: "user.reg"),
-            installDirectory: PrefixStore.installDirectory(of: prefix))
-        if !rerun.isEmpty {
-            AppLog.note("rebuild \(prefix.appID) Steam will rerun: \(rerun.joined(separator: ", "))")
-        }
-
-        progress(.finishing)
         let parked = fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false))
         let previous = backupSlot(in: prefix.root, at: now)
         if parked {
@@ -328,6 +328,7 @@ private final class Carry {
 
     private var pendingLinks: [(from: URL, to: URL)] = []
     private var skipped: [(source: URL, target: URL)] = []
+    private var unverifiedMetadata = false
 
     init(from old: URL, to fresh: URL, wineUser: String? = nil) {
         self.old = old
@@ -338,6 +339,7 @@ private final class Carry {
     func userData() {
         let source = old.appending(path: "drive_c/users")
         let destination = fresh.appending(path: "drive_c/users")
+        if directoryExists(source) { noteRecreatedEntry(source, at: destination) }
 
         // Stock Wine's profile goes after steamuser's, so Steam Cloud's copy stays the live one.
         let real = realEntries(in: source)
@@ -394,19 +396,37 @@ private final class Carry {
         for name in Self.installed {
             let source = old.appending(path: "drive_c/\(name)")
             let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey])
-            guard values?.isSymbolicLink != true else { continue }
-            fill(fresh.appending(path: "drive_c/\(name)"), from: source)
+            guard values?.isSymbolicLink != true, directoryExists(source) else { continue }
+            let landing = fresh.appending(path: "drive_c/\(name)")
+            if escapes(landing) {
+                skipped.append((source, landing))
+            } else {
+                fill(landing, from: source)
+            }
         }
+    }
+
+    // Verify the carried registry before install-script cleanup changes its contents.
+    func registryMatches() -> Bool {
+        let source = old.appending(path: "user.reg")
+        guard (try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType) == .regular
+        else { return true }
+        return fm.contentsEqual(atPath: source.path(percentEncoded: false),
+                                andPath: fresh.appending(path: "user.reg").path(percentEncoded: false))
     }
 
     // Leave engine files fresh. Keep the old prefix if an untouched item differs or can't be read.
     func skippedContentsMatch() -> Bool {
-        guard let names = try? entries(in: old) else { return false }
+        guard !unverifiedMetadata, metadataMatches(old, fresh),
+              let names = try? entries(in: old) else { return false }
         return names.allSatisfy { name in
             let source = old.appending(path: name)
+            let target = fresh.appending(path: name)
             let type = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
-            return (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular)
-                || matches(source, fresh.appending(path: name))
+            if (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular) {
+                return metadataMatches(source, target)
+            }
+            return matches(source, target)
         } && skipped.allSatisfy {
             matches($0.source, $0.target)
         }
@@ -422,8 +442,7 @@ private final class Carry {
               sourceType == targetType else { return false }
         let src = source.path(percentEncoded: false)
         let dst = target.path(percentEncoded: false)
-        // A data-fork comparison does not cover resource forks or other extended attributes.
-        guard listxattr(src, nil, 0, XATTR_NOFOLLOW) == 0 else { return false }
+        guard metadataMatches(source, target) else { return false }
         switch sourceType {
         case .directory:
             guard let children = try? entries(in: source) else { return false }
@@ -440,6 +459,7 @@ private final class Carry {
     }
 
     private func fill(_ landing: URL, from source: URL) {
+        noteRecreatedEntry(source, at: landing)
         for entry in realEntries(in: source) {
             let target = landing.appending(path: entry.lastPathComponent)
             if isBrokenLink(target) { try? fm.removeItem(at: target) }
@@ -455,6 +475,8 @@ private final class Carry {
                 andPath: target.path(percentEncoded: false))
             {
                 park(entry, beside: target)
+            } else {
+                noteRecreatedEntry(entry, at: target)
             }
         }
         carryLinks(from: source, to: landing)
@@ -462,6 +484,27 @@ private final class Carry {
 
     private func attempt(_ source: URL, _ work: () throws -> Void) {
         do { try work() } catch { lost.append(source.path(percentEncoded: false)) }
+    }
+
+    private func metadataMatches(_ source: URL, _ target: URL) -> Bool {
+        let path = source.path(percentEncoded: false)
+        var original = stat(), replacement = stat()
+        guard lstat(path, &original) == 0,
+              lstat(target.path(percentEncoded: false), &replacement) == 0,
+              original.st_mode == replacement.st_mode,
+              original.st_flags == replacement.st_flags,
+              original.st_uid == replacement.st_uid, original.st_gid == replacement.st_gid,
+              listxattr(path, nil, 0, XATTR_NOFOLLOW) == 0 else { return false }
+        // Keep the old prefix whenever an ACL or extended attribute needs preserving.
+        if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(acl))
+            return false
+        }
+        return errno == ENOENT || errno == ENOTSUP
+    }
+
+    private func noteRecreatedEntry(_ source: URL, at target: URL) {
+        unverifiedMetadata = unverifiedMetadata || !metadataMatches(source, target)
     }
 
     private func landing(forProfile profile: URL, under users: URL) -> URL {
@@ -508,6 +551,7 @@ private final class Carry {
             park(source, beside: landing)
             return
         }
+        noteRecreatedEntry(source, at: landing)
         for entry in realEntries(in: source) {
             merge(entry, into: landing.appending(path: entry.lastPathComponent))
         }
@@ -521,6 +565,7 @@ private final class Carry {
         if let same = family(of: landing).first(where: {
             fm.contentsEqual(atPath: source.path(percentEncoded: false), andPath: $0.path(percentEncoded: false))
         }) {
+            skipped.append((source, same))
             carried.insert(identity(of: same))
             return
         }
@@ -619,6 +664,7 @@ private final class Carry {
                 try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false),
                                           withDestinationPath: points)
             }
+            noteRecreatedEntry(entry, at: landing)
         }
     }
 }

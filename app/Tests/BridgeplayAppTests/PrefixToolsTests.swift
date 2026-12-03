@@ -1738,6 +1738,131 @@ struct PrefixToolsTests {
         #expect(getxattr(kept, "com.apple.ResourceFork", nil, 0, 0, 0) == save.utf8.count)
     }
 
+    @Test("A discard rebuild keeps extended attributes on recreated directories and the registry",
+          arguments: ["drive_c", "drive_c/users", "drive_c/users/crossover/AppData",
+                      "drive_c/Program Files", "user.reg", "drive_c/users/crossover/Save Link"])
+    func discardRebuildKeepsMetadataOnRecreatedEntries(path: String) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
+        if path.hasSuffix("Save Link") {
+            try FileManager.default.createSymbolicLink(atPath: old, withDestinationPath: "AppData")
+        }
+        let attribute = "dev.bridgeplay.save"
+        let save = "save"
+        try #require(setxattr(old, attribute, save, save.utf8.count, 0, XATTR_NOFOLLOW) == 0)
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        let kept = backup.appending(path: path).path(percentEncoded: false)
+        #expect(getxattr(kept, attribute, nil, 0, 0, XATTR_NOFOLLOW) == save.utf8.count)
+    }
+
+    @Test("A discard rebuild preserves permissions on skipped files and recreated directories",
+          arguments: ["drive_c/windows/system32/ntdll.dll", "drive_c/users/crossover/AppData"])
+    func discardRebuildKeepsCustomPermissions(path: String) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
+        try #require(chmod(old, 0o700) == 0)
+        _ = try Shell.check("/bin/chmod", ["+a", "everyone allow readattr", old])
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        let kept = backup.appending(path: path).path(percentEncoded: false)
+        var info = stat()
+        try #require(lstat(kept, &info) == 0)
+        #expect(info.st_mode & 0o777 == 0o700)
+        let permissions = try Shell.check("/bin/ls", ["-led", kept])
+        #expect(permissions.contains("everyone allow readattr"))
+    }
+
+    @Test("A discard rebuild keeps changes made to the old registry during the rebuild")
+    func discardRebuildKeepsLateRegistryChanges() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
+        let runners = dir.appending(path: "runners")
+        let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: runner, to: target)
+        let registry = prefix.pfx.appending(path: "user.reg")
+
+        var wrote = false
+        let backup = try PrefixTools.recreate(
+            prefix, as: tool, runners: runners, keepBackup: false, progress: { phase in
+                if phase == .finishing {
+                    wrote = (try? Data("new registry value".utf8).write(to: registry)) != nil
+                }
+            })
+        #expect(wrote)
+        let kept = try #require(backup).appending(path: "user.reg")
+        #expect(try String(contentsOf: kept, encoding: .utf8) == "new registry value")
+    }
+
+    @Test("A discard rebuild preserves file flags on skipped files")
+    func discardRebuildKeepsFileFlags() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let path = "drive_c/windows/system32/ntdll.dll"
+        let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
+        try #require(chflags(old, UInt32(UF_HIDDEN)) == 0)
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        let kept = backup.appending(path: path).path(percentEncoded: false)
+        var info = stat()
+        try #require(lstat(kept, &info) == 0)
+        #expect(info.st_flags & UInt32(UF_HIDDEN) != 0)
+    }
+
+    @Test("A discard rebuild preserves a resource fork on an installed file with matching bytes",
+          arguments: [false, true])
+    func discardRebuildKeepsInstalledResourceFork(matchesParkedCopy: Bool) throws {
+        let (dir, _, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let path = "drive_c/Program Files/redist/thing.dll"
+        let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
+        let save = "save"
+        try #require(setxattr(old, "com.apple.ResourceFork", save, save.utf8.count, 0, 0) == 0)
+        let template = matchesParkedCopy
+            ? """
+            printf fresh > "$WINEPREFIX/\(path)"
+            printf installed > "$WINEPREFIX/\(path) BACKUP"
+            """
+            : """
+            printf installed > "$WINEPREFIX/\(path)"
+            """
+        let runner = try fakeRunner(in: dir, home: dir.appending(path: "home"), extra: """
+            mkdir -p "$WINEPREFIX/drive_c/Program Files/redist"
+            \(template)
+            """)
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        let kept = backup.appending(path: path).path(percentEncoded: false)
+        #expect(getxattr(kept, "com.apple.ResourceFork", nil, 0, 0, 0) == save.utf8.count)
+    }
+
+    @Test("Rebuilding never copies installed files through a template link outside the prefix")
+    func rebuildKeepsInstalledFilesInsideThePrefix() throws {
+        let (dir, _, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let home = dir.appending(path: "home")
+        let runner = try fakeRunner(in: dir, home: home, extra: """
+            rmdir "$WINEPREFIX/drive_c/Program Files"
+            ln -s "\(home.path(percentEncoded: false))" "$WINEPREFIX/drive_c/Program Files"
+            """)
+
+        let backup = try PrefixTools.recreate(prefix, runner: runner, keepBackup: false)
+        let save = "redist/thing.dll"
+        #expect(!FileManager.default.fileExists(atPath: home.appending(path: save).path(percentEncoded: false)))
+        let kept = try #require(backup).appending(path: "drive_c/Program Files/\(save)")
+        #expect(try String(contentsOf: kept, encoding: .utf8) == "installed")
+    }
+
     @Test("A discard rebuild keeps the old prefix when Program Files cannot be carried")
     func discardRebuildKeepsBackupOnMiss() throws {
         let fm = FileManager.default
