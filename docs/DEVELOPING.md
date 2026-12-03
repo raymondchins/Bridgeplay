@@ -192,12 +192,17 @@ the backend DLLs, the PE import scan and the launcher bundle
 prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm start off.
 
 A rebuild without a backup discards the old prefix only after verifying that
-its data was carried over or matches the replacement, that its entries did
-not change during the rebuild, and that it has no open files or directories.
-The old prefix moves to a unique path before the final checks. If a check
-fails, it stays in Backups and the app log records the reason. The launch lock
-excludes Bridgeplay launches throughout cleanup. A process outside Bridgeplay
-that discovers the renamed directory can still race the final checks.
+its data was carried over or matches the replacement. Wine can regenerate
+the root `system.reg`, `userdef.reg` and `.update-timestamp` files. Other files
+must be carried over or match by content. A change to a parked regular file's
+timestamps triggers a size and SHA-256 comparison with the pre-swap snapshot.
+The old prefix moves to a unique path before the final checks. Discard also
+requires a private directory on a local volume with ownership enabled, since
+the open-file query may miss another user's descriptors. If a check fails,
+the old prefix stays in Backups and the app log records the reason. The launch
+lock excludes Bridgeplay launches throughout cleanup. A same-user process
+outside Bridgeplay that discovers the renamed directory can still race the
+final checks.
 
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;

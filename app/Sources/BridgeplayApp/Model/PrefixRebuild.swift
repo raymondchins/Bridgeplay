@@ -1,5 +1,6 @@
 // Prefix rebuild feature, experimental, blah blah.
 
+import CryptoKit
 import Foundation
 
 // What the Compatibility page shows while a rebuild runs. The raw values are what
@@ -118,7 +119,8 @@ extension PrefixTools {
         }
 
         progress(.copying)
-        let originalVersions = keepBackup ? nil : entryVersions(in: prefix.pfx)
+        let accessFailure = keepBackup ? nil : discardAccessFailure(at: prefix.pfx)
+        let originalVersions = keepBackup || accessFailure != nil ? nil : entryVersions(in: prefix.pfx, capturingContents: true)
         let carry = Carry(from: prefix.pfx, to: fresh, wineUser: wineUser)
         carry.userData()
         carry.strayFolders()
@@ -141,7 +143,7 @@ extension PrefixTools {
         } else if !registryMatches {
             retainedBecause = "the copied registry did not match"
         } else {
-            retainedBecause = carry.unverifiedContent()
+            retainedBecause = accessFailure ?? carry.unverifiedContent()
         }
         let rerun = InstallScriptMarkers.clear(
             userReg: fresh.appending(path: "user.reg"),
@@ -184,6 +186,10 @@ extension PrefixTools {
         let device: dev_t
         let inode: ino_t
         let size: off_t
+        let mode: mode_t
+        let owner: uid_t
+        let group: gid_t
+        let flags: UInt32
         let mtimeSeconds: Int
         let mtimeNanoseconds: Int
         let ctimeSeconds: Int
@@ -193,6 +199,10 @@ extension PrefixTools {
             device = info.st_dev
             inode = info.st_ino
             size = info.st_size
+            mode = info.st_mode
+            owner = info.st_uid
+            group = info.st_gid
+            flags = info.st_flags
             mtimeSeconds = info.st_mtimespec.tv_sec
             mtimeNanoseconds = info.st_mtimespec.tv_nsec
             ctimeSeconds = info.st_ctimespec.tv_sec
@@ -200,24 +210,125 @@ extension PrefixTools {
         }
     }
 
-    private static func entryVersions(in root: URL) -> [Data: EntryVersion]? {
+    private struct ScannedEntry {
+        let version: EntryVersion
+        let digest: SHA256.Digest?
+    }
+
+    private static func entryVersions(
+        in root: URL, capturingContents: Bool = false, comparing original: [Data: ScannedEntry] = [:]
+    ) -> [Data: ScannedEntry]? {
         var complete = true
-        guard let path = discardDirectoryPath(root) else { return nil }
+        guard let path = discardDirectoryPath(root), let rootVersion = versionOfRoot(root) else { return nil }
         let parent = path + "/"
         guard let entries = FileManager.default.enumerator(
             at: URL(filePath: path), includingPropertiesForKeys: [], errorHandler: { _, _ in
                 complete = false
                 return false
             }) else { return nil }
-        var versions: [Data: EntryVersion] = [:]
+        var versions: [Data: ScannedEntry] = [:]
         for case let entry as URL in entries {
             let path = entry.path(percentEncoded: false)
             var info = stat()
             guard path.utf8.starts(with: parent.utf8), lstat(path, &info) == 0 else { return nil }
-            let relative = path.utf8.dropFirst(parent.utf8.count)
-            versions[Data(relative)] = EntryVersion(info)
+            // A hard link or a mount can expose an inode outside the private directory.
+            guard info.st_dev == rootVersion.device, info.st_uid == getuid(),
+                  info.st_mode & S_IFMT == S_IFLNK || info.st_mode & 0o022 == 0,
+                  info.st_mode & S_IFMT != S_IFREG || info.st_nlink == 1 else { return nil }
+            let relative = Data(path.utf8.dropFirst(parent.utf8.count))
+            let version = EntryVersion(info)
+            let prior = original[relative]
+            var digest: SHA256.Digest?
+            if version.mode & S_IFMT == S_IFREG, capturingContents || prior?.version != version {
+                // A stamp change can also signal a resource fork, ACL or other metadata change.
+                // Only use the content fallback when neither snapshot has extra metadata.
+                if extraMetadataFailure(path) == nil {
+                    guard let hash = contentDigest(path, version: version) else { return nil }
+                    digest = hash
+                }
+            }
+            versions[relative] = ScannedEntry(version: version, digest: digest)
         }
         return complete ? versions : nil
+    }
+
+    private static func contentDigest(_ path: String, version: EntryVersion) -> SHA256.Digest? {
+        let fd = Darwin.open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+        guard fd >= 0 else { return nil }
+        let file = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
+        defer { try? file.close() }
+        var info = stat()
+        guard fstat(fd, &info) == 0, EntryVersion(info) == version else { return nil }
+        var hash = SHA256()
+        do {
+            while let chunk = try file.read(upToCount: 256 * 1024), !chunk.isEmpty {
+                hash.update(data: chunk)
+            }
+        } catch { return nil }
+        guard fstat(fd, &info) == 0, EntryVersion(info) == version else { return nil }
+        return hash.finalize()
+    }
+
+    private static func discardAccessFailure(at root: URL) -> String? {
+        guard let path = discardDirectoryPath(root) else { return "the prefix directory could not be resolved" }
+        return discardAccessFailure(path)
+    }
+
+    // lsof cannot establish quiescence across users. Require a private traversal
+    // boundary on an ownership-enforcing local volume, with trusted ancestors.
+    static func discardAccessFailure(
+        _ path: String, uid: uid_t = getuid(), statPath: (String, inout stat) -> Int32 = { lstat($0, &$1) }
+    ) -> String? {
+        var volume = statfs()
+        guard uid != 0, statfs(path, &volume) == 0,
+              volume.f_flags & UInt32(MNT_LOCAL) != 0,
+              volume.f_flags & UInt32(MNT_IGNORE_OWNERSHIP) == 0 else {
+            return "the parked prefix is on a volume without verifiable private access"
+        }
+        if volume.f_owner != uid {
+            var homeVolume = statfs()
+            guard volume.f_owner == 0, statfs(NSHomeDirectory(), &homeVolume) == 0,
+                  homeVolume.f_fsid.val == volume.f_fsid.val else {
+                return "the parked prefix is on a volume mounted by another user"
+            }
+        }
+        var directory = path
+        var privateBoundary = false
+        var device: dev_t?
+        while true {
+            var info = stat()
+            guard statPath(directory, &info) == 0, info.st_mode & S_IFMT == S_IFDIR else {
+                return "could not verify access to \(directory)"
+            }
+            if device == nil { device = info.st_dev }
+            if !privateBoundary {
+                guard info.st_dev == device, info.st_uid == uid, info.st_mode & 0o022 == 0,
+                      !hasAccessGrant(directory) else {
+                    return "the parked prefix may be accessible to another user through \(directory)"
+                }
+                privateBoundary = info.st_mode & 0o011 == 0
+            } else if (info.st_uid != uid && info.st_uid != 0)
+                        || (info.st_mode & 0o022 != 0 && info.st_mode & S_ISVTX == 0)
+                        || hasAccessGrant(directory) {
+                return "the parked prefix has an ancestor with unverifiable access at \(directory)"
+            }
+            if directory == "/" { break }
+            directory = (directory as NSString).deletingLastPathComponent
+        }
+        return privateBoundary ? nil : "the parked prefix has no private directory boundary"
+    }
+
+    private static func hasAccessGrant(_ path: String) -> Bool {
+        guard let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) else { return errno != ENOENT && errno != ENOTSUP }
+        defer { _ = acl_free(UnsafeMutableRawPointer(acl)) }
+        var entry: acl_entry_t?
+        var index = Int32(ACL_FIRST_ENTRY.rawValue)
+        while acl_get_entry(acl, index, &entry) == 0 {
+            var tag = ACL_UNDEFINED_TAG
+            guard acl_get_tag_type(entry, &tag) == 0, tag == ACL_EXTENDED_DENY else { return true }
+            index = Int32(ACL_NEXT_ENTRY.rawValue)
+        }
+        return errno != EINVAL
     }
 
     private static func discardDirectoryPath(_ root: URL) -> String? {
@@ -245,15 +356,24 @@ extension PrefixTools {
     }
 
     private static func discardCheckFailure(
-        in root: URL, original: [Data: EntryVersion], rootVersion: EntryVersion
+        in root: URL, original: [Data: ScannedEntry], rootVersion: EntryVersion
     ) -> String? {
         // Scan after lsof so a write that finishes during the query is caught.
         if let failure = openFileCheckFailure(in: root) { return failure }
-        guard let current = entryVersions(in: root) else { return "the parked tree could not be read" }
+        guard let current = entryVersions(in: root, comparing: original) else {
+            return "the parked tree could not be read or contains shared entries"
+        }
         if current.count != original.count { return "the parked tree gained or lost entries" }
-        if let changed = current.first(where: { original[$0.key] != $0.value }) {
+        if let changed = current.first(where: { path, entry in
+            guard let old = original[path] else { return true }
+            let before = old.version, after = entry.version
+            if before == after { return false }
+            return before.device != after.device || before.inode != after.inode || before.size != after.size
+                || before.mode != after.mode || before.owner != after.owner || before.group != after.group
+                || before.flags != after.flags || old.digest == nil || old.digest != entry.digest
+        }) {
             let path = String(decoding: changed.key, as: UTF8.self)
-            return "inode, size, mtime or ctime changed at \(path)"
+            return "entry contents or metadata changed at \(path)"
         }
         guard versionOfRoot(root) == rootVersion else { return "the parked root directory changed or became unreadable" }
         return nil
@@ -277,14 +397,13 @@ extension PrefixTools {
         if original.st_uid != replacement.st_uid || original.st_gid != replacement.st_gid {
             return "file ownership changed at \(path)"
         }
+        return extraMetadataFailure(path)
+    }
+
+    private static func extraMetadataFailure(_ path: String) -> String? {
         let attributes = listxattr(path, nil, 0, XATTR_NOFOLLOW)
         if attributes < 0 { return "could not read extended attributes at \(path) (errno \(errno))" }
         if attributes > 0 { return "extended attributes need preserving at \(path)" }
-        if original.st_mode & S_IFMT == S_IFREG,
-           original.st_mtimespec.tv_sec != replacement.st_mtimespec.tv_sec
-               || original.st_mtimespec.tv_nsec != replacement.st_mtimespec.tv_nsec {
-            return "file mtime changed at \(path)"
-        }
         if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
             acl_free(UnsafeMutableRawPointer(acl))
             return "an ACL needs preserving at \(path)"
@@ -299,7 +418,7 @@ extension PrefixTools {
     }
 
     private static func discardParkedPrefix(
-        _ previous: URL, for prefix: WinePrefix, original: [Data: EntryVersion], finishing: () -> Void
+        _ previous: URL, for prefix: WinePrefix, original: [Data: ScannedEntry], finishing: () -> Void
     ) -> URL? {
         // Keep an interrupted discard discoverable by the Backups page.
         let trash = prefix.root.appending(path: "\(previous.lastPathComponent)-discard-\(UUID().uuidString)")
@@ -317,12 +436,12 @@ extension PrefixTools {
             noteRetainedBackup(prefix, because: "the parked root directory could not be read")
             return trash
         }
-        let firstFailure = discardMetadataFailure(trash, prefix.pfx)
+        let firstFailure = discardAccessFailure(at: trash) ?? discardMetadataFailure(trash, prefix.pfx)
             ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion)
         finishing()
-        // An unrelated process that discovers the random path after the checks
+        // A same-user process that discovers the random path after the checks
         // can still race deletion. The launch lock only excludes our own launches.
-        if let failure = firstFailure ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion) {
+        if let failure = firstFailure ?? discardAccessFailure(at: trash) ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion) {
             noteRetainedBackup(prefix, because: failure)
             return trash
         }
@@ -590,6 +709,12 @@ private final class Carry {
             let source = old.appending(path: name)
             let target = fresh.appending(path: name)
             let type = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
+            // wineboot creates these exact root files. user.reg and arbitrary
+            // registry exports, caches and game files still need preserving.
+            if type == .regular, ["system.reg", "userdef.reg", ".update-timestamp"].contains(name) {
+                if let failure = PrefixTools.discardMetadataFailure(source, target) { return failure }
+                continue
+            }
             if (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular) {
                 if let failure = PrefixTools.discardMetadataFailure(source, target) { return failure }
             } else if let failure = contentFailure(source, target) {

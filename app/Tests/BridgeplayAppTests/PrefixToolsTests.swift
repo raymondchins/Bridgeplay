@@ -672,7 +672,7 @@ struct PrefixToolsTests {
     func steamRebuildSelectedTool(keepBackup: Bool) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
         let runners = dir.appending(path: "runners")
         let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
@@ -816,7 +816,9 @@ struct PrefixToolsTests {
             \(Self.wholeSystemRegistry)
             REG
             printf 'fresh userdef' > "$WINEPREFIX/userdef.reg"
-            TZ=UTC touch -t 202601011200 "$WINEPREFIX/drive_c/windows/system32/ntdll.dll" "$WINEPREFIX/system.reg"
+            printf 'new timestamp marker' > "$WINEPREFIX/.update-timestamp"
+            TZ=UTC touch -t 202601011200 "$WINEPREFIX/drive_c/windows/system32/ntdll.dll" "$WINEPREFIX/system.reg" \
+                "$WINEPREFIX/userdef.reg" "$WINEPREFIX/.update-timestamp"
             ln -s "\(home.path(percentEncoded: false))" "$WINEPREFIX/drive_c/users/crossover/Documents"
             \(extra)
             \(lock ? "chflags uchg \"$WINEPREFIX\"" : ":")
@@ -857,16 +859,23 @@ struct PrefixToolsTests {
         return try #require(PrefixStore.all(libraries: [library]).first)
     }
 
-    private func makeSkippedContentsMatch(_ prefix: WinePrefix) throws {
+    private func prepareDiscardFixture(_ prefix: WinePrefix, matchBookkeeping: Bool = false) throws {
         let fm = FileManager.default
         try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
         try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/windows/vcruntime.dll"))
         try Data("fresh".utf8).write(to: prefix.pfx.appending(path: "drive_c/windows/system32/ntdll.dll"))
-        try Data((Self.wholeSystemRegistry + "\n").utf8).write(to: prefix.pfx.appending(path: "system.reg"))
-        let date = Date(timeIntervalSince1970: 1_767_268_800)
-        for path in ["drive_c/windows/system32/ntdll.dll", "system.reg"] {
-            try fm.setAttributes([.modificationDate: date],
-                                 ofItemAtPath: prefix.pfx.appending(path: path).path(percentEncoded: false))
+        try Data("old default registry".utf8).write(to: prefix.pfx.appending(path: "userdef.reg"))
+        try Data("old timestamp marker".utf8).write(to: prefix.pfx.appending(path: ".update-timestamp"))
+        if matchBookkeeping {
+            for (path, data) in [
+                "system.reg": Self.wholeSystemRegistry + "\n", "userdef.reg": "fresh userdef",
+                ".update-timestamp": "new timestamp marker", "drive_c/windows/system32/ntdll.dll": "fresh"
+            ] {
+                let file = prefix.pfx.appending(path: path)
+                try Data(data.utf8).write(to: file)
+                try fm.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_767_268_800)],
+                                     ofItemAtPath: file.path(percentEncoded: false))
+            }
         }
     }
 
@@ -1686,7 +1695,7 @@ struct PrefixToolsTests {
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
 
         let prefix = try usedPrefix(in: dir, home: home)
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let drive = prefix.pfx.appending(path: "drive_c")
         for (path, body) in [
             ("Program Files (x86)/Ubisoft/savegames/1.save", "ubi"),
@@ -1721,7 +1730,7 @@ struct PrefixToolsTests {
     func discardRebuildKeepsUnclassifiedSave(path: String) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         try Data("save".utf8).write(to: prefix.pfx.appending(path: path))
 
         let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
@@ -1733,7 +1742,7 @@ struct PrefixToolsTests {
     func discardRebuildKeepsResourceFork() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let path = "drive_c/windows/system32/ntdll.dll"
         let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
         let save = "save"
@@ -1750,7 +1759,7 @@ struct PrefixToolsTests {
     func discardRebuildKeepsMetadataOnRecreatedEntries(path: String) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
         if path.hasSuffix("Save Link") {
             try FileManager.default.createSymbolicLink(atPath: old, withDestinationPath: "AppData")
@@ -1769,7 +1778,7 @@ struct PrefixToolsTests {
     func discardRebuildKeepsCustomPermissions(path: String) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
         try #require(chmod(old, 0o700) == 0)
         _ = try Shell.check("/bin/chmod", ["+a", "everyone allow readattr", old])
@@ -1788,7 +1797,7 @@ struct PrefixToolsTests {
     func discardRebuildKeepsFinishingChanges(path: String) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
         let runners = dir.appending(path: "runners")
         let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
@@ -1812,7 +1821,7 @@ struct PrefixToolsTests {
     func discardRebuildKeepsWriteToParkedPrefix(closeAfterWrite: Bool) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
         let runners = dir.appending(path: "runners")
         let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
@@ -1841,7 +1850,7 @@ struct PrefixToolsTests {
         defer { try? FileManager.default.removeItem(at: dir) }
         let root = resolveLibrary ? original.library.root.resolvingSymlinksInPath() : original.library.root
         let prefix = try #require(PrefixStore.all(libraries: [SteamLibrary(root: root)]).first)
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
 
         #expect(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false) == nil)
         #expect(PrefixStore.backups(of: prefix).isEmpty)
@@ -1851,7 +1860,7 @@ struct PrefixToolsTests {
     func discardReportsBackupWhenSaveIsOpen() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let path = "drive_c/users/crossover/AppData/Roaming/game/save.dat"
         let handle = try FileHandle(forReadingFrom: prefix.pfx.appending(path: path))
         defer { try? handle.close() }
@@ -1861,11 +1870,13 @@ struct PrefixToolsTests {
         #expect(try String(contentsOf: backup.appending(path: path), encoding: .utf8) == "save")
     }
 
-    @Test("A rebuild preserves a save opened at the discard cleanup boundary")
-    func rebuildKeepsSaveOpenedAtCleanupBoundary() throws {
+    @Test("A rebuild checks a save opened at the discard cleanup boundary",
+          arguments: [" at cleanup", "late", "save"])
+    func rebuildKeepsSaveOpenedAtCleanupBoundary(write: String) throws {
+        let append = write == " at cleanup"
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
         let runners = dir.appending(path: "runners")
         let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
@@ -1881,22 +1892,32 @@ struct PrefixToolsTests {
                 let directory = open(parked.appending(path: path).path(percentEncoded: false), O_RDONLY | O_DIRECTORY)
                 try #require(directory >= 0)
                 defer { close(directory) }
-                let fd = openat(directory, "save.dat", O_WRONLY | O_APPEND)
+                let fd = openat(directory, "save.dat", O_WRONLY | (append ? O_APPEND : 0))
                 try #require(fd >= 0)
                 let handle = FileHandle(fileDescriptor: fd, closeOnDealloc: true)
-                try handle.write(contentsOf: Data(" at cleanup".utf8))
+                var before = stat()
+                try #require(fstat(fd, &before) == 0)
+                try handle.write(contentsOf: Data(write.utf8))
+                if !append {
+                    let times = [before.st_atimespec, before.st_mtimespec]
+                    try #require(futimens(fd, times) == 0)
+                }
                 try handle.close()
             }
         }
-        let kept = try #require(backup).appending(path: path + "/save.dat")
-        #expect(try String(contentsOf: kept, encoding: .utf8) == "save at cleanup")
+        if write == "save" {
+            #expect(backup == nil)
+        } else {
+            let kept = try #require(backup).appending(path: path + "/save.dat")
+            #expect(try String(contentsOf: kept, encoding: .utf8) == (append ? "save" + write : write))
+        }
     }
 
     @Test("A discard keeps the quarantined root when its metadata changes during cleanup")
     func discardKeepsRootMetadataChange() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
         let runners = dir.appending(path: "runners")
         let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
@@ -1915,27 +1936,48 @@ struct PrefixToolsTests {
         #expect(getxattr(path, attribute, nil, 0, 0, XATTR_NOFOLLOW) == 1)
     }
 
-    @Test("A discard rebuild keeps an identical file with a different modification time")
-    func discardRebuildKeepsFileModificationTime() throws {
+    @Test("A discard rebuild removes a skipped file with identical bytes and a different mtime")
+    func discardIgnoresIdenticalFileModificationTime() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
-        let fm = FileManager.default
-        defer { try? fm.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
-        let path = "drive_c/windows/system32/ntdll.dll"
-        let date = Date(timeIntervalSince1970: 1_700_000_000)
-        try fm.setAttributes([.modificationDate: date],
-                             ofItemAtPath: prefix.pfx.appending(path: path).path(percentEncoded: false))
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try prepareDiscardFixture(prefix)
+        let file = prefix.pfx.appending(path: "drive_c/windows/system32/ntdll.dll")
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1_700_000_000)],
+                                              ofItemAtPath: file.path(percentEncoded: false))
+
+        #expect(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false) == nil)
+    }
+
+    @Test("A discard keeps unknown files even beside Wine bookkeeping")
+    func discardKeepsUnknownChanges() throws {
+        let (dir, _, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try prepareDiscardFixture(prefix)
+        try Data("mine".utf8).write(to: prefix.pfx.appending(path: "custom.cache"))
+        let runner = try fakeRunner(in: dir, home: dir.appending(path: "home"),
+                                    extra: #"printf wine > "$WINEPREFIX/custom.cache""#)
 
         let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
-        let kept = try backup.appending(path: path).resourceValues(forKeys: [.contentModificationDateKey])
-        #expect(kept.contentModificationDate == date)
+        #expect(try String(contentsOf: backup.appending(path: "custom.cache"), encoding: .utf8) == "mine")
+    }
+
+    @Test("A discard keeps the old prefix in a group-writable library")
+    func discardKeepsSharedLibrary() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try prepareDiscardFixture(prefix, matchBookkeeping: true)
+        try FileManager.default.setAttributes([.posixPermissions: 0o775], ofItemAtPath: dir.path(percentEncoded: false))
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        let save = backup.appending(path: "drive_c/users/crossover/AppData/Roaming/game/save.dat")
+        #expect(try String(contentsOf: save, encoding: .utf8) == "save")
     }
 
     @Test("A discard rebuild preserves file flags on skipped files")
     func discardRebuildKeepsFileFlags() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let path = "drive_c/windows/system32/ntdll.dll"
         let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
         try #require(chflags(old, UInt32(UF_HIDDEN)) == 0)
@@ -1952,7 +1994,7 @@ struct PrefixToolsTests {
     func discardRebuildKeepsInstalledResourceFork(matchesParkedCopy: Bool) throws {
         let (dir, _, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let path = "drive_c/Program Files/redist/thing.dll"
         let old = prefix.pfx.appending(path: path).path(percentEncoded: false)
         let save = "save"
@@ -1979,7 +2021,7 @@ struct PrefixToolsTests {
     func rebuildKeepsInstalledFilesInsideThePrefix() throws {
         let (dir, _, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let home = dir.appending(path: "home")
         let runner = try fakeRunner(in: dir, home: home, extra: """
             rmdir "$WINEPREFIX/drive_c/Program Files"
@@ -2002,7 +2044,7 @@ struct PrefixToolsTests {
         try fm.createDirectory(at: home, withIntermediateDirectories: true)
 
         let prefix = try usedPrefix(in: dir, home: home)
-        try makeSkippedContentsMatch(prefix)
+        try prepareDiscardFixture(prefix)
         let save = prefix.pfx.appending(path: "drive_c/Program Files/redist/thing.dll")
         try fm.setAttributes([.posixPermissions: 0], ofItemAtPath: save.path(percentEncoded: false))
         defer {
