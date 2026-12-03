@@ -7,9 +7,10 @@ Edits userdata/<id>/config/localconfig.vdf in place. Run it only while Steam
 is fully closed (Steam rewrites the file on exit). Writes keep an independent
 backup and the displaced file beside the config to preserve concurrent writes.
 If Steam starts during the exchange, the edit fails. The original is restored
-from the verified backup if the live file still matches this edit. Otherwise
-the live file is left alone. Steam may already have read the complete edit
-and can write it back on exit. The original backup remains available.
+from the verified backup if the last check still sees this edit. If a write
+races that check and the rollback swap, the original becomes live and the
+newer file is retained at the reported rollback path. Steam may already have
+read the complete edit and can write it back on exit.
 An existing token is left alone.
 An app with no launch options gets "<TOKEN> %command%".
 
@@ -267,6 +268,8 @@ def update(path, token, ids):
                 backup = publish_backup(path, original, before, info)
                 backup_identity = snapshot(os.stat(backup))[:2]
                 original_version = (backup_identity + snapshot(info)[2:], metadata, before)
+                if config_version(backup, ()) != original_version:
+                    raise OSError("The original backup failed verification. The live config was left alone.")
                 current = os.stat(path)
                 if snapshot(info) != snapshot(current) or info.st_ctime_ns != current.st_ctime_ns:
                     raise ValueError("The config changed during the edit. Run the command again.")

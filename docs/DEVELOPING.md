@@ -227,9 +227,11 @@ macOS. Either way it ends in the `app gate` job.
 Close Steam before using the launch-options helper. Steam does not share the
 helper's file lock. If it starts during the exchange, the helper reports an
 error and restores the original from a verified backup when the live file
-still matches the helper's edit. If the backup cannot be verified or the live
-file changed, recovery leaves the live file alone. The helper keeps the
-original backup and displaced files beside the config. Steam may already have
-read the complete edit and can write that cached version on exit.
+still matches the helper's edit at the final check. If the backup cannot be
+verified or that check detects a live change, recovery leaves the live file
+alone. A write between the check and rollback can still be displaced. The
+helper restores the original and reports the path holding the newer file.
+Steam may already have read the complete edit and can write that cached
+version on exit.
 
 The inherited NotProton README is kept in [UPSTREAM.md](UPSTREAM.md).

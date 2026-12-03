@@ -371,6 +371,23 @@ class LaunchOptionsTests(unittest.TestCase):
         displaced, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertEqual(displaced.read_bytes(), b"partial")
 
+    def test_bad_published_backup_prevents_exchange(self):
+        publish = helper.publish_backup
+
+        def publish_then_corrupt(*args):
+            backup = publish(*args)
+            Path(backup).write_bytes(b"partial")
+            return backup
+
+        with patch.object(helper, "require_steam_closed"), patch.object(
+            helper, "publish_backup", side_effect=publish_then_corrupt
+        ), patch.object(helper, "exchange", wraps=helper.exchange) as swap:
+            with self.assertRaisesRegex(OSError, "backup failed verification"):
+                self.update()
+        swap.assert_not_called()
+        self.assertEqual(self.path.read_bytes(), CONFIG)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
     def test_partial_displaced_config_and_corrupt_backup_leave_the_edit_live(self):
         exchange = helper.exchange
 
