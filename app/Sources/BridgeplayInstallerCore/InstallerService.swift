@@ -220,9 +220,11 @@ public struct InstallerService: Sendable {
 
     private static func reconcileStaging(in parent: URL) throws {
         let backup = backupURL(in: parent)
-        for entry in staleCopies(in: parent) {
-            if entry.lastPathComponent.hasPrefix(".BridgeplayInstaller-"),
-               (try? inode(of: entry)) != nil,
+        let copies = staleCopies(in: parent)
+        let stages = copies.filter { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
+        let retired = copies.filter { $0.lastPathComponent.hasPrefix(".Bridgeplay.app.previous-") }
+        for entry in stages {
+            if (try? inode(of: entry)) != nil,
                (try? inode(of: entry.appending(path: "payload"))) != nil,
                let marker = try? String(contentsOf: entry.appending(path: "previous-inode"), encoding: .utf8),
                let previousInode = UInt64(marker) {
@@ -242,6 +244,23 @@ public struct InstallerService: Sendable {
                 }
             }
             if canDiscardRetiredBackup(entry) { try? FileManager.default.removeItem(at: entry) }
+        }
+
+        guard !retired.isEmpty else { return }
+        if try !pathExistsWithoutSymlink(backup) {
+            // Older installers could die after moving the canonical backup aside.
+            let candidates = retired.compactMap { entry -> (URL, Int)? in
+                guard let bundle = try? readBundle(at: entry), bundle.identifier == bundleIdentifier,
+                      (try? verifyInstalledSignature(at: entry)) != nil else { return nil }
+                return (entry, bundle.build)
+            }
+            guard let newest = candidates.max(by: { $0.1 < $1.1 }) else { return }
+            try FileManager.default.moveItem(at: newest.0, to: backup)
+        }
+        guard (try? readBundle(at: backup))?.identifier == bundleIdentifier,
+              (try? verifyInstalledSignature(at: backup)) != nil else { return }
+        for entry in retired where canDiscardRetiredBackup(entry) {
+            try? FileManager.default.removeItem(at: entry)
         }
     }
 

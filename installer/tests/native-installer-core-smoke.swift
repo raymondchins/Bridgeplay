@@ -63,6 +63,7 @@ struct NativeInstallerCoreSmoke {
         try testProcessGate(release: release35, archive: archive35, root: root)
         try testRollback(release: release35, archive: archive35, root: root)
         try testBackupRecovery(release: release35, root: root)
+        try testRetiredBackupAfterFailedRetry(release: release35, archive: archive35, root: root)
         try testDanglingSymlink(root: root)
         try testInterruptedSwap(release: release35, archive: archive35, root: root)
 
@@ -522,6 +523,26 @@ struct NativeInstallerCoreSmoke {
                     "failed replacement restores previous app")
         try require(!FileManager.default.fileExists(atPath: directory.appending(path: ".Bridgeplay.app.previous").path),
                     "rollback consumes recovery backup only after restoring it")
+    }
+
+    private static func testRetiredBackupAfterFailedRetry(release: InstallerRelease, archive: URL, root: URL) throws {
+        let parent = root.appending(path: "retired backup retry")
+        let destination = parent.appending(path: "Bridgeplay.app")
+        let backup = parent.appending(path: ".Bridgeplay.app.previous")
+        let retired = parent.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
+        try writeSignedApp(at: destination, version: "3.4.0", build: "34")
+        try writeSignedApp(at: retired, version: "3.3.0", build: "33")
+        let service = InstallerService(destination: destination, ensureAppIsClosed: { throw InstallerError.appIsRunning })
+        try expectInstallerError("blocked retry") {
+            try service.install(release: release, archive: archive)
+        } matches: {
+            if case .appIsRunning = $0 { return true }
+            return false
+        }
+        try require(try installedBuild(at: destination) == "34", "Blocked retry preserves current app")
+        try require(try installedBuild(at: backup) == "33", "Blocked retry restores sole retired recovery copy")
+        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+        print("PASS failed native retry preserves the sole retired recovery copy")
     }
 
     private static func testBackupRecovery(release: InstallerRelease, root: URL) throws {

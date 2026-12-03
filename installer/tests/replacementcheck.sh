@@ -74,7 +74,11 @@ rm() {
     esac
     command rm "$@"
 }
-export -f checkpoint mktemp ditto rm
+pgrep() {
+    if [ "${mode:-}" = relaunch ]; then return 0; fi
+    return 1
+}
+export -f checkpoint mktemp ditto rm pgrep
 
 same_tree() {
     local changes
@@ -94,6 +98,12 @@ for mode in partial corrupt permissions publish-fails; do
     clean
     echo "PASS $mode"
 done
+
+mode=relaunch
+if replace_tree "$source" "$target" verify_app; then echo "FAIL published while Bridgeplay was running" >&2; exit 1; fi
+same_tree "$old" "$target"
+clean
+echo "PASS refuse publication after Bridgeplay relaunches during staging"
 
 for point in stage partial-copy copied checked published cleanup; do
     export mode="$point"
@@ -179,5 +189,76 @@ fi
 [ -f "$entry/Applications/download-reached" ]
 same_tree "$old" "$entry/Applications/Bridgeplay.app"
 [ ! -e "$entry/Applications/.Bridgeplay.app.install.legacy" ]
-[ -z "$(ls -A "$entry/tmp")" ]
+scratch="$entry/tmp/bridgeplay-installer-$(id -u)"
+[ ! -e "$scratch/work" ]
 echo "PASS shell entry restores legacy app before a failed download"
+
+cat > "$entry/bin/curl" <<'STUB'
+#!/bin/bash
+while [ "$#" -gt 0 ] && [ "$1" != -o ]; do shift; done
+[ "$#" -ge 2 ] || exit 97
+output="$2"
+case "$output" in "$TMPDIR/"*) ;; *) exit 97 ;; esac
+if [ "$DOWNLOAD_MODE" = kill ]; then
+    printf partial > "$output"
+    printf '%s\n' "$output" > "$ENTRY_APPS/download-path"
+    kill -KILL "$PPID"
+elif [ "$DOWNLOAD_MODE" = block ]; then
+    printf live > "$output"
+    printf '%s\n' "$output" > "$ENTRY_GATE"
+    for ((i=0; i<100; i++)); do
+        [ ! -e "$ENTRY_RELEASE" ] || break
+        sleep 0.1
+    done
+else
+    stale=$(cat "$ENTRY_APPS/download-path")
+    [ ! -e "$stale" ] || exit 97
+    printf retried > "$ENTRY_APPS/download-reached"
+fi
+exit 22
+STUB
+run_entry() {
+    exec env HOME="$entry/home" TMPDIR="$entry/tmp" PATH="$entry/bin:$PATH" ENTRY_APPS="$entry/Applications" \
+        ENTRY_GATE="$entry/gate" ENTRY_RELEASE="$entry/release" DOWNLOAD_MODE="$1" \
+        BRIDGEPLAY_INSTALL_APP="$2" BRIDGEPLAY_NONINTERACTIVE=1 /bin/bash "$entry/Install.command"
+}
+for download in app steam; do
+    install=1
+    if [ "$download" = steam ]; then install=0; fi
+    rc=0
+    (run_entry kill "$install") || rc=$?
+    [ "$rc" = 137 ]
+    output=$(cat "$entry/Applications/download-path")
+    [ "$(cat "$output")" = partial ]
+    # The orphaned curl stub can briefly retain the inherited lock after the shell dies.
+    if [ -f "$scratch/install.lock" ]; then
+        for ((i=0; i<100; i++)); do
+            "$real_helper" lock "$scratch/install.lock" /usr/bin/true && break
+            sleep 0.1
+        done
+    fi
+    rm -f "$entry/Applications/download-reached"
+    if (run_entry retry "$install"); then exit 1; fi
+    [ -f "$entry/Applications/download-reached" ] || { echo "FAIL stale $download scratch was not reclaimed" >&2; exit 1; }
+    [ ! -e "$output" ]
+    [ ! -e "$scratch/work" ]
+    echo "PASS SIGKILL during shell $download download and stale scratch cleanup"
+done
+(run_entry block 1) &
+active=$!
+for ((i=0; i<100; i++)); do
+    [ ! -e "$entry/gate" ] || break
+    sleep 0.1
+done
+output=$(cat "$entry/gate")
+rm -f "$entry/Applications/download-reached"
+rc=0
+(run_entry retry 1) || rc=$?
+result=$(cat "$output")
+touch "$entry/release"
+wait "$active" || true
+[ "$rc" = 1 ]
+[ ! -e "$entry/Applications/download-reached" ]
+[ "$result" = live ]
+[ ! -e "$scratch/work" ]
+echo "PASS a concurrent installer preserves the active download scratch"

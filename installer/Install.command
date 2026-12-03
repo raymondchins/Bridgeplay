@@ -13,8 +13,9 @@ set -uo pipefail
 install_app=${BRIDGEPLAY_INSTALL_APP:-1}
 noninteractive=${BRIDGEPLAY_NONINTERACTIVE:-0}
 
-here="$(cd "$(dirname "$0")" && pwd)"
+here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 replace_helper="$here/replace-tree"
+scratch_root="${TMPDIR:-/tmp}/bridgeplay-installer-$(id -u)"
 support="$HOME/Library/Application Support/bridgeplay"
 caches="$HOME/Library/Caches/bridgeplay"
 # Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to
@@ -111,6 +112,12 @@ replace_tree_locked() {
     "$verify" "$staged" || return 1
     changes=$(/usr/bin/rsync -rlpnci --delete "$source/" "$staged/") || return 1
     [ -z "$changes" ] || return 1
+    if [ "$verify" = verify_app ]; then
+        local running
+        pgrep -qx BridgeplayApp
+        running=$?
+        [ "$running" = 1 ] || return 1
+    fi
     "$replace_helper" publish "$staged" "$target"
 }
 
@@ -153,16 +160,35 @@ app_tmp=""
 # shellcheck disable=SC2329 # runs from the EXIT trap
 cleanup() {
     if [ -n "$steam_mnt" ]; then hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1; fi
-    if [ -n "$steam_tmp" ]; then rm -rf "$steam_tmp"; fi
-    if [ -n "$app_tmp" ]; then rm -rf "$app_tmp"; fi
+    if [ -z "$steam_mnt" ] || [ ! -d "$steam_mnt" ] || rmdir "$steam_mnt"; then
+        rm -rf "$scratch_root/work"
+    fi
     return 0
 }
-trap cleanup EXIT
 
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] || die "Mac ini bukan Apple Silicon (M1/M2/M3/...). Bridgeplay tidak jalan di Mac Intel."
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [ "$major" -ge 26 ] || die "Butuh macOS 26 atau lebih baru (sekarang $(sw_vers -productVersion)). Update macOS dulu."
 [ -w /Applications ] || die "Akun ini tidak bisa menulis ke folder Applications. Login dengan akun admin, lalu jalankan Install.command lagi."
+# The re-executed shell and its download children inherit the scratch lock.
+if [ "$0" != bridgeplay-scratch-locked ]; then
+    mkdir -m 700 "$scratch_root" 2>/dev/null || true
+    [ -d "$scratch_root" ] && [ ! -L "$scratch_root" ] && [ -O "$scratch_root" ] &&
+        [ "$(stat -f %Lp "$scratch_root")" = 700 ] || die "Folder sementara tidak aman."
+    # shellcheck disable=SC2016 # the new shell expands its own argument
+    exec "$replace_helper" lock "$scratch_root/install.lock" \
+        /bin/bash -u -o pipefail -c '. "$1"' bridgeplay-scratch-locked "$here/Install.command"
+fi
+stale_mount="$scratch_root/work/steam/mnt"
+for path in "$scratch_root/work" "$scratch_root/work/steam" "$stale_mount"; do
+    [ ! -L "$path" ] || die "Folder sementara tidak aman."
+done
+if [ -d "$stale_mount" ] && ! rmdir "$stale_mount" 2>/dev/null; then
+    hdiutil detach -quiet "$stale_mount" >/dev/null 2>&1 || die "Installer Steam sebelumnya gagal dilepas."
+    rmdir "$stale_mount" || die "Folder sementara lama tidak bisa dihapus."
+fi
+rm -rf "$scratch_root/work" || die "Folder sementara lama tidak bisa dihapus."
+trap cleanup EXIT
 if [ "$install_app" = 1 ] && [ ! -e /Applications/Bridgeplay.app ]; then
     run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app \
         || die "Salinan Bridgeplay sebelumnya gagal dipulihkan."
@@ -171,7 +197,8 @@ fi
 app_src="$here/Bridgeplay.app"
 if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
     say "Mengunduh Bridgeplay versi terbaru..."
-    app_tmp="$(mktemp -d "${TMPDIR:-/tmp}/bridgeplay-install.XXXXXX")" || die "Folder sementara tidak bisa dibuat."
+    app_tmp="$scratch_root/work/app"
+    mkdir -p "$app_tmp" || die "Folder sementara tidak bisa dibuat."
     curl -fL --retry 3 --connect-timeout 20 -o "$app_tmp/Bridgeplay.zip" "$app_url" \
         || die "Bridgeplay gagal diunduh. Cek koneksi internet, lalu jalankan Install.command lagi."
     ditto -x -k "$app_tmp/Bridgeplay.zip" "$app_tmp" || die "File Bridgeplay yang diunduh rusak. Jalankan Install.command lagi."
@@ -195,7 +222,8 @@ fi
 
 if [ ! -d /Applications/Steam.app ]; then
     say "Steam belum terpasang. Mengunduh installer Steam resmi dari Valve..."
-    steam_tmp="$(mktemp -d "${TMPDIR:-/tmp}/bridgeplay-install.XXXXXX")" || die "Folder sementara tidak bisa dibuat."
+    steam_tmp="$scratch_root/work/steam"
+    mkdir -p "$steam_tmp" || die "Folder sementara tidak bisa dibuat."
     dmg="$steam_tmp/steam.dmg"
     curl -fL --retry 3 --connect-timeout 20 -o "$dmg" "$steam_url" \
         || die "Steam gagal diunduh. Pastikan Mac tersambung ke internet, lalu jalankan Install.command lagi."
@@ -211,7 +239,7 @@ if [ ! -d /Applications/Steam.app ]; then
         die "Steam yang diunduh tidak ditandatangani Valve. Instalasi dibatalkan."
     fi
     ditto "$steam_mnt/Steam.app" /Applications/Steam.app || die "Steam gagal disalin ke Applications."
-    hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1
+    hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1 || die "Installer Steam gagal dilepas."
     steam_mnt=""
     xattr -dr com.apple.quarantine /Applications/Steam.app 2>/dev/null || true
 fi
