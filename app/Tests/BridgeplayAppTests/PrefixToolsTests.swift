@@ -1808,6 +1808,33 @@ struct PrefixToolsTests {
         #expect(try String(contentsOf: file, encoding: .utf8) == "new value")
     }
 
+    @Test("A discard rebuild keeps a write to an open save in the parked prefix", arguments: [false, true])
+    func discardRebuildKeepsWriteToParkedPrefix(closeAfterWrite: Bool) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
+        let runners = dir.appending(path: "runners")
+        let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: runner, to: target)
+        let path = "drive_c/users/crossover/AppData/Roaming/game/save.dat"
+        let handle = try FileHandle(forWritingTo: prefix.pfx.appending(path: path))
+        defer { try? handle.close() }
+
+        let backup = try PrefixTools.recreate(prefix, as: tool, runners: runners, keepBackup: false) { phase in
+            if phase == .finishing {
+                #expect(throws: Never.self) {
+                    try handle.seekToEnd()
+                    try handle.write(contentsOf: Data(" updated".utf8))
+                    if closeAfterWrite { try handle.close() }
+                }
+            }
+        }
+        let kept = try #require(backup).appending(path: path)
+        #expect(try String(contentsOf: kept, encoding: .utf8) == "save updated")
+    }
+
     @Test("A discard rebuild keeps an identical file with a different modification time")
     func discardRebuildKeepsFileModificationTime() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()

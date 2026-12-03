@@ -118,6 +118,7 @@ extension PrefixTools {
         }
 
         progress(.copying)
+        let originalVersions = keepBackup ? nil : entryVersions(in: prefix.pfx)
         let carry = Carry(from: prefix.pfx, to: fresh, wineUser: wineUser)
         carry.userData()
         carry.strayFolders()
@@ -163,11 +164,50 @@ extension PrefixTools {
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
         guard parked else { return nil }
-        guard !discard else {
-            try? fm.removeItem(at: previous)
+        guard discard, let originalVersions,
+              parkedPrefixHasNoOpenFiles(previous),
+              entryVersions(in: previous) == originalVersions else { return previous }
+        do {
+            try fm.removeItem(at: previous)
             return nil
+        } catch {
+            return previous
         }
-        return previous
+    }
+
+    private struct EntryVersion: Equatable {
+        let inode: ino_t
+        let ctimeSeconds: Int
+        let ctimeNanoseconds: Int
+    }
+
+    private static func entryVersions(in root: URL) -> [Data: EntryVersion]? {
+        var complete = true
+        guard let entries = FileManager.default.enumerator(
+            at: root, includingPropertiesForKeys: [], errorHandler: { _, _ in
+                complete = false
+                return false
+            }) else { return nil }
+        let parentLength = root.pathComponents.count
+        var versions: [Data: EntryVersion] = [:]
+        for case let entry as URL in entries {
+            var info = stat()
+            guard lstat(entry.path(percentEncoded: false), &info) == 0 else { return nil }
+            let relative = entry.pathComponents.dropFirst(parentLength).joined(separator: "/")
+            versions[Data(relative.utf8)] = EntryVersion(
+                inode: info.st_ino, ctimeSeconds: info.st_ctimespec.tv_sec,
+                ctimeNanoseconds: info.st_ctimespec.tv_nsec)
+        }
+        return complete ? versions : nil
+    }
+
+    private static func parkedPrefixHasNoOpenFiles(_ root: URL) -> Bool {
+        guard let result = try? Shell.run(
+            "/usr/sbin/lsof", ["-nP", "-t", "+D", root.path(percentEncoded: false)],
+            drainTimeout: .seconds(2), timeout: .seconds(3)
+        ) else { return false }
+        return result.status == 1 && !result.outputLost && !result.timedOut
+            && result.stdout.isEmpty && result.stderr.isEmpty
     }
 
     @discardableResult
