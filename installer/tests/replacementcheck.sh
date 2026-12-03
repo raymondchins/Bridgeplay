@@ -8,7 +8,7 @@ sed -n '/^replace_tree() {/,/^# Valve/{ /^# Valve/!p; }' "${1:-installer/Install
 . "$work/block.sh"
 xcrun clang -Wall -Wextra -Werror installer/replace-tree.c -o "$work/replace-tree"
 export replace_helper="$work/replace-tree"
-export app_tmp="" app_requirement=""
+export app_tmp="" app_requirement="" steam_requirement=""
 export executable=Contents/MacOS/BridgeplayApp
 
 source="$work/new source"
@@ -58,6 +58,7 @@ if [ "$1" = publish ]; then
     case "$mode" in
         checked) kill -KILL "$PPID"; exit ;;
         publish-fails) exit 1 ;;
+        backup-fails) if [[ "$3" == */.Bridgeplay.app.previous ]]; then exit 1; fi ;;
         published)
             "$real_helper" "$@" || exit
             kill -KILL "$PPID"
@@ -105,6 +106,7 @@ same_tree "$old" "$target"
 clean
 echo "PASS refuse publication after Bridgeplay relaunches during staging"
 
+backup="${target%/*}/.Bridgeplay.app.previous"
 for point in stage partial-copy copied checked published cleanup; do
     export mode="$point"
     rc=0
@@ -120,10 +122,39 @@ for point in stage partial-copy copied checked published cleanup; do
     replace_tree "$source" "$target" verify_app
     same_tree "$source" "$target"
     clean
-    rm -rf "$target"
+    same_tree "$old" "$backup"
+    rm -rf "$target" "$backup"
     command ditto "$old" "$target"
     echo "PASS SIGKILL after $point, recovery and idempotent rerun"
 done
+
+mode='backup-fails'
+replace_tree "$source" "$target" verify_app
+same_tree "$source" "$target"
+[ ! -e "$backup" ]
+mode=success
+replace_tree "$source" "$target" verify_app
+same_tree "$old" "$backup"
+clean
+rm -rf "$target" "$backup"
+command ditto "$old" "$target"
+echo "PASS shell backup rotation retries after publication"
+
+# The fixture cannot carry Valve's signing identity. Use the bundle check as the test verifier.
+verify_steam() { verify_app "$1"; }
+steam_target="${target%/*}/Steam.app"
+mode=partial-copy
+rc=0
+replace_tree "$source" "$steam_target" verify_steam || rc=$?
+[ "$rc" = 137 ]
+[ ! -e "$steam_target" ]
+mode=success
+replace_tree "$source" "$steam_target" verify_steam
+same_tree "$source" "$steam_target"
+[ -z "$(find "${steam_target%/*}" -maxdepth 1 -name '.Steam.app.install.??????')" ]
+if replace_tree "$old" "$steam_target" verify_steam; then exit 1; fi
+same_tree "$source" "$steam_target"
+echo "PASS Steam copy SIGKILL leaves no partial app, and retry publishes only when absent"
 
 legacy="${target%/*}/.Bridgeplay.app.install.legacy"
 mkdir -p "$legacy/previous"

@@ -65,15 +65,15 @@ replace_tree() {
 run_tree_locked() (
     local target="$1"
     shift
-    export app_tmp app_requirement replace_helper
-    export -f recover_tree_locked replace_tree_locked verify_app verify_toolkit
+    export app_tmp app_requirement steam_requirement replace_helper
+    export -f recover_tree_locked replace_tree_locked verify_app verify_toolkit verify_steam
     "$replace_helper" lock "${target%/*}/.${target##*/}.install.lock" \
         /bin/bash -u -o pipefail -c '"$@"' replace-tree "$@"
 )
 
 # shellcheck disable=SC2329 # called by the lock helper
 recover_tree_locked() {
-    local target="$1" parent name stale previous=""
+    local target="$1" parent name stale previous="" candidate backup expected
     parent=${target%/*}
     name=${target##*/}
     [ ! -L "$target" ] && { [ ! -e "$target" ] || [ -d "$target" ]; } || return 1
@@ -92,6 +92,21 @@ recover_tree_locked() {
     fi
     for stale in "$parent/.$name.install."??????; do
         [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
+        if [ "$name" = Bridgeplay.app ]; then
+            backup="$parent/.$name.previous"
+            candidate="$stale/$name"
+            if [ -f "$stale/previous-inode" ] && [ -d "$candidate" ] && [ ! -L "$candidate" ]; then
+                expected=$(cat "$stale/previous-inode") || return 1
+                if [ "$(stat -f %i "$candidate")" = "$expected" ]; then
+                    [ ! -L "$backup" ] || return 1
+                    if [ -e "$backup" ]; then app_tmp="" verify_app "$backup" || return 1; fi
+                    "$replace_helper" publish "$candidate" "$backup" || return 1
+                fi
+            elif [ ! -e "$backup" ] && [ ! -L "$backup" ] && [ -d "$stale/previous" ] &&
+                 [ ! -L "$stale/previous" ] && [ -d "$stale/previous/$name" ] && [ ! -L "$stale/previous/$name" ]; then
+                "$replace_helper" restore "$stale/previous/$name" "$backup" || return 1
+            fi
+        fi
         rm -rf "$stale" || return 1
     done
 
@@ -107,12 +122,22 @@ replace_tree_locked() {
     work=$(mktemp -d "$parent/.$name.install.XXXXXX") || return 1
     staged="$work/$name"
     # shellcheck disable=SC2064 # capture the local path before the function returns
-    trap "rm -rf $(printf '%q' "$work")" EXIT
+    trap "recover_tree_locked $(printf '%q' "$target")" EXIT
     ditto "$source" "$staged" || return 1
     "$verify" "$staged" || return 1
     changes=$(/usr/bin/rsync -rlpnci --delete "$source/" "$staged/") || return 1
     [ -z "$changes" ] || return 1
+    if [ "$verify" = verify_steam ]; then
+        "$replace_helper" restore "$staged" "$target"
+        return $?
+    fi
     if [ "$verify" = verify_app ]; then
+        if [ -d "$target" ]; then
+            app_tmp="" verify_app "$target" || return 1
+            changes=$(/usr/bin/rsync -rlpnci --delete "$staged/" "$target/") || return 1
+            [ -n "$changes" ] || return 0
+            stat -f %i "$target" > "$work/previous-inode" || return 1
+        fi
         local running
         pgrep -qx BridgeplayApp
         running=$?
@@ -140,6 +165,11 @@ verify_toolkit() {
     for dll in "$1/wine/x86_64-windows/"{d3d10,d3d11,d3d12,dxgi}.dll; do
         [ -f "$dll" ] && printf 'Wine builtin DLL\0' | cmp -s - <(dd if="$dll" bs=1 skip=64 count=17 2>/dev/null) || return 1
     done
+}
+
+# shellcheck disable=SC2329 # called by replace_tree
+verify_steam() {
+    /usr/bin/codesign --verify --strict -R "$steam_requirement" "$1" 2>/dev/null
 }
 
 # Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
@@ -189,10 +219,16 @@ if [ -d "$stale_mount" ] && ! rmdir "$stale_mount" 2>/dev/null; then
 fi
 rm -rf "$scratch_root/work" || die "Folder sementara lama tidak bisa dihapus."
 trap cleanup EXIT
-if [ "$install_app" = 1 ] && [ ! -e /Applications/Bridgeplay.app ]; then
+if [ "$install_app" = 1 ]; then
     run_tree_locked /Applications/Bridgeplay.app recover_tree_locked /Applications/Bridgeplay.app \
         || die "Salinan Bridgeplay sebelumnya gagal dipulihkan."
 fi
+for stale in /Applications/.Steam.app.install.??????; do
+    [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
+    run_tree_locked /Applications/Steam.app recover_tree_locked /Applications/Steam.app \
+        || die "Salinan sementara Steam gagal dihapus."
+    break
+done
 # An installer from before the app was left out still carries Bridgeplay.app; use it.
 app_src="$here/Bridgeplay.app"
 if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
@@ -235,10 +271,11 @@ if [ ! -d /Applications/Steam.app ]; then
     mkdir "$steam_mnt" || die "Folder sementara tidak bisa dibuat."
     hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$steam_mnt" "$dmg" </dev/null \
         || { steam_mnt=""; die "Installer Steam tidak bisa dibuka."; }
-    if ! codesign --verify --strict -R "$steam_requirement" "$steam_mnt/Steam.app" 2>/dev/null; then
+    if ! verify_steam "$steam_mnt/Steam.app"; then
         die "Steam yang diunduh tidak ditandatangani Valve. Instalasi dibatalkan."
     fi
-    ditto "$steam_mnt/Steam.app" /Applications/Steam.app || die "Steam gagal disalin ke Applications."
+    replace_tree "$steam_mnt/Steam.app" /Applications/Steam.app verify_steam \
+        || die "Steam gagal disalin atau diverifikasi di Applications."
     hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1 || die "Installer Steam gagal dilepas."
     steam_mnt=""
     xattr -dr com.apple.quarantine /Applications/Steam.app 2>/dev/null || true
