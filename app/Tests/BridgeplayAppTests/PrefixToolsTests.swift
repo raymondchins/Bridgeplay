@@ -816,6 +816,7 @@ struct PrefixToolsTests {
             \(Self.wholeSystemRegistry)
             REG
             printf 'fresh userdef' > "$WINEPREFIX/userdef.reg"
+            TZ=UTC touch -t 202601011200 "$WINEPREFIX/drive_c/windows/system32/ntdll.dll" "$WINEPREFIX/system.reg"
             ln -s "\(home.path(percentEncoded: false))" "$WINEPREFIX/drive_c/users/crossover/Documents"
             \(extra)
             \(lock ? "chflags uchg \"$WINEPREFIX\"" : ":")
@@ -862,6 +863,11 @@ struct PrefixToolsTests {
         try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/windows/vcruntime.dll"))
         try Data("fresh".utf8).write(to: prefix.pfx.appending(path: "drive_c/windows/system32/ntdll.dll"))
         try Data((Self.wholeSystemRegistry + "\n").utf8).write(to: prefix.pfx.appending(path: "system.reg"))
+        let date = Date(timeIntervalSince1970: 1_767_268_800)
+        for path in ["drive_c/windows/system32/ntdll.dll", "system.reg"] {
+            try fm.setAttributes([.modificationDate: date],
+                                 ofItemAtPath: prefix.pfx.appending(path: path).path(percentEncoded: false))
+        }
     }
 
     @Test("A launch cannot start while a rebuild is running")
@@ -1800,6 +1806,22 @@ struct PrefixToolsTests {
         #expect(wrote)
         #expect(backup == nil)
         #expect(try String(contentsOf: file, encoding: .utf8) == "new value")
+    }
+
+    @Test("A discard rebuild keeps an identical file with a different modification time")
+    func discardRebuildKeepsFileModificationTime() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let path = "drive_c/windows/system32/ntdll.dll"
+        let date = Date(timeIntervalSince1970: 1_700_000_000)
+        try fm.setAttributes([.modificationDate: date],
+                             ofItemAtPath: prefix.pfx.appending(path: path).path(percentEncoded: false))
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false))
+        let kept = try backup.appending(path: path).resourceValues(forKeys: [.contentModificationDateKey])
+        #expect(kept.contentModificationDate == date)
     }
 
     @Test("A discard rebuild preserves file flags on skipped files")

@@ -496,6 +496,11 @@ private final class Carry {
               original.st_flags == replacement.st_flags,
               original.st_uid == replacement.st_uid, original.st_gid == replacement.st_gid,
               listxattr(path, nil, 0, XATTR_NOFOLLOW) == 0 else { return false }
+        if original.st_mode & S_IFMT == S_IFREG,
+           original.st_mtimespec.tv_sec != replacement.st_mtimespec.tv_sec
+               || original.st_mtimespec.tv_nsec != replacement.st_mtimespec.tv_nsec {
+            return false
+        }
         // Keep the old prefix whenever an ACL or extended attribute needs preserving.
         if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
             acl_free(UnsafeMutableRawPointer(acl))
