@@ -1892,6 +1892,29 @@ struct PrefixToolsTests {
         #expect(try String(contentsOf: kept, encoding: .utf8) == "save at cleanup")
     }
 
+    @Test("A discard keeps the quarantined root when its metadata changes during cleanup")
+    func discardKeepsRootMetadataChange() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix)
+        let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
+        let runners = dir.appending(path: "runners")
+        let target = SupportPaths.clonedRoot(forBuild: tool.build, runners: runners)
+        try FileManager.default.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.moveItem(at: runner, to: target)
+        let attribute = "dev.bridgeplay.discard-test"
+
+        let backup = try PrefixTools.recreate(prefix, as: tool, runners: runners, keepBackup: false) { phase in
+            guard phase == .finishing else { return }
+            #expect(throws: Never.self) {
+                let parked = try #require(PrefixStore.backups(of: prefix).first)
+                #expect(setxattr(parked.path(percentEncoded: false), attribute, "x", 1, 0, XATTR_NOFOLLOW) == 0)
+            }
+        }
+        let path = try #require(backup).path(percentEncoded: false)
+        #expect(getxattr(path, attribute, nil, 0, 0, XATTR_NOFOLLOW) == 1)
+    }
+
     @Test("A discard rebuild keeps an identical file with a different modification time")
     func discardRebuildKeepsFileModificationTime() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()

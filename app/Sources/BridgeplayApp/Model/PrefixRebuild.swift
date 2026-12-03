@@ -188,6 +188,16 @@ extension PrefixTools {
         let mtimeNanoseconds: Int
         let ctimeSeconds: Int
         let ctimeNanoseconds: Int
+
+        init(_ info: stat) {
+            device = info.st_dev
+            inode = info.st_ino
+            size = info.st_size
+            mtimeSeconds = info.st_mtimespec.tv_sec
+            mtimeNanoseconds = info.st_mtimespec.tv_nsec
+            ctimeSeconds = info.st_ctimespec.tv_sec
+            ctimeNanoseconds = info.st_ctimespec.tv_nsec
+        }
     }
 
     private static func entryVersions(in root: URL) -> [Data: EntryVersion]? {
@@ -205,11 +215,7 @@ extension PrefixTools {
             var info = stat()
             guard path.utf8.starts(with: parent.utf8), lstat(path, &info) == 0 else { return nil }
             let relative = path.utf8.dropFirst(parent.utf8.count)
-            versions[Data(relative)] = EntryVersion(
-                device: info.st_dev, inode: info.st_ino, size: info.st_size,
-                mtimeSeconds: info.st_mtimespec.tv_sec, mtimeNanoseconds: info.st_mtimespec.tv_nsec,
-                ctimeSeconds: info.st_ctimespec.tv_sec,
-                ctimeNanoseconds: info.st_ctimespec.tv_nsec)
+            versions[Data(relative)] = EntryVersion(info)
         }
         return complete ? versions : nil
     }
@@ -239,17 +245,51 @@ extension PrefixTools {
     }
 
     private static func discardCheckFailure(
-        in root: URL, original: [Data: EntryVersion]
+        in root: URL, original: [Data: EntryVersion], rootVersion: EntryVersion
     ) -> String? {
-        // Renaming changes the root ctime. The snapshots compare its children.
+        // Scan after lsof so a write that finishes during the query is caught.
+        if let failure = openFileCheckFailure(in: root) { return failure }
         guard let current = entryVersions(in: root) else { return "the parked tree could not be read" }
         if current.count != original.count { return "the parked tree gained or lost entries" }
         if let changed = current.first(where: { original[$0.key] != $0.value }) {
             let path = String(decoding: changed.key, as: UTF8.self)
             return "inode, size, mtime or ctime changed at \(path)"
         }
-        // This gate catches existing descriptors, including open directories.
-        return openFileCheckFailure(in: root)
+        guard versionOfRoot(root) == rootVersion else { return "the parked root directory changed or became unreadable" }
+        return nil
+    }
+
+    private static func versionOfRoot(_ root: URL) -> EntryVersion? {
+        var info = stat()
+        guard lstat(root.path(percentEncoded: false), &info) == 0 else { return nil }
+        return EntryVersion(info)
+    }
+
+    fileprivate static func discardMetadataFailure(_ source: URL, _ target: URL) -> String? {
+        let path = source.path(percentEncoded: false)
+        var original = stat(), replacement = stat()
+        guard lstat(path, &original) == 0,
+              lstat(target.path(percentEncoded: false), &replacement) == 0 else {
+            return "could not stat \(path) or its replacement (errno \(errno))"
+        }
+        if original.st_mode != replacement.st_mode { return "file mode changed at \(path)" }
+        if original.st_flags != replacement.st_flags { return "file flags changed at \(path)" }
+        if original.st_uid != replacement.st_uid || original.st_gid != replacement.st_gid {
+            return "file ownership changed at \(path)"
+        }
+        let attributes = listxattr(path, nil, 0, XATTR_NOFOLLOW)
+        if attributes < 0 { return "could not read extended attributes at \(path) (errno \(errno))" }
+        if attributes > 0 { return "extended attributes need preserving at \(path)" }
+        if original.st_mode & S_IFMT == S_IFREG,
+           original.st_mtimespec.tv_sec != replacement.st_mtimespec.tv_sec
+               || original.st_mtimespec.tv_nsec != replacement.st_mtimespec.tv_nsec {
+            return "file mtime changed at \(path)"
+        }
+        if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
+            acl_free(UnsafeMutableRawPointer(acl))
+            return "an ACL needs preserving at \(path)"
+        }
+        return errno == ENOENT || errno == ENOTSUP ? nil : "could not read the ACL at \(path) (errno \(errno))"
     }
 
     private static func noteRetainedBackup(_ prefix: WinePrefix, because reason: String) {
@@ -271,11 +311,18 @@ extension PrefixTools {
             return previous
         }
 
-        let firstFailure = discardCheckFailure(in: trash, original: original)
+        // Renaming changes the root ctime. Use its post-rename version.
+        guard let rootVersion = versionOfRoot(trash) else {
+            finishing()
+            noteRetainedBackup(prefix, because: "the parked root directory could not be read")
+            return trash
+        }
+        let firstFailure = discardMetadataFailure(trash, prefix.pfx)
+            ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion)
         finishing()
         // An unrelated process that discovers the random path after the checks
         // can still race deletion. The launch lock only excludes our own launches.
-        if let failure = firstFailure ?? discardCheckFailure(in: trash, original: original) {
+        if let failure = firstFailure ?? discardCheckFailure(in: trash, original: original, rootVersion: rootVersion) {
             noteRetainedBackup(prefix, because: failure)
             return trash
         }
@@ -537,14 +584,14 @@ private final class Carry {
     // Leave engine files fresh. Keep the old prefix if an untouched item differs or can't be read.
     func unverifiedContent() -> String? {
         if let unverifiedMetadata { return unverifiedMetadata }
-        if let failure = metadataFailure(old, fresh) { return failure }
+        if let failure = PrefixTools.discardMetadataFailure(old, fresh) { return failure }
         guard let names = try? entries(in: old) else { return "the prefix root could not be read" }
         for name in names.sorted() {
             let source = old.appending(path: name)
             let target = fresh.appending(path: name)
             let type = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType
             if (name == "drive_c" && type == .directory) || (name == "user.reg" && type == .regular) {
-                if let failure = metadataFailure(source, target) { return failure }
+                if let failure = PrefixTools.discardMetadataFailure(source, target) { return failure }
             } else if let failure = contentFailure(source, target) {
                 return failure
             }
@@ -565,7 +612,7 @@ private final class Carry {
         guard let sourceType = try? source.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType,
               let targetType = try? target.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType,
               sourceType == targetType else { return "entry type changed or could not be read at \(src)" }
-        if let failure = metadataFailure(source, target) { return failure }
+        if let failure = PrefixTools.discardMetadataFailure(source, target) { return failure }
         switch sourceType {
         case .directory:
             guard let children = try? entries(in: source) else { return "could not list \(src)" }
@@ -615,35 +662,8 @@ private final class Carry {
         do { try work() } catch { lost.append(source.path(percentEncoded: false)) }
     }
 
-    private func metadataFailure(_ source: URL, _ target: URL) -> String? {
-        let path = source.path(percentEncoded: false)
-        var original = stat(), replacement = stat()
-        guard lstat(path, &original) == 0,
-              lstat(target.path(percentEncoded: false), &replacement) == 0 else {
-            return "could not stat \(path) or its replacement (errno \(errno))"
-        }
-        if original.st_mode != replacement.st_mode { return "file mode changed at \(path)" }
-        if original.st_flags != replacement.st_flags { return "file flags changed at \(path)" }
-        if original.st_uid != replacement.st_uid || original.st_gid != replacement.st_gid {
-            return "file ownership changed at \(path)"
-        }
-        let attributes = listxattr(path, nil, 0, XATTR_NOFOLLOW)
-        if attributes < 0 { return "could not read extended attributes at \(path) (errno \(errno))" }
-        if attributes > 0 { return "extended attributes need preserving at \(path)" }
-        if original.st_mode & S_IFMT == S_IFREG,
-           original.st_mtimespec.tv_sec != replacement.st_mtimespec.tv_sec
-               || original.st_mtimespec.tv_nsec != replacement.st_mtimespec.tv_nsec {
-            return "file mtime changed at \(path)"
-        }
-        if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
-            acl_free(UnsafeMutableRawPointer(acl))
-            return "an ACL needs preserving at \(path)"
-        }
-        return errno == ENOENT || errno == ENOTSUP ? nil : "could not read the ACL at \(path) (errno \(errno))"
-    }
-
     private func noteRecreatedEntry(_ source: URL, at target: URL) {
-        if unverifiedMetadata == nil { unverifiedMetadata = metadataFailure(source, target) }
+        if unverifiedMetadata == nil { unverifiedMetadata = PrefixTools.discardMetadataFailure(source, target) }
     }
 
     private func landing(forProfile profile: URL, under users: URL) -> URL {
