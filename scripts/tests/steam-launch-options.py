@@ -221,7 +221,7 @@ class LaunchOptionsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "config changed"):
                 self.update()
         self.assertEqual(swap.call_count, 2)
-        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertEqual(self.path.read_bytes(), latest)
         self.assertIn(TOKEN.encode(), backup.read_bytes())
 
@@ -256,7 +256,7 @@ class LaunchOptionsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "config changed"):
                 self.update()
         self.assertEqual(self.path.read_bytes(), latest)
-        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
 
     def test_concurrent_edit_restores_a_write_that_races_with_recovery(self):
@@ -278,7 +278,7 @@ class LaunchOptionsTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "config changed"):
                 self.update()
         self.assertEqual(self.path.read_bytes(), latest)
-        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
 
     def test_verification_error_restores_displaced_config(self):
@@ -291,7 +291,7 @@ class LaunchOptionsTests(unittest.TestCase):
             swapped = True
 
         def open_fixture(path, mode):
-            if swapped and ".bak-bridgeplay-" in str(path):
+            if swapped and ".displaced-bridgeplay-" in str(path):
                 raise PermissionError("displaced config cannot be read")
             return open(path, mode)
 
@@ -301,8 +301,30 @@ class LaunchOptionsTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.update()
         self.assertEqual(self.path.read_bytes(), CONFIG)
-        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertIn(TOKEN.encode(), backup.read_bytes())
+
+    def test_partial_write_to_displaced_inode_keeps_an_independent_backup(self):
+        exchange = helper.exchange
+        swapped = False
+        with self.path.open("r+b") as writer:
+            def exchange_then_truncate(staged, path):
+                nonlocal swapped
+                exchange(staged, path)
+                if not swapped:
+                    swapped = True
+                    writer.truncate(0)
+                    writer.write(b"partial")
+                    writer.flush()
+
+            with patch.object(helper, "require_steam_closed"), patch.object(
+                helper, "exchange", exchange_then_truncate
+            ):
+                with self.assertRaisesRegex(ValueError, "config changed"):
+                    self.update()
+        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+        self.assertEqual(backup.read_bytes(), CONFIG)
+        self.assertEqual(self.path.read_bytes(), b"partial")
 
     def test_interrupted_exchange_keeps_the_displaced_config(self):
         exchange = helper.exchange

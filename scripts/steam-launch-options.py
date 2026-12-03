@@ -4,9 +4,9 @@
 usage: steam-launch-options.py <localconfig.vdf> <TOKEN> <appid...>
 
 Edits userdata/<id>/config/localconfig.vdf in place. Run it only while Steam
-is fully closed (Steam rewrites the file on exit). Writes keep a backup beside
-the original. If an edit races with a config change at the swap, the command
-reports the location of the displaced version. An existing token is left alone.
+is fully closed (Steam rewrites the file on exit). Writes keep an independent
+backup and the displaced file beside the config to preserve concurrent writes.
+An existing token is left alone.
 An app with no launch options gets "<TOKEN> %command%".
 
 A token is written with the public 3.0.0 spelling (BRIDGEPLAY_*, ~/.bridgeplay/...)
@@ -148,8 +148,8 @@ def security_metadata(file):
         LIBC.acl_free(ctypes.c_void_p(acl))
 
 
-def stage(path, original, data, info):
-    prefix = os.path.basename(path) + ".bak-bridgeplay-"
+def stage(path, original, data, info, marker):
+    prefix = os.path.basename(path) + marker
     with tempfile.NamedTemporaryFile(dir=os.path.dirname(path), prefix=prefix, delete=False) as file:
         try:
             file.write(data)
@@ -214,11 +214,14 @@ def update(path, token, ids):
 
         require_steam_closed()
         metadata = security_metadata(original)
-        staged = stage(path, original, after, info)
+        staged = stage(path, original, after, info, ".displaced-bridgeplay-")
+        backup = None
         with open(staged, "rb") as replacement:
             published = snapshot(os.fstat(replacement.fileno()))
             try:
                 fcntl.flock(replacement, fcntl.LOCK_EX)
+                # A writer can still hold the original inode after the exchange.
+                backup = stage(path, original, before, info, ".bak-bridgeplay-")
                 current = os.stat(path)
                 if snapshot(info) != snapshot(current) or info.st_ctime_ns != current.st_ctime_ns:
                     raise ValueError("The config changed during the edit. Run the command again.")
@@ -228,8 +231,10 @@ def update(path, token, ids):
                 # A signal can arrive after the exchange but before it returns to Python.
                 if os.path.samestat(os.fstat(replacement.fileno()), os.stat(staged)):
                     os.unlink(staged)
+                    if backup is not None:
+                        os.unlink(backup)
                 raise
-            # The displaced inode is the backup, including writes made just before the swap.
+            versions = f"Original copy at {backup}. Other version at {staged}."
             verification_error = None
             try:
                 with open(staged, "rb") as displaced:
@@ -247,13 +252,13 @@ def update(path, token, ids):
                 try:
                     recover_exchange(staged, path, (published, metadata, after), (original, replacement))
                 except OSError as error:
-                    raise OSError(f"Could not recover the config. Other version at {staged}: {error}") from error
+                    raise OSError(f"Could not recover the config. {versions} {error}") from error
                 if isinstance(verification_error, ValueError):
-                    raise ValueError(f"{verification_error} Both versions were kept; see {staged}") from verification_error
+                    raise ValueError(f"{verification_error} {versions}") from verification_error
                 if verification_error is not None:
-                    raise OSError(f"Could not verify the config. Both versions were kept; see {staged}") from verification_error
-                raise ValueError(f"The config changed during the edit. Both versions were kept; see {staged}")
-    return done, staged
+                    raise OSError(f"Could not verify the config. {versions}") from verification_error
+                raise ValueError(f"The config changed during the edit. {versions}")
+    return done, backup
 
 
 def main():
