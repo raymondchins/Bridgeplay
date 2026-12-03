@@ -16,7 +16,10 @@ xcrun swiftc -swift-version 6 \
     "$repo_root"/installer/tests/native-installer-core-smoke.swift \
     -o "$work_dir/native-installer-core-smoke"
 
-"$work_dir/native-installer-core-smoke" "$work_dir/fixtures"
+xcrun clang -Wall -Wextra -Werror -dynamiclib "$repo_root/installer/tests/kill-swap.c" -o "$work_dir/kill-swap.dylib"
+BRIDGEPLAY_TEST_SWAP_HOOK="$work_dir/kill-swap.dylib" "$work_dir/native-installer-core-smoke" "$work_dir/fixtures"
+CFFIXED_USER_HOME="$work_dir" python3 "$repo_root/installer/tests/download-server.py" \
+    "$work_dir/native-installer-core-smoke" "$work_dir/downloads"
 
 python3 - "$repo_root" <<'PY'
 import json

@@ -1,3 +1,4 @@
+import Darwin
 import Foundation
 
 /// Apple's Game Porting Toolkit, DXMT, DXVK and the default configs (not WineCX, which the
@@ -86,21 +87,34 @@ public struct InstallerComponents: Sendable, Equatable {
                          progress: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) async throws -> URL {
         var request = URLRequest(url: archiveURL)
         request.timeoutInterval = 60
+        let fm = FileManager.default
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        let descriptor = open(directory.path, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard descriptor >= 0 else { throw InstallerError.invalidDestination }
+        defer { close(descriptor) }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else { throw InstallerError.installLocked }
+
+        let staging = directory.appending(path: ".bridgeplay-components-download", directoryHint: .isDirectory)
+        do { try fm.removeItem(at: staging) }
+        catch let error as CocoaError where error.code == .fileNoSuchFile {}
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+
         let temporary: URL, response: URLResponse
-        do { (temporary, response) = try await InstallerFileDownload.run(request, total: length, control: control, progress: progress) }
-        catch is CancellationError { throw CancellationError() }
-        catch { throw InstallerError.networkFailure(error.localizedDescription) }
-        let archive = directory.appending(path: "Bridgeplay-Installer.zip")
         do {
-            guard archiveURL.isFileURL || [200, 206].contains((response as? HTTPURLResponse)?.statusCode) else { throw InstallerError.invalidRelease }
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            try? FileManager.default.removeItem(at: archive)
-            try FileManager.default.moveItem(at: temporary, to: archive)
-            try verify(archive)
-        } catch {
-            try? FileManager.default.removeItem(at: temporary)
-            try? FileManager.default.removeItem(at: archive)
-            throw error
+            (temporary, response) = try await InstallerFileDownload.run(
+                request, total: length, control: control, temporaryDirectory: staging, progress: progress
+            )
+        } catch is CancellationError { throw CancellationError() }
+        catch { throw InstallerError.networkFailure(error.localizedDescription) }
+        guard archiveURL.isFileURL || [200, 206].contains((response as? HTTPURLResponse)?.statusCode)
+        else { throw InstallerError.invalidRelease }
+        try verify(temporary)
+        try Task.checkCancellation()
+
+        let archive = directory.appending(path: "Bridgeplay-Installer.zip")
+        guard rename(temporary.path, archive.path) == 0 else {
+            throw InstallerError.writeFailure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO).localizedDescription)
         }
         return archive
     }
@@ -109,13 +123,21 @@ public struct InstallerComponents: Sendable, Equatable {
     /// swap_asset). A download in that gap 404s or fails its check: fetch the .sig again and retry.
     public func downloadAcrossRelease(to directory: URL, attempts: Int = 3, control: InstallerDownloadControl? = nil,
                                       progress: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) async throws -> URL {
+        try await downloadAcrossRelease(to: directory, attempts: attempts, control: control, progress: progress) {
+            try await Task.sleep(for: .seconds(10))
+            return try await Self.latest()
+        }
+    }
+
+    func downloadAcrossRelease(to directory: URL, attempts: Int, control: InstallerDownloadControl? = nil,
+                               progress: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in },
+                               refresh: () async throws -> InstallerComponents) async throws -> URL {
         var components = self
         for attempt in 1... {
             do { return try await components.download(to: directory, control: control, progress: progress) }
             catch let error as InstallerError where attempt < attempts && error.mayBeReleaseSwap {
                 InstallerLog.write("Components \(error), fetching the signature again, try \(attempt + 1) of \(attempts)")
-                try await Task.sleep(for: .seconds(10))
-                components = try await Self.latest()
+                components = try await refresh()
             }
         }
         fatalError("unreachable")

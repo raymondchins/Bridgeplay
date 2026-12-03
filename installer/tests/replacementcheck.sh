@@ -1,73 +1,161 @@
 #!/bin/bash
 set -eu
 
-work=$(mktemp -d)
-trap 'rm -rf "$work"' EXIT
+work=$(command mktemp -d "${TMPDIR:-/tmp}/bridgeplay-replacement.XXXXXX")
+trap 'chmod -R u+w "$work"; rm -rf "$work"' EXIT
 sed -n '/^replace_tree() (/,/^# Valve/{ /^# Valve/!p; }' "${1:-installer/Install.command}" > "$work/block.sh"
-# shellcheck disable=SC1091 # block.sh is cut out of Install.command above
+# shellcheck disable=SC1091
 . "$work/block.sh"
-say() { :; }
+xcrun clang -Wall -Wextra -Werror installer/replace-tree.c -o "$work/replace-tree"
+export replace_helper="$work/replace-tree"
+export app_tmp="" app_requirement=""
+export executable=Contents/MacOS/BridgeplayApp
 
-source="$work/source"
-target="$work/Applications/Bridgeplay.app"
-export app_tmp=""
-executable=Contents/MacOS/BridgeplayApp
-mkdir -p "$source/Contents/MacOS" "$target"
-printf new > "$source/$executable"
-chmod +x "$source/$executable"
-/usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.bridgeplay.Bridgeplay' \
-    -c 'Add :CFBundleExecutable string BridgeplayApp' "$source/Contents/Info.plist" >/dev/null
-printf old > "$target/file"
+source="$work/new source"
+old="$work/old source"
+target="$work/Fake Applications/Bridgeplay.app"
+make_app() {
+    mkdir -p "$1/Contents/MacOS"
+    printf '%s' "$2" > "$1/$executable"
+    printf '%s' "$2" > "$1/Contents/$2 only"
+    ln -s "MacOS/BridgeplayApp" "$1/Contents/link"
+    chmod +x "$1/$executable"
+    /usr/libexec/PlistBuddy -c 'Add :CFBundleIdentifier string com.bridgeplay.Bridgeplay' \
+        -c 'Add :CFBundleExecutable string BridgeplayApp' "$1/Contents/Info.plist" >/dev/null
+}
+make_app "$source" new
+make_app "$old" old
+mkdir -p "${target%/*}"
+command ditto "$old" "$target"
 
+checkpoint() {
+    if [ "${mode:-}" = "$1" ]; then kill -KILL "$$"; fi
+}
+mktemp() {
+    local path
+    path=$(command mktemp "$@") || return 1
+    # The command substitution has the transaction shell's $$ on Bash 3.2.
+    checkpoint stage
+    printf '%s\n' "$path"
+}
 ditto() {
     mkdir -p "$2"
-    case "$mode" in
+    if [ "${mode:-}" = partial-copy ]; then
+        printf partial > "$2/incomplete"
+        checkpoint partial-copy
+    fi
+    case "${mode:-}" in
         partial) return 1 ;;
         corrupt) command ditto "$@" && printf 'bad' > "$2/$executable" ;;
         permissions) command ditto "$@" && chmod -x "$2/$executable" ;;
-        *) command ditto "$@" ;;
+        *) command ditto "$@" && checkpoint copied ;;
     esac
 }
+export real_helper="$replace_helper"
+cat > "$work/publish-wrapper" <<'WRAPPER'
+#!/bin/bash
+if [ "$1" = publish ]; then
+    case "$mode" in
+        checked) kill -KILL "$PPID"; exit ;;
+        publish-fails) exit 1 ;;
+        published)
+            "$real_helper" "$@" || exit
+            kill -KILL "$PPID"
+            exit ;;
+    esac
+fi
+exec "$real_helper" "$@"
+WRAPPER
+chmod +x "$work/publish-wrapper"
+replace_helper="$work/publish-wrapper"
+rm() {
+    case "$*" in
+        *install.??????) checkpoint cleanup ;;
+    esac
+    command rm "$@"
+}
+export -f checkpoint mktemp ditto rm
 
-mv() {
-    if [ "$mode" = publish-fails ] && [[ "$2" == */.Bridgeplay.app.install.*/Bridgeplay.app && "$2" != */previous/Bridgeplay.app ]]; then
-        return 1
-    fi
-    command mv "$@"
+same_tree() {
+    local changes
+    changes=$(/usr/bin/rsync -rlpnci --delete "$1/" "$2/")
+    [ -d "$2" ] && [ -z "$changes" ]
+}
+clean() {
+    local entries
+    entries=$(find "${target%/*}" -maxdepth 1 -name '.Bridgeplay.app.install.??????')
+    [ -z "$entries" ]
 }
 
 for mode in partial corrupt permissions publish-fails; do
-    if replace_tree "$source" "$target" verify_app; then
-        echo "replacement unexpectedly succeeded: $mode" >&2
-        exit 1
-    fi
-    [ "$(cat "$target/file")" = old ]
+    export mode
+    if replace_tree "$source" "$target" verify_app; then exit 1; fi
+    same_tree "$old" "$target"
+    clean
+    echo "PASS $mode"
 done
 
-mode=success
+for point in stage partial-copy copied checked published cleanup; do
+    export mode="$point"
+    rc=0
+    replace_tree "$source" "$target" verify_app || rc=$?
+    [ "$rc" = 137 ]
+    expected="$old"
+    if [ "$point" = published ] || [ "$point" = cleanup ]; then expected="$source"; fi
+    same_tree "$expected" "$target"
+    mode=success
+    replace_tree "$source" "$target" verify_app
+    same_tree "$source" "$target"
+    clean
+    replace_tree "$source" "$target" verify_app
+    same_tree "$source" "$target"
+    clean
+    rm -rf "$target"
+    command ditto "$old" "$target"
+    echo "PASS SIGKILL after $point, recovery and idempotent rerun"
+done
+
+legacy="${target%/*}/.Bridgeplay.app.install.legacy"
+mkdir -p "$legacy/previous"
+mv "$target" "$legacy/previous/"
+replace_tree "$work/missing" "$target" verify_app && exit 1
+same_tree "$old" "$target"
+clean
+echo "PASS recover old two-rename staging after missing source"
+
 mkdir "$work/empty"
 for verify in verify_app verify_toolkit; do
-    if replace_tree "$work/empty" "$target" "$verify"; then
-        echo "empty replacement unexpectedly accepted: $verify" >&2
-        exit 1
-    fi
-    [ "$(cat "$target/file")" = old ]
+    if replace_tree "$work/empty" "$target" "$verify"; then exit 1; fi
+    same_tree "$old" "$target"
+    clean
+    echo "PASS reject empty payload for $verify"
 done
-replace_tree "$source" "$target" verify_app
-[ "$(cat "$target/$executable")" = new ]
-[ "$(cat "$work"/Applications/.Bridgeplay.app.install.*/previous/Bridgeplay.app/file)" = old ]
+
+chmod u-w "${target%/*}"
+if replace_tree "$source" "$target" verify_app; then exit 1; fi
+same_tree "$old" "$target"
+chmod u+w "${target%/*}"
+echo "PASS read-only destination parent"
+
+rm -rf "$target"
+ln -s "$old" "$target"
+if replace_tree "$source" "$target" verify_app; then exit 1; fi
+[ -L "$target" ]
+rm "$target"
+touch "$target"
+if replace_tree "$source" "$target" verify_app; then exit 1; fi
+[ -f "$target" ]
+rm "$target"
+echo "PASS reject symlink and regular-file destinations"
 
 toolkit="$work/toolkit"
 mkdir -p "$toolkit/external/D3DMetal.framework" "$toolkit/wine/x86_64-windows"
 printf framework > "$toolkit/external/D3DMetal.framework/D3DMetal"
 printf shared > "$toolkit/external/libd3dshared.dylib"
-if verify_toolkit "$toolkit"; then
-    echo "toolkit without Wine forwarders unexpectedly accepted" >&2
-    exit 1
-fi
+if verify_toolkit "$toolkit"; then exit 1; fi
 for dll in "$toolkit/wine/x86_64-windows/"{d3d10,d3d11,d3d12,dxgi}.dll; do
     printf '%064dWine builtin DLL\0' 0 > "$dll"
 done
-replace_tree "$toolkit" "$work/Applications/gptk" verify_toolkit
-verify_toolkit "$work/Applications/gptk"
-echo "replacementcheck: ok"
+replace_tree "$toolkit" "$work/Fake Applications/gptk" verify_toolkit
+verify_toolkit "$work/Fake Applications/gptk"
+echo "PASS fresh toolkit publication and required forwarders"

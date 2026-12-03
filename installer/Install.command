@@ -14,6 +14,7 @@ install_app=${BRIDGEPLAY_INSTALL_APP:-1}
 noninteractive=${BRIDGEPLAY_NONINTERACTIVE:-0}
 
 here="$(cd "$(dirname "$0")" && pwd)"
+replace_helper="$here/replace-tree"
 support="$HOME/Library/Application Support/bridgeplay"
 caches="$HOME/Library/Caches/bridgeplay"
 # Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to
@@ -56,32 +57,49 @@ die()  {
     exit 1
 }
 
-# Stage beside the destination so publishing and restoring are same-volume renames.
-# Keep the previous copy even if the installer is interrupted during publication.
 replace_tree() (
-    local source="$1" target="$2" verify="$3" parent name work staged previous changes
+    local target="$2"
+    export app_tmp app_requirement replace_helper
+    export -f replace_tree_locked verify_app verify_toolkit
+    "$replace_helper" lock "${target%/*}/.${target##*/}.install.lock" \
+        /bin/bash -u -o pipefail -c 'replace_tree_locked "$@"' replace-tree "$@"
+)
+
+# Stage beside the destination so the kernel can publish the complete tree atomically.
+# shellcheck disable=SC2329 # called by the lock helper
+replace_tree_locked() {
+    local source="$1" target="$2" verify="$3" parent name work staged stale previous="" changes
     parent=${target%/*}
     name=${target##*/}
+    [ ! -L "$target" ] && { [ ! -e "$target" ] || [ -d "$target" ]; } || return 1
+
+    for stale in "$parent/.$name.install."??????; do
+        [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
+        if [ ! -e "$target" ] && [ -d "$stale/previous" ] && [ ! -L "$stale/previous" ] &&
+            [ -e "$stale/previous/$name" ]; then
+            [ -z "$previous" ] && [ ! -L "$stale/previous/$name" ] || return 1
+            previous="$stale/previous/$name"
+        fi
+    done
+    if [ -n "$previous" ]; then
+        # Earlier installers moved the old tree aside before publication.
+        "$replace_helper" restore "$previous" "$target" || return 1
+    fi
+    for stale in "$parent/.$name.install."??????; do
+        [ -d "$stale" ] && [ ! -L "$stale" ] && [ -O "$stale" ] || continue
+        rm -rf "$stale" || return 1
+    done
+
     work=$(mktemp -d "$parent/.$name.install.XXXXXX") || return 1
     staged="$work/$name"
-    previous="$work/previous"
-    trap 'rm -rf "$staged"; rmdir "$previous" "$work" 2>/dev/null || true' EXIT
+    # shellcheck disable=SC2064 # capture the local path before the function returns
+    trap "rm -rf $(printf '%q' "$work")" EXIT
     ditto "$source" "$staged" || return 1
     "$verify" "$staged" || return 1
     changes=$(/usr/bin/rsync -rlpnci --delete "$source/" "$staged/") || return 1
     [ -z "$changes" ] || return 1
-    if [ -e "$target" ] || [ -L "$target" ]; then
-        mkdir "$previous" || return 1
-        say "Salinan sebelumnya: $previous/$name"
-        mv -f "$target" "$previous/" || return 1
-    fi
-    if ! mv -f "$staged" "$parent/"; then
-        if [ ! -e "$target" ] && [ ! -L "$target" ] && { [ -e "$previous/$name" ] || [ -L "$previous/$name" ]; }; then
-            mv -f "$previous/$name" "$parent/"
-        fi
-        return 1
-    fi
-)
+    "$replace_helper" publish "$staged" "$target"
+}
 
 # shellcheck disable=SC2329 # called by replace_tree
 verify_app() {
@@ -136,7 +154,7 @@ major="$(sw_vers -productVersion | cut -d. -f1)"
 app_src="$here/Bridgeplay.app"
 if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
     say "Mengunduh Bridgeplay versi terbaru..."
-    app_tmp="$(mktemp -d)"
+    app_tmp="$(mktemp -d)" || die "Folder sementara tidak bisa dibuat."
     curl -fL --retry 3 --connect-timeout 20 -o "$app_tmp/Bridgeplay.zip" "$app_url" \
         || die "Bridgeplay gagal diunduh. Cek koneksi internet, lalu jalankan Install.command lagi."
     ditto -x -k "$app_tmp/Bridgeplay.zip" "$app_tmp" || die "File Bridgeplay yang diunduh rusak. Jalankan Install.command lagi."

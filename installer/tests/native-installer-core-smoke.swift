@@ -8,9 +8,24 @@ struct NativeInstallerCoreSmoke {
         string: "https://github.com/raymondchins/Bridgeplay/releases/download/v3.5.0/Bridgeplay.zip"
     )!
 
-    static func main() {
+    static func main() async {
         do {
-            try run()
+            if CommandLine.arguments.dropFirst().first == "--crash-native" {
+                let root = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
+                let archiveRoot = root.appending(path: "archive")
+                try FileManager.default.createDirectory(at: archiveRoot, withIntermediateDirectories: false)
+                let (release, archive) = try makeSignedArchive(
+                    in: archiveRoot, build: "35", version: "3.5.0", key: .init()
+                )
+                try InstallerService(destination: root.appending(path: "Bridgeplay.app"), ensureAppIsClosed: {})
+                    .install(release: release, archive: archive)
+            } else if CommandLine.arguments.count >= 3 {
+                try await testFailedDownloads(root: URL(fileURLWithPath: CommandLine.arguments[1]),
+                                              server: URL(string: CommandLine.arguments[2])!,
+                                              interrupt: CommandLine.arguments.count == 4)
+            } else {
+                try run()
+            }
         } catch {
             fputs("FAIL: \(error)\n", stderr)
             exit(EXIT_FAILURE)
@@ -49,9 +64,87 @@ struct NativeInstallerCoreSmoke {
         try testRollback(release: release35, archive: archive35, root: root)
         try testBackupRecovery(release: release35, root: root)
         try testDanglingSymlink(root: root)
+        try testInterruptedSwap(release: release35, archive: archive35, root: root)
 
         print("PASS isolated fresh install, update detection, user-data preservation, backup recovery, rollback, lock, and destination checks")
         print("PASS all native installer core smoke checks")
+    }
+
+    private static func testInterruptedSwap(release: InstallerRelease, archive: URL, root: URL) throws {
+        guard let hook = ProcessInfo.processInfo.environment["BRIDGEPLAY_TEST_SWAP_HOOK"] else {
+            throw SmokeFailure("Missing native swap hook")
+        }
+        for (point, expectedBuild) in [("before", "34"), ("after", "35")] {
+            let parent = root.appending(path: "crash \(point)")
+            let destination = parent.appending(path: "Bridgeplay.app")
+            let backup = parent.appending(path: ".Bridgeplay.app.previous")
+            try writeSignedApp(at: destination, version: "3.4.0", build: "34")
+            try writeSignedApp(at: backup, version: "3.3.0", build: "33")
+
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+            child.arguments = ["--crash-native", parent.path]
+            var environment = ProcessInfo.processInfo.environment
+            environment["DYLD_INSERT_LIBRARIES"] = hook
+            environment["BRIDGEPLAY_TEST_SWAP_TARGET"] = parent.resolvingSymlinksInPath()
+                .appending(path: "Bridgeplay.app").path
+            environment["BRIDGEPLAY_TEST_SWAP_POINT"] = point
+            child.environment = environment
+            try child.run()
+            child.waitUntilExit()
+            try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
+                        "Native publication child was killed \(point) swap")
+            try require(try installedBuild(at: destination) == expectedBuild, "Destination remains intact")
+            try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", destination.path])
+            try require(try installedBuild(at: backup) == "33", "The known-good backup remains intact")
+            try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
+
+            let service = InstallerService(destination: destination, ensureAppIsClosed: {})
+            if try !service.state(for: release).isCurrent {
+                try service.install(release: release, archive: archive)
+            }
+            for _ in 1...2 {
+                let state = try service.state(for: release)
+                try require(state.isCurrent, "Rerun finishes native install")
+                let entries = try FileManager.default.contentsOfDirectory(atPath: parent.path)
+                try require(!entries.contains { $0.hasPrefix(".BridgeplayInstaller-") }, "Rerun removes native staging")
+            }
+            print("PASS native SIGKILL \(point) swap, backup preservation and idempotent retry")
+        }
+    }
+
+    private static func testFailedDownloads(root: URL, server: URL, interrupt: Bool) async throws {
+        let fm = FileManager.default
+        let key = Curve25519.Signing.PrivateKey()
+        let payload = Data(String(repeating: "fixture", count: 8192).utf8)
+        let signature = try key.signature(for: payload).base64EncodedString()
+        for (path, expectedRefreshes) in [("error", 2), ("short", 2), ("drop", 0)] {
+            var components = try InstallerComponents(signatureFile: "\(signature) \(payload.count)",
+                                                     verificationKey: key.publicKey.rawRepresentation)
+            components.archiveURL = server.appending(path: interrupt ? "interrupt" : path)
+            let work = root.appending(path: path)
+            try fm.createDirectory(at: work, withIntermediateDirectories: true)
+            let archive = work.appending(path: "Bridgeplay-Installer.zip")
+            if !fm.fileExists(atPath: archive.path) { try payload.write(to: archive) }
+            var refreshes = 0
+            do {
+                _ = try await components.downloadAcrossRelease(to: work, attempts: 3) {
+                    refreshes += 1
+                    return components
+                }
+                throw SmokeFailure("Incomplete download was accepted: \(path)")
+            } catch let error as InstallerError {
+                switch (path, error) {
+                case ("error", .invalidRelease), ("short", .invalidArchiveLength), ("drop", .networkFailure): break
+                default: throw error
+                }
+            }
+            try require(refreshes == expectedRefreshes, "Release retry count for \(path)")
+            try require(try Data(contentsOf: archive) == payload, "Failed download preserves the prior archive")
+            try require(try fm.contentsOfDirectory(atPath: work.path) == [archive.lastPathComponent],
+                        "Failed download removes staging")
+            print("PASS \(path): retry limit, archive preservation, and staging cleanup")
+        }
     }
 
     private static func testAppcastValidation() throws {
@@ -195,7 +288,7 @@ struct NativeInstallerCoreSmoke {
         let service = InstallerService(destination: destination, ensureAppIsClosed: {})
         try require(try service.state(for: release) == .notInstalled, "new-install detection")
 
-        let save = directory.appending(path: "saves/slot.sav")
+        let save = directory.appending(path: "Application Support/bridgeplay/prefixes/123/pfx/drive_c/users/crossover/AppData/Roaming/Game/save.dat")
         let config = directory.appending(path: "Application Support/bridgeplay/gamefixes/default.conf")
         try FileManager.default.createDirectory(at: save.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -250,6 +343,19 @@ struct NativeInstallerCoreSmoke {
         let previousApp = updateDirectory.appending(path: ".Bridgeplay.app.previous", directoryHint: .isDirectory)
         try require(try installedBuild(at: updateDestination) == "35", "update installs offered build")
         try require(try installedBuild(at: previousApp) == "34", "update retains previous signed build")
+        let stale = updateDirectory.appending(path: ".BridgeplayInstaller-\(UUID().uuidString)")
+        let retired = updateDirectory.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
+        for entry in [stale, retired] {
+            try FileManager.default.createDirectory(at: entry, withIntermediateDirectories: false)
+        }
+        for _ in 1...2 {
+            let state = try updateService.state(for: release)
+            try require(state.isCurrent, "Interrupted cleanup leaves the published app current")
+            try require(try installedBuild(at: previousApp) == "34", "Cleanup preserves the recovery app")
+            try require([stale, retired].allSatisfy { !FileManager.default.fileExists(atPath: $0.path) },
+                        "Current install clears writable staging and retired backups")
+        }
+        print("PASS current native app cleans stale staging and retired backup on retry")
 
         let unrelatedDirectory = root.appending(path: "unrelated-app", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: unrelatedDirectory, withIntermediateDirectories: true)
