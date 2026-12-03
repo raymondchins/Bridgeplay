@@ -54,7 +54,7 @@ class LaunchOptionsTests(unittest.TestCase):
         before = self.path.stat()
         with patch.object(helper, "require_steam_closed") as guard:
             done, backup = self.update()
-            self.assertEqual(guard.call_count, 2)
+            self.assertEqual(guard.call_count, 3)
             expected = CONFIG.replace(b"%command%", b"BRIDGEPLAY_TEST=1 %command%")
             self.assertEqual(self.path.read_bytes(), expected)
             self.assertEqual(done, {"480"})
@@ -117,6 +117,26 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.update()
         self.assertEqual(self.path.read_bytes(), CONFIG)
         self.assertFalse(list(self.path.parent.glob(".localconfig.*")))
+
+    def test_steam_starting_at_swap_restores_original(self):
+        exchange = helper.exchange
+        running = False
+
+        def start_steam_then_exchange(staged, path):
+            nonlocal running
+            running = True
+            exchange(staged, path)
+
+        def check_steam():
+            if running:
+                raise ValueError("Steam started")
+
+        with patch.object(helper, "require_steam_closed", check_steam), patch.object(
+            helper, "exchange", start_steam_then_exchange
+        ):
+            with self.assertRaisesRegex(ValueError, "Steam started"):
+                self.update()
+        self.assertEqual(self.path.read_bytes(), CONFIG)
 
     def test_refuses_to_overwrite_config_changed_during_staging(self):
         latest = CONFIG + b"\r\n"

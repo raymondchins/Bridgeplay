@@ -206,10 +206,10 @@ def update(path, token, ids):
             published = snapshot(os.fstat(replacement.fileno()))
             try:
                 fcntl.flock(replacement, fcntl.LOCK_EX)
-                require_steam_closed()
                 current = os.stat(path)
                 if snapshot(info) != snapshot(current) or info.st_ctime_ns != current.st_ctime_ns:
                     raise ValueError("The config changed during the edit. Run the command again.")
+                require_steam_closed()
                 exchange(staged, path)
             except BaseException:
                 # A signal can arrive after the exchange but before it returns to Python.
@@ -222,7 +222,12 @@ def update(path, token, ids):
                 with open(staged, "rb") as displaced:
                     unchanged = (snapshot(info) == snapshot(os.fstat(displaced.fileno()))
                                  and before == displaced.read() and metadata == security_metadata(displaced))
-            except OSError as error:
+                with open(path, "rb") as live:
+                    verified = (snapshot(os.fstat(live.fileno())) == published and live.read() == after
+                                and security_metadata(live) == metadata and snapshot(os.stat(path)) == published)
+                require_steam_closed()
+                unchanged = unchanged and verified
+            except (OSError, ValueError) as error:
                 unchanged = False
                 verification_error = error
             if not unchanged:
@@ -230,6 +235,8 @@ def update(path, token, ids):
                     recover_exchange(staged, path, published)
                 except OSError as error:
                     raise OSError(f"Could not recover the config. Other version at {staged}: {error}") from error
+                if isinstance(verification_error, ValueError):
+                    raise ValueError(f"{verification_error} Both versions were kept; see {staged}") from verification_error
                 if verification_error is not None:
                     raise OSError(f"Could not verify the config. Both versions were kept; see {staged}") from verification_error
                 raise ValueError(f"The config changed during the edit. Both versions were kept; see {staged}")
