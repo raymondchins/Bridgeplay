@@ -182,36 +182,56 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertIsNotNone(backup)
         self.assertEqual(self.path.read_bytes(), original)
 
-    def test_steam_starting_at_swap_refuses_further_writes(self):
-        exchange = helper.exchange
-        running = False
+    def test_late_steam_start_leaves_complete_live_config_and_intact_original(self):
+        for point in ("initial", "before swap", "during swap", "after swap"):
+            with self.subTest(point=point), tempfile.TemporaryDirectory(dir=self.path.parent) as folder:
+                path = Path(folder) / "localconfig.vdf"
+                path.write_bytes(CONFIG)
+                exchange = helper.exchange
+                checks = 0
+                swaps = 0
 
-        def start_steam_then_exchange(staged, path):
-            nonlocal running
-            running = True
-            exchange(staged, path)
+                def check_steam():
+                    nonlocal checks
+                    checks += 1
+                    if (point == "initial" and checks == 1
+                            or point == "before swap" and checks == 2
+                            or point == "during swap" and swaps == 1
+                            or point == "after swap" and checks == 3):
+                        raise ValueError("Steam started")
 
-        def check_steam():
-            if running:
-                raise ValueError("Steam started")
+                def track_exchange(staged, live):
+                    nonlocal swaps
+                    swaps += 1
+                    exchange(staged, live)
 
-        with patch.object(helper, "require_steam_closed", check_steam), patch.object(
-            helper, "exchange", side_effect=start_steam_then_exchange
-        ) as swap:
-            with self.assertRaisesRegex(ValueError, "Steam started"):
-                self.update()
-        self.assertEqual(swap.call_count, 1)
-        backup, = self.path.parent.glob("*.bak-bridgeplay-*")
-        self.assertEqual(backup.read_bytes(), CONFIG)
+                with patch.object(helper, "require_steam_closed", check_steam), patch.object(
+                    helper, "exchange", track_exchange
+                ):
+                    with self.assertRaisesRegex(ValueError, "Steam started"):
+                        helper.update(path, TOKEN, {"480"})
+                self.assertEqual(path.read_bytes(), CONFIG)
+                if point in ("during swap", "after swap"):
+                    self.assertEqual(swaps, 2)
+                    backup, = path.parent.glob("*.bak-bridgeplay-*")
+                    self.assertEqual(backup.read_bytes(), CONFIG)
+                    edited, = path.parent.glob("*.rollback-bridgeplay-*")
+                    self.assertEqual(edited.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
+                else:
+                    self.assertEqual(swaps, 0)
+                    self.assertEqual(list(path.parent.iterdir()), [path])
 
     def test_refuses_to_overwrite_config_changed_during_staging(self):
         latest = CONFIG + b"\r\n"
 
-        def change_config():
-            self.path.write_bytes(latest)
+        publish = helper.publish_backup
 
-        with patch.object(helper, "require_steam_closed") as guard:
-            guard.side_effect = lambda: change_config() if guard.call_count == 2 else None
+        def change_config(*args):
+            backup = publish(*args)
+            self.path.write_bytes(latest)
+            return backup
+
+        with patch.object(helper, "require_steam_closed"), patch.object(helper, "publish_backup", change_config):
             with self.assertRaisesRegex(ValueError, "config changed"):
                 self.update()
         self.assertEqual(self.path.read_bytes(), latest)
@@ -243,8 +263,8 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.update()
         self.assertEqual(swap.call_count, 2)
         backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
-        self.assertEqual(self.path.read_bytes(), latest)
-        self.assertIn(TOKEN.encode(), backup.read_bytes())
+        self.assertEqual(self.path.read_bytes(), CONFIG)
+        self.assertEqual(backup.read_bytes(), latest)
 
     def test_live_config_and_backup_keep_extended_attributes_and_acl(self):
         subprocess.run(["/usr/bin/xattr", "-w", "dev.bridgeplay.config", "metadata", self.path], check=True)
@@ -280,7 +300,7 @@ class LaunchOptionsTests(unittest.TestCase):
         backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
 
-    def test_concurrent_edit_restores_a_write_that_races_with_recovery(self):
+    def test_concurrent_edit_preserves_a_write_that_races_with_recovery(self):
         first = self.path.with_name("steam-first.vdf")
         first.write_bytes(CONFIG + b"\r\n")
         later = self.path.with_name("steam-later.vdf")
@@ -298,11 +318,13 @@ class LaunchOptionsTests(unittest.TestCase):
         with patch.object(helper, "require_steam_closed"), patch.object(helper, "exchange", write_before_swap):
             with self.assertRaisesRegex(ValueError, "config changed"):
                 self.update()
-        self.assertEqual(self.path.read_bytes(), latest)
+        self.assertEqual(self.path.read_bytes(), CONFIG)
+        displaced_during_rollback, = self.path.parent.glob("*.rollback-bridgeplay-*")
+        self.assertEqual(displaced_during_rollback.read_bytes(), latest)
         backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
         self.assertEqual(backup.read_bytes(), CONFIG + b"\r\n")
 
-    def test_verification_error_restores_displaced_config(self):
+    def test_verification_error_restores_verified_backup(self):
         exchange = helper.exchange
         swapped = False
 
@@ -322,7 +344,7 @@ class LaunchOptionsTests(unittest.TestCase):
             with self.assertRaises(OSError):
                 self.update()
         self.assertEqual(self.path.read_bytes(), CONFIG)
-        backup, = self.path.parent.glob("*.displaced-bridgeplay-*")
+        backup, = self.path.parent.glob("*.rollback-bridgeplay-*")
         self.assertIn(TOKEN.encode(), backup.read_bytes())
 
     def test_partial_write_to_displaced_inode_keeps_an_independent_backup(self):
@@ -345,7 +367,37 @@ class LaunchOptionsTests(unittest.TestCase):
                     self.update()
         backup, = self.path.parent.glob("*.bak-bridgeplay-*")
         self.assertEqual(backup.read_bytes(), CONFIG)
-        self.assertEqual(self.path.read_bytes(), b"partial")
+        self.assertEqual(self.path.read_bytes(), CONFIG)
+        displaced, = self.path.parent.glob("*.displaced-bridgeplay-*")
+        self.assertEqual(displaced.read_bytes(), b"partial")
+
+    def test_partial_displaced_config_and_corrupt_backup_leave_the_edit_live(self):
+        exchange = helper.exchange
+
+        def exchange_then_damage_backups(staged, path):
+            exchange(staged, path)
+            Path(staged).write_bytes(b"partial")
+            backup, = self.path.parent.glob("*.bak-bridgeplay-*")
+            backup.write_bytes(b"corrupt")
+
+        with patch.object(helper, "require_steam_closed"), patch.object(
+            helper, "exchange", exchange_then_damage_backups
+        ):
+            with self.assertRaisesRegex(OSError, "backup"):
+                self.update()
+        self.assertEqual(self.path.read_bytes(), CONFIG.replace(b"%command%", TOKEN.encode() + b" %command%"))
+
+    def test_reopening_staged_replacement_failure_leaves_no_temp_files(self):
+        def open_fixture(path, mode):
+            if ".displaced-bridgeplay-" in str(path):
+                raise PermissionError("cannot reopen staged replacement")
+            return open(path, mode)
+
+        with patch.object(helper, "require_steam_closed"), patch.object(helper, "open", open_fixture, create=True):
+            with self.assertRaisesRegex(PermissionError, "cannot reopen"):
+                self.update()
+        self.assertEqual(self.path.read_bytes(), CONFIG)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
 
     def test_interrupted_exchange_keeps_the_displaced_config(self):
         exchange = helper.exchange
@@ -361,7 +413,7 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertEqual(backup.read_bytes(), CONFIG)
         self.assertIn(TOKEN.encode(), self.path.read_bytes())
 
-    def test_metadata_only_change_at_swap_is_recovered(self):
+    def test_metadata_only_change_at_swap_is_preserved_in_displaced_file(self):
         exchange = helper.exchange
         for command, verify, expected in [
             (["/bin/chmod", "600"], ["/usr/bin/stat", "-f", "%Lp"], b"600"),
@@ -370,6 +422,8 @@ class LaunchOptionsTests(unittest.TestCase):
         ]:
             with self.subTest(command=command):
                 self.path.unlink()
+                for displaced in self.path.parent.glob("*.displaced-bridgeplay-*"):
+                    displaced.unlink()
                 self.path.write_bytes(CONFIG)
                 self.path.chmod(0o640)
                 changed = False
@@ -385,7 +439,8 @@ class LaunchOptionsTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "config changed"):
                         self.update()
                 self.assertEqual(self.path.read_bytes(), CONFIG)
-                self.assertIn(expected, subprocess.check_output([*verify, self.path]))
+                displaced, = self.path.parent.glob("*.displaced-bridgeplay-*")
+                self.assertIn(expected, subprocess.check_output([*verify, displaced]))
 
 
 if __name__ == "__main__":

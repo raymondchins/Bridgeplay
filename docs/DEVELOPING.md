@@ -224,4 +224,12 @@ macOS. Either way it ends in the `app gate` job.
 | `scripts/update-gamecontrollerdb.sh` | Refresh the SDL controller mappings at a pinned commit |
 | `scripts/worktree-seed.sh` | Seed a new worktree's build caches ([BUILD-LOCAL.md](BUILD-LOCAL.md#a-new-worktree)) |
 
+Close Steam before using the launch-options helper. Steam does not share the
+helper's file lock. If it starts during the exchange, the helper reports an
+error and restores the original from a verified backup when the live file
+still matches the helper's edit. If the backup cannot be verified or the live
+file changed, recovery leaves the live file alone. The helper keeps the
+original backup and displaced files beside the config. Steam may already have
+read the complete edit and can write that cached version on exit.
+
 The inherited NotProton README is kept in [UPSTREAM.md](UPSTREAM.md).

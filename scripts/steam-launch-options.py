@@ -6,6 +6,10 @@ usage: steam-launch-options.py <localconfig.vdf> <TOKEN> <appid...>
 Edits userdata/<id>/config/localconfig.vdf in place. Run it only while Steam
 is fully closed (Steam rewrites the file on exit). Writes keep an independent
 backup and the displaced file beside the config to preserve concurrent writes.
+If Steam starts during the exchange, the edit fails. The original is restored
+from the verified backup if the live file still matches this edit. Otherwise
+the live file is left alone. Steam may already have read the complete edit
+and can write it back on exit. The original backup remains available.
 An existing token is left alone.
 An app with no launch options gets "<TOKEN> %command%".
 
@@ -29,6 +33,7 @@ LIBC = ctypes.CDLL(None, use_errno=True)
 COPYFILE_METADATA = 0x7  # ACL, stat, extended attributes
 ACL_TYPE_EXTENDED = 0x100
 RENAME_SWAP = 0x2
+RENAME_EXCL = 0x4
 
 
 def public(t):
@@ -169,10 +174,23 @@ def stage(path, original, data, info, marker):
         return file.name
 
 
-def exchange(staged, path):
-    if LIBC.renamex_np(os.fsencode(staged), os.fsencode(path), RENAME_SWAP) != 0:
+def rename_with_flags(source, path, flags):
+    if LIBC.renamex_np(os.fsencode(source), os.fsencode(path), flags) != 0:
         error = ctypes.get_errno()
         raise OSError(error, os.strerror(error), path)
+
+
+def exchange(staged, path):
+    rename_with_flags(staged, path, RENAME_SWAP)
+
+
+def publish_backup(path, original, data, info):
+    parent = os.path.dirname(path)
+    with tempfile.TemporaryDirectory(dir=parent, prefix=".bridgeplay-backup-") as directory:
+        temp = stage(os.path.join(directory, os.path.basename(path)), original, data, info, ".bak-bridgeplay-")
+        backup = os.path.join(parent, os.path.basename(temp))
+        rename_with_flags(temp, backup, RENAME_EXCL)
+    return backup
 
 
 def config_version(path, handles):
@@ -188,17 +206,25 @@ def config_version(path, handles):
         return read_version(handle)
 
 
-def recover_exchange(staged, path, published, handles):
-    # If a newer write races recovery itself, the swap retains it for the next try.
-    for _ in range(3):
-        if config_version(path, handles) != published:
-            return
-        restoring = config_version(staged, handles)
-        require_steam_closed()
-        exchange(staged, path)
-        if config_version(staged, handles) == published:
-            return
-        published = restoring
+def recover_exchange(path, backup, expected, published, replacement):
+    with open(backup, "rb") as saved:
+        if config_version(backup, (saved,)) != expected:
+            raise OSError("The original backup failed verification. The live config was left alone.")
+        rollback = stage(path, saved, expected[2], os.fstat(saved.fileno()), ".rollback-bridgeplay-")
+    rollback_info = os.stat(rollback)
+    try:
+        version = config_version(rollback, ())
+        if version[0][2:] != expected[0][2:] or version[1:] != expected[1:]:
+            raise OSError("The staged rollback failed verification. The live config was left alone.")
+        if config_version(path, (replacement,)) != published:
+            return None
+        # Rollback is the only write allowed after a late Steam start. A swap
+        # publishes complete bytes and keeps anything displaced by recovery.
+        exchange(rollback, path)
+        return rollback
+    finally:
+        if os.path.samestat(rollback_info, os.stat(rollback)):
+            os.unlink(rollback)
 
 
 @contextmanager
@@ -228,15 +254,24 @@ def update(path, token, ids):
         metadata = security_metadata(original)
         staged = stage(path, original, after, info, ".displaced-bridgeplay-")
         backup = None
-        with open(staged, "rb") as replacement:
+        try:
+            replacement = open(staged, "rb")
+        except OSError:
+            os.unlink(staged)
+            raise
+        with replacement:
             published = snapshot(os.fstat(replacement.fileno()))
             try:
                 fcntl.flock(replacement, fcntl.LOCK_EX)
                 # A writer can still hold the original inode after the exchange.
-                backup = stage(path, original, before, info, ".bak-bridgeplay-")
+                backup = publish_backup(path, original, before, info)
+                backup_identity = snapshot(os.stat(backup))[:2]
+                original_version = (backup_identity + snapshot(info)[2:], metadata, before)
                 current = os.stat(path)
                 if snapshot(info) != snapshot(current) or info.st_ctime_ns != current.st_ctime_ns:
                     raise ValueError("The config changed during the edit. Run the command again.")
+                # Steam does not take our file locks. Check just before the swap,
+                # then roll back a detected late start from the verified backup.
                 require_steam_closed()
                 exchange(staged, path)
             except BaseException:
@@ -261,14 +296,14 @@ def update(path, token, ids):
                 unchanged = False
                 verification_error = error
             if not unchanged:
-                if isinstance(verification_error, ValueError):
-                    raise ValueError(f"{verification_error} {versions}") from verification_error
                 try:
-                    recover_exchange(staged, path, (published, metadata, after), (original, replacement))
-                except ValueError as error:
-                    raise ValueError(f"{error} {versions}") from error
+                    rollback = recover_exchange(path, backup, original_version, (published, metadata, after), replacement)
+                    if rollback:
+                        versions += f" Rollback displaced file at {rollback}."
                 except OSError as error:
                     raise OSError(f"Could not recover the config. {versions} {error}") from error
+                if isinstance(verification_error, ValueError):
+                    raise ValueError(f"{verification_error} {versions}") from verification_error
                 if verification_error is not None:
                     raise OSError(f"Could not verify the config. {versions}") from verification_error
                 raise ValueError(f"The config changed during the edit. {versions}")
