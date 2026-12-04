@@ -132,23 +132,21 @@ lib/wine/{x86_64,i386}-windows/winemetal.dll      DXMT master, replacing the arc
 lib/notproton-backends/dxmt/{x86_64,i386}-windows/{d3d11,d3d10core,dxgi}.dll   DXMT master, marker stripped
 lib/notproton-backends/dxvk/{x86_64,i386}-windows/{d3d11,d3d10core}.dll        from the archive
 lib/wine/x86_64-unix/winemac.so                   Retina fix, replacing the archive's (below)
-lib/wine/x86_64-unix/winebus.so                   11.15, 11.17: built with SDL2, replacing the archive's (Controllers)
-lib/wine/x86_64-windows/winebus.sys               11.17, 11.23: map-key fix, replacing the archive's (Controllers)
-lib/wine/x86_64-windows/ws2_32.dll                11.17, 11.23: own host name without loopback, replacing the archive's (Own host name)
-lib/wine/x86_64-unix/ntdll.so                     11.23: macOS fiber signal return ordering
-lib/wine/x86_64-windows/kernel{32,base}.dll       11.17, 11.23: GetProcAddress can hide ntdll's wine_* exports, replacing the archive's (Hidden Wine exports)
-lib/wine/{x86_64,i386}-windows/d3dx11_4{2,3}.dll  11.17, 11.23: D3DX11CreateThreadPump stub, replacing the archive's (D3DX11 thread pump)
-lib/wine/{x86_64,i386}-windows/d3dx9_{36,41}.dll   11.17, 11.23: D3DXGatherFragments fails, replacing the archive's (D3DX9 fragment gathering)
-lib/wine/x86_64-windows/{crypt32,wintrust}.dll    11.17, 11.23: NGX signer (ngx-signer-patch/)
-lib/wine/x86_64-unix/win32u.so                    11.17, 11.23: NVIDIA driver version (win32u-patch/)
-lib/wine/x86_64-windows/wined3d.dll               11.17, 11.23: driver version (wined3d-patch/)
-lib/wine/x86_64-unix/winecoreaudio.so             11.17, 11.23: render buffer (winecoreaudio-patch/)
-lib/wine/{x86_64,i386}-windows/mmdevapi.dll       11.17, 11.23: follows the system's default device, replacing the archive's (Default audio device)
-lib/wine/{x86_64,i386}-windows/winmm.dll          11.23: reroute mapped endpoints after initialization (Default audio device)
-lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll       11.17, 11.23 (nvapi-shim/)
-lib/notproton-backends/rockstar-shim/x86_64-windows/{version,dxgx}.dll   11.17, 11.23 (rockstar-shim/)
-lib/notproton-backends/int2e-shim/x86_64-windows/version.dll         11.17, 11.23 (int2e-shim/)
-lib/notproton-backends/d3d12-stub/x86_64-windows/d3d12.dll         11.17, 11.23 (d3d12-stub/)
+lib/wine/x86_64-unix/winebus.so                   built with SDL2, replacing the archive's (Controllers)
+lib/wine/x86_64-windows/winebus.sys               11.17 only: map-key fix, replacing the archive's (Controllers)
+lib/wine/x86_64-windows/ws2_32.dll                11.17 only: own host name without loopback, replacing the archive's (Own host name)
+lib/wine/x86_64-windows/kernel{32,base}.dll       11.17 only: GetProcAddress can hide ntdll's wine_* exports, replacing the archive's (Hidden Wine exports)
+lib/wine/{x86_64,i386}-windows/d3dx11_4{2,3}.dll  11.17 only: D3DX11CreateThreadPump stub, replacing the archive's (D3DX11 thread pump)
+lib/wine/{x86_64,i386}-windows/d3dx9_{36,41}.dll   11.17 only: D3DXGatherFragments fails, replacing the archive's (D3DX9 fragment gathering)
+lib/wine/x86_64-windows/{crypt32,wintrust}.dll    11.17 only: NGX signer (ngx-signer-patch/)
+lib/wine/x86_64-unix/win32u.so                    11.17 only: NVIDIA driver version (win32u-patch/)
+lib/wine/x86_64-windows/wined3d.dll               11.17 only: driver version (wined3d-patch/)
+lib/wine/x86_64-unix/winecoreaudio.so             11.17 only: render buffer (winecoreaudio-patch/)
+lib/wine/{x86_64,i386}-windows/mmdevapi.dll       11.17 only: follows the system's default device, replacing the archive's (Default audio device)
+lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll       11.17 only (nvapi-shim/)
+lib/notproton-backends/rockstar-shim/x86_64-windows/{version,dxgx}.dll   11.17 only (rockstar-shim/)
+lib/notproton-backends/hwgl-shim/i386-windows/opengl32.dll         11.17 only (hwgl-shim/)
+lib/notproton-backends/d3d12-stub/x86_64-windows/d3d12.dll         11.17 only (d3d12-stub/)
 lib/libSDL2-2.0.0.dylib                           SDL 2.32.10, x86_64, for winebus.so (Controllers)
 ```
 
@@ -661,7 +659,7 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `d3dx9_36-winecx-11.17-i386.dll` | `d3dx9-patch/` | `5eec69a49afa6debbc8e5020bab5f44e2d0c2897e393be40c33d9cbd766dd893` | `FreeEngineWinecx.v1117.d3dx` |
 | `version-rockstar-shim.dll` | `rockstar-shim/` | `deedb5d799330a3e274fe5cc7f569536280a2420543ef12145fcaa8fcbb7f6d4` | `FreeEngineWinecx.v1117.rockstar` |
 | `dxgi-dxvk-macos-1.10.3.dll` | DXVK-macOS v1.10.3-20230507 `x64/dxgi.dll`, unmodified | `e74f5c985fe98f38f1a096258ef35d62e03a64df7096837965c7383e3cfe153d` | `FreeEngineWinecx.v1117.rockstar` |
-| `version-int2e-shim.dll` | `int2e-shim/` | `8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be` | `FreeEngineWinecx.v1117.int2e` |
+| `opengl32-hwgl-shim.dll` | `hwgl-shim/` | `72c43a7332c57ba7f803b37a9f39b681b5be346d314c81eec01e23fabb5b7b0b` | `FreeEngineWinecx.v1117.hwgl` |
 | `d3d12-stub.dll` | `d3d12-stub/` | `d802d04ae9fb18a3dda90984bb11def0bda89b4d929b6297fe026b6cf883d1db` | `FreeEngineWinecx.v1117.dxmt` |
 | `winemac-winecx-11.17.so` | `winemac-patch/winecx-11.17-d3dmetal-retina.patch` | `aa192f846ad15d56de200fc92752eaf2d455700846ae2cf1ccc7b27b535f1c00` | `FreeEngineWinecx.v1117.macDriver` |
 | `winebus-winecx-11.17.so` | Controllers (SDL2 build) | `6223c035c824c90708abbc3e733f8d1d6ed6b8b4e9a3e1a5c813493ceba50473` | `FreeEngineWinecx.v1117.gamepad` |

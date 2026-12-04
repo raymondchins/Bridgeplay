@@ -97,7 +97,7 @@ resolve_icon() {
       if [ "${icon_fetch_bg:-0}" != 1 ]; then
         fetch_client_icon
       elif (set -C; : > "$fetching") 2>/dev/null; then
-        (fetch_client_icon; rm -f "$fetching") < /dev/null > /dev/null 2>&1 5>&- 7>&- 8>&- 9>&- &
+        (fetch_client_icon; rm -f "$fetching") < /dev/null > /dev/null 2>&1 5>&- 6>&- 7>&- 8>&- 9>&- &
         echo "client icon $meta_clienticon is downloading beside the launch, a later launch uses it" >> "$log" 2>&1 || true
       fi
     fi
@@ -551,7 +551,7 @@ np_pad_report() {
   done
 }
 if [ "$verb" = waitforexitandrun ]; then
-  np_pad_report < /dev/null >> "$log" 2>&1 7>&- 8>&- 9>&- &
+  np_pad_report < /dev/null >> "$log" 2>&1 6>&- 7>&- 8>&- 9>&- &
 fi
 
 # Settings for every game, then per-game fixes, the later file winning per key: the shipped
@@ -567,7 +567,8 @@ gamefix_nvapi=""
 gamefix_dlss_fg=""
 gamefix_args=""
 gamefix_rockstar_shim=""
-gamefix_int2e_shim=""
+gamefix_hwgl_shim=""
+gamefix_hwgl_dir=""
 gamefix_anticheat=""
 gamefix_exe=""
 gamefix_exe_from=""
@@ -601,7 +602,7 @@ gamefix_reason() {
   case "$1" in
     BACKEND)
       case "$2" in dxmt|dxvk|wined3d|d3dmetal) ;; *) echo "not dxmt, dxvk, wined3d or d3dmetal" ;; esac ;;
-    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|FPS_LIMIT_OFF|SUSTAINED|INT2E_SHIM)
+    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|HWGL_SHIM|FPS_LIMIT_OFF|SUSTAINED)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     FRAMEGEN)
       # 1 is the 2x of the first release.
@@ -644,6 +645,12 @@ gamefix_reason() {
     MTL_HUD_ENABLED|WINEDEBUG|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX) ;;
     ROSETTA_ADVERTISE_AVX)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
+    HWGL_SHIM_DIR)
+      # A folder inside the game's install folder.
+      case "$2" in
+        ''|/*|*/|*//*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) echo "not a relative folder" ;;
+        *[!A-Za-z0-9\ _+.,\(\)/-]*) echo "a character outside A-Za-z0-9 _+.,()/-" ;;
+      esac ;;
     MOD_LOADERS)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     DXMT_?*|DXVK_?*|MVK_?*|VKD3D_?*|D3DM_?*|STAGING_?*) ;;
@@ -723,7 +730,9 @@ load_gamefixes() {
       NVAPI) gamefix_nvapi=$value; gamefix_log "NVAPI=$value from the $from conf" ;;
       DLSS_FG) gamefix_dlss_fg=$value; gamefix_log "DLSS_FG=$value from the $from conf" ;;
       ROCKSTAR_SHIM) gamefix_rockstar_shim=$value; gamefix_log "ROCKSTAR_SHIM=$value from the $from conf" ;;
-      INT2E_SHIM) gamefix_int2e_shim=$value; gamefix_log "INT2E_SHIM=$value from the $from conf" ;;
+      # Read by stage_hwgl_shim, never exported.
+      HWGL_SHIM) gamefix_hwgl_shim=$value; gamefix_log "HWGL_SHIM=$value from the $from conf" ;;
+      HWGL_SHIM_DIR) gamefix_hwgl_dir=$value; gamefix_log "HWGL_SHIM_DIR=$value from the $from conf" ;;
       # Read by kernel_anticheat_notice, never exported.
       ANTICHEAT) gamefix_anticheat=$value; gamefix_log "ANTICHEAT=$value from the $from conf" ;;
       # Read by launcher_skip, which the launch options can override.
@@ -1042,9 +1051,9 @@ managed_dlls() {
     printf '%s\n' dxgi d3d11 d3d10core
     ! d3dmetal_engine || printf '%s\n' d3d10 d3d12
     for dir in "$backend_root"/*/x86_64-windows "$backend_root"/*/i386-windows; do
-      # nvapi-shim, rockstar-shim, int2e-shim, and d3d12-stub are not Direct3D backends; their DLLs are
-      # handled with NVAPI, ROCKSTAR_SHIM, INT2E_SHIM and dxmt below.
-      case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
+      # nvapi-shim, rockstar-shim, hwgl-shim and d3d12-stub are not Direct3D backends; their
+      # DLLs are handled with NVAPI, ROCKSTAR_SHIM, HWGL_SHIM and dxmt below.
+      case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/hwgl-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
       [ ! -d "$dir" ] || backend_dlls "$dir"
     done
   } | sort -u
@@ -1339,7 +1348,7 @@ restore_stock_dll() {
   ! cmp -s "$stock" "$3" || return 0
   # d3d12-stub counts here, so a stub the backend no longer wants goes back to Wine's d3d12.
   for theirs in "$backend_root"/*/"$1"/*.[dD][lL][lL]; do
-    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*) continue ;; esac
+    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/hwgl-shim/*) continue ;; esac
     [ -f "$theirs" ] || continue
     base=${theirs##*/}
     [ "$(printf '%s' "${base%.*}" | tr '[:upper:]' '[:lower:]')" = "$2" ] || continue
@@ -1775,72 +1784,176 @@ stage_rockstar_shim() {
   fi
 }
 
-# Copies of int2e-shim's version.dll are recognized by the "int2e-shim: " tag.
-int2e_shim_copy() {
-  [ -f "$2" ] && [ ! -L "$2" ] || return 1
-  { [ -f "$1" ] && cmp -s "$1" "$2"; } || LC_ALL=C grep -qaF 'int2e-shim: ' "$2"
+# Each staging record stores the relative directory and the SHA-256 of its staged copies.
+hwgl_shim_copy() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
+  hwgl_sum_of=$(/usr/bin/shasum -a 256 < "$1") || return 1
+  grep -qxF "$hwgl_sum_of" "$2"
 }
 
-# Stage int2e-shim as system32/version.dll (with version=n,b) when INT2E_SHIM=1, and
-# restore Wine's stock version.dll when disabled, skipped, or missing from the engine.
-stage_int2e_shim() {
-  [ "$verb" = waitforexitandrun ] && [ -n "$WINEPREFIX" ] || return 0
-  src="$backend_root/int2e-shim/x86_64-windows/version.dll"
-  stock="$CX_ROOT/lib/wine/x86_64-windows/version.dll"
-  dst="$WINEPREFIX/drive_c/windows/system32/version.dll"
-  # BRIDGEPLAY_INT2E_SHIM in launch options is mapped to NOTPROTON_INT2E_SHIM earlier in the script.
-  want_int2e=${NOTPROTON_INT2E_SHIM:-$gamefix_int2e_shim}
+# Resolve a validated relative directory inside the physical game folder.
+hwgl_shim_folder() {
+  hwgl_real=$(cd "$1${2:+/$2}" 2>/dev/null && pwd -P) || return 1
+  case "$hwgl_real/" in "$1/"*) printf '%s\n' "$hwgl_real" ;; *) return 1 ;; esac
+}
 
-  if [ "$gamefix_rockstar_shim" = 1 ]; then
-    if [ "$want_int2e" = 1 ]; then
-      graphics_log "int2e-shim: skipped because ROCKSTAR_SHIM=1"
+# Find an alternate spelling so staging or restoration cannot shadow a user's DLL.
+hwgl_shim_other_name() {
+  for other in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
+    [ "$other" != "$1/opengl32.dll" ] || continue
+    [ -e "$other" ] || [ -L "$other" ] || continue
+    printf '%s\n' "${other##*/}"
+    return 0
+  done
+  return 1
+}
+
+# Keep the record if the original cannot be restored yet.
+hwgl_shim_unstage() {
+  if hwgl_shim_copy "$1/opengl32.dll" "$2"; then
+    rm -f "$1/opengl32.dll" 2>> "$log" || return 1
+    graphics_log "hwgl-shim: removed opengl32.dll from $1"
+  fi
+  [ -e "$1/opengl32.dll.bridgeplay-orig" ] || [ -L "$1/opengl32.dll.bridgeplay-orig" ] || return 0
+  if [ -e "$1/opengl32.dll" ] || [ -L "$1/opengl32.dll" ] || hwgl_shim_other_name "$1" >/dev/null; then
+    graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
+    return 1
+  fi
+  mv "$1/opengl32.dll.bridgeplay-orig" "$1/opengl32.dll" 2>> "$log" || return 1
+  graphics_log "hwgl-shim: put the opengl32.dll in $1 back"
+}
+
+# Run under the game-folder lock. Check all other launches and remove expired marks.
+hwgl_shim_in_use() {
+  active=1
+  for held in "$hwgl_root"/.bridgeplay-hwgl-shim.inuse.*; do
+    [ "$held" != "$hwgl_mark" ] && [ -f "$held" ] && [ ! -L "$held" ] || continue
+    if ! (rockstar_shim_lock_fd 4 "$held" && /usr/bin/lockf -s -t 0 4) 2>/dev/null; then
+      active=0
+    else
+      rm -f "$held" 2>/dev/null || true
     fi
-    want_int2e=0
-  fi
+  done
+  return "$active"
+}
 
-  if [ "$want_int2e" = 1 ] && [ ! -f "$src" ]; then
-    graphics_log "int2e-shim: not in this engine, skipping staging"
-    want_int2e=0
+# Runs in a subshell with the shared game-folder lock held by the caller.
+hwgl_shim_prepare() {
+  dir=""
+  record=""
+  if [ "$hwgl_wanted" = 1 ]; then
+    if dir=$(hwgl_shim_folder "$hwgl_root" "$gamefix_hwgl_dir"); then
+      rel=${dir#"$hwgl_root"}
+      rel=${rel#/}
+      [ -z "$rel" ] || [ -z "$(gamefix_reason HWGL_SHIM_DIR "$rel")" ] || return 1
+      record_key=$(printf '%s' "$rel" | /usr/bin/shasum -a 256) || return 1
+      record="$hwgl_root/.bridgeplay-hwgl-shim.${record_key%% *}.record"
+    else
+      dir=""
+      graphics_log "hwgl-shim: $gamefix_hwgl_dir is not a folder inside $hwgl_root, left alone"
+    fi
   fi
+  in_use=0
+  if hwgl_shim_in_use; then in_use=1; fi
+  if [ "$in_use" = 0 ]; then
+    for old_record in "$hwgl_root"/.bridgeplay-hwgl-shim.*.record; do
+      [ "$old_record" != "$record" ] && [ -f "$old_record" ] && [ ! -L "$old_record" ] || continue
+      old_rel=$(sed -n 1p "$old_record") || continue
+      [ -z "$old_rel" ] || [ -z "$(gamefix_reason HWGL_SHIM_DIR "$old_rel")" ] || continue
+      if old_dir=$(hwgl_shim_folder "$hwgl_root" "$old_rel") \
+        && [ "$old_dir" = "$hwgl_root${old_rel:+/$old_rel}" ] \
+        && hwgl_shim_unstage "$old_dir" "$old_record"; then
+        rm -f "$old_record" 2>> "$log" || true
+      fi
+    done
+  fi
+  [ -n "$record" ] || return 1
+  target="$dir/opengl32.dll"
+  saved="$target.bridgeplay-orig"
+  if other_name=$(hwgl_shim_other_name "$dir"); then
+    graphics_log "hwgl-shim: $dir has its own $other_name, left alone"
+    return 1
+  fi
+  [ ! -L "$record" ] && [ ! -d "$target" ] || return 1
+  if [ ! -f "$record" ] && { [ -e "$saved" ] || [ -L "$saved" ]; }; then
+    graphics_log "hwgl-shim: $dir has an untracked opengl32.dll.bridgeplay-orig, left alone"
+    return 1
+  fi
+  move_original=0
+  if hwgl_shim_copy "$target" "$record"; then
+    cmp -s "$hwgl_src" "$target" && return 0
+  elif [ -e "$target" ] || [ -L "$target" ]; then
+    if [ -e "$saved" ] || [ -L "$saved" ]; then
+      graphics_log "hwgl-shim: $dir has its own opengl32.dll and an opengl32.dll.bridgeplay-orig, both left alone"
+      return 1
+    fi
+    cmp -s "$hwgl_src" "$target" && return 1
+    move_original=1
+  fi
+  if [ "$in_use" = 1 ]; then
+    graphics_log "hwgl-shim: another launch is using the shim in $hwgl_root, left alone"
+    return 1
+  fi
+  [ ! -e "$record" ] || [ -f "$record" ] || return 1
+  hwgl_sum=$(/usr/bin/shasum -a 256 < "$hwgl_src") || return 1
+  record_tmp=$(mktemp "$record.XXXXXXXX") || return 1
+  trap 'rm -f "$record_tmp"' EXIT
+  # Record recovery information before moving the original or staging the replacement.
+  if ! { { printf '%s\n' "$rel" && { [ ! -f "$record" ] || sed 1d "$record"; } \
+        && printf '%s\n' "$hwgl_sum"; } > "$record_tmp" && chmod a+r "$record_tmp" \
+      && mv -f "$record_tmp" "$record"; } 2>> "$log"; then
+    graphics_log "hwgl-shim: could not record the copy in $dir, left alone"
+    return 1
+  fi
+  if [ "$move_original" = 1 ] && ! mv "$target" "$saved" 2>> "$log"; then
+    graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
+    return 1
+  fi
+  if ! stage_backend_file "$hwgl_src" "$target"; then
+    graphics_log "hwgl-shim: could not stage opengl32.dll into $dir"
+    [ "$move_original" = 0 ] || mv "$saved" "$target" 2>> "$log" || true
+    return 1
+  fi
+  chmod a+r "$target" 2>/dev/null || true
+}
 
-  if [ "$want_int2e" = 1 ] && { [ ! -f "$stock" ] || [ -L "$stock" ]; }; then
-    graphics_log "int2e-shim: cannot stage without a restorable stock version.dll"
+stage_hwgl_shim() {
+  # Helpers (verb run) leave the game's files as they are.
+  [ "$verb" = waitforexitandrun ] || return 0
+  hwgl_game=${STEAM_COMPAT_INSTALL_PATH:-}
+  [ -n "$hwgl_game" ] && [ -d "$hwgl_game" ] || return 0
+  hwgl_src="$backend_root/hwgl-shim/i386-windows/opengl32.dll"
+  hwgl_wanted=0
+  if [ "$gamefix_hwgl_shim" = 1 ]; then
+    if [ -f "$hwgl_src" ]; then
+      hwgl_wanted=1
+    else
+      graphics_log "hwgl-shim: not in this engine, HWGL_SHIM=1 does nothing"
+    fi
+  fi
+  if [ -z "$gamefix_hwgl_shim" ]; then
+    set -- "$hwgl_game"/.bridgeplay-hwgl-shim.*.record
+    [ -e "$1" ] || [ -L "$1" ] || return 0
+  fi
+  hwgl_root=$(cd "$hwgl_game" 2>/dev/null && pwd -P) || return 0
+  if ! rockstar_shim_lock_fd 7 "$hwgl_root/.bridgeplay-hwgl-shim.lock" || ! /usr/bin/lockf -s -t 30 7; then
+    exec 7>&-
+    graphics_log "hwgl-shim: could not lock $hwgl_game, left alone"
     return 0
   fi
-
-  if [ "$want_int2e" = 1 ]; then
-    [ -d "${dst%/*}" ] || return 0
-    is_safe=0
-    if [ ! -e "$dst" ] && [ ! -L "$dst" ]; then
-      is_safe=1
-    elif int2e_shim_copy "$src" "$dst"; then
-      is_safe=1
-    elif [ -f "$dst" ] && [ ! -L "$dst" ]; then
-      if { [ -f "$stock" ] && cmp -s "$stock" "$dst"; } \
-        || [ "$(dd if="$dst" bs=1 skip=64 count=16 2>/dev/null)" = "Wine builtin DLL" ]; then
-        is_safe=1
-      fi
-    fi
-    if [ "$is_safe" != 1 ]; then
-      graphics_log "int2e-shim: system32/version.dll is not Wine's builtin, left alone"
-      return 0
-    fi
-    if stage_backend_file "$src" "$dst"; then
-      gamefix_dlloverrides="${gamefix_dlloverrides:+$gamefix_dlloverrides;}version=n,b"
-      graphics_log "int2e-shim: staged version.dll into system32, version=n,b"
-    else
-      graphics_log "int2e-shim: could not stage version.dll into system32"
-    fi
-  elif int2e_shim_copy "$src" "$dst"; then
-    # Keep the staged shim if stock restoration fails: system32 must always hold a version.dll.
-    if [ ! -f "$stock" ] || [ -L "$stock" ]; then
-      graphics_log "int2e-shim: no stock version.dll in this engine, the staged copy is left in system32"
-    elif stage_backend_file "$stock" "$dst"; then
-      graphics_log "int2e-shim: restored stock version.dll in system32"
-    else
-      graphics_log "int2e-shim: could not restore stock version.dll, the staged copy is left in system32"
-    fi
+  if ! hwgl_mark=$(mktemp "$hwgl_root/.bridgeplay-hwgl-shim.inuse.XXXXXXXX") \
+    || ! chmod a+r "$hwgl_mark" || ! rockstar_shim_lock_fd 6 "$hwgl_mark" \
+    || ! /usr/bin/lockf -s -t 0 6; then
+    [ -z "$hwgl_mark" ] || rm -f "$hwgl_mark" 2>/dev/null || true
+    exec 6>&- 7>&-
+    graphics_log "hwgl-shim: could not mark $hwgl_game in use"
+    return 0
   fi
+  if (hwgl_shim_prepare); then
+    gamefix_dlloverrides="${gamefix_dlloverrides:+$gamefix_dlloverrides;}opengl32=n,b"
+    graphics_log "hwgl-shim: opengl32.dll beside the game exe, opengl32=n,b"
+  fi
+  exec 7>&-
 }
 
 record_backend() {
@@ -2174,7 +2287,7 @@ launch_progress() {
     env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
       "$progress_app" --launch-progress "$STEAM_COMPAT_DATA_PATH" "$prefix_was_new" \
       "$np_support/launchers/$app_id/bridgeplay-wine.log" "$$" \
-      < /dev/null > /dev/null 2>&1 7>&- 8>&- 9>&- &
+      < /dev/null > /dev/null 2>&1 6>&- 7>&- 8>&- 9>&- &
     np_panel_pid=$!
     echo "launch: progress panel started (new prefix: $prefix_was_new)" >> "$log" 2>&1 || true
   elif [ "$prefix_was_new" = 1 ]; then
@@ -4499,7 +4612,7 @@ BEGIN {
 # Runs "$@" with the boot environment of the game's last launch in place of the helper's.
 # It closes the lock fds itself: callers must not put lock redirections on it (without_lock_fds).
 boot_mirror() {
-  if [ -z "$np_mirror_file" ]; then "$@" 5>&- 7>&- 8>&- 9>&-; return; fi
+  if [ -z "$np_mirror_file" ]; then "$@" 5>&- 6>&- 7>&- 8>&- 9>&-; return; fi
   while IFS= read -r line; do
     case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*|SDL_JOYSTICK_IOUSBXINPUT) continue ;; esac
     set -- "$line" "$@"
@@ -4508,7 +4621,7 @@ boot_mirror() {
   for name in $(/usr/bin/awk -v unset="$np_mirror_file" "$boot_env_awk"); do
     set -- -u "$name" "$@"
   done
-  /usr/bin/env "$@" 5>&- 7>&- 8>&- 9>&-
+  /usr/bin/env "$@" 5>&- 6>&- 7>&- 8>&- 9>&-
 }
 
 # The session's first Wine program boots its system processes, so only it gets boot_mirror:
@@ -4742,7 +4855,7 @@ select_backend "$1"
 activate_backend || true
 record_backend || true
 stage_rockstar_shim || true
-stage_int2e_shim || true
+stage_hwgl_shim || true
 detect_mod_loaders "$1" || true
 fex_graphics_notice "$1" || true
 toolkit_graphics_notice "$1" || true
@@ -5458,7 +5571,7 @@ np_started=$np_ms
 np_terminated=0
 launch_step start
 if [ "${NOTPROTON_LAUNCH_SERVICES:-0}" = "1" ]; then
-  open -n -W -a "$loader_app" "$@" >> "$log" 2>&1 5>&- &
+  open -n -W -a "$loader_app" "$@" >> "$log" 2>&1 5>&- 6>&- &
 else
   # A bundle started by `open` is its own TCC responsible process, so every game
   # needed a separate Input Monitoring grant before controllers worked. Started
@@ -5487,10 +5600,10 @@ else
   done
   echo "launching bundle directly so input permission stays with Steam" >> "$log" 2>&1 || true
   env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" TMPDIR="$TMPDIR" \
-    __CF_USER_TEXT_ENCODING="$__CF_USER_TEXT_ENCODING" "$@" >> "$log" 2>&1 5>&- &
+    __CF_USER_TEXT_ENCODING="$__CF_USER_TEXT_ENCODING" "$@" >> "$log" 2>&1 5>&- 6>&- &
 fi
 open_pid=$!
-/usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- &
+/usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- 6>&- &
 status=0
 wait "$open_pid" || status=$?
 # Before the step file tells it to quit: a panel still up saw no window.

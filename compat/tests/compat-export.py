@@ -331,6 +331,15 @@ class Store(unittest.TestCase):
 
 
 class Pieces(unittest.TestCase):
+    def test_hwgl_shim_dir(self):
+        log = ("=== bridgeplay run 1 ===\ngamefix: HWGL_SHIM=1 from the default conf\n"
+               "gamefix: HWGL_SHIM_DIR=HomeworldRM/Bin/Release from the default conf\n")
+        self.assertEqual(ce.run_facts(log)["gamefix"], {"HWGL_SHIM": "1", "HWGL_SHIM_DIR": "HomeworldRM/Bin/Release"})
+        self.assertEqual(ce.run_facts("gamefix: HWGL_SHIM_DIR=Game RM/bin from the user conf\n")["gamefix"],
+                         {"HWGL_SHIM_DIR": "Game RM/bin"})
+        for bad in ["/Users/me/game", "../outside", "a/../../b", ".", "a/./b", "a//b", "a/", "a:b", "a=b"]:
+            self.assertEqual(ce.run_facts(f"gamefix: HWGL_SHIM_DIR={bad} from the user conf\n")["gamefix"], {}, bad)
+
     def test_chip_and_macos(self):
         self.assertEqual(ce.chip_family("M4 Max"), "M4 Max")
         self.assertEqual(ce.chip_family("Apple M9 Turbo"), "Other")
