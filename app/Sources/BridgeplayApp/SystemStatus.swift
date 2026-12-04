@@ -46,6 +46,8 @@ struct StatusSnapshot: Sendable {
     var currentFreeEngines: Set<String> = []
     // The Game Porting Toolkit folder linked into the WineCX engine, when one is.
     var gptkSource: String?
+    // A toolkit on this Mac with no WineCX engine yet to link it into.
+    var gptkWaiting: String?
     // This macOS user's Steam, the one the health files and Pause belong to.
     var steamRunningHere = false
     var health: HealthReading = .none
@@ -79,6 +81,7 @@ struct StatusSnapshot: Sendable {
             installContent: DeploymentContent.current(version: bundledVersion),
             currentFreeEngines: engines.current,
             gptkSource: engines.gptkSource,
+            gptkWaiting: engines.hasWinecx ? nil : WinecxD3DMetal.locate().map { $0.libRoot.path(percentEncoded: false) },
             steamRunningHere: SteamBundle.isRunningForThisUser,
             health: SteamHealthStore.read(installedPatch: SteamHealthStore.patchBuild(deployed: deployed)),
             recentLaunches: LastLaunch.scan()
@@ -110,17 +113,19 @@ enum FreeEngineStatus {
         return false
     }
 
-    static func capture(_ installs: [CrossOverInstall]) -> (current: Set<String>, gptkSource: String?) {
+    static func capture(_ installs: [CrossOverInstall]) -> (current: Set<String>, gptkSource: String?, hasWinecx: Bool) {
         var current: Set<String> = []
         var gptk: String?
+        var hasWinecx = false
         for install in installs where install.isFree {
             guard let id = buildID(of: install) else { continue }
             if isCurrent(install) { current.insert(id) }
-            if FreeEngineWinecx.release(build: id) != nil, gptk == nil {
-                gptk = WinecxD3DMetal.linkedSource(root: install.crossOverRoot)
+            if FreeEngineWinecx.release(build: id) != nil {
+                hasWinecx = true
+                if gptk == nil { gptk = WinecxD3DMetal.linkedSource(root: install.crossOverRoot) }
             }
         }
-        return (current, gptk)
+        return (current, gptk, hasWinecx)
     }
 
     static func state(build: String, installs: [CrossOverInstall], current: Set<String>) -> FreeEngineState {
@@ -667,7 +672,7 @@ final class SystemStatus {
         }
     }
 
-    static let rescanStep = "Look for the Game Porting Toolkit"
+    static let rescanStep = String(localized: "Look for the Game Porting Toolkit")
 
     // Looks for a Game Porting Toolkit again and links or unlinks it in the WineCX engine
     // and in the runner copied from it, so both always carry the same Direct3D. With none on
@@ -683,14 +688,27 @@ final class SystemStatus {
             let added = await Task.detached(priority: .userInitiated) {
                 Self.addGameportingToolkit(downloads: { mayImport ? GPTKImport.candidates() : [] })
             }.value
-            if let failure = added.failure { AppLog.note("status: toolkit import failed: \(failure)") }
-            return added.linked.map { "Game Porting Toolkit linked from \($0)." }
-                ?? added.failure.map { String(localized: "The Game Porting Toolkit wasn't added. \($0)") }
-                ?? "Game Porting Toolkit not found."
+            if let failure = added.failure {
+                AppLog.note("status: toolkit import failed: \(failure)")
+                // Nothing linked: show it as a failed step, not under "Done".
+                if added.linked == nil { throw StepFailure(step: Self.rescanStep, detail: added.message) }
+            }
+            return added.message
         }
     }
 
-    struct ToolkitAdded: Equatable { var linked: String?; var imported: URL?; var failure: String? }
+    struct ToolkitAdded: Equatable {
+        var linked: String?; var imported: URL?; var failure: String?
+        // On this Mac but linked nowhere: no WineCX engine is set up yet.
+        var found: String?
+
+        nonisolated var message: String {
+            linked.map { "Game Porting Toolkit linked from \($0)." }
+                ?? failure.map { String(localized: "The Game Porting Toolkit wasn't added. \($0)") }
+                ?? found.map { _ in String(localized: "Game Porting Toolkit added. It's used once the WineCX Engine is set up.") }
+                ?? "Game Porting Toolkit not found."
+        }
+    }
 
     // Adding the toolkit to an engine set up without it: copy Apple's image in when there is
     // no toolkit yet, then relink the installed trees in place. A failed copy still relinks,
@@ -699,7 +717,8 @@ final class SystemStatus {
         located: () -> WinecxD3DMetal.Payload? = { WinecxD3DMetal.locate() },
         downloads: () -> [URL] = { GPTKImport.candidates() },
         importImage: (URL) throws -> WinecxD3DMetal.Payload = { try GPTKImport.importImage($0) },
-        relink: () -> String? = { SystemStatus.relinkGameportingToolkit() }
+        relink: () -> String? = { SystemStatus.relinkGameportingToolkit() },
+        hasEngine: () -> Bool = { FreeEngineStatus.capture(CrossOverSource.discover()).hasWinecx }
     ) -> ToolkitAdded {
         var added = ToolkitAdded()
         if located() == nil, let image = downloads().first {
@@ -711,7 +730,24 @@ final class SystemStatus {
             }
         }
         added.linked = relink()
+        if added.linked == nil, let payload = located() {
+            // With a WineCX Engine installed (as Status counts it), no link means the link failed.
+            if hasEngine() {
+                added.failure = added.failure ?? String(localized: "It couldn't be linked into the installed WineCX Engine.")
+            } else {
+                added.found = payload.libRoot.path(percentEncoded: false)
+            }
+        }
         return added
+    }
+
+    // Every WineCX release's tree, engine and runner, so each carries the same Direct3D.
+    nonisolated static func winecxTrees(engines: URL = SupportPaths.engines,
+                                        runners: URL = SupportPaths.runners) -> [URL] {
+        FreeEngineWinecx.releases.flatMap { release in
+            [SupportPaths.crossOverRoot(inBundle: FreeEngineWinecx.bundle(for: release, engines: engines)),
+             SupportPaths.clonedRoot(forBuild: release.build, runners: runners)]
+        }
     }
 
     nonisolated static func relinkGameportingToolkit(
@@ -719,13 +755,8 @@ final class SystemStatus {
         runners: URL = SupportPaths.runners,
         roots: [URL] = WinecxD3DMetal.searchRoots()
     ) -> String? {
-        // Every WineCX release on disk, engine and runner, so each carries the same Direct3D.
-        let trees = FreeEngineWinecx.releases.flatMap { release in
-            [SupportPaths.crossOverRoot(inBundle: FreeEngineWinecx.bundle(for: release, engines: engines)),
-             SupportPaths.clonedRoot(forBuild: release.build, runners: runners)]
-        }
         var linked: String?
-        for root in trees {
+        for root in winecxTrees(engines: engines, runners: runners) {
             if let payload = WinecxD3DMetal.refresh(root: root, roots: roots) {
                 linked = linked ?? payload.libRoot.standardizedFileURL.path(percentEncoded: false)
             }

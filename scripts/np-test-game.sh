@@ -4,7 +4,7 @@
 #   scripts/np-test-game.sh <appid> [--seconds N] [--backend dxmt|dxvk|wined3d|d3dmetal] [--stop]
 #
 # Output: compat/runs/<appid>-<UTC timestamp>/ (logs, ps snapshots, result.json).
-# Exit status: 0 running, 1 crashed, 2 no_launch, 64 usage/setup error.
+# Exit status: 0 running, 1 crashed, 2 no_launch, 64 usage/setup error, 65 stop failed.
 # shellcheck disable=SC2009,SC2012,SC2015,SC2329
 set -u
 
@@ -48,6 +48,19 @@ MANIFEST="$STEAMAPPS/appmanifest_${APPID}.acf"
 
 acf() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*\"\(.*\)\"[[:space:]]*$/\1/p" "$MANIFEST" | head -1; }
 NAME="$(acf name)"
+# A game with a native Mac version stays native: running it through Bridgeplay makes Steam
+# swap the Windows depot in over the Mac install.
+PLATFORMS="$("$NP/appinfo" "$SUP/Steam/appcache/appinfo.vdf" --platforms 2>/dev/null)" || PLATFORMS=""
+MAC_APPS="$(printf '%s\n' "$PLATFORMS" | sed -n 's/^mac=//p')"
+WIN_APPS="$(printf '%s\n' "$PLATFORMS" | sed -n 's/^windows=//p')"
+case ",$MAC_APPS," in
+  *",$APPID,"*) echo "$NAME ($APPID) has a native Mac version; it is never run through Bridgeplay" >&2; exit 64 ;;
+esac
+# Only a game Steam lists as Windows (and not Mac) runs; an unknown game could be native.
+case ",$WIN_APPS," in
+  *",$APPID,"*) ;;
+  *) echo "can't confirm $NAME ($APPID) is Windows-only from Steam's platform list; not launching" >&2; exit 64 ;;
+esac
 INSTALLDIR="$STEAMAPPS/common/$(acf installdir)"
 PFX="$STEAMAPPS/compatdata/$APPID/pfx"
 # Each log is read under both names (see legacy_of below).
@@ -60,7 +73,7 @@ FIX="$FIXDIR/$APPID.conf"
 STARTED="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
 OUT="$REPO/compat/runs/${APPID}-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$OUT"
-WORK="$(mktemp -d)"
+WORK="$(mktemp -d)" || exit 64
 
 # ---- candidate Windows exe names (from the install dir; extended from the run log) ----
 PATS="$WORK/exe-patterns"
@@ -79,30 +92,183 @@ add_exes_from_runlog() { # $1 = file with new run-log bytes
 }
 
 # ---- gamefix backup/restore ----
-WROTE_FIX=0; FIX_EXISTED=0; FIXDIR_CREATED=0; FIX_BACKUP=""
-restore_fix() {
-  [ "$WROTE_FIX" = 1 ] || return 0
-  WROTE_FIX=0
-  if [ "$FIX_EXISTED" = 1 ]; then
-    cp -p "$FIX_BACKUP" "$FIX"
-  else
-    rm -f "$FIX"
-    [ "$FIXDIR_CREATED" = 1 ] && rmdir "$FIXDIR" 2>/dev/null
+FIX_STAGE=""; FIXDIR_CREATED=0; FIX_PUBLISHED=0; KEEP_STAGE=0
+replace_fix() (
+  trap '' INT TERM
+  # Exchange instead of overwriting so an edit racing the rename is still recoverable.
+  python3 - "$FIX" "$@" <<'PYTHON'
+import ctypes
+import errno
+import filecmp
+import os
+import shutil
+import stat
+import subprocess
+import sys
+
+live, phase, expected, identity, replacement, displaced = sys.argv[1:]
+rename = ctypes.CDLL(None, use_errno=True).renamex_np
+rename.argtypes = (ctypes.c_char_p, ctypes.c_char_p, ctypes.c_uint)
+RENAME_SWAP = 0x2
+RENAME_EXCL = 0x4
+UNSUPPORTED = (errno.ENOTSUP, errno.EOPNOTSUPP)
+
+def file_id(info):
+    return f"{info.st_dev}:{info.st_ino}"
+
+def move(source, dest, flag):
+    if rename(os.fsencode(source), os.fsencode(dest), flag):
+        error = ctypes.get_errno()
+        raise OSError(error, os.strerror(error), source)
+
+def matches(path, check_identity=True):
+    try:
+        info = os.lstat(path)
+        return (stat.S_ISREG(info.st_mode) and (not check_identity or file_id(info) == identity)
+                and filecmp.cmp(path, expected, shallow=False))
+    except OSError:
+        return False
+
+def publish_new(source):
+    info = os.stat(source)
+    try:
+        move(source, live, RENAME_EXCL)
+    except OSError as error:
+        if error.errno not in UNSUPPORTED:
+            raise
+        try:
+            os.link(source, live)
+        except OSError as error:
+            if error.errno not in (*UNSUPPORTED, errno.EPERM):
+                raise
+            # FAT can lack both exclusive rename and hard links. Create without overwriting.
+            with open(source, "rb") as saved:
+                fd = os.open(live, os.O_WRONLY | os.O_CREAT | os.O_EXCL, stat.S_IMODE(info.st_mode))
+                with os.fdopen(fd, "wb") as new:
+                    shutil.copyfileobj(saved, new)
+                    new.flush()
+                    return file_id(os.fstat(new.fileno())), True
+    return file_id(info), False
+
+def capture():
+    if replacement:
+        try:
+            move(replacement, live, RENAME_SWAP)
+        except OSError as error:
+            if error.errno not in UNSUPPORTED:
+                raise
+        else:
+            os.rename(replacement, displaced)
+            return True
+    # The destination is private to this run. Capture even a save racing the rename.
+    os.rename(live, displaced)
+    return False
+
+def check_closed(path):
+    # A writer that opened the live name before the rename can still hold its inode.
+    opened = subprocess.run(["/usr/sbin/lsof", "-nP", "-Fp", "--", path], capture_output=True)
+    if opened.returncode != 1 or opened.stdout or opened.stderr:
+        raise RuntimeError(f"could not verify the displaced gamefix is closed: {path}")
+
+try:
+    if not expected:
+        print(publish_new(replacement)[0])
+    else:
+        if not matches(live):
+            raise RuntimeError("gamefix changed")
+        replacement_id = file_id(os.stat(replacement)) if replacement else ""
+        exchanged = capture()
+        if not matches(displaced, exchanged):
+            if exchanged:
+                move(displaced, live, RENAME_SWAP)
+            else:
+                publish_new(displaced)
+            raise RuntimeError("gamefix changed during replacement")
+        copied = False
+        if not exchanged and replacement:
+            try:
+                replacement_id, copied = publish_new(replacement)
+            except OSError:
+                if phase == "publish" and not os.path.lexists(live):
+                    publish_new(displaced)
+                raise
+        if phase == "publish":
+            print(replacement_id)
+        else:
+            check_closed(displaced)
+            filecmp.clear_cache()
+            if not matches(displaced, exchanged):
+                raise RuntimeError("displaced gamefix changed")
+            if copied:
+                check_closed(replacement)
+                if not filecmp.cmp(replacement, live, shallow=False):
+                    raise RuntimeError("original gamefix changed during the copy")
+except (OSError, RuntimeError) as error:
+    sys.exit(str(error))
+PYTHON
+)
+cleanup() {
+  trap '' INT TERM
+  trap - EXIT
+  rm -rf "$WORK"
+  if [ "$FIX_PUBLISHED" = 1 ]; then
+    replacement=""
+    [ ! -f "$FIX_STAGE/orig.conf" ] || replacement="$FIX_STAGE/original"
+    if ! replace_fix restore "$FIX_STAGE/expected" "$override_id" "$replacement" "$FIX_STAGE/displaced"; then
+      echo "gamefix cleanup needs attention for $FIX; recovery files are in $FIX_STAGE" >&2
+      return 1
+    fi
+  fi
+  if [ -n "$FIX_STAGE" ] && [ "$KEEP_STAGE" = 0 ]; then
+    rm -rf "$FIX_STAGE"
+  fi
+  if [ "$FIXDIR_CREATED" = 1 ]; then
+    rmdir "$FIXDIR" 2>/dev/null || true
   fi
 }
-cleanup() { restore_fix; rm -rf "$WORK"; }
-trap cleanup EXIT
+trap 'cleanup || exit 64' EXIT
 trap 'exit 130' INT TERM
 
 if [ -n "$BACKEND" ]; then
-  WROTE_FIX=1
-  [ -d "$FIXDIR" ] || { mkdir -p "$FIXDIR"; FIXDIR_CREATED=1; }
-  if [ -f "$FIX" ]; then
-    FIX_EXISTED=1; FIX_BACKUP="$WORK/orig.conf"; cp -p "$FIX" "$FIX_BACKUP"
-    { grep -v '^[[:space:]]*BACKEND=' "$FIX_BACKUP"; echo "BACKEND=$BACKEND"; } > "$FIX"
+  command -v python3 >/dev/null || { echo "python3 required for backend overrides" >&2; exit 64; }
+  [ -d "$FIXDIR" ] || { mkdir -p "$FIXDIR" || exit 64; FIXDIR_CREATED=1; }
+  stage="$FIXDIR/.$APPID.test"
+  interrupted=0
+  trap 'interrupted=1' INT TERM
+  if (trap '' INT TERM; mkdir -m 700 "$stage"); then
+    FIX_STAGE="$stage"
   else
-    echo "BACKEND=$BACKEND" > "$FIX"
+    echo "cannot stage $FIX: check $stage for an active test or a backup" >&2
+    exit 64
   fi
+  trap 'exit 130' INT TERM
+  [ "$interrupted" = 0 ] || exit 130
+  if [ -L "$FIX" ] || { [ -e "$FIX" ] && [ ! -f "$FIX" ]; }; then
+    echo "cannot override $FIX: expected a regular file" >&2
+    exit 64
+  fi
+  original=""; original_id=""
+  {
+    if [ -f "$FIX" ]; then
+      original_id="$(stat -f '%d:%i' "$FIX")" || exit 64
+      original="$FIX_STAGE/orig.conf"
+      cp -p "$FIX" "$original" || exit 64
+      grep -v '^[[:space:]]*BACKEND=' "$original" || [ "$?" = 1 ] || exit 64
+    fi
+    printf 'BACKEND=%s\n' "$BACKEND"
+  } > "$FIX_STAGE/override" || exit 64
+  chmod 600 "$FIX_STAGE/override" || exit 64
+  cp "$FIX_STAGE/override" "$FIX_STAGE/expected" || exit 64
+  trap 'interrupted=1' INT TERM
+  if override_id=$(replace_fix publish "$original" "$original_id" "$FIX_STAGE/override" "$FIX_STAGE/original"); then
+    FIX_PUBLISHED=1
+  else
+    KEEP_STAGE=1
+    echo "could not override $FIX; recovery files are in $FIX_STAGE" >&2
+    exit 64
+  fi
+  trap 'exit 130' INT TERM
+  [ "$interrupted" = 0 ] || exit 130
 else
   BACKEND="$(sed -n 's/^[[:space:]]*BACKEND=//p' "$FIX" 2>/dev/null | tail -1)"
   BACKEND="${BACKEND:-default}"
@@ -202,7 +368,9 @@ jq -n --arg appid "$APPID" --arg name "$NAME" --arg backend "$BACKEND" --arg eng
     top_errors:($errs|split("\n")|map(select(length>0)))}' > "$OUT/result.json"
 
 # restore gamefix before optional stop so a relaunch uses user config
-restore_fix
+cleanup_failed=0
+cleanup || cleanup_failed=1
+trap 'exit 130' INT TERM
 
 # ---- stop ----
 stop_game() {
@@ -211,21 +379,24 @@ stop_game() {
   # The server's name depends on the engine, as in WineServer.swift: wineserver-arm64, wineserver or wineserver-x86.
   [ -x "$ws" ] || ws="$(ls -d "$NP"/engines/*/Contents/SharedSupport/CrossOver/bin/wineserver{-arm64,,-x86} 2>/dev/null | head -1)"
   [ -x "$ws" ] || ws="$(ls "$NP"/runners/*/CrossOver/bin/wineserver{-arm64,,-x86} "$NP"/runners/current/bin/wineserver{-arm64,,-x86} 2>/dev/null | head -1)"
-  if [ -x "$ws" ] && [ -d "$PFX" ]; then
-    WINEPREFIX="$PFX" "$ws" -k 2>/dev/null || true
+  if [ -x "$ws" ] && [ -d "$PFX" ] && WINEPREFIX="$PFX" "$ws" -k 2>/dev/null; then
     sleep 2
+    echo "[$APPID] sent stop request to the Wine prefix" >&2
+  else
+    echo "[$APPID] could not stop the Wine prefix" >&2
+    return 1
   fi
-  if [ -n "$(ps_game)" ]; then
-    ps_game | awk '{print $1}' | while read -r pid; do
-      cmd="$(ps -p "$pid" -o command= 2>/dev/null)"
-      case "$cmd" in *steam_osx*|*Steam.app*|*steamwebhelper*) continue ;; esac
-      kill "$pid" 2>/dev/null || true
-    done
-  fi
-  echo "[$APPID] stopped" >&2
 }
-[ "$STOP" = 1 ] && stop_game
-# always allow standalone stop when exe is up but no --stop given? no: leave running.
+
+stop_failed=0
+if [ "$STOP" = 1 ]; then
+  stop_game || stop_failed=1
+fi
 
 cat "$OUT/result.json"
-case "$VERDICT" in running) exit 0 ;; crashed) exit 1 ;; *) exit 2 ;; esac
+[ "$cleanup_failed" = 0 ] || exit 64
+case "$VERDICT" in
+  running) [ "$stop_failed" = 0 ] && exit 0; exit 65 ;;
+  crashed) exit 1 ;;
+  *) exit 2 ;;
+esac

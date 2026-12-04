@@ -27,6 +27,8 @@ PAYLOAD_BY_CLEAN_SHA = {
     "e1b208073c804a443e64ada577899d96a5c8eaee435813e4a30e0d143bca6e3c": "detour32-winecx-11.15.bin",
     "8b32c9f6f71b4f15fcaccb19b0f2adab9391ae73ad539cae9e136f8ee7d24128": "detour2-winecx-11.17.bin",
     "cc8a9035cea0e26c5d333ef220f1becefc27ae44d2cdcdaea3278e8739d26fd9": "detour32-winecx-11.17.bin",
+    "a444ced659a870557bf167dda8704f566cdc2a8c676657232e56e7bb8d7fb534": "detour2-winecx-11.23.bin",
+    "65e02a40cb24f6111d97d15b725440b4370c7b4f1803b588520dfdb46a38ef62": "detour32-winecx-11.23.bin",
     "f489347e59d4e8b43c2b0d2abbff9ee31e2059d45fd75fc04e2f4c0d8b04464a": "detour2-41073.bin",
     "5249b95eea6df765257b2e5212831f511d8f66134abe3c231b8e73d8f5b4707e": "detour32-41073.bin",
     "3d24426735defd222fd9518b094b738dc1c12afd13efc41a855013ed0f825129": "detour2-fex-41073.bin",

@@ -1,0 +1,72 @@
+From 820e85ccc9a92908bc7a83eaa0494594fa758253 Mon Sep 17 00:00:00 2001
+From: Adam Franke <frankea@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 22:54:26 -0500
+Subject: [PATCH] mfreadwrite: Deliver the transform's sample when its output
+ was asked to be shareable.
+
+An application that wants to open decoded frames on another D3D11 device
+sets MF_SA_D3D11_SHARED or MF_SA_D3D11_SHARED_WITHOUT_MUTEX on the output
+stream attributes of the reader's video processor, which it gets from
+GetServiceForStream. Unity's video player does this. The processor then
+allocates shareable textures, but the reader copied every sample into one
+from its own allocator, which only honours the reader's own attributes.
+The application got a texture GetSharedHandle returns no handle for, and
+Unity showed every video black.
+
+Skip that copy when the last transform's output stream asked for shared
+textures, so the application receives the texture it asked for.
+---
+ dlls/mfreadwrite/reader.c | 30 +++++++++++++++++++++++++++++-
+ 1 file changed, 29 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/mfreadwrite/reader.c b/dlls/mfreadwrite/reader.c
+index a8a065de..32240ef4 100644
+--- a/dlls/mfreadwrite/reader.c
++++ b/dlls/mfreadwrite/reader.c
+@@ -1239,6 +1239,34 @@ static struct stream_response * media_stream_detach_response(struct source_reade
+     return response;
+ }
+ 
++/* Whether the stream's last transform was asked for shareable output textures, as an application
++ * does by setting MF_SA_D3D11_SHARED or MF_SA_D3D11_SHARED_WITHOUT_MUTEX on its output stream
++ * attributes. Copying such a sample into the reader's own allocator would hand the application a
++ * texture it can't open on another device. */
++static BOOL media_stream_transform_output_is_shared(struct media_stream *stream)
++{
++    struct transform_entry *entry;
++    IMFAttributes *attributes;
++    UINT32 value = 0;
++    BOOL shared = FALSE;
++    struct list *ptr;
++
++    if (!(ptr = list_tail(&stream->transforms)))
++        return FALSE;
++    entry = LIST_ENTRY(ptr, struct transform_entry, entry);
++
++    if (SUCCEEDED(IMFTransform_GetOutputStreamAttributes(entry->transform, 0, &attributes)))
++    {
++        if (SUCCEEDED(IMFAttributes_GetUINT32(attributes, &MF_SA_D3D11_SHARED_WITHOUT_MUTEX, &value)) && value)
++            shared = TRUE;
++        else if (SUCCEEDED(IMFAttributes_GetUINT32(attributes, &MF_SA_D3D11_SHARED, &value)) && value)
++            shared = TRUE;
++        IMFAttributes_Release(attributes);
++    }
++
++    return shared;
++}
++
+ static struct stream_response *media_stream_pop_response(struct source_reader *reader, struct media_stream *stream)
+ {
+     struct stream_response *response;
+@@ -1253,7 +1281,7 @@ static struct stream_response *media_stream_pop_response(struct source_reader *r
+         if (!stream && response->stream_index < reader->stream_count)
+             stream = &reader->streams[response->stream_index];
+ 
+-        if (response->sample && stream->allocator)
++        if (response->sample && stream->allocator && !media_stream_transform_output_is_shared(stream))
+         {
+             /* Return allocation error to the caller, while keeping original response sample in for later. */
+             if (SUCCEEDED(hr = IMFVideoSampleAllocatorEx_AllocateSample(stream->allocator, &sample)))
+-- 
+2.56.0
+

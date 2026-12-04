@@ -2114,6 +2114,89 @@ has "an engine without rockstar-shim says so" "rockstar-shim: not in this engine
 case "$(got WINEDLLOVERRIDES)" in *version=*) v=yes ;; *) v=no ;; esac
 is "and adds no override" "no" "$v"
 
+echo "== INT2E_SHIM stages int2e-shim/ into system32 and restores stock when off"
+int2e_case() {
+	new_case
+	full_engine
+	engine int2e-shim/x86_64-windows/version.dll
+	printf 'stock x86_64-windows version\n' > "$case_dir/engine/lib/wine/x86_64-windows/version.dll"
+	printf 'stock x86_64-windows version\n' > "$case_dir/data/pfx/drive_c/windows/system32/version.dll"
+	int2e_src="$case_dir/engine/lib/notproton-backends/int2e-shim/x86_64-windows/version.dll"
+	printf 'MZ this build int2e-shim: VEH active\n' > "$int2e_src"
+}
+int2e_case
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "INT2E_SHIM=1 stages version.dll into system32" "yes" \
+	"$(cmp -s "$int2e_src" "$case_dir/data/pfx/drive_c/windows/system32/version.dll" && echo yes || echo no)"
+case "$(got WINEDLLOVERRIDES)" in *';version=n,b'*) v=yes ;; *) v=no ;; esac
+is "INT2E_SHIM=1 adds version=n,b" "yes" "$v"
+case "$(got WINEDLLOVERRIDES)" in *'version=b'*) v=yes ;; *) v=no ;; esac
+is "int2e-shim is not treated as a backend DLL" "no" "$v"
+
+user_conf 'BACKEND=dxmt'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "without INT2E_SHIM stock version.dll is restored" "stock x86_64-windows version" \
+	"$(sys system32 version)"
+
+int2e_case
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+rm -f "$case_dir/engine/lib/wine/x86_64-windows/version.dll"
+user_conf 'BACKEND=dxmt'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "without stock version.dll staged int2e-shim stays in system32" "yes" \
+	"$(cmp -s "$int2e_src" "$case_dir/data/pfx/drive_c/windows/system32/version.dll" && echo yes || echo no)"
+has "missing stock version.dll logs reason" \
+	"int2e-shim: no stock version.dll in this engine, the staged copy is left in system32" "$case_dir/log"
+
+int2e_case
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+user_conf 'BACKEND=dxmt' 'ROCKSTAR_SHIM=1' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "ROCKSTAR_SHIM=1 skips int2e-shim and restores stock version.dll" "stock x86_64-windows version" \
+	"$(sys system32 version)"
+has "ROCKSTAR_SHIM=1 logs skipped int2e-shim" \
+	"int2e-shim: skipped because ROCKSTAR_SHIM=1" "$case_dir/log"
+
+int2e_case
+rm -f "$case_dir/engine/lib/wine/x86_64-windows/version.dll"
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "int2e-shim requires a restorable stock copy before staging" "stock x86_64-windows version" \
+	"$(sys system32 version)"
+
+int2e_case
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+rm -f "$int2e_src"
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "switching to an engine without int2e-shim restores stock version.dll" "stock x86_64-windows version" \
+	"$(sys system32 version)"
+
+int2e_case
+printf 'custom native version\n' > "$case_dir/data/pfx/drive_c/windows/system32/version.dll"
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "custom system32 version.dll is left untouched" "custom native version" "$(sys system32 version)"
+has "custom system32 version.dll logs reason" "int2e-shim: system32/version.dll is not Wine's builtin, left alone" "$case_dir/log"
+
+int2e_case
+user_conf 'BACKEND=dxmt' 'INT2E_SHIM=2'
+launch waitforexitandrun "$case_dir/game/game.exe"
+has "invalid INT2E_SHIM value is rejected" "rejected INT2E_SHIM: not 0 or 1" "$case_dir/log"
+is "invalid INT2E_SHIM keeps stock version.dll" "stock x86_64-windows version" "$(sys system32 version)"
+
+cpm2_conf="$(dirname "$SRC")/../../gamefixes/4252340.conf"
+if [ -f "$cpm2_conf" ]; then
+	int2e_case
+	cp "$cpm2_conf" "$case_dir/support/gamefixes-default/4242.conf"
+	launch waitforexitandrun "$case_dir/game/game.exe"
+	is "gamefixes/4252340.conf selects dxmt" "dxmt" "$(got backend)"
+	is "gamefixes/4252340.conf stages int2e-shim" "yes" \
+		"$(cmp -s "$int2e_src" "$case_dir/data/pfx/drive_c/windows/system32/version.dll" && echo yes || echo no)"
+fi
 echo "== seed"
 seed_functions=""
 for name in gameseed_log gameseed_path_ok gameseed_parse gameseed_target_state gameseed_write seed_game_files; do

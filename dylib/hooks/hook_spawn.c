@@ -28,9 +28,12 @@ static fn_posix_spawn orig_posix_spawnp;
 static const char *const np_steam_only_keys[] = {
     NP_INSERT_KEY,
     "SDL_JOYSTICK_BLACKLIST_DEVICES=",
+    NP_STEAM_LIBUSB_OVERRIDE "=",
 };
 
 static int np_is_steam_only(const char *entry) {
+    if (strcmp(entry, "SDL_HIDAPI_LIBUSB=0") == 0 && getenv(NP_STEAM_LIBUSB_OVERRIDE))
+        return 1;
     for (size_t k = 0; k < sizeof(np_steam_only_keys) / sizeof(np_steam_only_keys[0]); k++) {
         if (strncmp(entry, np_steam_only_keys[k], strlen(np_steam_only_keys[k])) == 0)
             return 1;

@@ -1,0 +1,1214 @@
+diff --git a/src/joystick/SDL_joystick.c b/src/joystick/SDL_joystick.c
+index e968288..1ef1c15 100644
+--- a/src/joystick/SDL_joystick.c
++++ b/src/joystick/SDL_joystick.c
+@@ -72,6 +72,7 @@ static SDL_JoystickDriver *SDL_joystick_drivers[] = {
+ #endif
+ #ifdef SDL_JOYSTICK_IOKIT
+     &SDL_DARWIN_JoystickDriver,
++    &SDL_IOUSBXINPUT_JoystickDriver,
+ #endif
+ #if (defined(__MACOSX__) || defined(__IPHONEOS__) || defined(__TVOS__)) && !defined(SDL_JOYSTICK_DISABLED)
+     &SDL_IOS_JoystickDriver,
+diff --git a/src/joystick/SDL_sysjoystick.h b/src/joystick/SDL_sysjoystick.h
+index cabb69a..352a9e0 100644
+--- a/src/joystick/SDL_sysjoystick.h
++++ b/src/joystick/SDL_sysjoystick.h
+@@ -237,6 +237,7 @@ typedef struct _SDL_JoystickDriver
+ extern SDL_JoystickDriver SDL_ANDROID_JoystickDriver;
+ extern SDL_JoystickDriver SDL_BSD_JoystickDriver;
+ extern SDL_JoystickDriver SDL_DARWIN_JoystickDriver;
++extern SDL_JoystickDriver SDL_IOUSBXINPUT_JoystickDriver;
+ extern SDL_JoystickDriver SDL_DUMMY_JoystickDriver;
+ extern SDL_JoystickDriver SDL_EMSCRIPTEN_JoystickDriver;
+ extern SDL_JoystickDriver SDL_HAIKU_JoystickDriver;
+diff --git a/src/joystick/darwin/SDL_iousbxinput.c b/src/joystick/darwin/SDL_iousbxinput.c
+new file mode 100644
+index 0000000..9a19304
+--- /dev/null
++++ b/src/joystick/darwin/SDL_iousbxinput.c
+@@ -0,0 +1,1184 @@
++/*
++  macOS SDL2 driver for USB XInput gamepads (0xFF/0x5D/0x01) over IOKit IOUSBLib.
++  Allows XInput controllers/dongles (e.g. 8BitDo Ultimate 2C Wireless) to appear
++  in Wine (winebus SDL bus) without third-party kernel extensions or drivers.
++*/
++#include "../../SDL_internal.h"
++
++#ifdef SDL_JOYSTICK_IOKIT
++
++#include "SDL_atomic.h"
++#include "SDL_events.h"
++#include "SDL_hints.h"
++#include "SDL_joystick.h"
++#include "SDL_timer.h"
++#include "../SDL_sysjoystick.h"
++#include "../SDL_joystick_c.h"
++
++#include <CoreFoundation/CoreFoundation.h>
++#include <IOKit/IOCFPlugIn.h>
++#include <IOKit/IOKitLib.h>
++#include <IOKit/IOMessage.h>
++#include <IOKit/usb/IOUSBLib.h>
++#include <pthread.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <time.h>
++
++#ifndef kIOMainPortDefault
++#define kIOMainPortDefault kIOMasterPortDefault
++#endif
++
++#define IOUSBXINPUT_QUEUE_LEN 32
++#define IOUSBXINPUT_REPORT_LEN 20
++#define IOUSBXINPUT_RESCAN_INTERVAL_MS 500
++
++typedef struct iousb_xinput_device
++{
++    uint64_t registry_id;
++    uint32_t location_id;
++    uint16_t vendor_id;
++    uint16_t product_id;
++    uint16_t bcd_device;
++    int player_index;
++    char *name;
++    char path[64];
++    SDL_JoystickGUID guid;
++    SDL_JoystickID instance_id;
++    io_service_t service;
++    SDL_bool removed;
++    SDL_bool recovering;
++    SDL_bool recovered;
++    Uint32 retry_at;
++    struct joystick_hwdata *hwdata;
++    struct iousb_xinput_device *next;
++} iousb_xinput_device;
++
++struct joystick_hwdata
++{
++    iousb_xinput_device *item;
++    IOUSBInterfaceInterface190 **intf;
++    uint8_t in_pipe;
++    uint8_t out_pipe;
++    uint16_t in_max_packet;
++    pthread_t thread;
++    CFRunLoopSourceRef event_source;
++    SDL_bool output_available;
++    /* Accessed only by the transfer thread and its run-loop callbacks. */
++    uint8_t input[64];
++    uint8_t output[8];
++    SDL_bool read_pending;
++    SDL_bool write_pending;
++    SDL_bool rumble_active;
++    IOReturn read_result;
++    IOReturn write_result;
++    SDL_bool led_pending;
++    SDL_bool rumble_pending;
++    uint8_t led;
++    uint8_t rumble_low;
++    uint8_t rumble_high;
++    pthread_mutex_t lock;
++    SDL_atomic_t stop_thread;   /* set by Close, read by reader thread */
++    SDL_bool removed;
++    SDL_bool axes_seeded;
++    /* Bounded report queue so brief button transitions are preserved between SDL polls */
++    uint8_t queue[IOUSBXINPUT_QUEUE_LEN][IOUSBXINPUT_REPORT_LEN];
++    uint32_t q_head;
++    uint32_t q_count;
++};
++
++static IONotificationPortRef g_notif_port = NULL;
++static io_iterator_t g_added_iter = IO_OBJECT_NULL;
++static io_iterator_t g_terminated_iter = IO_OBJECT_NULL;
++static iousb_xinput_device *g_devices = NULL;
++static SDL_bool g_initialized = SDL_FALSE;
++static SDL_bool g_detecting = SDL_FALSE;
++
++/* Read an integer property directly from an IOKit registry entry */
++static int get_int_prop_self(io_registry_entry_t entry, CFStringRef key, int *out)
++{
++    CFTypeRef ref = IORegistryEntryCreateCFProperty(entry, key, kCFAllocatorDefault, 0);
++    int ok = 0;
++    if (!ref) {
++        return 0;
++    }
++    if (CFGetTypeID(ref) == CFNumberGetTypeID()) {
++        ok = CFNumberGetValue((CFNumberRef)ref, kCFNumberIntType, out);
++    }
++    CFRelease(ref);
++    return ok;
++}
++
++/* Search for an integer property on the entry or its USB parent nodes */
++static int get_int_prop_parent(io_registry_entry_t entry, CFStringRef key, int *out)
++{
++    CFTypeRef ref = IORegistryEntrySearchCFProperty(
++        entry, kIOServicePlane, key, kCFAllocatorDefault,
++        kIORegistryIterateParents | kIORegistryIterateRecursively);
++    int ok = 0;
++    if (!ref) {
++        return 0;
++    }
++    if (CFGetTypeID(ref) == CFNumberGetTypeID()) {
++        ok = CFNumberGetValue((CFNumberRef)ref, kCFNumberIntType, out);
++    }
++    CFRelease(ref);
++    return ok;
++}
++
++/* Search for a UTF-8 string property on the entry or its USB parent nodes */
++static void get_str_prop_parent(io_registry_entry_t entry, CFStringRef key, char *buf, size_t cap)
++{
++    CFTypeRef ref;
++    buf[0] = '\0';
++    ref = IORegistryEntrySearchCFProperty(
++        entry, kIOServicePlane, key, kCFAllocatorDefault,
++        kIORegistryIterateParents | kIORegistryIterateRecursively);
++    if (!ref) {
++        return;
++    }
++    if (CFGetTypeID(ref) == CFStringGetTypeID()) {
++        CFStringGetCString((CFStringRef)ref, buf, (CFIndex)cap, kCFStringEncodingUTF8);
++    }
++    CFRelease(ref);
++}
++
++/* Return SDL_TRUE when the USB interface matches Xbox 360 XInput (0xFF/0x5D/0x01) */
++static SDL_bool is_xinput_interface(io_service_t service)
++{
++    int cls = -1, sub = -1, proto = -1;
++    get_int_prop_self(service, CFSTR(kUSBInterfaceClass), &cls);
++    get_int_prop_self(service, CFSTR(kUSBInterfaceSubClass), &sub);
++    get_int_prop_self(service, CFSTR(kUSBInterfaceProtocol), &proto);
++    return (cls == 0xFF && sub == 0x5D && proto == 0x01) ? SDL_TRUE : SDL_FALSE;
++}
++
++static void free_device_item(iousb_xinput_device *item)
++{
++    if (!item) {
++        return;
++    }
++    if (item->hwdata) {
++        item->hwdata->item = NULL;
++        item->hwdata->removed = SDL_TRUE;
++        item->hwdata = NULL;
++    }
++    if (item->service != IO_OBJECT_NULL) {
++        IOObjectRelease(item->service);
++        item->service = IO_OBJECT_NULL;
++    }
++    SDL_free(item->name);
++    SDL_free(item);
++}
++
++static iousb_xinput_device *get_active_item(int device_index)
++{
++    iousb_xinput_device *cur = g_devices;
++    int idx = 0;
++    while (cur) {
++        if (!cur->removed) {
++            if (idx == device_index) {
++                return cur;
++            }
++            idx++;
++        }
++        cur = cur->next;
++    }
++    return NULL;
++}
++
++static SDL_bool add_device_from_service(io_service_t service)
++{
++    uint64_t reg_id = 0;
++    int vid = 0, pid = 0, ver = 0, loc = 0;
++    char mfg[128], prod[128];
++    iousb_xinput_device *cur;
++    iousb_xinput_device *item;
++    iousb_xinput_device **tail;
++
++    if (!is_xinput_interface(service)) {
++        return SDL_FALSE;
++    }
++
++    if (IORegistryEntryGetRegistryEntryID(service, &reg_id) != KERN_SUCCESS) {
++        return SDL_FALSE;
++    }
++
++    /* Deduplicate against already registered active entries */
++    for (cur = g_devices; cur; cur = cur->next) {
++        if ((!cur->removed || cur->recovering) && cur->registry_id == reg_id) {
++            return SDL_FALSE;
++        }
++    }
++
++    get_int_prop_parent(service, CFSTR(kUSBVendorID), &vid);
++    get_int_prop_parent(service, CFSTR(kUSBProductID), &pid);
++    get_int_prop_parent(service, CFSTR(kUSBDeviceReleaseNumber), &ver);
++    if (!get_int_prop_parent(service, CFSTR("locationID"), &loc)) {
++        loc = (int)(reg_id & 0xffffffffU);
++    }
++
++    get_str_prop_parent(service, CFSTR("kUSBVendorString"), mfg, sizeof(mfg));
++    if (!mfg[0]) {
++        get_str_prop_parent(service, CFSTR("USB Vendor Name"), mfg, sizeof(mfg));
++    }
++    get_str_prop_parent(service, CFSTR("kUSBProductString"), prod, sizeof(prod));
++    if (!prod[0]) {
++        get_str_prop_parent(service, CFSTR("USB Product Name"), prod, sizeof(prod));
++    }
++    if (!prod[0]) {
++        SDL_strlcpy(prod, "Xbox 360 Controller", sizeof(prod));
++    }
++
++    item = (iousb_xinput_device *)SDL_calloc(1, sizeof(*item));
++    if (!item) {
++        return SDL_FALSE;
++    }
++
++    item->registry_id = reg_id;
++    item->location_id = (uint32_t)loc;
++    item->vendor_id = (uint16_t)vid;
++    item->product_id = (uint16_t)pid;
++    item->bcd_device = (uint16_t)ver;
++    item->player_index = -1;
++    item->name = SDL_CreateJoystickName(item->vendor_id, item->product_id, mfg, prod);
++    if (!item->name) {
++        SDL_free(item);
++        return SDL_FALSE;
++    }
++
++    /* Tag driver signature as 'x' so the GUID is stable and distinct from IOHID */
++    item->guid = SDL_CreateJoystickGUID(
++        SDL_HARDWARE_BUS_USB, item->vendor_id, item->product_id, item->bcd_device,
++        mfg, prod, 'x', 0);
++
++    if (SDL_ShouldIgnoreJoystick(item->name, item->guid)) {
++        SDL_free(item->name);
++        SDL_free(item);
++        return SDL_FALSE;
++    }
++
++    SDL_snprintf(item->path, sizeof(item->path), "iousbxinput#%08x#%llx",
++                 (unsigned)item->location_id, (unsigned long long)item->registry_id);
++    IOObjectRetain(service);
++    item->service = service;
++    item->instance_id = SDL_GetNextJoystickInstanceID();
++
++    tail = &g_devices;
++    while (*tail) {
++        tail = &(*tail)->next;
++    }
++    *tail = item;
++
++    SDL_PrivateJoystickAdded(item->instance_id);
++    return SDL_TRUE;
++}
++
++static void close_interface(struct joystick_hwdata *hw);
++
++/* Mark a device as removed and notify SDL (must run on the SDL thread) */
++static void mark_device_removed(iousb_xinput_device *cur)
++{
++    SDL_JoystickID removed_id = cur->instance_id;
++    cur->removed = SDL_TRUE;
++    if (cur->hwdata) {
++        pthread_mutex_lock(&cur->hwdata->lock);
++        cur->hwdata->removed = SDL_TRUE;
++        cur->hwdata->item = NULL;
++        pthread_mutex_unlock(&cur->hwdata->lock);
++        close_interface(cur->hwdata);
++        cur->hwdata = NULL;
++    }
++    SDL_PrivateJoystickRemoved(removed_id);
++}
++
++static void drain_hotplug_queues(void)
++{
++    io_service_t service;
++
++    /* Drain removals before additions */
++    if (g_terminated_iter != IO_OBJECT_NULL) {
++        while ((service = IOIteratorNext(g_terminated_iter)) != IO_OBJECT_NULL) {
++            uint64_t reg_id = 0;
++            if (IORegistryEntryGetRegistryEntryID(service, &reg_id) == KERN_SUCCESS) {
++                iousb_xinput_device *cur;
++                for (cur = g_devices; cur; cur = cur->next) {
++                    if (cur->registry_id == reg_id) {
++                        cur->recovering = SDL_FALSE;
++                        if (!cur->removed) {
++                            mark_device_removed(cur);
++                        }
++                    }
++                }
++            }
++            IOObjectRelease(service);
++        }
++    }
++
++    if (g_added_iter != IO_OBJECT_NULL) {
++        while ((service = IOIteratorNext(g_added_iter)) != IO_OBJECT_NULL) {
++            uint64_t reg_id;
++            if (IORegistryEntryGetRegistryEntryID(service, &reg_id) == KERN_SUCCESS) {
++                CFMutableDictionaryRef match = IORegistryEntryIDMatching(reg_id);
++                if (match) {
++                    io_service_t active = IOServiceGetMatchingService(kIOMainPortDefault, match);
++                    if (active != IO_OBJECT_NULL) {
++                        add_device_from_service(active);
++                        IOObjectRelease(active);
++                    }
++                }
++            }
++            IOObjectRelease(service);
++        }
++    }
++}
++
++static IOUSBInterfaceInterface190 **open_interface(io_service_t service, SDL_bool *busy)
++{
++    IOCFPlugInInterface **plug = NULL;
++    IOUSBInterfaceInterface190 **intf = NULL;
++    SInt32 score = 0;
++    kern_return_t kr;
++    HRESULT hr;
++    IOReturn ur;
++
++    kr = IOCreatePlugInInterfaceForService(
++        service, kIOUSBInterfaceUserClientTypeID, kIOCFPlugInInterfaceID, &plug, &score);
++    if (kr != kIOReturnSuccess || !plug) {
++        SDL_SetError("Failed to create IOCFPlugIn for USB XInput (0x%x)", kr);
++        return NULL;
++    }
++
++    hr = (*plug)->QueryInterface(
++        plug, CFUUIDGetUUIDBytes(kIOUSBInterfaceInterfaceID190), (LPVOID *)&intf);
++    (*plug)->Release(plug);
++    if (hr != S_OK || !intf) {
++        SDL_SetError("Failed to obtain IOUSBInterfaceInterface190 (0x%x)", (unsigned)hr);
++        return NULL;
++    }
++
++    ur = (*intf)->USBInterfaceOpen(intf);
++    if (ur != kIOReturnSuccess) {
++        if (busy) {
++            *busy = ur == kIOReturnExclusiveAccess;
++        }
++        (*intf)->Release(intf);
++        SDL_SetError("Failed to open USB XInput interface exclusively (0x%x)", ur);
++        return NULL;
++    }
++
++    return intf;
++}
++
++/* A service can remain registered while the receiver sleeps. Retry until it opens
++   or disappears, and publish a new instance only after releasing the old claim. */
++static SDL_bool retry_device(iousb_xinput_device **link, Uint32 now)
++{
++    iousb_xinput_device *item = *link;
++    CFMutableDictionaryRef match;
++    io_service_t active;
++    IOUSBInterfaceInterface190 **intf;
++
++    if (!SDL_TICKS_PASSED(now, item->retry_at)) {
++        return SDL_FALSE;
++    }
++    item->retry_at = now + IOUSBXINPUT_RESCAN_INTERVAL_MS;
++    match = IORegistryEntryIDMatching(item->registry_id);
++    if (!match) {
++        return SDL_FALSE;
++    }
++    active = IOServiceGetMatchingService(kIOMainPortDefault, match);
++    if (active == IO_OBJECT_NULL) {
++        item->recovering = SDL_FALSE;
++        return SDL_FALSE;
++    }
++
++    intf = open_interface(active, NULL);
++    if (intf) {
++        iousb_xinput_device **tail;
++        (*intf)->USBInterfaceClose(intf);
++        (*intf)->Release(intf);
++        *link = item->next;
++        for (tail = &g_devices; *tail; tail = &(*tail)->next) {
++        }
++        item->next = NULL;
++        *tail = item;
++        item->player_index = -1;
++        item->instance_id = SDL_GetNextJoystickInstanceID();
++        item->removed = SDL_FALSE;
++        item->recovering = SDL_FALSE;
++        item->recovered = SDL_TRUE;
++        SDL_PrivateJoystickAdded(item->instance_id);
++        IOObjectRelease(active);
++        return SDL_TRUE;
++    } else {
++        SDL_ClearError();
++    }
++    IOObjectRelease(active);
++    return SDL_FALSE;
++}
++
++/* Dummy IOKit callback; iterators are drained synchronously in Init/Detect without a CFRunLoop */
++static void on_iokit_notif(void *refcon, io_iterator_t iterator)
++{
++    (void)refcon;
++    (void)iterator;
++}
++
++static int IOUSBXINPUT_JoystickInit(void)
++{
++    CFMutableDictionaryRef matching_add;
++    CFMutableDictionaryRef matching_rem;
++    kern_return_t kr;
++
++    if (g_initialized || !SDL_GetHintBoolean("SDL_JOYSTICK_IOUSBXINPUT", SDL_FALSE)) {
++        return 0;
++    }
++
++    g_notif_port = IONotificationPortCreate(kIOMainPortDefault);
++    if (!g_notif_port) {
++        return SDL_SetError("Failed to create IONotificationPort for USB XInput");
++    }
++
++    matching_add = IOServiceMatching(kIOUSBInterfaceClassName);
++    if (!matching_add) {
++        IONotificationPortDestroy(g_notif_port);
++        g_notif_port = NULL;
++        return SDL_SetError("Failed to create IOUSBInterface matching dictionary");
++    }
++
++    kr = IOServiceAddMatchingNotification(
++        g_notif_port, kIOFirstMatchNotification, matching_add,
++        on_iokit_notif, NULL, &g_added_iter);
++    if (kr != KERN_SUCCESS) {
++        IONotificationPortDestroy(g_notif_port);
++        g_notif_port = NULL;
++        return SDL_SetError("Failed to register IOUSBInterface add notification (0x%x)", kr);
++    }
++
++    /* Fail Init if removal notifications cannot be registered so unplugged devices cannot go stale */
++    matching_rem = IOServiceMatching(kIOUSBInterfaceClassName);
++    if (!matching_rem ||
++        IOServiceAddMatchingNotification(
++            g_notif_port, kIOTerminatedNotification, matching_rem,
++            on_iokit_notif, NULL, &g_terminated_iter) != KERN_SUCCESS) {
++        g_terminated_iter = IO_OBJECT_NULL;
++        IOObjectRelease(g_added_iter);
++        g_added_iter = IO_OBJECT_NULL;
++        IONotificationPortDestroy(g_notif_port);
++        g_notif_port = NULL;
++        return SDL_SetError("Failed to register IOUSBInterface removal notification");
++    }
++
++    drain_hotplug_queues();
++    g_initialized = SDL_TRUE;
++    return 0;
++}
++
++static int IOUSBXINPUT_JoystickGetCount(void)
++{
++    iousb_xinput_device *cur;
++    int count = 0;
++    for (cur = g_devices; cur; cur = cur->next) {
++        if (!cur->removed) {
++            count++;
++        }
++    }
++    return count;
++}
++
++static void IOUSBXINPUT_JoystickDetect(void)
++{
++    iousb_xinput_device **prev = &g_devices;
++    if (!g_initialized || g_detecting) {
++        return;
++    }
++    /* SDL event watchers can re-enter joystick detection while we hold list cursors. */
++    g_detecting = SDL_TRUE;
++    drain_hotplug_queues();
++
++    /* Devices whose reader thread hit a permanent USB error are marked removed */
++    {
++        iousb_xinput_device *dev;
++        for (dev = g_devices; dev; dev = dev->next) {
++            if (dev->removed) {
++                continue;
++            }
++            if (dev->hwdata) {
++                pthread_mutex_lock(&dev->hwdata->lock);
++                dev->recovering = dev->hwdata->removed;
++                pthread_mutex_unlock(&dev->hwdata->lock);
++            }
++            if (dev->recovering) {
++                mark_device_removed(dev);
++                dev->retry_at = SDL_GetTicks() + IOUSBXINPUT_RESCAN_INTERVAL_MS;
++            }
++        }
++    }
++
++    /* Free removed device nodes from the list */
++    while (*prev) {
++        iousb_xinput_device *cur = *prev;
++        if (cur->removed && cur->recovering && retry_device(prev, SDL_GetTicks())) {
++            continue;
++        }
++        if (cur->removed && !cur->recovering) {
++            *prev = cur->next;
++            free_device_item(cur);
++        } else {
++            prev = &cur->next;
++        }
++    }
++    g_detecting = SDL_FALSE;
++}
++
++static const char *IOUSBXINPUT_JoystickGetDeviceName(int device_index)
++{
++    iousb_xinput_device *item = get_active_item(device_index);
++    return item ? item->name : NULL;
++}
++
++static const char *IOUSBXINPUT_JoystickGetDevicePath(int device_index)
++{
++    iousb_xinput_device *item = get_active_item(device_index);
++    return item ? item->path : NULL;
++}
++
++static int IOUSBXINPUT_JoystickGetDeviceSteamVirtualGamepadSlot(int device_index)
++{
++    (void)device_index;
++    return -1;
++}
++
++static int IOUSBXINPUT_JoystickGetDevicePlayerIndex(int device_index)
++{
++    iousb_xinput_device *item = get_active_item(device_index);
++    return item ? item->player_index : -1;
++}
++
++static void queue_player_led(struct joystick_hwdata *hw, int player_index)
++{
++    pthread_mutex_lock(&hw->lock);
++    hw->led = (uint8_t)(0x06 + (player_index >= 0 ? player_index % 4 : 0));
++    hw->led_pending = SDL_TRUE;
++    pthread_mutex_unlock(&hw->lock);
++}
++
++static void IOUSBXINPUT_JoystickSetDevicePlayerIndex(int device_index, int player_index)
++{
++    iousb_xinput_device *item = get_active_item(device_index);
++    if (!item) {
++        return;
++    }
++    item->player_index = player_index;
++    if (item->hwdata && item->hwdata->out_pipe) {
++        queue_player_led(item->hwdata, player_index);
++    }
++}
++
++static SDL_JoystickGUID IOUSBXINPUT_JoystickGetDeviceGUID(int device_index)
++{
++    iousb_xinput_device *item = get_active_item(device_index);
++    if (!item) {
++        SDL_JoystickGUID empty;
++        SDL_zero(empty);
++        return empty;
++    }
++    return item->guid;
++}
++
++static SDL_JoystickID IOUSBXINPUT_JoystickGetDeviceInstanceID(int device_index)
++{
++    iousb_xinput_device *item = get_active_item(device_index);
++    return item ? item->instance_id : 0;
++}
++
++static void read_complete(void *context, IOReturn result, void *bytes_read)
++{
++    struct joystick_hwdata *hw = context;
++
++    hw->read_pending = SDL_FALSE;
++    hw->read_result = result;
++    if (result != kIOReturnSuccess || (uintptr_t)bytes_read < IOUSBXINPUT_REPORT_LEN || hw->input[0] != 0) {
++        return;
++    }
++
++    pthread_mutex_lock(&hw->lock);
++    if (hw->q_count == IOUSBXINPUT_QUEUE_LEN) {
++        hw->q_head = (hw->q_head + 1) % IOUSBXINPUT_QUEUE_LEN;
++        hw->q_count--;
++    }
++    SDL_memcpy(hw->queue[(hw->q_head + hw->q_count) % IOUSBXINPUT_QUEUE_LEN], hw->input, IOUSBXINPUT_REPORT_LEN);
++    hw->q_count++;
++    pthread_mutex_unlock(&hw->lock);
++}
++
++static void write_complete(void *context, IOReturn result, void *bytes_written)
++{
++    struct joystick_hwdata *hw = context;
++    (void)bytes_written;
++    hw->write_pending = SDL_FALSE;
++    hw->write_result = result;
++    if (result == kIOReturnSuccess && hw->output[0] == 0) {
++        hw->rumble_active = hw->output[3] || hw->output[4];
++    }
++}
++
++static UInt32 take_output(struct joystick_hwdata *hw)
++{
++    UInt32 size = 0;
++
++    pthread_mutex_lock(&hw->lock);
++    if (hw->output_available && hw->led_pending) {
++        hw->output[0] = 0x01;
++        hw->output[1] = 0x03;
++        hw->output[2] = hw->led;
++        size = 3;
++        hw->led_pending = SDL_FALSE;
++    } else if (hw->output_available && hw->rumble_pending) {
++        SDL_zeroa(hw->output);
++        hw->output[1] = 0x08;
++        hw->output[3] = hw->rumble_low;
++        hw->output[4] = hw->rumble_high;
++        size = sizeof(hw->output);
++        hw->rumble_pending = SDL_FALSE;
++    }
++    pthread_mutex_unlock(&hw->lock);
++    return size;
++}
++
++/* The monotonic clock advances through system sleep; the uptime clock pauses. */
++static Sint64 sleep_offset(SDL_bool baseline)
++{
++    /* Overestimate the baseline and underestimate later samples. Scheduling gaps
++       can delay wake detection, but cannot turn an awake interval into sleep. */
++    Sint64 continuous;
++    if (baseline) {
++        Sint64 uptime = (Sint64)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++        return (Sint64)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW) - uptime;
++    }
++    continuous = (Sint64)clock_gettime_nsec_np(CLOCK_MONOTONIC_RAW);
++    return continuous - (Sint64)clock_gettime_nsec_np(CLOCK_UPTIME_RAW);
++}
++
++static void *transfer_thread_fn(void *arg)
++{
++    struct joystick_hwdata *hw = arg;
++    Sint64 before_sleep = sleep_offset(SDL_TRUE);
++    Uint32 write_deadline = 0;
++    SDL_bool write_expired = SDL_FALSE;
++    SDL_bool retry_stop = SDL_TRUE;
++    UInt32 read_size = hw->in_max_packet;
++    if (read_size == 0 || read_size > sizeof(hw->input)) {
++        read_size = sizeof(hw->input);
++    }
++
++    CFRunLoopAddSource(CFRunLoopGetCurrent(), hw->event_source, kCFRunLoopDefaultMode);
++    while (!SDL_AtomicGet(&hw->stop_thread)) {
++        if (sleep_offset(SDL_FALSE) - before_sleep > 250000000) {
++            break;
++        }
++
++        if (!hw->read_pending) {
++            if (hw->read_result == kIOReturnSuccess) {
++                hw->read_result = (*hw->intf)->ReadPipeAsync(hw->intf, hw->in_pipe, hw->input, read_size, read_complete, hw);
++                hw->read_pending = hw->read_result == kIOReturnSuccess;
++            }
++            if (hw->read_result != kIOReturnSuccess) {
++                if (hw->read_result == kIOUSBPipeStalled) {
++                    (*hw->intf)->ClearPipeStallBothEnds(hw->intf, hw->in_pipe);
++                }
++                break;
++            }
++        }
++
++        if (hw->write_pending && !write_expired && SDL_TICKS_PASSED(SDL_GetTicks(), write_deadline)) {
++            /* Interrupt transfers have no IOKit timeout. Cancel stuck output, keeping input alive. */
++            (*hw->intf)->AbortPipe(hw->intf, hw->out_pipe);
++            write_expired = SDL_TRUE;
++            if (hw->output[0] == 0) {
++                pthread_mutex_lock(&hw->lock);
++                hw->output_available = SDL_FALSE;
++                pthread_mutex_unlock(&hw->lock);
++            }
++        } else if (!hw->write_pending && hw->write_result == kIOReturnSuccess) {
++            UInt32 size = take_output(hw);
++            if (size) {
++                hw->write_result = (*hw->intf)->WritePipeAsync(hw->intf, hw->out_pipe, hw->output, size, write_complete, hw);
++                hw->write_pending = hw->write_result == kIOReturnSuccess;
++                write_expired = SDL_FALSE;
++                if (hw->output[0] == 0 && (hw->output[3] || hw->output[4])) {
++                    hw->rumble_active = SDL_TRUE;
++                    retry_stop = SDL_TRUE;
++                }
++                write_deadline = SDL_GetTicks() + 500;
++            }
++        }
++        if (hw->write_result != kIOReturnSuccess) {
++            IOReturn result = hw->write_result;
++            hw->write_result = kIOReturnSuccess;
++            if (result == kIOUSBPipeStalled) {
++                result = (*hw->intf)->ClearPipeStallBothEnds(hw->intf, hw->out_pipe);
++            }
++            if (hw->output[0] == 0) {
++                pthread_mutex_lock(&hw->lock);
++                if (hw->rumble_active && !hw->output[3] && !hw->output[4] && retry_stop &&
++                    (result == kIOReturnSuccess || result == kIOReturnAborted)) {
++                    retry_stop = SDL_FALSE;
++                    if (!hw->rumble_pending) {
++                        hw->rumble_low = hw->rumble_high = 0;
++                        hw->rumble_pending = SDL_TRUE;
++                    }
++                } else {
++                    hw->output_available = SDL_FALSE;
++                }
++                pthread_mutex_unlock(&hw->lock);
++            }
++        }
++
++        if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true) == kCFRunLoopRunFinished) {
++            break;
++        }
++    }
++
++    if (SDL_AtomicGet(&hw->stop_thread) && hw->rumble_active) {
++        Uint32 deadline = SDL_GetTicks() + 100;
++        SDL_bool sent_stop = SDL_FALSE;
++        while (!SDL_TICKS_PASSED(SDL_GetTicks(), deadline)) {
++            if (!hw->write_pending) {
++                if (sent_stop) {
++                    break;
++                }
++                SDL_zeroa(hw->output);
++                hw->output[1] = 0x08;
++                if ((*hw->intf)->WritePipeAsync(hw->intf, hw->out_pipe, hw->output,
++                                               sizeof(hw->output), write_complete, hw) != kIOReturnSuccess) {
++                    break;
++                }
++                hw->write_pending = SDL_TRUE;
++                sent_stop = SDL_TRUE;
++            }
++            if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.005, true) == kCFRunLoopRunFinished) {
++                break;
++            }
++        }
++    }
++
++    CFRunLoopRemoveSource(CFRunLoopGetCurrent(), hw->event_source, kCFRunLoopDefaultMode);
++    pthread_mutex_lock(&hw->lock);
++    hw->removed = SDL_TRUE;
++    pthread_mutex_unlock(&hw->lock);
++    return NULL;
++}
++
++static int IOUSBXINPUT_JoystickOpen(SDL_Joystick *joystick, int device_index)
++{
++    iousb_xinput_device *item = get_active_item(device_index);
++    IOUSBInterfaceInterface190 **intf = NULL;
++    SDL_bool busy = SDL_FALSE;
++    UInt8 num_endpoints = 0;
++    UInt8 in_pipe = 0, out_pipe = 0;
++    UInt16 in_max = 0;
++    struct joystick_hwdata *hw;
++
++    if (!item || item->service == IO_OBJECT_NULL) {
++        return SDL_SetError("USB XInput device is not available");
++    }
++
++    intf = open_interface(item->service, &busy);
++    if (!intf) {
++        item->recovering = busy || item->recovered;
++        return -1;
++    }
++
++    if ((*intf)->GetNumEndpoints(intf, &num_endpoints) != kIOReturnSuccess) {
++        (*intf)->USBInterfaceClose(intf);
++        (*intf)->Release(intf);
++        item->recovering = item->recovered;
++        return SDL_SetError("Failed to read USB XInput endpoint count");
++    }
++
++    for (UInt8 p = 1; p <= num_endpoints; p++) {
++        UInt8 dir = 0, num = 0, ttype = 0, interval = 0;
++        UInt16 maxpkt = 0;
++        if ((*intf)->GetPipeProperties(intf, p, &dir, &num, &ttype, &maxpkt, &interval) == kIOReturnSuccess) {
++            if (ttype == kUSBInterrupt) {
++                if (dir == kUSBIn && !in_pipe) {
++                    in_pipe = p;
++                    in_max = maxpkt;
++                } else if (dir == kUSBOut && !out_pipe) {
++                    out_pipe = p;
++                }
++            }
++        }
++    }
++
++    if (!in_pipe) {
++        (*intf)->USBInterfaceClose(intf);
++        (*intf)->Release(intf);
++        item->recovering = item->recovered;
++        return SDL_SetError("Interrupt IN endpoint not found on USB XInput device");
++    }
++
++    hw = (struct joystick_hwdata *)SDL_calloc(1, sizeof(*hw));
++    if (!hw) {
++        (*intf)->USBInterfaceClose(intf);
++        (*intf)->Release(intf);
++        return SDL_OutOfMemory();
++    }
++
++    if ((*intf)->CreateInterfaceAsyncEventSource(intf, &hw->event_source) != kIOReturnSuccess) {
++        (*intf)->USBInterfaceClose(intf);
++        (*intf)->Release(intf);
++        SDL_free(hw);
++        item->recovering = item->recovered;
++        return SDL_SetError("Failed to create USB XInput transfer event source");
++    }
++
++    pthread_mutex_init(&hw->lock, NULL);
++    hw->item = item;
++    hw->intf = intf;
++    hw->in_pipe = in_pipe;
++    hw->out_pipe = out_pipe;
++    hw->output_available = out_pipe != 0;
++    hw->in_max_packet = in_max;
++
++    joystick->hwdata = hw;
++    joystick->naxes = 6;
++    joystick->nbuttons = 11;
++    joystick->nhats = 1;
++    joystick->epowerlevel = SDL_JOYSTICK_POWER_UNKNOWN;
++
++    item->hwdata = hw;
++
++    if (pthread_create(&hw->thread, NULL, transfer_thread_fn, hw) != 0) {
++        item->hwdata = NULL;
++        joystick->hwdata = NULL;
++        CFRelease(hw->event_source);
++        pthread_mutex_destroy(&hw->lock);
++        SDL_free(hw);
++        (*intf)->USBInterfaceClose(intf);
++        (*intf)->Release(intf);
++        return SDL_SetError("Failed to create USB XInput transfer thread");
++    }
++    item->recovering = SDL_FALSE;
++    if (out_pipe) {
++        queue_player_led(hw, item->player_index);
++    }
++
++    return 0;
++}
++
++static int IOUSBXINPUT_JoystickRumble(SDL_Joystick *joystick, Uint16 low_frequency_rumble, Uint16 high_frequency_rumble)
++{
++    struct joystick_hwdata *hw = joystick->hwdata;
++
++    if (!hw) {
++        return SDL_SetError("Rumble failed: device is not connected");
++    }
++
++    pthread_mutex_lock(&hw->lock);
++    if (hw->removed) {
++        pthread_mutex_unlock(&hw->lock);
++        return SDL_SetError("Rumble failed: device is not connected");
++    }
++    if (!hw->output_available) {
++        pthread_mutex_unlock(&hw->lock);
++        return SDL_Unsupported();
++    }
++    hw->rumble_low = (uint8_t)(low_frequency_rumble >> 8);
++    hw->rumble_high = (uint8_t)(high_frequency_rumble >> 8);
++    hw->rumble_pending = SDL_TRUE;
++    pthread_mutex_unlock(&hw->lock);
++    return 0;
++}
++
++static int IOUSBXINPUT_JoystickRumbleTriggers(SDL_Joystick *joystick, Uint16 left_rumble, Uint16 right_rumble)
++{
++    (void)joystick;
++    (void)left_rumble;
++    (void)right_rumble;
++    return SDL_Unsupported();
++}
++
++static Uint32 IOUSBXINPUT_JoystickGetCapabilities(SDL_Joystick *joystick)
++{
++    struct joystick_hwdata *hw = joystick->hwdata;
++    SDL_bool is_removed = SDL_TRUE;
++    if (hw) {
++        pthread_mutex_lock(&hw->lock);
++        is_removed = hw->removed || !hw->output_available;
++        pthread_mutex_unlock(&hw->lock);
++    }
++    if (!is_removed) {
++        return SDL_JOYCAP_RUMBLE;
++    }
++    return 0;
++}
++
++static int IOUSBXINPUT_JoystickSetLED(SDL_Joystick *joystick, Uint8 red, Uint8 green, Uint8 blue)
++{
++    (void)joystick;
++    (void)red;
++    (void)green;
++    (void)blue;
++    return SDL_Unsupported();
++}
++
++static int IOUSBXINPUT_JoystickSendEffect(SDL_Joystick *joystick, const void *data, int size)
++{
++    (void)joystick;
++    (void)data;
++    (void)size;
++    return SDL_Unsupported();
++}
++
++static int IOUSBXINPUT_JoystickSetSensorsEnabled(SDL_Joystick *joystick, SDL_bool enabled)
++{
++    (void)joystick;
++    (void)enabled;
++    return SDL_Unsupported();
++}
++
++/* Translate a 20-byte XInput report into SDL joystick events */
++static void apply_report(SDL_Joystick *joystick, const uint8_t *buf)
++{
++    /* Translate D-pad bits to hat 0 */
++    {
++        Uint8 hat = SDL_HAT_CENTERED;
++        if (buf[2] & 0x01) {
++            hat |= SDL_HAT_UP;
++        }
++        if (buf[2] & 0x02) {
++            hat |= SDL_HAT_DOWN;
++        }
++        if (buf[2] & 0x04) {
++            hat |= SDL_HAT_LEFT;
++        }
++        if (buf[2] & 0x08) {
++            hat |= SDL_HAT_RIGHT;
++        }
++        if ((hat & SDL_HAT_UP) && (hat & SDL_HAT_DOWN)) {
++            hat &= (Uint8)~(SDL_HAT_UP | SDL_HAT_DOWN);
++        }
++        if ((hat & SDL_HAT_LEFT) && (hat & SDL_HAT_RIGHT)) {
++            hat &= (Uint8)~(SDL_HAT_LEFT | SDL_HAT_RIGHT);
++        }
++        SDL_PrivateJoystickHat(joystick, 0, hat);
++    }
++
++    /* Translate standard XInput buttons */
++    SDL_PrivateJoystickButton(joystick, 0, (buf[3] & 0x10) ? SDL_PRESSED : SDL_RELEASED);  /* A */
++    SDL_PrivateJoystickButton(joystick, 1, (buf[3] & 0x20) ? SDL_PRESSED : SDL_RELEASED);  /* B */
++    SDL_PrivateJoystickButton(joystick, 2, (buf[3] & 0x40) ? SDL_PRESSED : SDL_RELEASED);  /* X */
++    SDL_PrivateJoystickButton(joystick, 3, (buf[3] & 0x80) ? SDL_PRESSED : SDL_RELEASED);  /* Y */
++    SDL_PrivateJoystickButton(joystick, 4, (buf[3] & 0x01) ? SDL_PRESSED : SDL_RELEASED);  /* LB */
++    SDL_PrivateJoystickButton(joystick, 5, (buf[3] & 0x02) ? SDL_PRESSED : SDL_RELEASED);  /* RB */
++    SDL_PrivateJoystickButton(joystick, 6, (buf[2] & 0x20) ? SDL_PRESSED : SDL_RELEASED);  /* Back */
++    SDL_PrivateJoystickButton(joystick, 7, (buf[2] & 0x10) ? SDL_PRESSED : SDL_RELEASED);  /* Start */
++    SDL_PrivateJoystickButton(joystick, 8, (buf[3] & 0x04) ? SDL_PRESSED : SDL_RELEASED);  /* Guide */
++    SDL_PrivateJoystickButton(joystick, 9, (buf[2] & 0x40) ? SDL_PRESSED : SDL_RELEASED);  /* L3 */
++    SDL_PrivateJoystickButton(joystick, 10, (buf[2] & 0x80) ? SDL_PRESSED : SDL_RELEASED); /* R3 */
++
++    /* Translate analog sticks and triggers (Y axes inverted to match SDL convention) */
++    {
++        Sint16 lx = (Sint16)((Uint16)buf[6] | ((Uint16)buf[7] << 8));
++        Sint16 ly = (Sint16)((Uint16)buf[8] | ((Uint16)buf[9] << 8));
++        Sint16 rx = (Sint16)((Uint16)buf[10] | ((Uint16)buf[11] << 8));
++        Sint16 ry = (Sint16)((Uint16)buf[12] | ((Uint16)buf[13] << 8));
++        Sint16 lt = (Sint16)(((int)buf[4] * 257) - 32768);
++        Sint16 rt = (Sint16)(((int)buf[5] * 257) - 32768);
++
++        SDL_PrivateJoystickAxis(joystick, 0, lx);
++        SDL_PrivateJoystickAxis(joystick, 1, (Sint16)(-(int)ly - 1));
++        SDL_PrivateJoystickAxis(joystick, 2, lt);
++        SDL_PrivateJoystickAxis(joystick, 3, rx);
++        SDL_PrivateJoystickAxis(joystick, 4, (Sint16)(-(int)ry - 1));
++        SDL_PrivateJoystickAxis(joystick, 5, rt);
++    }
++}
++
++static void IOUSBXINPUT_JoystickUpdate(SDL_Joystick *joystick)
++{
++    struct joystick_hwdata *hw = joystick->hwdata;
++    uint8_t reports[IOUSBXINPUT_QUEUE_LEN][IOUSBXINPUT_REPORT_LEN];
++    uint32_t count = 0, i;
++    SDL_bool is_removed = SDL_FALSE;
++
++    if (!hw) {
++        return;
++    }
++
++    if (!hw->axes_seeded) {
++        /* Seed trigger rest position (-32768) through SDL's axis pipeline before the first
++           device sample so held triggers cannot shift the zero point. */
++        const Uint8 triggers[] = { 2, 5 };
++        hw->axes_seeded = SDL_TRUE;
++        for (i = 0; i < SDL_arraysize(triggers); ++i) {
++            SDL_JoystickAxisInfo *axis = &joystick->axes[triggers[i]];
++            axis->initial_value = axis->value = axis->zero = SDL_JOYSTICK_AXIS_MIN;
++            axis->has_initial_value = axis->has_second_value = SDL_TRUE;
++        }
++    }
++
++    pthread_mutex_lock(&hw->lock);
++    is_removed = hw->removed;
++    while (hw->q_count > 0) {
++        memcpy(reports[count++], hw->queue[hw->q_head], IOUSBXINPUT_REPORT_LEN);
++        hw->q_head = (hw->q_head + 1) % IOUSBXINPUT_QUEUE_LEN;
++        hw->q_count--;
++    }
++    pthread_mutex_unlock(&hw->lock);
++
++    if (is_removed) {
++        return;
++    }
++    for (i = 0; i < count; i++) {
++        apply_report(joystick, reports[i]);
++    }
++}
++
++static void close_interface(struct joystick_hwdata *hw)
++{
++    if (!hw->intf) {
++        return;
++    }
++
++    SDL_AtomicSet(&hw->stop_thread, 1);
++    pthread_join(hw->thread, NULL);
++    if (hw->read_pending) {
++        (*hw->intf)->AbortPipe(hw->intf, hw->in_pipe);
++    }
++    if (hw->write_pending) {
++        (*hw->intf)->AbortPipe(hw->intf, hw->out_pipe);
++    }
++    CFRunLoopSourceInvalidate(hw->event_source);
++    CFRelease(hw->event_source);
++    (*hw->intf)->USBInterfaceClose(hw->intf);
++    (*hw->intf)->Release(hw->intf);
++    hw->intf = NULL;
++}
++
++static void IOUSBXINPUT_JoystickClose(SDL_Joystick *joystick)
++{
++    struct joystick_hwdata *hw = joystick->hwdata;
++    if (!hw) {
++        return;
++    }
++
++    joystick->hwdata = NULL;
++    if (hw->item) {
++        hw->item->hwdata = NULL;
++        hw->item = NULL;
++    }
++
++    close_interface(hw);
++    pthread_mutex_destroy(&hw->lock);
++    SDL_free(hw);
++}
++
++static void IOUSBXINPUT_JoystickQuit(void)
++{
++    while (g_devices) {
++        iousb_xinput_device *next = g_devices->next;
++        free_device_item(g_devices);
++        g_devices = next;
++    }
++
++    if (g_added_iter != IO_OBJECT_NULL) {
++        IOObjectRelease(g_added_iter);
++        g_added_iter = IO_OBJECT_NULL;
++    }
++    if (g_terminated_iter != IO_OBJECT_NULL) {
++        IOObjectRelease(g_terminated_iter);
++        g_terminated_iter = IO_OBJECT_NULL;
++    }
++    if (g_notif_port) {
++        IONotificationPortDestroy(g_notif_port);
++        g_notif_port = NULL;
++    }
++    g_initialized = SDL_FALSE;
++}
++
++static SDL_bool IOUSBXINPUT_JoystickGetGamepadMapping(int device_index, SDL_GamepadMapping *out)
++{
++    if (!get_active_item(device_index)) {
++        return SDL_FALSE;
++    }
++
++    /* Standard Xbox 360 default mapping so SDL exposes it as a GameController */
++    out->a.kind = EMappingKind_Button;
++    out->a.target = 0;
++    out->b.kind = EMappingKind_Button;
++    out->b.target = 1;
++    out->x.kind = EMappingKind_Button;
++    out->x.target = 2;
++    out->y.kind = EMappingKind_Button;
++    out->y.target = 3;
++    out->leftshoulder.kind = EMappingKind_Button;
++    out->leftshoulder.target = 4;
++    out->rightshoulder.kind = EMappingKind_Button;
++    out->rightshoulder.target = 5;
++    out->back.kind = EMappingKind_Button;
++    out->back.target = 6;
++    out->start.kind = EMappingKind_Button;
++    out->start.target = 7;
++    out->guide.kind = EMappingKind_Button;
++    out->guide.target = 8;
++    out->leftstick.kind = EMappingKind_Button;
++    out->leftstick.target = 9;
++    out->rightstick.kind = EMappingKind_Button;
++    out->rightstick.target = 10;
++
++    out->dpup.kind = EMappingKind_Hat;
++    out->dpup.target = SDL_HAT_UP;
++    out->dpdown.kind = EMappingKind_Hat;
++    out->dpdown.target = SDL_HAT_DOWN;
++    out->dpleft.kind = EMappingKind_Hat;
++    out->dpleft.target = SDL_HAT_LEFT;
++    out->dpright.kind = EMappingKind_Hat;
++    out->dpright.target = SDL_HAT_RIGHT;
++
++    out->leftx.kind = EMappingKind_Axis;
++    out->leftx.target = 0;
++    out->lefty.kind = EMappingKind_Axis;
++    out->lefty.target = 1;
++    out->lefttrigger.kind = EMappingKind_Axis;
++    out->lefttrigger.target = 2;
++    out->rightx.kind = EMappingKind_Axis;
++    out->rightx.target = 3;
++    out->righty.kind = EMappingKind_Axis;
++    out->righty.target = 4;
++    out->righttrigger.kind = EMappingKind_Axis;
++    out->righttrigger.target = 5;
++
++    return SDL_TRUE;
++}
++
++SDL_JoystickDriver SDL_IOUSBXINPUT_JoystickDriver = {
++    IOUSBXINPUT_JoystickInit,
++    IOUSBXINPUT_JoystickGetCount,
++    IOUSBXINPUT_JoystickDetect,
++    IOUSBXINPUT_JoystickGetDeviceName,
++    IOUSBXINPUT_JoystickGetDevicePath,
++    IOUSBXINPUT_JoystickGetDeviceSteamVirtualGamepadSlot,
++    IOUSBXINPUT_JoystickGetDevicePlayerIndex,
++    IOUSBXINPUT_JoystickSetDevicePlayerIndex,
++    IOUSBXINPUT_JoystickGetDeviceGUID,
++    IOUSBXINPUT_JoystickGetDeviceInstanceID,
++    IOUSBXINPUT_JoystickOpen,
++    IOUSBXINPUT_JoystickRumble,
++    IOUSBXINPUT_JoystickRumbleTriggers,
++    IOUSBXINPUT_JoystickGetCapabilities,
++    IOUSBXINPUT_JoystickSetLED,
++    IOUSBXINPUT_JoystickSendEffect,
++    IOUSBXINPUT_JoystickSetSensorsEnabled,
++    IOUSBXINPUT_JoystickUpdate,
++    IOUSBXINPUT_JoystickClose,
++    IOUSBXINPUT_JoystickQuit,
++    IOUSBXINPUT_JoystickGetGamepadMapping
++};
++
++#endif /* SDL_JOYSTICK_IOKIT */

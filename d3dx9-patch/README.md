@@ -12,3 +12,6 @@ and the prototypes in `include/d3dx9shader.h`; only `d3dx9_41` and `d3dx9_36` ar
 shipped, since each version is a full 0.9-1.1 MB copy of d3dx9. Wine master still has the stubs
 (checked 2026-11-15). Against winecx `e0aa380`; the build and pins are in `docs/WINECX.md`
 (D3DX9 fragment gathering).
+
+WineCX 11.23 (winecx `aa8cf4a`, runtime 4.9.0) uses the same patch unchanged; the build is in
+`docs/WINECX.md` (Building the 11.23 files).

@@ -2,7 +2,7 @@ import BridgeplayUI
 import SwiftUI
 
 // Loading placeholders in the shape of the content on its way, instead of a spinner: quiet
-// bars that a soft highlight crosses, still when Reduce Motion is on.
+// bars that a soft highlight crosses, still under Reduce Motion or in an inactive window.
 
 struct SkeletonBar: View {
     var width: CGFloat?
@@ -19,25 +19,26 @@ struct SkeletonBar: View {
 // Sweeps a highlight across whatever it modifies, masked to its shapes.
 private struct Shimmer: ViewModifier {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
-    @State private var phase: CGFloat = -1
+    @Environment(\.appearsActive) private var appearsActive
 
     func body(content: Content) -> some View {
+        let paused = AmbientMotion.isPaused(reduceMotion: reduceMotion, appearsActive: appearsActive)
         content
             .overlay {
-                if !reduceMotion {
-                    GeometryReader { proxy in
-                        LinearGradient(colors: [.clear, .white.opacity(0.06), .clear],
-                                       startPoint: .leading, endPoint: .trailing)
-                            .frame(width: proxy.size.width * 0.6)
-                            .offset(x: phase * proxy.size.width)
+                if !paused {
+                    TimelineView(.animation(minimumInterval: AmbientMotion.frameInterval)) { context in
+                        let elapsed = context.date.timeIntervalSinceReferenceDate
+                        let phase = elapsed.truncatingRemainder(dividingBy: 1.4) / 1.4
+                        GeometryReader { proxy in
+                            LinearGradient(colors: [.clear, .white.opacity(0.06), .clear],
+                                           startPoint: .leading, endPoint: .trailing)
+                                .frame(width: proxy.size.width * 0.6)
+                                .offset(x: (phase * 2.4 - 1) * proxy.size.width)
+                        }
                     }
                     .mask(content)
                     .allowsHitTesting(false)
                 }
-            }
-            .onAppear {
-                guard !reduceMotion else { return }
-                withAnimation(.linear(duration: 1.4).repeatForever(autoreverses: false)) { phase = 1.4 }
             }
     }
 }

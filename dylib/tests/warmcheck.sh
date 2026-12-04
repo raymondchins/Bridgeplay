@@ -91,6 +91,9 @@ if [ ! -f "$FAKE_SERVER/booted" ]; then
 	# Wine's system processes outlive the launch in a warm session; they must not hold its lock.
 	/usr/sbin/lsof -a -p $$ 2>/dev/null | grep -q notproton-prefix.lock && echo "boot holds the prefix lock" >> "$FAKE_EVENTS"
 	printf 'boot by %s: SDL_PLAYTEST=%s SDL_HELPERTEST=%s\n' "$1" "${SDL_PLAYTEST-unset}" "${SDL_HELPERTEST-unset}" >> "$FAKE_EVENTS"
+	if [ -n "${SDL_JOYSTICK_IOUSBXINPUT:-}" ]; then
+		printf 'usb boot: %s\n' "$SDL_JOYSTICK_IOUSBXINPUT" >> "$FAKE_EVENTS"
+	fi
 	: > "$FAKE_SERVER/booted"
 	[ "${FAKE_BOOT_SECONDS:-0}" = 0 ] || sleep "$FAKE_BOOT_SECONDS"
 fi
@@ -211,6 +214,19 @@ case "$record" in *WINEPREFIX=*|*WINESERVER=*|*CX_ROOT=*) bad "the record keeps 
 : > "$case_dir/events"
 play p3 HELPER_SDL_PLAYTEST=helper GAME_SDL_PLAYTEST=changed
 is "a game whose environment changed boots its own" 2 "$(boots)"
+
+echo "== the helper honors the current USB XInput opt-in"
+new_case
+play usb-on SDL_JOYSTICK_IOUSBXINPUT=1
+record="$case_dir/compat/bridgeplay-boot-env"
+case "$(cat "$record")" in
+	*SDL_JOYSTICK_IOUSBXINPUT=*) bad "USB opt-in is not mirrored" "absent" "present" ;;
+	*) ok "USB opt-in is not mirrored" ;;
+esac
+printf 'SDL_JOYSTICK_IOUSBXINPUT=1\n' >> "$record"
+: > "$case_dir/events"
+play usb-off SDL_JOYSTICK_IOUSBXINPUT=0
+is "a stale opt-in record cannot enable USB in the helper" "usb boot: 0" "$(grep '^usb boot:' "$case_dir/events")"
 
 echo "== anything that differs from the helper's session kills it"
 new_case

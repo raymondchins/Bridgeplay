@@ -124,7 +124,7 @@ public struct InstallerService: Sendable {
         defer { lock.release() }
         try ensureAppIsClosed()
 
-        var destinationExists = try Self.pathExistsWithoutSymlink(destination)
+        var destinationExists = try Self.pathExistsWithoutSymlink(target)
         var backupExists = try Self.pathExistsWithoutSymlink(backup)
 
         // Recover an interrupted replacement before considering a new one. The backup is
@@ -142,7 +142,7 @@ public struct InstallerService: Sendable {
         }
 
         if destinationExists {
-            let current = try Self.readBundle(at: destination)
+            let current = try Self.readBundle(at: target)
             guard current.identifier == Self.bundleIdentifier else {
                 throw InstallerError.otherAppInstalled(current.identifier)
             }

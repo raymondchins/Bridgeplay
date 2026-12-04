@@ -133,6 +133,42 @@ struct InstallerServiceTests {
         #expect(try installer.state(for: offered) == .upToDate(build: 44, version: "0.7.0"))
     }
 
+    @Test(arguments: [false, true])
+    func updatesResolvedDestinationAfterParentSymlinkMoves(decoyExists: Bool) throws {
+        let root = try temporaryDirectory()
+        let fileManager = FileManager.default
+        defer { try? fileManager.removeItem(at: root) }
+        let parent = root.appending(path: "Applications", directoryHint: .isDirectory)
+        let target = parent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
+        try writeSignedApp(at: target, version: "3.4.1", build: "34")
+        let otherParent = root.appending(path: "OtherApplications", directoryHint: .isDirectory)
+        try fileManager.createDirectory(at: otherParent, withIntermediateDirectories: true)
+        let decoy = otherParent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
+        if decoyExists { try writeApp(at: decoy, version: "3.6.0", build: "36") }
+
+        let aliasParent = root.appending(path: "Alias", directoryHint: .isDirectory)
+        try fileManager.createSymbolicLink(at: aliasParent, withDestinationURL: parent)
+        let destination = aliasParent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
+        let (release, archive) = try makeSignedArchive(
+            in: root, build: "35", version: "3.5.0", key: Curve25519.Signing.PrivateKey()
+        )
+        let installer = service(at: destination, gate: {
+            try FileManager.default.removeItem(at: aliasParent)
+            try FileManager.default.createSymbolicLink(at: aliasParent, withDestinationURL: otherParent)
+        })
+
+        try installer.install(release: release, archive: archive)
+
+        let backup = parent.appending(path: ".Bridgeplay.app.previous")
+        #expect(try installedBuild(at: target) == "35")
+        #expect(try installedBuild(at: backup) == "34")
+        if decoyExists {
+            #expect(try installedBuild(at: decoy) == "36")
+        } else {
+            #expect(!fileManager.fileExists(atPath: decoy.path))
+        }
+    }
+
     @Test func treatsSameBuildAndVersionAsCurrent() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }

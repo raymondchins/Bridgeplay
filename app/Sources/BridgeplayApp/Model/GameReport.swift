@@ -128,7 +128,7 @@ enum GameReport {
             aborted = false
         }
         for line in log.split(separator: "\n") {
-            if line.hasPrefix("=== bridgeplay run ") {
+            if line.hasPrefix("=== bridgeplay run ") || line.hasPrefix("=== notproton run ") {
                 finishRun()
             } else if line.hasPrefix("runner: build "), let open = line.firstIndex(of: "("),
                let close = line.range(of: ") at ", options: .backwards) {
@@ -167,7 +167,7 @@ enum GameReport {
             (#"(?<![\w.~])/Users/(?!Shared(?=[/\s:'"]|$))[^/\s:'"]+"#, "/Users/<user>"),
         ]
         for name in [user] + computerNames where name.count >= 3 {
-            text = text.replacingOccurrences(of: #"\b\#(NSRegularExpression.escapedPattern(for: name))\b"#,
+            text = text.replacingOccurrences(of: #"(?<!\w)\#(NSRegularExpression.escapedPattern(for: name))(?!\w)"#,
                                              with: name == user ? "<user>" : "<computer>",
                                              options: [.regularExpression, .caseInsensitive])
         }

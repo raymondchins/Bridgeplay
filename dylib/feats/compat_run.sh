@@ -432,6 +432,13 @@ if [ "${NOTPROTON_RAW_CONTROLLERS:-1}" = "1" ]; then
   export NOTPROTON_RAW_CONTROLLERS SDL_GAMECONTROLLER_IGNORE_DEVICES
 fi
 
+# Use the same opt-in as Steam before the Wine SDL driver claims USB interfaces.
+SDL_JOYSTICK_IOUSBXINPUT=0
+if [ "${BRIDGEPLAY_RELEASE_XINPUT_USB:-${NOTPROTON_RELEASE_XINPUT_USB:-0}}" = 1 ] || [ -e "$np_support/release-xinput-usb" ]; then
+  SDL_JOYSTICK_IOUSBXINPUT=1
+fi
+export SDL_JOYSTICK_IOUSBXINPUT
+
 # SDL hands pads that macOS GameController.framework knows (GameSir G7 Pro over Bluetooth)
 # to its MFi driver, which finds nothing outside an app run loop such as winedevice.exe's,
 # so the pad never reached Wine. IOKit reads them instead.
@@ -4588,7 +4595,7 @@ case "$verb" in run|waitforexitandrun) [ "$np_full_launch" = 1 ] || np_warm=1 ;;
 # unset=<record>, the names a helper has that the record lacks.
 boot_env_awk='
 function boot(k) { return k ~ /^(SDL_|WINE|CX_|ROSETTA_|FEX_|DYLD_|D3DM_|DXMT_|DXVK_|VKD3D_|MVK_|MTL_|STAGING_|LC_)/ || k == "LANG" || k == "TZ" }
-function kept(k) { return k ~ /^(WINEPREFIX|WINELOADER|WINESERVER|WINEDLLPATH|WINEMSYNC|CX_ROOT|CX_HOME|CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG|SDL_GAMECONTROLLERCONFIG_FILE)$/ || k ~ /^DYLD_/ }
+function kept(k) { return k ~ /^(WINEPREFIX|WINELOADER|WINESERVER|WINEDLLPATH|WINEMSYNC|CX_ROOT|CX_HOME|CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG|SDL_GAMECONTROLLERCONFIG_FILE|SDL_JOYSTICK_IOUSBXINPUT)$/ || k ~ /^DYLD_/ }
 BEGIN {
   if (unset != "") {
     while ((getline l < unset) > 0) { n = l; sub(/=.*/, "", n); have[n] = 1 }
@@ -4607,7 +4614,7 @@ BEGIN {
 boot_mirror() {
   if [ -z "$np_mirror_file" ]; then "$@" 5>&- 6>&- 7>&- 8>&- 9>&-; return; fi
   while IFS= read -r line; do
-    case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*) continue ;; esac
+    case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*|SDL_JOYSTICK_IOUSBXINPUT) continue ;; esac
     set -- "$line" "$@"
   done < "$np_mirror_file"
   # shellcheck disable=SC2013 # one variable name per line, which has no spaces
@@ -5504,7 +5511,7 @@ else
   echo "=== client staged no overlay renderer, overlay disabled ===" >> "$log" 2>&1 || true
 fi
 set -- --args "$shim_exe" "$@"
-for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG(_FILE)?|SDL_JOYSTICK_MFI|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX|Steam[A-Za-z0-9]*|(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|FEX_|MVK_|VKD3D_|STAGING_|MTL_|ROSETTA_)[A-Z0-9_]*|NOTPROTON_FRAMEGEN(_[A-Z]+)?|NOTPROTON_PERF_OVERLAY|NOTPROTON_BENCH|NOTPROTON_FPS_LIMIT(_OFF)?|NOTPROTON_SCALING_FILTER|NOTPROTON_SUSTAINED|NOTPROTON_QUICK_SETTINGS|NOTPROTON_NGX_SIGNER|NOTPROTON_NVAPI_DRIVER|NOTPROTON_DRIVER_VERSION|NOTPROTON_STDOUT_NULL|NOTPROTON_VSYNC|NOTPROTON_HIDE_WINE_EXPORTS|NOTPROTON_ROCKSTAR_DXGI|CX_ACTIVE_GRAPHICS_BACKEND)=.*/\1/p'); do
+for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG(_FILE)?|SDL_JOYSTICK_MFI|SDL_JOYSTICK_IOUSBXINPUT|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX|Steam[A-Za-z0-9]*|(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|FEX_|MVK_|VKD3D_|STAGING_|MTL_|ROSETTA_)[A-Z0-9_]*|NOTPROTON_FRAMEGEN(_[A-Z]+)?|NOTPROTON_PERF_OVERLAY|NOTPROTON_BENCH|NOTPROTON_FPS_LIMIT(_OFF)?|NOTPROTON_SCALING_FILTER|NOTPROTON_SUSTAINED|NOTPROTON_QUICK_SETTINGS|NOTPROTON_NGX_SIGNER|NOTPROTON_NVAPI_DRIVER|NOTPROTON_DRIVER_VERSION|NOTPROTON_STDOUT_NULL|NOTPROTON_VSYNC|NOTPROTON_HIDE_WINE_EXPORTS|NOTPROTON_ROCKSTAR_DXGI|CX_ACTIVE_GRAPHICS_BACKEND)=.*/\1/p'); do
   eval "value=\$$name"
   # shellcheck disable=SC2154 # eval assigns value on the line above
   set -- --env "$name=$value" "$@"

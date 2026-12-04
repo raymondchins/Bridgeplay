@@ -1,0 +1,45 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Adam Franke <frankea@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 21:01:39 -0500
+Subject: [PATCH] ntdll: Exit when wineserver is gone during an msync
+ multiple-object wait.
+
+Once wineserver exits, its Mach port becomes a dead name and every
+register-wait send fails with MACH_SEND_INVALID_DEST. msync_wait_multiple
+returned STATUS_PENDING for that, which sends msync_wait_objs straight
+back to try again, so each thread blocked in a multiple-object wait spun
+on a core until the process was killed. A Steam client left behind this
+way ran at two full cores for a week.
+
+The pipe-based server calls already treat a vanished server as fatal.
+Do the same here.
+---
+ dlls/ntdll/unix/msync.c | 12 ++++++++++++
+ 1 file changed, 12 insertions(+)
+
+diff --git a/dlls/ntdll/unix/msync.c b/dlls/ntdll/unix/msync.c
+index 5d9efdb2..9707c0fb 100644
+--- a/dlls/ntdll/unix/msync.c
++++ b/dlls/ntdll/unix/msync.c
+@@ -410,6 +410,18 @@ static NTSTATUS msync_wait_multiple( const int *objs, void **objs_shm, int alert
+     msgh_id = (tid << 8) | total_count;
+     mr = server_register_wait( msgh_id, objs, objs_shm, alert_obj, alert_obj_shm, count );
+ 
++    /* Once wineserver has exited, its port is a dead name and every send fails
++     * with MACH_SEND_INVALID_DEST. Nothing this process waits on can be
++     * signalled any more, and STATUS_PENDING only sends the caller around
++     * again, so each thread in a multiple-object wait would spin on a core
++     * until the process is killed. The pipe-based server calls treat a server
++     * that has gone away as fatal; do the same here. */
++    if (mr == MACH_SEND_INVALID_DEST)
++    {
++        ERR( "wineserver is gone, exiting\n" );
++        abort_process( 1 );
++    }
++
+     if (mr != MACH_MSG_SUCCESS)
+         return STATUS_PENDING;
+ 
+-- 
+2.56.0
+

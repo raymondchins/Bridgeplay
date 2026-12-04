@@ -1,7 +1,7 @@
 {
  "source": "AppleGamingWiki, CrossOver ratings (https://www.applegamingwiki.com)",
  "license": "CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)",
- "fetched": "2026-11-02",
+ "fetched": "2026-11-30",
  "games": [
   {
    "appid": 1132070,
@@ -166,6 +166,18 @@
    "page": "https://www.applegamingwiki.com/wiki/Alone_in_the_Dark_%282024%29"
   },
   {
+   "appid": 504390,
+   "name": "Along the Edge",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Along_the_Edge"
+  },
+  {
+   "appid": 549260,
+   "name": "Alwa's Awakening",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Alwa%27s_Awakening"
+  },
+  {
    "appid": 239200,
    "name": "Amnesia: A Machine for Pigs",
    "crossover": "playable",
@@ -232,6 +244,12 @@
    "page": "https://www.applegamingwiki.com/wiki/Assassin%27s_Creed_Unity"
   },
   {
+   "appid": 1280930,
+   "name": "Astral Ascent",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Astral_Ascent"
+  },
+  {
    "appid": 668580,
    "name": "Atomic Heart",
    "crossover": "perfect",
@@ -254,6 +272,12 @@
    "name": "Banishers: Ghosts of New Eden",
    "crossover": "perfect",
    "page": "https://www.applegamingwiki.com/wiki/Banishers%3A_Ghosts_of_New_Eden"
+  },
+  {
+   "appid": 1269640,
+   "name": "Beacon Pines",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Beacon_Pines"
   },
   {
    "appid": 1136370,
@@ -364,6 +388,12 @@
    "page": "https://www.applegamingwiki.com/wiki/Botany_Manor"
   },
   {
+   "appid": 1607680,
+   "name": "Bread & Fred",
+   "crossover": "playable",
+   "page": "https://www.applegamingwiki.com/wiki/Bread_%26_Fred"
+  },
+  {
    "appid": 738520,
    "name": "Breathedge",
    "crossover": "perfect",
@@ -394,6 +424,12 @@
    "page": "https://www.applegamingwiki.com/wiki/Bus_Simulator_21"
   },
   {
+   "appid": 1112890,
+   "name": "Calico",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Calico"
+  },
+  {
    "appid": 1042490,
    "name": "Call of the Sea",
    "crossover": "playable",
@@ -410,6 +446,12 @@
    "name": "Car Mechanic Simulator 2018",
    "crossover": "perfect",
    "page": "https://www.applegamingwiki.com/wiki/Car_Mechanic_Simulator_2018"
+  },
+  {
+   "appid": 1582650,
+   "name": "Caravan SandWitch",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Caravan_SandWitch"
   },
   {
    "appid": 635260,
@@ -472,6 +514,12 @@
    "page": "https://www.applegamingwiki.com/wiki/Cities%3A_Skylines"
   },
   {
+   "appid": 1578650,
+   "name": "Citizen Sleeper",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Citizen_Sleeper"
+  },
+  {
    "appid": 1386780,
    "name": "City of Gangsters",
    "crossover": "playable",
@@ -524,6 +572,12 @@
    "name": "Counter-Strike 2",
    "crossover": "perfect",
    "page": "https://www.applegamingwiki.com/wiki/Counter-Strike_2"
+  },
+  {
+   "appid": 1458100,
+   "name": "Cozy Grove",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Cozy_Grove"
   },
   {
    "appid": 1726120,
@@ -584,6 +638,12 @@
    "name": "Dead Cells",
    "crossover": "perfect",
    "page": "https://www.applegamingwiki.com/wiki/Dead_Cells"
+  },
+  {
+   "appid": 934700,
+   "name": "Dead Island 2",
+   "crossover": "playable",
+   "page": "https://www.applegamingwiki.com/wiki/Dead_Island_2"
   },
   {
    "appid": 427190,
@@ -718,6 +778,12 @@
    "page": "https://www.applegamingwiki.com/wiki/Doom_64"
   },
   {
+   "appid": 922050,
+   "name": "Doomblade",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Doomblade"
+  },
+  {
    "appid": 570,
    "name": "Dota 2",
    "crossover": "perfect",
@@ -752,6 +818,12 @@
    "name": "Earthlock",
    "crossover": "playable",
    "page": "https://www.applegamingwiki.com/wiki/Earthlock"
+  },
+  {
+   "appid": 1072300,
+   "name": "Echo Generation",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Echo_Generation"
   },
   {
    "appid": 1245620,

@@ -34,6 +34,7 @@ public enum BP {
     public static let iridescentDiagonal = LinearGradient(colors: [violet, blue, pink], startPoint: .topLeading, endPoint: .bottomTrailing)
 
     public static let radius: CGFloat = 12
+    public static let rowRadius: CGFloat = 8
     // Every page: a 20 pt side margin (the grouped Form's own inset) and one column width
     public static let pageMargin: CGFloat = 20
     public static let pageWidth: CGFloat = 720
@@ -106,6 +107,7 @@ public struct PillButtonStyle: ButtonStyle {
     }
 
     @Environment(\.isEnabled) private var isEnabled
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     // Circular, not the default continuous curve: a continuous border at full-height radius
     // has no room for its smoothing, and AppKit's redraw of it (cacheDisplay, snapshots)
@@ -132,8 +134,12 @@ public struct PillButtonStyle: ButtonStyle {
                 }
             }
             .contentShape(shape)
-            .scaleEffect(configuration.isPressed ? 0.97 : 1)
+            .scaleEffect(Self.pressScale(isPressed: configuration.isPressed, reduceMotion: reduceMotion))
             .animation(.easeOut(duration: 0.18), value: configuration.isPressed)
+    }
+
+    package static func pressScale(isPressed: Bool, reduceMotion: Bool) -> CGFloat {
+        isPressed && !reduceMotion ? 0.97 : 1
     }
 
     private var foreground: Color {

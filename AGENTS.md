@@ -56,6 +56,9 @@ change the real Steam and engines on this Mac (see [docs/DEVELOPING.md](docs/DEV
 
 - **Users' data:** never lose a game's save or prefix data. Don't rewrite `Steam.app` or
   Steam's config files while Steam is running (Steam rewrites `config.vdf` when it quits).
+- **Native Mac games stay native:** never run a game that has a native Mac version through
+  Bridgeplay, not even to test an engine. A per-game compatibility tool makes Steam swap the
+  Windows depot in over the Mac install. `scripts/np-test-game.sh` refuses such games.
 - **Design for the real setups:** several Steam accounts on one Mac, several Steam library
   folders (external drives too), several macOS users sharing one `/Applications/Steam.app`,
   and volumes that are case-sensitive or not APFS.

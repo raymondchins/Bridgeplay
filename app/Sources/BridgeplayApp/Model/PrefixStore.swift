@@ -390,16 +390,16 @@ enum PrefixStore {
     static var serverRoot: URL { URL(filePath: "/tmp/.wine-\(getuid())") }
 
     static func serverDirectory(of prefix: WinePrefix, root: URL = serverRoot) -> URL? {
-        guard
-            let attributes = try? FileManager.default.attributesOfItem(
-                atPath: prefix.pfx.path(percentEncoded: false)
-            ),
-            let device = attributes[.systemNumber] as? Int,
-            let inode = attributes[.systemFileNumber] as? Int
-        else { return nil }
+        var info = stat()
+        guard stat(prefix.pfx.path(percentEncoded: false), &info) == 0 else { return nil }
 
-        return root.appending(
-            path: "server-\(String(device, radix: 16))-\(String(inode, radix: 16))")
+        return root.appending(path: serverDirectoryName(device: info.st_dev, inode: info.st_ino))
+    }
+
+    static func serverDirectoryName(device: dev_t, inode: ino_t) -> String {
+        // Wine casts the signed device ID directly to unsigned long long.
+        let unsignedDevice = UInt64(bitPattern: Int64(device))
+        return "server-\(String(unsignedDevice, radix: 16))-\(String(inode, radix: 16))"
     }
 
     static func isInUse(

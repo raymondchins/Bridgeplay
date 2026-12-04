@@ -162,6 +162,7 @@ g1check:
 .PHONY: np-test-batch-check
 np-test-batch-check:
 	@sh scripts/tests/np-test-batch.sh
+	@sh scripts/tests/np-test-game-native.sh
 
 .PHONY: seedcheck
 seedcheck:
@@ -697,7 +698,7 @@ OVERLAY_SHIM_TEST_FLAGS := -mmacosx-version-min=$(MIN_VER) -O2 -Wall -Wextra \
 
 overlay-shim: $(OVERLAY_SHIM)
 
-$(OVERLAY_SHIM): $(OVERLAY_SHIM_SRC) overlay-shim/framegen.m overlay-shim/quitkey.m overlay-shim/perfhud.m overlay-shim/framelimit.m overlay-shim/scalefilter.m overlay-shim/cursor.m overlay-shim/sidebar.m \
+$(OVERLAY_SHIM): $(OVERLAY_SHIM_SRC) overlay-shim/framegen.m overlay-shim/quitkey.m overlay-shim/perfhud.m overlay-shim/framelimit.m overlay-shim/scalefilter.m overlay-shim/cursor.m overlay-shim/sidebar.m overlay-shim/battery-gauge.h \
                 overlay-shim/displaymode.m overlay-shim/bench.m $(OVERLAY_SHIM_FONT)
 	@mkdir -p $(OUT_DIR)
 	$(CC) -arch arm64 $(OVERLAY_SHIM_FLAGS) -o $(OVERLAY_SHIM_ARM) $<
@@ -721,7 +722,7 @@ overlay-shim-tests: $(OVERLAY_SHIM)
 		$(call SKIP,overlay-shim-tests,$(OVERLAY_SHIM_TESTS)); exit 0; fi; \
 	mkdir -p $(OUT_DIR); \
 	fail=0; ran=0; skipped=0; \
-	for t in displaymode device bridge delivery framegen ownership perfhud framelimit sustained scalefilter quicksettings handoff bench; do \
+	for t in displaymode device bridge delivery framegen ownership perfhud perfhud-snapshot framelimit sustained scalefilter quicksettings quitkey battery-gauge handoff bench racehook; do \
 		for a in arm64 x86_64; do \
 			$(CC) -arch $$a $(OVERLAY_SHIM_TEST_FLAGS) -o $(OUT_DIR)/$$t.$$a \
 				$(OVERLAY_SHIM_TESTS)/$$t.m || exit 1; \
@@ -814,10 +815,30 @@ fonts-install:
 	@rsync -a --delete $(FONT_FILES) build/fonts/ "$(SUPPORT_DIR)/fonts/"
 	@echo "==> Installed: $(SUPPORT_DIR)/fonts"
 
-deploy: $(TARGET) dylib-install sigdb-install fonts-install helpers-install prefix-command-install
+# Check all users because Steam.app can be shared across login sessions.
+define require_steam_closed
+pgrep -x steam_osx >/dev/null; rc=$$?; \
+	if [ "$$rc" -eq 0 ]; then echo "==> deploy: quit Steam in all login sessions first" >&2; exit 1; fi; \
+	if [ "$$rc" -ne 1 ]; then echo "==> deploy: could not check whether Steam is running" >&2; exit 1; fi
+endef
+
+deploy:
 	@if [ ! -d "$(STEAM_APP)" ]; then \
 		echo "==> deploy: $(STEAM_APP) not found"; exit 1; fi
-	$(call install_atomically,$(TARGET),$(DEPLOY_DST))
+	@$(require_steam_closed)
+	+$(MAKE) dylib-install sigdb-install fonts-install helpers-install prefix-command-install
+	@bundle=$$(cd "$(STEAM_APP)" && pwd -P) || exit 1; \
+	dest="$$bundle/Contents/MacOS"; \
+	device=$$(stat -L -f %d "$$dest") || exit 1; \
+	stage_dir=$$(dirname "$$bundle"); \
+	if [ "$$(stat -L -f %d /tmp)" = "$$device" ]; then stage_dir=/tmp; \
+	elif [ "$$(stat -L -f %d "$$stage_dir")" != "$$device" ]; then \
+		echo "==> deploy: cannot stage on the Steam bundle's filesystem" >&2; exit 1; fi; \
+	tmp=$$(mktemp "$$stage_dir/.bridgeplay-deploy.XXXXXX") || exit 1; \
+	trap 'rm -f "$$tmp"' EXIT; \
+	cp -p "$(TARGET)" "$$tmp" || exit 1; \
+	$(require_steam_closed); \
+	mv -f "$$tmp" "$$dest/notproton.dylib"
 	@echo "==> Deployed: $(DEPLOY_DST) (restart Steam to load)"
 	@# The app's build record no longer matches Steam's dylib, and the app refuses to install over
 	@# a mismatch. Set it aside so the next app install sees an update instead.
@@ -1131,6 +1152,7 @@ ci-checks-source:
 CHECK_JOBS ?= $(shell sysctl -n hw.ncpu 2>/dev/null || echo 4)
 CHECK_LOGS := $(OUT_DIR)/check-logs
 CI_CHECKS_FIRST := app-tests panel-behavior launchercheck gamefixescheck
+CI_SKIP_PATTERN := ^==> [^ ]*: .*skipped
 CI_CHECKS_ORDERED := $(filter $(CI_CHECKS_FIRST),$(CI_CHECKS)) $(filter-out $(CI_CHECKS_FIRST),$(CI_CHECKS))
 
 ci-checks:
@@ -1145,11 +1167,11 @@ ci-checks:
 		cat $(CHECK_LOGS)/$$t.log 2>/dev/null; \
 		if [ "$$rc" != 0 ]; then echo "==> [check] $$t failed with exit $$rc"; failed="$$failed $$t"; fi; \
 	done; \
-	skipped=$$(cd $(CHECK_LOGS) && grep -l '^==> [^ ]*: .*skipped' $(addsuffix .log,$(CI_CHECKS)) 2>/dev/null | sed 's/\.log$$//' | tr '\n' ' '); \
+	skipped=$$(cd $(CHECK_LOGS) && grep -l '$(CI_SKIP_PATTERN)' $(addsuffix .log,$(CI_CHECKS)) 2>/dev/null | sed 's/\.log$$//' | tr '\n' ' '); \
 	[ -z "$$skipped" ] || echo "==> ci-checks: skipped, so not passed: $$skipped"; \
 	if [ -n "$$failed" ]; then echo "==> ci-checks failed:$$failed" >&2; exit 1; fi; \
-	if [ -n "$$skipped" ]; then echo "==> ci-checks: none failed, $$(echo $$skipped | wc -w | tr -d ' ') skipped"; \
-	else echo "==> ci-checks: all $(words $(CI_CHECKS)) checks passed"; fi
+	if [ -n "$$skipped" ]; then exit 2; fi; \
+	echo "==> ci-checks: all $(words $(CI_CHECKS)) checks passed"
 
 # One check for ci-checks: always succeeds, leaving the exit status and seconds in <check>.rc
 ci-run/%:
@@ -1157,7 +1179,9 @@ ci-run/%:
 	$(MAKE) -s $* >$(CHECK_LOGS)/$*.log 2>&1 </dev/null || rc=$$?; \
 	secs=$$(($$(date +%s) - start)); \
 	echo "$$rc $$secs" >$(CHECK_LOGS)/$*.rc; \
-	if [ $$rc -eq 0 ]; then echo "--> $* passed in $${secs}s"; else echo "--> $* FAILED in $${secs}s"; fi
+	if [ $$rc -ne 0 ]; then echo "--> $* FAILED in $${secs}s"; \
+	elif grep -q '$(CI_SKIP_PATTERN)' $(CHECK_LOGS)/$*.log; then echo "--> $* skipped in $${secs}s"; \
+	else echo "--> $* passed in $${secs}s"; fi
 
 .PHONY: native-installer native-installercheck
 native-installer:

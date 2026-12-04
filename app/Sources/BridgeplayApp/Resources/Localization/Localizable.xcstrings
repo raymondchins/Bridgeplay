@@ -929,6 +929,28 @@
         }
       }
     },
+    "%@ is set up beside the current WineCX; Steam's default compatibility tool is unchanged." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è stato configurato accanto alla versione corrente di WineCX. Lo strumento di compatibilità predefinito di Steam non è cambiato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ настроен вместе с текущей версией WineCX. Инструмент совместимости Steam по умолчанию не изменился."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 已与当前的 WineCX 并行安装。Steam 的默认兼容性工具保持不变。"
+          }
+        }
+      }
+    },
     "%@ is set up in Steam. Repair Steam to remove it." : {
       "localizations" : {
         "it" : {
@@ -2412,6 +2434,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "添加到"
+          }
+        }
+      }
+    },
+    "Added. It's used once the WineCX Engine is set up." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiunto. Verrà usato quando il motore WineCX sarà configurato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Добавлен. Будет использоваться после настройки движка WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加。设置好 WineCX 引擎后就会使用它。"
           }
         }
       }
@@ -9071,6 +9115,28 @@
         }
       }
     },
+    "Game Porting Toolkit added. It's used once the WineCX Engine is set up." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Game Porting Toolkit aggiunto. Verrà usato quando il motore WineCX sarà configurato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Game Porting Toolkit добавлен. Он будет использоваться после настройки движка WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已添加 Game Porting Toolkit。设置好 WineCX 引擎后就会使用它。"
+          }
+        }
+      }
+    },
     "Game Porting Toolkit by Apple" : {
       "localizations" : {
         "it" : {
@@ -10597,6 +10663,28 @@
         }
       }
     },
+    "It couldn't be linked into the installed WineCX Engine." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile collegarlo al WineCX Engine installato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось подключить его к установленному WineCX Engine."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法将其链接到已安装的 WineCX Engine。"
+          }
+        }
+      }
+    },
     "It installs when you quit Bridgeplay, or you can restart now." : {
       "localizations" : {
         "it" : {
@@ -11347,6 +11435,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "位置"
+          }
+        }
+      }
+    },
+    "Look for the Game Porting Toolkit" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cerca il Game Porting Toolkit"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Найти Game Porting Toolkit"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "查找 Game Porting Toolkit"
           }
         }
       }
@@ -14153,6 +14263,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "性能叠加层（游戏中按 ⌥⌘P 打开这些设置的快捷面板）"
+          }
+        }
+      }
+    },
+    "Pick %@ per game in Steam (Properties, Compatibility) after restarting Steam." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Dopo aver riavviato Steam, seleziona %@ per ciascun gioco in Proprietà > Compatibilità."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перезапустите Steam и выберите %@ для нужной игры в разделе «Свойства → Совместимость»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重启 Steam 后，在游戏的「属性 → 兼容性」中选择 %@。"
           }
         }
       }
@@ -22417,6 +22549,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "未知"
+          }
+        }
+      }
+    },
+    "Unknown WineCX build. Known builds: %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Build di WineCX sconosciuta. Build disponibili: %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Неизвестная сборка WineCX. Доступные сборки: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未知的 WineCX 构建版本。可用版本：%@。"
           }
         }
       }

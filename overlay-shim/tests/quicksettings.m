@@ -145,16 +145,34 @@ static int child(const char *path, const char *mode, const char *home)
 	double after = present_for(layer, 1.0);
 	CHECK(after > 45, "the game stayed at %.1f fps after Off", after);
 
-	int level = -1, frames = -1, attached = -1, cpu = 0, gpu = 0;
-	double fps = 0;
-	CHECK(set("BRIDGEPLAY_PERF_OVERLAY", "summary"), "the overlay was refused");
-	present_for(layer, 1.2);
-	[[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.2]];
-	hud(&level, &frames, &attached, &fps, &cpu, &gpu);
-	CHECK(level == 2 && attached == 1, "the overlay level %d attached %d after Summary", level, attached);
+	const char *const overlay_levels[] = { "fps", "summary", "detailed" };
+	CGSize sizes[3];
+	int level = -1, attached = -1;
+	for (int i = 0; i < 3; i++) {
+		CHECK(set("BRIDGEPLAY_PERF_OVERLAY", overlay_levels[i]), "%s was refused", overlay_levels[i]);
+		CHECK(present_for(layer, 1.2) > 0, "no frames presented with %s", overlay_levels[i]);
+		double deadline = CACurrentMediaTime() + 2.0;
+		BOOL updated = NO;
+		do {
+			NSArray<CALayer *> *layers = layer.sublayers;
+			if (layers.count == 1 && layers[0].contents != nil && !layers[0].hidden) {
+				sizes[i] = layers[0].bounds.size;
+				updated = i == 0 ||
+				          (i == 1 && sizes[i].width > sizes[0].width) ||
+				          (i == 2 && sizes[i].height > sizes[1].height);
+			}
+			if (!updated)
+				[[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.01]];
+		} while (!updated && CACurrentMediaTime() < deadline);
+		CHECK(updated, "the visible card did not update for %s", overlay_levels[i]);
+		hud(&level, NULL, &attached, NULL, NULL, NULL);
+		CHECK(level == i + 1 && attached == 1, "the overlay level %d attached %d after %s",
+		      level, attached, overlay_levels[i]);
+	}
 	CHECK(set("BRIDGEPLAY_PERF_OVERLAY", "0"), "overlay Off was refused");
-	hud(&level, &frames, &attached, &fps, &cpu, &gpu);
+	hud(&level, NULL, NULL, NULL, NULL, NULL);
 	CHECK(level == 0, "the overlay level stayed %d after Off", level);
+	CHECK(layer.sublayers[0].hidden, "Off did not hide the card");
 
 	NSString *original = [layer.magnificationFilter copy];
 	CHECK(set("BRIDGEPLAY_SCALING_FILTER", "nearest"), "Nearest was refused");

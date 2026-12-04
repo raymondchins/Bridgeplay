@@ -1,0 +1,273 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Adam Franke <frankea@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:37:27 -0500
+Subject: [PATCH] winecoreaudio: Move shared render streams to the new
+ default output device.
+
+A render stream opened on the system default output device stays on that
+device for its whole life. When headphones are plugged in (or AirPods
+connect), macOS makes them the default output and every native
+application follows, but a Windows game keeps playing through the
+speakers until it is restarted.
+
+Remember shared render streams that were opened on the default device
+and listen for kAudioHardwarePropertyDefaultOutputDevice. When it
+changes, point each such stream's audio unit at the new device. The
+listener runs on a dispatch queue of its own, not on the HAL
+notification thread, so it can stop and restart the units. Streams
+opened on an explicitly chosen device that is not the default stay
+where they are.
+
+On Wine 11.23, prepare a replacement HALOutput and its mixer for the
+new endpoint before stopping the old unit. Restore the old unit if
+starting the new unit fails.
+---
+ dlls/winecoreaudio.drv/coreaudio.c | 166 ++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 162 insertions(+), 4 deletions(-)
+
+diff --git i/dlls/winecoreaudio.drv/coreaudio.c w/dlls/winecoreaudio.drv/coreaudio.c
+index 28762a2e50..b8e600f885 100644
+--- i/dlls/winecoreaudio.drv/coreaudio.c
++++ w/dlls/winecoreaudio.drv/coreaudio.c
+@@ -42,6 +42,8 @@
+ #include <fcntl.h>
+ #include <fenv.h>
+ #include <unistd.h>
++#include <pthread.h>
++#include <dispatch/dispatch.h>
+ 
+ #include <CoreAudio/CoreAudio.h>
+ #include <AudioToolbox/AudioFormat.h>
+@@ -66,6 +68,7 @@
+ #include "audioclient.h"
+ #include "devpkey.h"
+ #include "wine/debug.h"
++#include "wine/list.h"
+ #include "wine/unixlib.h"
+ 
+ #include "unixlib.h"
+@@ -86,6 +89,8 @@ struct coreaudio_stream
+     AudioConverterRef converter;
+     AudioStreamBasicDescription dev_desc; /* audio unit format, not necessarily the same as fmt */
+     AudioDeviceID dev_id;
++    BOOL follows_default;
++    struct list default_entry;
+ 
+     EDataFlow flow;
+     DWORD flags;
+@@ -1015,14 +1020,13 @@ static HRESULT ca_setup_audiounit(AudioDeviceID dev_id, EDataFlow dataflow, AUDC
+         /* HALOutput doesn't support downmixing, for example, from 5.1 to 2.0. So we need to add a
+          * mixer so that the audio sounds correctly */
+         if(use_mixer(share, fmt, dev_channel_mask)){
+-            AudioComponentDescription comp_desc;
++            AudioComponentDescription comp_desc = {0};
+             AudioComponent comp;
+             AudioStreamBasicDescription mixer_in_asbd, mixer_out_asbd;
+             AudioChannelLayout mixer_in_layout, mixer_out_layout;
+             AudioUnitConnection connection;
+             UInt32 algorithm;
+ 
+-            memset(&desc, 0, sizeof(comp_desc));
+             comp_desc.componentType = kAudioUnitType_Mixer;
+             comp_desc.componentSubType = kAudioUnitSubType_SpatialMixer;
+             comp_desc.componentManufacturer = kAudioUnitManufacturer_Apple;
+@@ -1241,6 +1245,152 @@ static HRESULT get_device_sample_rate(AudioDeviceID dev_id, EDataFlow flow,
+     return S_OK;
+ }
+ 
++/* A render stream opened on the device that is the system default output
++ * moves with the default: plugging in headphones (or unplugging them) on
++ * macOS changes the default output device, and every other application
++ * follows it. Streams opened on some other, explicitly chosen device stay
++ * where they are. */
++static pthread_mutex_t default_follow_mutex = PTHREAD_MUTEX_INITIALIZER;
++static struct list default_follow_streams = LIST_INIT(default_follow_streams);
++static dispatch_queue_t default_follow_queue;
++
++static AudioDeviceID get_default_render_device(void)
++{
++    static const AudioObjectPropertyAddress addr =
++    {
++        .mSelector = kAudioHardwarePropertyDefaultOutputDevice,
++        .mScope = kAudioObjectPropertyScopeGlobal,
++        .mElement = kAudioObjectPropertyElementMain,
++    };
++    AudioDeviceID id;
++    UInt32 size = sizeof(id);
++    OSStatus sc;
++
++    sc = AudioObjectGetPropertyData(kAudioObjectSystemObject, &addr, 0, NULL, &size, &id);
++    if(sc != noErr){
++        WARN("Getting the default output device failed: %x\n", (int)sc);
++        return kAudioObjectUnknown;
++    }
++    return id;
++}
++
++/* Called with default_follow_mutex held, which keeps the stream alive. */
++static void move_stream_to_device(struct coreaudio_stream *stream, AudioDeviceID dev_id)
++{
++    AudioComponentInstance unit, mixer = NULL;
++    AudioComponentInstance old_unit = stream->unit, old_mixer = stream->mixer_unit;
++    AURenderCallbackStruct callback = {ca_render_cb, stream};
++    unsigned int min_frames, max_frames, period_frames = stream->period_frames;
++    AudioStreamBasicDescription dev_desc;
++    OSStatus sc;
++
++    TRACE("moving stream %p from device %u to %u\n", stream,
++          (unsigned int)stream->dev_id, (unsigned int)dev_id);
++
++    if(SUCCEEDED(get_device_period_frame_range(dev_id, eRender, &min_frames, &max_frames)))
++        period_frames = max(min_frames, min(period_frames, max_frames));
++    set_device_period_frame_size(dev_id, eRender, period_frames);
++
++    if(!(unit = get_audiounit(eRender, dev_id))) return;
++    if(FAILED(ca_setup_audiounit(dev_id, eRender, stream->share, unit, stream->fmt,
++                                &dev_desc, &mixer, NULL)))
++        goto failed;
++
++    sc = AudioUnitSetProperty(mixer ? mixer : unit, kAudioUnitProperty_SetRenderCallback,
++                              kAudioUnitScope_Input, 0, &callback, sizeof(callback));
++    if(sc != noErr || AudioUnitInitialize(unit) != noErr) goto failed;
++    if(AudioOutputUnitStop(old_unit) != noErr) goto failed;
++
++    /* The callback selects its sample layout from the mixer pointer. */
++    os_unfair_lock_lock(&stream->lock);
++    stream->mixer_unit = mixer;
++    os_unfair_lock_unlock(&stream->lock);
++    if(AudioOutputUnitStart(unit) != noErr){
++        AudioOutputUnitStop(unit);
++        os_unfair_lock_lock(&stream->lock);
++        stream->mixer_unit = old_mixer;
++        os_unfair_lock_unlock(&stream->lock);
++        if(AudioOutputUnitStart(old_unit) != noErr) WARN("Couldn't restart the previous audio unit\n");
++        goto failed;
++    }
++
++    os_unfair_lock_lock(&stream->lock);
++    stream->unit = unit;
++    stream->dev_id = dev_id;
++    stream->dev_desc = dev_desc;
++    os_unfair_lock_unlock(&stream->lock);
++    AudioComponentInstanceDispose(old_unit);
++    if(old_mixer) AudioComponentInstanceDispose(old_mixer);
++    return;
++
++failed:
++    WARN("Couldn't move the audio stream to device %u\n", (unsigned int)dev_id);
++    AudioComponentInstanceDispose(unit);
++    if(mixer) AudioComponentInstanceDispose(mixer);
++}
++
++static void default_render_device_changed(void)
++{
++    struct coreaudio_stream *stream;
++    AudioDeviceID dev_id;
++
++    pthread_mutex_lock(&default_follow_mutex);
++
++    dev_id = get_default_render_device();
++    if(dev_id != kAudioObjectUnknown && device_has_channels(dev_id, eRender)){
++        LIST_FOR_EACH_ENTRY(stream, &default_follow_streams, struct coreaudio_stream, default_entry)
++            if(stream->dev_id != dev_id) move_stream_to_device(stream, dev_id);
++    }
++
++    pthread_mutex_unlock(&default_follow_mutex);
++}
++
++static void follow_default_device(struct coreaudio_stream *stream)
++{
++    static const AudioObjectPropertyAddress addr =
++    {
++        .mSelector = kAudioHardwarePropertyDefaultOutputDevice,
++        .mScope = kAudioObjectPropertyScopeGlobal,
++        .mElement = kAudioObjectPropertyElementMain,
++    };
++    OSStatus sc;
++
++    if(stream->flow != eRender || stream->share != AUDCLNT_SHAREMODE_SHARED) return;
++    if(stream->dev_id != get_default_render_device()) return;
++
++    pthread_mutex_lock(&default_follow_mutex);
++
++    /* the listener runs on a queue of our own and not on the HAL's
++     * notification thread, so it is free to stop and restart audio units */
++    if(!default_follow_queue){
++        dispatch_queue_t queue = dispatch_queue_create("org.winehq.coreaudio.default-device", NULL);
++        sc = AudioObjectAddPropertyListenerBlock(kAudioObjectSystemObject, &addr, queue,
++                ^(UInt32 count, const AudioObjectPropertyAddress *addrs){ default_render_device_changed(); });
++        if(sc != noErr){
++            WARN("Couldn't listen for default output device changes: %x\n", (int)sc);
++            dispatch_release(queue);
++        }else
++            default_follow_queue = queue;
++    }
++
++    if(default_follow_queue){
++        stream->follows_default = TRUE;
++        list_add_tail(&default_follow_streams, &stream->default_entry);
++    }
++
++    pthread_mutex_unlock(&default_follow_mutex);
++}
++
++static void unfollow_default_device(struct coreaudio_stream *stream)
++{
++    if(!stream->follows_default) return;
++
++    pthread_mutex_lock(&default_follow_mutex);
++    list_remove(&stream->default_entry);
++    stream->follows_default = FALSE;
++    pthread_mutex_unlock(&default_follow_mutex);
++}
++
+ static NTSTATUS unix_create_stream(void *args)
+ {
+     struct create_stream_params *params = args;
+@@ -1360,6 +1510,7 @@ static NTSTATUS unix_create_stream(void *args)
+         stream->cap_bufsize_frames = muldiv(params->duration, stream->dev_desc.mSampleRate, 10000000);
+         stream->cap_buffer = malloc(stream->cap_bufsize_frames * stream->fmt->nBlockAlign);
+     }
++    follow_default_device(stream);
+     params->result = S_OK;
+ 
+ end:
+@@ -1383,6 +1534,8 @@ static NTSTATUS unix_release_stream( void *args )
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+     SIZE_T size;
+ 
++    unfollow_default_device(stream);
++
+     if(stream->timer_thread){
+         stream->please_quit = TRUE;
+         NtWaitForSingleObject(stream->timer_thread, FALSE, NULL);
+@@ -2157,6 +2310,7 @@ static NTSTATUS unix_set_volumes(void *args)
+     struct set_volumes_params *params = args;
+     struct coreaudio_stream *stream = handle_get_stream(params->stream);
+     Float32 level = params->master_volume;
++    AudioDeviceID dev_id;
+     OSStatus sc;
+     UINT32 i;
+     AudioObjectPropertyAddress prop_addr = {
+@@ -2165,7 +2319,11 @@ static NTSTATUS unix_set_volumes(void *args)
+         kAudioObjectPropertyElementMain
+     };
+ 
+-    sc = AudioObjectSetPropertyData(stream->dev_id, &prop_addr, 0, NULL, sizeof(float), &level);
++    os_unfair_lock_lock(&stream->lock);
++    dev_id = stream->dev_id;
++    os_unfair_lock_unlock(&stream->lock);
++
++    sc = AudioObjectSetPropertyData(dev_id, &prop_addr, 0, NULL, sizeof(float), &level);
+     if (sc == noErr)
+         level = 1.0f;
+     else
+@@ -2176,7 +2334,7 @@ static NTSTATUS unix_set_volumes(void *args)
+ 
+         prop_addr.mElement = i;
+ 
+-        sc = AudioObjectSetPropertyData(stream->dev_id, &prop_addr, 0, NULL, sizeof(float), &vol);
++        sc = AudioObjectSetPropertyData(dev_id, &prop_addr, 0, NULL, sizeof(float), &vol);
+         if (sc != noErr) {
+             WARN("Couldn't set channel #%u volume: %x\n", i, (int)sc);
+         }

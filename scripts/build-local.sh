@@ -274,6 +274,7 @@ if [ "$run_checks" -eq 1 ] && [ -n "$fingerprint" ] && [ "${BRIDGEPLAY_FORCE_CHE
 fi
 
 check_failures=""
+check_skips=""
 if [ "$run_checks" -eq 1 ]; then
 	check_log=$LOG_DIR/checks.log
 	: >"$check_log"
@@ -282,7 +283,8 @@ if [ "$run_checks" -eq 1 ]; then
 	echo "==> [check] make ci-checks, log: $check_log"
 	if ! make ci-checks CHECK_JOBS="$JOBS" >>"$check_log" 2>&1; then
 		check_failures=$(sed -n 's/^==> ci-checks failed://p' "$check_log")
-		[ -n "$check_failures" ] || check_failures=" ci-checks"
+		check_skips=$(sed -n 's/^==> ci-checks: skipped, so not passed: //p' "$check_log")
+		[ -n "$check_failures$check_skips" ] || check_failures=" ci-checks"
 	fi
 	grep '^==> ' "$check_log" | sed 's/^/    /'
 	timings="$timings
@@ -300,6 +302,10 @@ echo "    sha256  $sha"
 if [ -n "$check_failures" ]; then
 	echo "==> checks failed:$check_failures" >&2
 	exit 1
+fi
+if [ -n "$check_skips" ]; then
+	echo "==> checks incomplete: $check_skips" >&2
+	exit 2
 fi
 if [ "$run_checks" -eq 1 ]; then
 	echo "==> all CI checks passed"

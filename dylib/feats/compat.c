@@ -602,6 +602,7 @@ typedef struct {
     char flavor[16];
     char display[96];
     char dir[640];
+    int opt_in;
 } tool_entry_t;
 
 // Steam keeps pointers into g_tools.
@@ -640,13 +641,13 @@ static int is_display(const char *s) {
 }
 
 static int parse_tool_line(char *line, tool_entry_t *out) {
-    char *field[4];
+    char *field[5];
     int n = 0;
     char *save = NULL;
-    for (char *tok = strtok_r(line, "\t", &save); tok && n < 4;
+    for (char *tok = strtok_r(line, "\t", &save); tok && n < 5;
          tok = strtok_r(NULL, "\t", &save))
         field[n++] = tok;
-    if (n != 4) return 0;
+    if (n < 4 || (n == 5 && strcmp(field[4], "opt-in") != 0)) return 0;
 
     if (!is_tool_name(field[0]) || !is_token(field[1], ".-")
         || (strcmp(field[2], "fex") != 0 && strcmp(field[2], "rosetta") != 0)
@@ -660,6 +661,7 @@ static int parse_tool_line(char *line, tool_entry_t *out) {
     snprintf(out->build, sizeof(out->build), "%s", field[1]);
     snprintf(out->flavor, sizeof(out->flavor), "%s", field[2]);
     snprintf(out->display, sizeof(out->display), "%s", field[3]);
+    out->opt_in = n == 5;
     return 1;
 }
 
@@ -879,11 +881,18 @@ int np_compat_ensure_tool_manifest(void) {
 
 static char g_tool_dir[640];
 
+static const tool_entry_t *first_fallback_tool(void) {
+    for (int i = 0; i < g_tool_count; i++)
+        if (!g_tools[i].opt_in) return &g_tools[i];
+    return NULL;
+}
+
 static void resolve_tool_dir(void) {
     load_tool_list_once();
 
-    if (g_tool_count > 0) {
-        snprintf(g_tool_dir, sizeof(g_tool_dir), "%s", g_tools[0].dir);
+    const tool_entry_t *fallback = first_fallback_tool();
+    if (fallback) {
+        snprintf(g_tool_dir, sizeof(g_tool_dir), "%s", fallback->dir);
         return;
     }
 
@@ -1283,7 +1292,8 @@ void np_compat_register_crossover(void *compat_mgr) {
 
 const char *np_compat_fallback_tool_name(void) {
     load_tool_list_once();
-    return g_tool_count > 0 ? g_tools[0].name : TOOL_DIR_NAME;
+    const tool_entry_t *fallback = first_fallback_tool();
+    return fallback ? fallback->name : TOOL_DIR_NAME;
 }
 
 size_t np_compat_fex_tools(const char **names, size_t max) {
@@ -1308,12 +1318,13 @@ void *np_compat_registered_tool(void *compat_mgr) {
         return NULL;
 
     load_tool_list_once();
-    if (g_tool_count == 0) {
+    if (!first_fallback_tool()) {
         void *entry = find_tool(compat_mgr, TOOL_DIR_NAME);
         return entry ? entry : find_tool(compat_mgr, LEGACY_TOOL_DIR_NAME);
     }
 
     for (int i = 0; i < g_tool_count; i++) {
+        if (g_tools[i].opt_in) continue;
         void *entry = find_tool(compat_mgr, g_tools[i].name);
         if (entry)
             return entry;

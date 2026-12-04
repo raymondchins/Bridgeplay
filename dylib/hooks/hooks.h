@@ -75,6 +75,7 @@ void np_hooks_launch_install(const struct mach_header_64 *mh, intptr_t slide);
 
 // Resolved from libc rather than the signature database, and installed before the client
 // can spawn anything, so this one does not wait for steamclient the way the rest do.
+#define NP_STEAM_LIBUSB_OVERRIDE "NOTPROTON_STEAM_LIBUSB_OVERRIDE"
 void np_hooks_spawn_install(void);
 
 void np_hooks_activate_install(void);

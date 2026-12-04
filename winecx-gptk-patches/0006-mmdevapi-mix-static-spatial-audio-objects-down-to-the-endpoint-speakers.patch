@@ -1,0 +1,295 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Adam Franke <frankea@users.noreply.github.com>
+Date: Sun, 29 Nov 2026 17:37:27 -0500
+Subject: [PATCH] mmdevapi: Mix static spatial audio objects down to the
+ endpoint's speakers.
+
+ActivateSpatialAudioStream opened the device stream with one channel for
+every requested static object and wrote each object into its own
+channel. On a stereo endpoint only front left and front right reach the
+speakers, so everything a game puts in the center channel, usually the
+dialog, is lost. The channel map also used the order of the conversion
+list rather than the object index, so the bottom objects and back center
+landed in front left.
+
+Open the stream with the endpoint's own speaker layout and route every
+static object into it. A position the endpoint has goes straight
+through; one it lacks is folded into its neighbours with the usual
+downmix weights (center, sides and heights at -3 dB). LFE is dropped
+when there is no subwoofer.
+---
+ dlls/mmdevapi/spatialaudio.c | 224 +++++++++++++++++++++++++++++------
+ 1 file changed, 187 insertions(+), 37 deletions(-)
+
+diff --git a/dlls/mmdevapi/spatialaudio.c b/dlls/mmdevapi/spatialaudio.c
+index 864b3313..9a93643c 100644
+--- a/dlls/mmdevapi/spatialaudio.c
++++ b/dlls/mmdevapi/spatialaudio.c
+@@ -79,6 +79,16 @@ static BOOL formats_equal(const WAVEFORMATEX *fmt1, const WAVEFORMATEX *fmt2)
+     return !memcmp(fmt1, fmt2, sizeof(*fmt1)) && !memcmp(fmt1 + 1, fmt2 + 1, fmt1->cbSize);
+ }
+ 
++#define MAX_STATIC_OBJECTS 17
++#define MAX_MIX_TAPS 8
++
++/* where one static object's samples go in the device stream */
++struct static_object_mix {
++    UINT32 count;
++    UINT32 channel[MAX_MIX_TAPS];
++    float gain[MAX_MIX_TAPS];
++};
++
+ typedef struct SpatialAudioImpl SpatialAudioImpl;
+ typedef struct SpatialAudioStreamImpl SpatialAudioStreamImpl;
+ typedef struct SpatialAudioObjectImpl SpatialAudioObjectImpl;
+@@ -112,7 +122,7 @@ struct SpatialAudioStreamImpl {
+ 
+     float *buf;
+ 
+-    UINT32 static_object_map[17];
++    struct static_object_mix static_mix[MAX_STATIC_OBJECTS];
+ 
+     struct list objects;
+ };
+@@ -435,18 +445,22 @@ static HRESULT WINAPI SAORS_BeginUpdatingAudioObjects(ISpatialAudioObjectRenderS
+ 
+ static void mix_static_object(SpatialAudioStreamImpl *stream, SpatialAudioObjectImpl *object)
+ {
+-    float *in = object->buf, *out;
+-    UINT32 i;
+-    if(object->static_idx == ~0 ||
+-            stream->static_object_map[object->static_idx] == ~0){
++    const UINT32 channels = stream->stream_fmtex.Format.nChannels;
++    const struct static_object_mix *mix;
++    float *in = object->buf, *out = stream->buf;
++    UINT32 i, t;
++
++    if(object->static_idx >= MAX_STATIC_OBJECTS){
+         WARN("Got unmapped static object?! Not mixing. Type: 0x%x\n", object->type);
+         return;
+     }
+-    out = stream->buf + stream->static_object_map[object->static_idx];
++
++    mix = &stream->static_mix[object->static_idx];
+     for(i = 0; i < stream->update_frames; ++i){
+-        *out += *in;
++        for(t = 0; t < mix->count; ++t)
++            out[mix->channel[t]] += *in * mix->gain[t];
+         ++in;
+-        out += stream->stream_fmtex.Format.nChannels;
++        out += channels;
+     }
+ }
+ 
+@@ -677,33 +691,169 @@ static WAVEFORMATEX *clone_fmtex(const WAVEFORMATEX *src)
+     return r;
+ }
+ 
+-static void static_mask_to_channels(AudioObjectType static_mask, WORD *count, DWORD *mask, UINT32 *map)
++#define MIX_M3DB 0.70710678f /* -3 dB */
++
++static void add_mix_tap(struct static_object_mix *mix, DWORD out_mask, DWORD speaker, float gain)
+ {
+-    UINT32 out_chan = 0, map_idx = 0;
+-    *count = 0;
+-    *mask = 0;
+-#define CONVERT_MASK(f, t) \
+-    if(static_mask & f){ \
+-        *count += 1; \
+-        *mask |= t; \
+-        map[map_idx++] = out_chan++; \
+-        TRACE("mapping 0x%x to %u\n", f, out_chan - 1); \
+-    }else{ \
+-        map[map_idx++] = ~0; \
+-    }
+-    CONVERT_MASK(AudioObjectType_FrontLeft, SPEAKER_FRONT_LEFT);
+-    CONVERT_MASK(AudioObjectType_FrontRight, SPEAKER_FRONT_RIGHT);
+-    CONVERT_MASK(AudioObjectType_FrontCenter, SPEAKER_FRONT_CENTER);
+-    CONVERT_MASK(AudioObjectType_LowFrequency, SPEAKER_LOW_FREQUENCY);
+-    CONVERT_MASK(AudioObjectType_SideLeft, SPEAKER_SIDE_LEFT);
+-    CONVERT_MASK(AudioObjectType_SideRight, SPEAKER_SIDE_RIGHT);
+-    CONVERT_MASK(AudioObjectType_BackLeft, SPEAKER_BACK_LEFT);
+-    CONVERT_MASK(AudioObjectType_BackRight, SPEAKER_BACK_RIGHT);
+-    CONVERT_MASK(AudioObjectType_TopFrontLeft, SPEAKER_TOP_FRONT_LEFT);
+-    CONVERT_MASK(AudioObjectType_TopFrontRight, SPEAKER_TOP_FRONT_RIGHT);
+-    CONVERT_MASK(AudioObjectType_TopBackLeft, SPEAKER_TOP_BACK_LEFT);
+-    CONVERT_MASK(AudioObjectType_TopBackRight, SPEAKER_TOP_BACK_RIGHT);
+-    CONVERT_MASK(AudioObjectType_BackCenter, SPEAKER_BACK_CENTER);
++    UINT32 channel, t;
++
++    /* channels are laid out in speaker bit order */
++    channel = __builtin_popcount(out_mask & (speaker - 1));
++
++    for(t = 0; t < mix->count; ++t){
++        if(mix->channel[t] == channel){
++            mix->gain[t] += gain;
++            return;
++        }
++    }
++    if(mix->count < MAX_MIX_TAPS){
++        mix->channel[mix->count] = channel;
++        mix->gain[mix->count] = gain;
++        mix->count++;
++    }
++}
++
++/* Route one speaker position into the device layout. A position the device
++ * has goes straight through; one it lacks is folded into its nearest
++ * neighbours with the usual downmix weights, the way Windows mixes static
++ * objects down to the endpoint's speakers. */
++static void route_speaker(struct static_object_mix *mix, DWORD out_mask, DWORD speaker, float gain)
++{
++    if(out_mask & speaker){
++        add_mix_tap(mix, out_mask, speaker, gain);
++        return;
++    }
++
++    switch(speaker){
++    case SPEAKER_FRONT_LEFT:
++    case SPEAKER_FRONT_RIGHT:
++        if(out_mask & SPEAKER_FRONT_CENTER)
++            add_mix_tap(mix, out_mask, SPEAKER_FRONT_CENTER, gain * MIX_M3DB);
++        break;
++    case SPEAKER_FRONT_CENTER:
++        if(out_mask & (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT)){
++            route_speaker(mix, out_mask, SPEAKER_FRONT_LEFT, gain * MIX_M3DB);
++            route_speaker(mix, out_mask, SPEAKER_FRONT_RIGHT, gain * MIX_M3DB);
++        }
++        break;
++    case SPEAKER_LOW_FREQUENCY:
++        /* dropped, as in a Windows downmix without a subwoofer */
++        break;
++    case SPEAKER_SIDE_LEFT:
++        if(out_mask & SPEAKER_BACK_LEFT)
++            add_mix_tap(mix, out_mask, SPEAKER_BACK_LEFT, gain);
++        else
++            route_speaker(mix, out_mask, SPEAKER_FRONT_LEFT, gain * MIX_M3DB);
++        break;
++    case SPEAKER_SIDE_RIGHT:
++        if(out_mask & SPEAKER_BACK_RIGHT)
++            add_mix_tap(mix, out_mask, SPEAKER_BACK_RIGHT, gain);
++        else
++            route_speaker(mix, out_mask, SPEAKER_FRONT_RIGHT, gain * MIX_M3DB);
++        break;
++    case SPEAKER_BACK_LEFT:
++        if(out_mask & SPEAKER_SIDE_LEFT)
++            add_mix_tap(mix, out_mask, SPEAKER_SIDE_LEFT, gain);
++        else
++            route_speaker(mix, out_mask, SPEAKER_FRONT_LEFT, gain * MIX_M3DB);
++        break;
++    case SPEAKER_BACK_RIGHT:
++        if(out_mask & SPEAKER_SIDE_RIGHT)
++            add_mix_tap(mix, out_mask, SPEAKER_SIDE_RIGHT, gain);
++        else
++            route_speaker(mix, out_mask, SPEAKER_FRONT_RIGHT, gain * MIX_M3DB);
++        break;
++    case SPEAKER_BACK_CENTER:
++        route_speaker(mix, out_mask, SPEAKER_BACK_LEFT, gain * MIX_M3DB);
++        route_speaker(mix, out_mask, SPEAKER_BACK_RIGHT, gain * MIX_M3DB);
++        break;
++    case SPEAKER_TOP_FRONT_LEFT:
++        route_speaker(mix, out_mask, SPEAKER_FRONT_LEFT, gain * MIX_M3DB);
++        break;
++    case SPEAKER_TOP_FRONT_RIGHT:
++        route_speaker(mix, out_mask, SPEAKER_FRONT_RIGHT, gain * MIX_M3DB);
++        break;
++    case SPEAKER_TOP_BACK_LEFT:
++        route_speaker(mix, out_mask, SPEAKER_BACK_LEFT, gain * MIX_M3DB);
++        break;
++    case SPEAKER_TOP_BACK_RIGHT:
++        route_speaker(mix, out_mask, SPEAKER_BACK_RIGHT, gain * MIX_M3DB);
++        break;
++    }
++}
++
++/* indexed by AudioObjectType_to_index() */
++static const struct {
++    DWORD speaker;
++    float gain;
++} static_object_speakers[MAX_STATIC_OBJECTS] = {
++    { SPEAKER_FRONT_LEFT, 1.0f },               /* FrontLeft */
++    { SPEAKER_FRONT_RIGHT, 1.0f },              /* FrontRight */
++    { SPEAKER_FRONT_CENTER, 1.0f },             /* FrontCenter */
++    { SPEAKER_LOW_FREQUENCY, 1.0f },            /* LowFrequency */
++    { SPEAKER_SIDE_LEFT, 1.0f },                /* SideLeft */
++    { SPEAKER_SIDE_RIGHT, 1.0f },               /* SideRight */
++    { SPEAKER_BACK_LEFT, 1.0f },                /* BackLeft */
++    { SPEAKER_BACK_RIGHT, 1.0f },               /* BackRight */
++    { SPEAKER_TOP_FRONT_LEFT, 1.0f },           /* TopFrontLeft */
++    { SPEAKER_TOP_FRONT_RIGHT, 1.0f },          /* TopFrontRight */
++    { SPEAKER_TOP_BACK_LEFT, 1.0f },            /* TopBackLeft */
++    { SPEAKER_TOP_BACK_RIGHT, 1.0f },           /* TopBackRight */
++    { SPEAKER_FRONT_LEFT, MIX_M3DB },           /* BottomFrontLeft, no speaker bit */
++    { SPEAKER_FRONT_RIGHT, MIX_M3DB },          /* BottomFrontRight */
++    { SPEAKER_BACK_LEFT, MIX_M3DB },            /* BottomBackLeft */
++    { SPEAKER_BACK_RIGHT, MIX_M3DB },           /* BottomBackRight */
++    { SPEAKER_BACK_CENTER, 1.0f },              /* BackCenter */
++};
++
++#define KNOWN_SPEAKERS (SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT | SPEAKER_FRONT_CENTER | \
++        SPEAKER_LOW_FREQUENCY | SPEAKER_BACK_LEFT | SPEAKER_BACK_RIGHT | SPEAKER_BACK_CENTER | \
++        SPEAKER_SIDE_LEFT | SPEAKER_SIDE_RIGHT | SPEAKER_TOP_FRONT_LEFT | SPEAKER_TOP_FRONT_RIGHT | \
++        SPEAKER_TOP_BACK_LEFT | SPEAKER_TOP_BACK_RIGHT)
++
++/* The speakers of the endpoint, limited to the ones a static object can
++ * name. The stream is opened with exactly these channels and every static
++ * object is mixed into them, so nothing is left in a channel the device
++ * would drop. */
++static DWORD get_endpoint_speakers(IAudioClient *client)
++{
++    WAVEFORMATEX *mix_fmt;
++    DWORD mask = 0;
++
++    if(SUCCEEDED(IAudioClient_GetMixFormat(client, &mix_fmt))){
++        if(mix_fmt->wFormatTag == WAVE_FORMAT_EXTENSIBLE)
++            mask = ((WAVEFORMATEXTENSIBLE *)mix_fmt)->dwChannelMask;
++        else if(mix_fmt->nChannels == 1)
++            mask = SPEAKER_FRONT_CENTER;
++        else if(mix_fmt->nChannels == 2)
++            mask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
++        TRACE("endpoint mix format: %s\n", debugstr_fmtex(mix_fmt));
++        CoTaskMemFree(mix_fmt);
++    }
++
++    mask &= KNOWN_SPEAKERS;
++    if(!(mask & ~SPEAKER_LOW_FREQUENCY))
++        mask = SPEAKER_FRONT_LEFT | SPEAKER_FRONT_RIGHT;
++    return mask;
++}
++
++static void build_static_mix(SpatialAudioStreamImpl *stream, DWORD out_mask)
++{
++    UINT32 i;
++
++    memset(stream->static_mix, 0, sizeof(stream->static_mix));
++    for(i = 0; i < MAX_STATIC_OBJECTS; ++i){
++        if(!(stream->params.StaticObjectTypeMask & (1u << (i + 1))))
++            continue;
++        route_speaker(&stream->static_mix[i], out_mask,
++                static_object_speakers[i].speaker, static_object_speakers[i].gain);
++        if(TRACE_ON(mmdevapi)){
++            UINT32 t;
++            for(t = 0; t < stream->static_mix[i].count; ++t)
++                TRACE("static object 0x%x -> channel %u, gain %f\n", 1u << (i + 1),
++                        stream->static_mix[i].channel[t], stream->static_mix[i].gain[t]);
++        }
++    }
+ }
+ 
+ static HRESULT activate_stream(SpatialAudioStreamImpl *stream)
+@@ -734,9 +884,9 @@ static HRESULT activate_stream(SpatialAudioStreamImpl *stream)
+     }
+ 
+     stream->stream_fmtex.Format.wFormatTag = WAVE_FORMAT_EXTENSIBLE;
+-    static_mask_to_channels(stream->params.StaticObjectTypeMask,
+-            &stream->stream_fmtex.Format.nChannels, &stream->stream_fmtex.dwChannelMask,
+-            stream->static_object_map);
++    stream->stream_fmtex.dwChannelMask = get_endpoint_speakers(stream->client);
++    stream->stream_fmtex.Format.nChannels = __builtin_popcount(stream->stream_fmtex.dwChannelMask);
++    build_static_mix(stream, stream->stream_fmtex.dwChannelMask);
+     stream->stream_fmtex.Format.nSamplesPerSec = stream->params.ObjectFormat->nSamplesPerSec;
+     stream->stream_fmtex.Format.wBitsPerSample = stream->params.ObjectFormat->wBitsPerSample;
+     stream->stream_fmtex.Format.nBlockAlign = (stream->stream_fmtex.Format.nChannels * stream->stream_fmtex.Format.wBitsPerSample) / 8;
+-- 
+2.56.0
+

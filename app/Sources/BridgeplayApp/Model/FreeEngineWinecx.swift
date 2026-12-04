@@ -1,7 +1,7 @@
 // The second free engine: WineCX, CodeWeavers' LGPL CrossOver 26.3 Wine changes rebased
 // onto upstream Wine by dappermint (github.com/dappermint/winecx) and built into a Whisky
 // runtime by dappermint/winecx-gptk's CI. The current release is Wine 11.17; the 11.15 one
-// stays installable and selectable beside it. Over the WineHQ engine it adds
+// stays installable and selectable beside it, and the 11.23 one can be installed beside both. Over the WineHQ engine it adds
 // msync and the CrossOver hooks Apple's D3DMetal needs. DXMT (the same master build as the
 // WineHQ engine, not the archive's 0.80) and DXVK are backends a game opts into; Wine's own
 // Direct3D, or D3DMetal once a user's Game Porting Toolkit is linked, is the builtin.
@@ -92,6 +92,9 @@ struct WinecxRelease: Sendable {
     // dxmt backend on a D3DMetal engine, so games that try D3D12 first fall back to D3D11
     // instead of crashing in Apple's d3d12 (#2513). Empty where it is not shipped.
     let dxmt: [WinecxBundledFile]
+    // int2e-shim/: version.dll proxy for INT2E_SHIM=1 (forwards int 0x2e syscalls to Wine).
+    // Empty on releases that do not ship it.
+    let int2e: [WinecxBundledFile]
     // The runner build this release unpacks to, keyed by its pinned loader, and the ntdll
     // detours for it (NtdllPatcher.byBuild).
     let runner: RunnerBuild
@@ -110,7 +113,14 @@ enum FreeEngineWinecx {
     // winecx-11.15, so the default tool only moves once 11.17 is verified on real games.
     static let current = v1117
     static let previous = v1115
-    static let releases = [current, previous]
+    // Newer than current and opt-in: installed only by `--setup-winecx --build winecx-11.23`,
+    // never made Steam's default, never offered as an upgrade. It becomes `current` once it is
+    // verified on real games.
+    static let candidates = [v1123]
+    static let candidateToolNames = Set(candidates.flatMap { $0.runner.tools.map(\.name) })
+    // The releases a user is moved along, newest first (WinecxUpgrade, SteamDefaultTool).
+    static let upgradePath = [current, previous]
+    static let releases = upgradePath + candidates
 
     static var runnerBuilds: [RunnerBuild] { releases.map(\.runner) }
 
@@ -140,11 +150,12 @@ enum FreeEngineWinecx {
     ]
 
     // SDL 2.32.10 (zlib license, NOTICE) built x86_64 with winemac-patch/sdl2-iokit-gamepad-collection.patch
-    // (pads whose gamepad is a secondary HID collection, e.g. GameSir G7 Pro over Bluetooth),
+    // (pads whose gamepad is a secondary HID collection, e.g. GameSir G7 Pro over Bluetooth) and
+    // winemac-patch/sdl2-iousb-xinput.patch (USB XInput 0xFF/0x5D/0x01 controllers/dongles via IOKit IOUSBLib),
     // signed ad hoc, since a release build strips unsigned Mach-O resources and would break the pin.
     private static let sdl = WinecxBundledFile(
         resource: "libSDL2-2.0.0", ext: "dylib", path: "lib/libSDL2-2.0.0.dylib",
-        sha256: "aeeec088bf51f9eac0dbd8e26ae994c7b8568fb42fc676835d6dc2109fc559d1")
+        sha256: "80473a9522672afd69b8b68ce2305120b930084787c08a051b02809a2a0291d2")
 
     // runtime 4.7.3: winecx e0aa380 (Wine 11.17), built by winecx-gptk 0bf3eab, minos 26.0.
     // Over 4.5.125 it carries the later msync fixes, kernelbase's FlsGetValue2 for Unity
@@ -295,6 +306,12 @@ enum FreeEngineWinecx {
                               path: "lib/notproton-backends/d3d12-stub/x86_64-windows/d3d12.dll",
                               sha256: "d802d04ae9fb18a3dda90984bb11def0bda89b4d929b6297fe026b6cf883d1db"),
         ],
+        // version.dll: int2e-shim/build.sh.
+        int2e: [
+            WinecxBundledFile(resource: "version-int2e-shim", ext: "dll",
+                              path: "lib/notproton-backends/int2e-shim/x86_64-windows/version.dll",
+                              sha256: "8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be"),
+        ],
         runner: RunnerBuild(
             bundleVersion: "winecx-11.17",
             releaseVersion: "WineCX 11.17",
@@ -350,6 +367,187 @@ enum FreeEngineWinecx {
         ]
     )
 
+    // runtime 4.9.0: winecx aa8cf4a (Wine 11.23), built by winecx-gptk a334671 at -O3 with
+    // its patches/ applied (winecx-gptk-patches/), minos 26.0. Its CI builds winebus.so with
+    // SDL2 and ships a libSDL2, so only winebus.sys and our libSDL2 are laid over it. Wine
+    // 11.23 moved ntdll's image bases (x86_64 0x180000000, i386 0x10000000).
+    static let v1123 = WinecxRelease(
+        build: "winecx-11.23",
+        runtime: "4.9.0",
+        archive: "Libraries.tar.gz",
+        sha256: "9842da3ec082536a8b872dced01575eeb67fab42a2834bf9b00db82bdeba1717",
+        bases: [
+            URL(string: "https://github.com/dappermint/winecx-gptk/releases/download/runtime-v4.9.0")!,
+        ],
+        bundleName: "WineCX 11.23.app",
+        wineTree: "Libraries/Wine",
+        backends: dxvk,
+        renderer: FreeEngine.dxmt,
+        d3dStock: [
+            "d3d10.dll": "1b271788fda6e9fe52fe0b20687e2d4c3f67f82028949e80887943aca69744c0",
+            "d3d11.dll": "d0153b57b92c9ead257d13c2e010c2319404966b528de6de36df9e2983e42d2d",
+            "d3d12.dll": "db42e0b0a62951c88e4c54ba74dbf2c35e98aabce2a64ce6bc250138f8da8113",
+            "dxgi.dll": "2ce39e07489afd0a5c975a2b0809278236b6e44362e721092e21dcb5e3aab9c6",
+        ],
+        macDriver: "ec6552a1316ec79db53e1a0cf492e2c8901ca5482aa0ef4b044076325b77a259",
+        // winebus.so is the runtime's own (SDL bus built in). winebus.sys: winecx aa8cf4a's PE
+        // half with winebus-patch/winecx-sdl-mappings.patch. libSDL2 replaces the runtime's.
+        gamepad: [
+            WinecxBundledFile(resource: "winebus-winecx-11.23", ext: "sys",
+                              path: "lib/wine/x86_64-windows/winebus.sys",
+                              sha256: "5c7aab46da14c0a74cd3a64ef1d820e4288399ee41df2ed1268af0bf1872d5ce"),
+            sdl,
+        ],
+        // ws2_32.dll: winecx aa8cf4a's PE half with ws2_32-patch/winecx-11.23-own-hostname.patch.
+        network: [
+            WinecxBundledFile(resource: "ws2_32-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/ws2_32.dll",
+                              sha256: "dff04a5d205a99c3bf311d35a9fce55d9df9bc1b091e5a7558eafd081be95c07"),
+        ],
+        // crypt32.dll, wintrust.dll: ngx-signer-patch/winecx-ngx-signer.patch. win32u.so: runtime
+        // 4.9.0's, by win32u-patch/patch-driver-version.sh. wined3d.dll:
+        // wined3d-patch/winecx-driver-version.patch.
+        nvidia: [
+            WinecxBundledFile(resource: "crypt32-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/crypt32.dll",
+                              sha256: "cdab16127287c9986ae492ed95dd9ef7e389788a7008ab642f8529b0d0e8068e"),
+            WinecxBundledFile(resource: "wintrust-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/wintrust.dll",
+                              sha256: "ade87eb447a20fa06b93807c3747d5e107f4539fb95105681735b1a5a40b6529"),
+            WinecxBundledFile(resource: "nvapi64-shim", ext: "dll",
+                              path: "lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll",
+                              sha256: "a80aea6347a8b1e72542e458f410d37fdedb39e194c0fcee45a5ae6cd7f571be"),
+            WinecxBundledFile(resource: "win32u-winecx-11.23", ext: "so",
+                              path: "lib/wine/x86_64-unix/win32u.so",
+                              sha256: "73be648ace9b1879d706c62db2b33cfe3692fd6c287b89bab16ff1b3c63f1cc1"),
+            WinecxBundledFile(resource: "wined3d-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/wined3d.dll",
+                              sha256: "34a5c8eca72d266fa255a89d4e6b68a0f7cf0e4ef3b0e443671b41305ddefa31"),
+        ],
+        // winecoreaudio.so: winecoreaudio-patch/winecx-11.23-render-buffer.patch over winecx-gptk's
+        // 0005, signed ad hoc under the runtime's identifier. mmdevapi.dll, both arches:
+        // mmdevapi-patch/winecx-11.23-follow-system-default.patch over winecx-gptk's 0006.
+        // Both winmm DLLs guard the endpoint maps when mmdevapi delivers a default change.
+        audio: [
+            WinecxBundledFile(resource: "winecoreaudio-winecx-11.23", ext: "so",
+                              path: "lib/wine/x86_64-unix/winecoreaudio.so",
+                              sha256: "be140096fc276bf49ecc1e4342add7fa662735aafd6cbbff0f791fb389c59a33"),
+            WinecxBundledFile(resource: "mmdevapi-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/mmdevapi.dll",
+                              sha256: "3b689fc96802f33d0c99b39f1830db1e6e4e31b22ae2c68f6f485da1c4bdce47"),
+            WinecxBundledFile(resource: "winmm-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/winmm.dll",
+                              sha256: "043cd0f0bb902533c9cbf50468accb37b4da68f437863e24a7de5070c2426d24"),
+            WinecxBundledFile(resource: "mmdevapi-winecx-11.23-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/mmdevapi.dll",
+                              sha256: "1c67707a51020fb8d48a6cbae360e84f58ea6659e1b061b59e65b8dedf070695"),
+            WinecxBundledFile(resource: "winmm-winecx-11.23-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/winmm.dll",
+                              sha256: "e31b5471187f60542c54b843840cdf2ba78f4d52ab76e2709420afce5f20f82f"),
+        ],
+        // d3dx11-patch/ and d3dx9-patch/, both arches. The d3dx11 fallbacks are runtime 4.9.0's own.
+        d3dx: [
+            WinecxBundledFile(resource: "d3dx11_43-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/d3dx11_43.dll",
+                              sha256: "509d730030794867c34c12c76e219d437f52566add2fde80b4c2b4e0b396f13d",
+                              fallback: "9ab1a972a5ee7ab916ab7d20a70f240db69c2bf88ec53b72b1e32b501e5cc126"),
+            WinecxBundledFile(resource: "d3dx11_43-winecx-11.23-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/d3dx11_43.dll",
+                              sha256: "5aec57a1451d06cd88e43f8f07b53c534b5e037754aa9588a7ab923e8b51dfd7",
+                              fallback: "b3b0bec20b8c1eeda6e9af9dadb2b38e87754cac9c28c3927bb5172aaec747e6"),
+            WinecxBundledFile(resource: "d3dx11_42-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/d3dx11_42.dll",
+                              sha256: "eabbcf237371193a95e9eea4a8a1f30a47c662d4ece809efe3be041946861271",
+                              fallback: "863ea1d292542955a107af8bb5d9adc0a8f31d83cf6dfe1f395a2f61ecf7f57d"),
+            WinecxBundledFile(resource: "d3dx11_42-winecx-11.23-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/d3dx11_42.dll",
+                              sha256: "f72e3ec89fedd65beb51b625306a956b74d3bad9018a100734eec87c114d9602",
+                              fallback: "7913137fb27f03b2b5967b302dfbde5301957bf25ac6cd15714f97db2fb52821"),
+            WinecxBundledFile(resource: "d3dx9_41-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/d3dx9_41.dll",
+                              sha256: "48d6731db8a8fc044cf01ed867f4ff5417a98a9696777a69c1f4312b48c93ea0"),
+            WinecxBundledFile(resource: "d3dx9_41-winecx-11.23-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/d3dx9_41.dll",
+                              sha256: "d820d611fa296a474ebe62ac67326234cef981a76f4d1a68feb498a1ec8ad094"),
+            WinecxBundledFile(resource: "d3dx9_36-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/d3dx9_36.dll",
+                              sha256: "c35fdc3f4cdf07731eba3b3838e6c3450c58b0fbba8698fda71621aefc344766"),
+            WinecxBundledFile(resource: "d3dx9_36-winecx-11.23-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/d3dx9_36.dll",
+                              sha256: "57a437e049f31cedf1dff5fb0496f88f0dd376aa2fd6251fef2f67d817aeb424"),
+        ],
+        // kernel32.dll: hide-wine-exports-patch/winecx-hide-wine-exports.patch. kernelbase.dll:
+        // the same over winecx-gptk's 0001 fiber fix. The Unix ntdll keeps the QoS slot
+        // valid for signals during the return to PE code.
+        loader: [
+            WinecxBundledFile(resource: "kernel32-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/kernel32.dll",
+                              sha256: "5fb3a10309627934c9a6ab2024e7d6ce7eac7088d346c6c9cf77dfb99df07602"),
+            WinecxBundledFile(resource: "kernelbase-winecx-11.23", ext: "dll",
+                              path: "lib/wine/x86_64-windows/kernelbase.dll",
+                              sha256: "3c7222d8b3b6de8a384d2a1bfe681fe102251b520039d206aa973e109c480980"),
+            WinecxBundledFile(resource: "ntdll-winecx-11.23", ext: "so",
+                              path: "lib/wine/x86_64-unix/ntdll.so",
+                              sha256: "19bcf66cf4aebec20b1ebd9f18752351301e941a5447f30120ae8525bc572c87"),
+        ],
+        rockstar: v1117.rockstar,
+        dxmt: v1117.dxmt,
+        int2e: v1117.int2e,
+        runner: RunnerBuild(
+            bundleVersion: "winecx-11.23",
+            releaseVersion: "WineCX 11.23",
+            flavor: nil,
+            loaderSHA256: "93babb5f703e40001bbdf420f762c3d8ecb1512a8a0c1d4817b436d4c39ddd78",
+            cleanNtdll: [
+                .x86_64Windows: "a444ced659a870557bf167dda8704f566cdc2a8c676657232e56e7bb8d7fb534",
+                .i386Windows: "65e02a40cb24f6111d97d15b725440b4370c7b4f1803b588520dfdb46a38ef62",
+            ],
+            patchedNtdll: [
+                .x86_64Windows: "03c22b684917d248f696e3c9cec1ca41085fd039c53ab178716722a57410c910",
+                .i386Windows: "84c5015dd3b996ed66ecc4f0670f0744ba203f2bcec2ec5c65d14bfcd2129647",
+            ],
+            tools: [
+                CompatTool(name: "bridgeplay-proton-winecx-11.23", flavor: .rosetta, display: "WineCX 11.23 (msync, D3DMetal)"),
+            ],
+            isFree: true
+        ),
+        ntdllPatches: [
+            // From ntdll-patch/resolve.py on the archive's ntdlls, payloads from build.sh and
+            // build32.sh with the variant winecx-11.23. Both detours fit in .text padding.
+            NtdllPatch(
+                arch: .x86_64Windows,
+                payloadResource: "detour2-winecx-11.23",
+                payloadSHA256: "bafb31879a0a1e3483e160308c6bd0c24d3102717377dbf030d40ecf608df55d",
+                caveRVA: 0x9d0b0,
+                payloadRVA: 0x9d0b0,
+                hooks: [
+                    NtdllHook(rva: 0x64c86,
+                              stolen: [0x48, 0x83, 0xbc, 0x24, 0xf0, 0x00, 0x00, 0x00, 0x00]),
+                ],
+                caveSize: 3920,
+                cavePad: 0x00,
+                machine: 0x8664,
+                magic: 0x20b,
+                imageBase: 0x1_8000_0000
+            ),
+            NtdllPatch(
+                arch: .i386Windows,
+                payloadResource: "detour32-winecx-11.23",
+                payloadSHA256: "c9787852fd0c8563589d37719da29922a3287912d2bd0e51591a522377f0cf87",
+                caveRVA: 0x9aa50,
+                payloadRVA: 0x9aa50,
+                hooks: [
+                    NtdllHook(rva: 0x62190, stolen: [0xf6, 0x45, 0xb4, 0x02, 0x75, 0x29]),
+                ],
+                caveSize: 1456,
+                cavePad: 0x00,
+                machine: 0x14c,
+                magic: 0x10b,
+                imageBase: 0x1000_0000
+            ),
+        ]
+    )
+
     // runtime 4.5.125 is the last wine1115 build (winecx 5b45f45, built from winecx-gptk
     // 7a0349b, minos 26.0). The same bytes are mirrored on dappermint/Whisky, which is what
     // Whisky itself downloads. It keeps the bridgeplay-proton-winecx tool.
@@ -389,6 +587,7 @@ enum FreeEngineWinecx {
         rockstar: [],
         hwgl: [],
         dxmt: [],
+        int2e: [],
         // The hash-pinned loader is what makes it free, so a CrossOver install can never be
         // taken for it.
         runner: RunnerBuild(

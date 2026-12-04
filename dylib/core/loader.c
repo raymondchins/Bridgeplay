@@ -327,6 +327,36 @@ static int is_main_helper(const char *pn) {
     return 1;
 }
 
+static void maybe_release_xinput_usb(void) {
+    const char *env = getenv("BRIDGEPLAY_RELEASE_XINPUT_USB");
+    if (!env || !env[0])
+        env = getenv("NOTPROTON_RELEASE_XINPUT_USB");
+
+    int opt_in = env && strcmp(env, "1") == 0;
+    if (!opt_in) {
+        const char *home = np_home_dir();
+        if (home) {
+            char marker[512];
+            np_support_path(marker, sizeof(marker), home, "release-xinput-usb");
+            if (access(marker, F_OK) == 0)
+                opt_in = 1;
+        }
+    }
+
+    if (!opt_in || getenv("SDL_HIDAPI_LIBUSB"))
+        return;
+
+    // Opt-in: prevent Steam's libSDL3 from exclusively claiming USB XInput interfaces
+    // (0xFF/0x5D/0x01) via libusb so Wine/SDL2 can open XInput dongles on macOS.
+    if (setenv(NP_STEAM_LIBUSB_OVERRIDE, "1", 1) != 0)
+        return;
+    if (setenv("SDL_HIDAPI_LIBUSB", "0", 0) != 0) {
+        unsetenv(NP_STEAM_LIBUSB_OVERRIDE);
+        return;
+    }
+    NP_LOG("np_init: releasing USB XInput interfaces from Steam libusb (SDL_HIDAPI_LIBUSB=0)");
+}
+
 __attribute__((constructor))
 static void np_init(void) {
     const char *pn = getprogname();
@@ -363,6 +393,7 @@ static void np_init(void) {
     // before that occurs.
     np_compat_ensure_tool_manifest();
     np_hooks_spawn_install();
+    maybe_release_xinput_usb();
     np_hooks_activate_install();
 
     if (pthread_create(&g_install, NULL, install_thread, NULL) == 0)
