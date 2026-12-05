@@ -148,11 +148,12 @@ enum FreeEngineWinecx {
 
     // SDL 2.32.10 (zlib license, NOTICE) built x86_64 with winemac-patch/sdl2-iokit-gamepad-collection.patch
     // (pads whose gamepad is a secondary HID collection, e.g. GameSir G7 Pro over Bluetooth) and
-    // winemac-patch/sdl2-iousb-xinput.patch (USB XInput 0xFF/0x5D/0x01 controllers/dongles via IOKit IOUSBLib),
+    // winemac-patch/sdl2-iousb-xinput.patch (USB XInput 0xFF/0x5D/0x01 controllers/dongles via IOKit IOUSBLib)
+    // and winemac-patch/sdl2-iokit-unsigned-axes.patch (16-bit axes IOKit reports as -1..0),
     // signed ad hoc, since a release build strips unsigned Mach-O resources and would break the pin.
     private static let sdl = WinecxBundledFile(
         resource: "libSDL2-2.0.0", ext: "dylib", path: "lib/libSDL2-2.0.0.dylib",
-        sha256: "80473a9522672afd69b8b68ce2305120b930084787c08a051b02809a2a0291d2")
+        sha256: "1455cb2f1f478950e41cb7a39e63cabe48292241f88d97e882cc66935d0385d3")
 
     // runtime 4.7.3: winecx e0aa380 (Wine 11.17), built by winecx-gptk 0bf3eab, minos 26.0.
     // Over 4.5.125 it carries the later msync fixes, kernelbase's FlsGetValue2 for Unity
