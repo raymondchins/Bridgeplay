@@ -112,6 +112,8 @@ enum SteamInstaller {
         onInputReset: ([String]) -> Void = { _ in },
         // Tests pass { nil }: the real identity's keychain asks the user for each new test build.
         signingIdentity: () -> LocalSigning.Identity? = SteamInstaller.signingIdentity,
+        // Gets Steam's designated requirement after Bridgeplay signed it (the Status page's ad hoc flag).
+        recordSignature: (String?) -> Void = { LocalSigning.recordSteamSignature($0) },
         report: @escaping @Sendable (InstallPhase) -> Void = { _ in }
     ) throws -> InstallOutcome {
         report(.checkingPayload)
@@ -172,8 +174,11 @@ enum SteamInstaller {
         }
         try modifications.mark(app)
         var sealWarning: String?
+        let identity = signingIdentity()
         let patching = try needsPatching(plist: plist, dylib: dylib, shipping: payload.dylib, app: app,
-                                         onBrokenSeal: { sealWarning = $0 })
+                                         identity: identity, onBrokenSeal: { sealWarning = $0 })
+        // An unattended run that can't use the identity stops before Steam is quit or changed.
+        if patching { try LocalSigning.unlocked(identity) { _ in } }
         let replacingFiles = try files.contains {
             try $0.needsClientStopped && !$0.matches() && FileManager.default.fileExists(atPath: $0.destination.path(percentEncoded: false))
         }
@@ -226,28 +231,33 @@ enum SteamInstaller {
 
             let priorPlist = try? Data(contentsOf: plist)
             let priorRequirement = designatedRequirement(of: app)
-            do {
-                try setInsert(at: plist, to: dylib)
+            // Unlocked before the plist changes: a run that can't use the identity unattended
+            // stops here, with Steam untouched, rather than sign it ad hoc.
+            try LocalSigning.unlocked(identity) { identity in
+                do {
+                    try setInsert(at: plist, to: dylib)
 
-                report(.signing)
-                try LocalSigning.unlocked(signingIdentity()) { identity in
+                    report(.signing)
                     try sign(dylib, identity: identity, steamClosed: steamClosed)
                     try sign(app.appending(path: "Contents/MacOS/steam_osx"), identity: identity, steamClosed: steamClosed)
                     try sign(app, identity: identity, steamClosed: steamClosed)
+                } catch {
+                    do {
+                        try revertPlist(priorPlist, at: plist, app: app, steamClosed: steamClosed)
+                    } catch let revertFailure {
+                        AppLog.note("install: putting the plist back failed: \(revertFailure.localizedDescription)")
+                        throw revertFailed(error, revertFailure)
+                    }
+                    recordSignature(designatedRequirement(of: app))
+                    throw error
                 }
-            } catch {
-                do {
-                    try revertPlist(priorPlist, at: plist, app: app, steamClosed: steamClosed)
-                } catch let revertFailure {
-                    AppLog.note("install: putting the plist back failed: \(revertFailure.localizedDescription)")
-                    throw revertFailed(error, revertFailure)
-                }
-                throw error
             }
+            let requirement = designatedRequirement(of: app)
+            recordSignature(requirement)
             // macOS keys Steam's input access to the designated requirement. Ad hoc that is the
             // cdhash, which every new dylib changes; signed with the local identity it is the
             // certificate, so the approval survives updates and is only cleared on a change.
-            if designatedRequirement(of: app) != priorRequirement {
+            if requirement != priorRequirement {
                 let failed = resetInputAccess()
                 failedInputResets = failed
                 // Told now: the reset stays done even if the install throws below.
@@ -375,6 +385,8 @@ enum SteamInstaller {
     static func needsPatching(
         plist: URL, dylib: URL, shipping: URL, app: URL,
         checkWritable: (URL) throws -> Void = assertBundleIsWritable,
+        identity: LocalSigning.Identity? = nil,
+        requirement: (URL) -> String? = designatedRequirement,
         onBrokenSeal: (String) -> Void = { _ in }
     ) throws -> Bool {
         let deployed = SteamBundle.currentInsert(at: plist) == dylib.path(percentEncoded: false)
@@ -382,6 +394,13 @@ enum SteamInstaller {
         let file = DeploymentContent.File(source: shipping, destination: dylib, name: "notproton.dylib", allowsResigning: true)
         if deployed, try file.matches() {
             if sealIsIntact(app) {
+                // Signed ad hoc by an earlier run while the identity exists: signed again with it,
+                // so the next updates keep Steam's controller permission.
+                if let identity, let current = requirement(app), !LocalSigning.steamSigned(by: identity, requirement: current),
+                   (try? checkWritable(app)) != nil {
+                    AppLog.note("install: Steam carries this dylib but not Bridgeplay's certificate, signing it again")
+                    return true
+                }
                 AppLog.note("install: Steam already carries this dylib, installing for this account only")
                 return false
             }
@@ -631,7 +650,9 @@ enum SteamInstaller {
     static func designatedRequirement(of url: URL) -> String? {
         guard let result = try? Shell.run("/usr/bin/codesign", ["-d", "-r-", url.path(percentEncoded: false)])
         else { return nil }
+        // Ad hoc, codesign prints the implicit requirement as a comment: `# designated => cdhash H"…"`.
         return (result.stdout + result.stderr).split(separator: "\n")
+            .map { $0.hasPrefix("# ") ? $0.dropFirst(2) : $0 }
             .first { $0.hasPrefix("designated => ") }
             .map(String.init)
     }

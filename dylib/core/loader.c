@@ -10,6 +10,7 @@
 #include "../feats/breaker.h"
 #include "../feats/compat.h"
 #include "../feats/input_access.h"
+#include "../feats/input_monitor.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -182,6 +183,7 @@ static void *install_thread(void *unused) {
     }
 
     np_input_access_check();
+    np_input_monitor_start();
     if (g_client_ready)
         install_steamui(&g_sigdb);
     if (g_sigdb_loaded)

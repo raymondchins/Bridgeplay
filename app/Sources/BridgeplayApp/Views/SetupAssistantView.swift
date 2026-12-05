@@ -17,9 +17,11 @@ struct SetupAssistantView: View {
     @State private var showingRisks: Bool
     private let fixedReveal: Int?
     private let onClose: (() -> Void)?
+    private let onOpenControllers: (() -> Void)?
 
     init(model: SetupAssistant = SetupAssistant(), revealed: Int? = nil, showingRisks: Bool = false,
-         onClose: (() -> Void)? = nil) {
+         onOpenControllers: (() -> Void)? = nil, onClose: (() -> Void)? = nil) {
+        self.onOpenControllers = onOpenControllers
         _model = State(initialValue: model)
         _revealed = State(initialValue: revealed ?? 0)
         _showingRisks = State(initialValue: showingRisks)
@@ -445,10 +447,13 @@ struct SetupAssistantView: View {
                       value: model.toolkitPlan.doneValue,
                       tone: model.gptk == nil ? .neutral : .ok))
             SetupHairline()
+            // Optional: finishes Setup and opens the Controllers page
             checked(3, StatusRow(title: String(localized: "Controllers"),
-                      value: String(localized: "When macOS asks about Input Monitoring, click Allow."),
+                      value: String(localized: "Connect, allow and test a controller, whenever you're ready."),
                       tone: .info,
-                      action: StatusAction(label: String(localized: "Open Input Monitoring")) { SystemStatus.openInputMonitoring() }))
+                      action: StatusAction(label: String(localized: "Set Up a Controller")) {
+                          model.dismiss(); onOpenControllers?(); close()
+                      }))
             SetupHairline()
             checked(4, crossOverRow)
         }
@@ -646,7 +651,7 @@ private struct StepHeader: View {
 
 // A StatusRow's content in the wizard's style: a tone badge, the title and value, and pill
 // buttons on the right.
-private struct WizardRow: View {
+struct WizardRow: View {
     let row: StatusRow
     var pending = false
     // A step number in place of the tone, for rows that are instructions.
@@ -785,7 +790,7 @@ private struct RisksNote: View {
     }
 }
 
-private struct ToneBadge: View {
+struct ToneBadge: View {
     let tone: StatusTone?
     var pending = false
 

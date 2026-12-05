@@ -1,0 +1,72 @@
+SDL2 2.32.10 IOKit joystick: read 16-bit axes declared 0..65535 as unsigned.
+
+The wired 8BitDo SN30 Pro (2dc8:2101) declares its sticks as 16-bit items with logical
+range 0..65535. IOKit sorts that into -1..0 and sign-extends the values, so SDL scaled a
+centred stick (0x7FFF) against a range of one and the axes pinned at the extremes. For a
+16-bit element that reports exactly -1..0, mask its values to 16 bits and use 0..65535.
+
+Narrow backport of SDL commit 313dd44068a19a42e008fe8fdd3b9cf5596531eb ("Generalized
+handling of joystick axes that report as negative on the IOKit driver", Sam Lantinga,
+https://github.com/libsdl-org/SDL/commit/313dd44068a19a42e008fe8fdd3b9cf5596531eb),
+zlib license, Copyright (C) 1997-2025 Sam Lantinga. Only the 16-bit -1..0 case is taken;
+the generalized range check and the NACON Revolution X Unlimited removal are not.
+Diagnosis and a tested SDL2 backport by Hampetorp01 (raymondchins/Bridgeplay#5856).
+Apply after sdl2-iokit-gamepad-collection.patch and sdl2-iousb-xinput.patch.
+winemac-patch/tests/sdl2-unsigned-axes.sh compiles the two helpers below and checks them.
+
+diff --git a/src/joystick/darwin/SDL_iokitjoystick.c b/src/joystick/darwin/SDL_iokitjoystick.c
+--- a/src/joystick/darwin/SDL_iokitjoystick.c
++++ b/src/joystick/darwin/SDL_iokitjoystick.c
+@@ -174,6 +174,18 @@
+     return pDeviceNext;
+ }
+
++/* A 16-bit item declared 0..65535 (8BitDo SN30 Pro 2dc8:2101 over USB) reads back from
++   IOKit as the sorted range -1..0 with sign-extended values; treat it as unsigned. */
++static Uint32 UnsignedAxisMask(SInt32 min, SInt32 max, uint32_t reportSize)
++{
++    return (min == -1 && max == 0 && reportSize == 16) ? 0xFFFFu : 0;
++}
++
++static SInt32 UnsignedAxisValue(Uint32 unsignedMask, SInt32 value)
++{
++    return unsignedMask ? (SInt32)((Uint32)value & unsignedMask) : value;
++}
++
+ static SDL_bool GetHIDElementState(recDevice *pDevice, recElement *pElement, SInt32 *pValue)
+ {
+     SInt32 value = 0;
+@@ -182,7 +194,7 @@
+     if (pDevice && pDevice->deviceRef && pElement) {
+         IOHIDValueRef valueRef;
+         if (IOHIDDeviceGetValue(pDevice->deviceRef, pElement->elementRef, &valueRef) == kIOReturnSuccess) {
+-            value = (SInt32)IOHIDValueGetIntegerValue(valueRef);
++            value = UnsignedAxisValue(pElement->unsignedMask, (SInt32)IOHIDValueGetIntegerValue(valueRef));
+
+             /* record min and max for auto calibration */
+             if (value < pElement->minReport) {
+@@ -423,6 +435,11 @@
+
+             element->minReport = element->min = (SInt32)IOHIDElementGetLogicalMin(refElement);
+             element->maxReport = element->max = (SInt32)IOHIDElementGetLogicalMax(refElement);
++            element->unsignedMask = UnsignedAxisMask(element->min, element->max, IOHIDElementGetReportSize(refElement));
++            if (element->unsignedMask) {
++                element->minReport = element->min = 0;
++                element->maxReport = element->max = (SInt32)element->unsignedMask;
++            }
+             element->cookie = IOHIDElementGetCookie(refElement);
+
+             pDevice->elements++;
+diff --git a/src/joystick/darwin/SDL_iokitjoystick_c.h b/src/joystick/darwin/SDL_iokitjoystick_c.h
+--- a/src/joystick/darwin/SDL_iokitjoystick_c.h
++++ b/src/joystick/darwin/SDL_iokitjoystick_c.h
+@@ -39,6 +39,9 @@
+     SInt32 minReport; /* min returned value */
+     SInt32 maxReport; /* max returned value */
+
++    /* mask applied to values when the logical range is unsigned but declared as negative */
++    Uint32 unsignedMask;
++
+     struct recElement *pNext; /* next element in list */
+ };
+ typedef struct recElement recElement;

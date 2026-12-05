@@ -109,7 +109,6 @@ int  np_steam_build(const char *package_dir, char *out, size_t cap);
 void np_steam_channel(const char *package_dir, char *out, size_t cap);
 char *np_health_format(const np_health_t *h);
 const char *np_mode_name(np_mode_t mode);
-int  np_write_atomic(const char *path, const char *bytes, size_t len);
 
 // steam_osx constructor. A mode other than active has already dropped the insert,
 // written health.json and, on a new trip, posted the one notification.

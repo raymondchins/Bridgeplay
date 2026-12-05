@@ -620,10 +620,12 @@ final class SystemStatus {
             return
         }
 
-        await perform(from: RunnerSetup.Phase.cloning.label) { progress in
+        await perform(from: RunnerSetup.Phase.cloning.label, retryAfterStoppingLeftovers: {
+            await self.setUpRunner(from: install, replacingExisting: replacingExisting)
+        }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            try await requireInstallableContent()
+            try await requireInstallableContent(step: RunnerSetup.Phase.cloning.label)
             let result = try await Task.detached(priority: .userInitiated) {
                 try RunnerSetup.run(from: install, replacingExisting: replacingExisting) {
                     progress($0.label)
@@ -644,10 +646,10 @@ final class SystemStatus {
     // so no CrossOver install or license is needed.
     func installFreeEngine() async {
         guard canInstall else { return }
-        await perform(from: FreeEngine.step) { progress in
+        await perform(from: FreeEngine.step, retryAfterStoppingLeftovers: { await self.installFreeEngine() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            try await requireInstallableContent()
+            try await requireInstallableContent(step: FreeEngine.step)
             let install = try await FreeEngine.install { progress($0.label) }
             let result = try await Task.detached(priority: .userInitiated) {
                 try RunnerSetup.run(from: install, replacingExisting: true) { progress($0.label) }
@@ -660,10 +662,10 @@ final class SystemStatus {
     // and the runner is cloned from it afterwards, so the copy carries the same links.
     func installWinecxEngine() async {
         guard canInstall else { return }
-        await perform(from: FreeEngineWinecx.step) { progress in
+        await perform(from: FreeEngineWinecx.step, retryAfterStoppingLeftovers: { await self.installWinecxEngine() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            try await requireInstallableContent()
+            try await requireInstallableContent(step: FreeEngineWinecx.step)
             let install = try await FreeEngineWinecx.install { progress($0.label) }
             let result = try await Task.detached(priority: .userInitiated) {
                 try RunnerSetup.run(from: install, replacingExisting: true) { progress($0.label) }
@@ -681,10 +683,10 @@ final class SystemStatus {
         guard canInstall else { return }
         // The toolkit is copied into the support folder, which the 3.0 move has to find untouched.
         let mayImport = MigrationLaunch.shared.refusal == nil
-        await perform(from: Self.rescanStep) { _ in
+        await perform(from: Self.rescanStep, retryAfterStoppingLeftovers: { await self.rescanGameportingToolkit() }) { _ in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            try await requireInstallableContent()
+            try await requireInstallableContent(step: Self.rescanStep)
             let added = await Task.detached(priority: .userInitiated) {
                 Self.addGameportingToolkit(downloads: { mayImport ? GPTKImport.candidates() : [] })
             }.value
@@ -766,10 +768,11 @@ final class SystemStatus {
 
     func fetchValveBinaries() async {
         guard canInstall else { return }
-        await perform(from: ValveFetcher.Phase.verifying.label) { progress in
+        await perform(from: ValveFetcher.Phase.verifying.label,
+                      retryAfterStoppingLeftovers: { await self.fetchValveBinaries() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            try await requireInstallableContent()
+            try await requireInstallableContent(step: ValveFetcher.step)
             let result = try await ValveFetcher.run { progress($0.label) }
             return result.wroteNothing ? nil : String(localized: "Downloaded missing components.")
         }
@@ -780,14 +783,9 @@ final class SystemStatus {
     private static let toolNotActivated =
         String(localized: "The compatibility tool was not set up because CrossOver is not activated.")
 
-    private func requireInstallableContent() async throws {
+    private func requireInstallableContent(step: String) async throws {
         try await requireUnblockedContent()
-        let running = await Task.detached(priority: .utility) {
-            RunnerInstaller.runningBuild() != nil
-        }.value
-        guard !running else {
-            throw StepFailure(step: SteamInstaller.step, detail: String(localized: "A game or Wine tool is running. Quit it before updating Bridgeplay."))
-        }
+        try await Task.detached(priority: .utility) { try RunnerInstaller.refuseIfBusy(step: step) }.value
     }
 
     private func requireUnblockedContent() async throws {
@@ -907,8 +905,13 @@ final class SystemStatus {
     // nil until checked.
     private(set) var signingIdentityReady: Bool?
 
+    // Bridgeplay last signed Steam ad hoc (any process, the command line too), so macOS dropped
+    // Steam's controller permission. Cleared once an install signs Steam with the identity.
+    private(set) var steamSignedAdHoc = LocalSigning.steamSignedAdHoc()
+
     func refreshSigningIdentity() async {
         signingIdentityReady = await Task.detached(priority: .utility) { LocalSigning.existing() != nil }.value
+        steamSignedAdHoc = LocalSigning.steamSignedAdHoc()
     }
 
     func trustThisMac() async {

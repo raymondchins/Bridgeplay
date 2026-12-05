@@ -221,4 +221,29 @@ struct RunnerProcessesTests {
         #expect(two.names.components(separatedBy: "wineserver").count == 2)
         #expect(RunnerActivity(build: "27.0.0").builds == "27.0.0")
     }
+
+    @Test("Status's engine updates name what runs and offer to stop leftovers (#5664)")
+    func engineUpdateRefusal() throws {
+        #expect(throws: Never.self) { try RunnerInstaller.refuseIfBusy(step: "Download free WineCX engine", busy: { nil }) }
+
+        let left = #expect(throws: StepFailure.self) {
+            try RunnerInstaller.refuseIfBusy(step: "Download free WineCX engine", busy: { Self.leftover })
+        }
+        #expect(left?.step == "Download free WineCX engine")
+        #expect(left?.detail.contains("wineserver") == true && left?.detail.contains("explorer.exe") == true)
+        #expect(left?.detail.contains("left over") == true)
+        #expect(left?.busyRunner == Self.leftover)
+
+        var game = Self.leftover
+        game.launching = true
+        let playing = #expect(throws: StepFailure.self) { try RunnerInstaller.refuseIfBusy(step: "s", busy: { game }) }
+        #expect(playing?.detail.contains("explorer.exe") == true && playing?.detail.contains("left over") == false)
+        #expect(playing?.busyRunner?.isLeftover == false)
+
+        // Only a run script: a game is starting, named by its build, nothing to stop.
+        let script = #expect(throws: StepFailure.self) {
+            try RunnerInstaller.refuseIfBusy(step: "s", busy: { RunnerActivity(build: "winecx-11.17", launching: true) })
+        }
+        #expect(script?.detail.contains("winecx-11.17") == true && script?.busyRunner == nil)
+    }
 }

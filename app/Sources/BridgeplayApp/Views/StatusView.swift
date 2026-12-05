@@ -387,7 +387,9 @@ struct StatusView: View {
                 if !status.leftoverPrefixes.isEmpty {
                     leftoverPrefixesRow
                 }
-                if status.signingIdentityReady == false {
+                if status.steamSignedAdHoc {
+                    adHocSteamRow
+                } else if status.signingIdentityReady == false {
                     StatusRow(
                         title: String(localized: "Trust Bridgeplay on this Mac"),
                         value: String(localized: "Keeps your controller working after Bridgeplay updates. Adds a certificate for this Mac to your login keychain. If macOS then asks for your password, choose Always Allow."),
@@ -472,36 +474,46 @@ struct StatusView: View {
         )
     }
 
-    // A reset macOS refused leaves Steam's old approval in place, and macOS then blocks the
-    // controller without asking. Only the user can clear it in System Settings.
-    @ViewBuilder
+    // A summary: the Controllers page does the setup. A reset macOS refused leaves Steam's old
+    // approval in place, and macOS then blocks the controller without asking.
     private var controllerRow: some View {
-        if status.controllerResetFailures.isEmpty {
-            StatusRow(
-                title: String(localized: "Controller permission"),
-                value: String(localized: "Clear Steam's controller permission so macOS asks for it again."),
-                secondaryAction: StatusAction(label: String(localized: "Open Input Monitoring")) {
-                    SystemStatus.openInputMonitoring()
-                },
-                action: StatusAction(
-                    label: String(localized: "Reset"),
-                    isEnabled: status.isIdle
-                ) { Task { await status.resetControllerPermission() } }
-            )
-        } else {
-            StatusRow(
-                title: String(localized: "Controllers may not work"),
-                value: String(localized: "macOS kept Steam's old controller permission. In Input Monitoring, turn Steam off and on again, then restart Steam."),
-                tone: .warning,
-                secondaryAction: StatusAction(
-                    label: String(localized: "Try Again"),
-                    isEnabled: status.isIdle
-                ) { Task { await status.resetControllerPermission() } },
-                action: StatusAction(label: String(localized: "Open Input Monitoring"), isProminent: true) {
-                    SystemStatus.openInputMonitoring()
+        let blocked = !status.controllerResetFailures.isEmpty
+        return StatusRow(
+            title: blocked ? String(localized: "Controllers may not work") : String(localized: "Controllers"),
+            value: blocked
+                ? String(localized: "macOS kept Steam's old controller permission. Open Controllers to fix it.")
+                : String(localized: "Connect, allow and test a controller."),
+            tone: blocked ? .warning : nil,
+            action: openPane.map { open in
+                StatusAction(label: String(localized: "Open Controllers"), isProminent: blocked) { open(.controllers) }
+            }
+        )
+    }
+
+    // Steam was last signed ad hoc, which drops its controller permission. Signing it with the
+    // identity first (Trust makes one), then allowing Steam once, keeps it across updates.
+    private var adHocSteamRow: some View { Self.adHocSteamRow(status) }
+
+    // Also shown in the Controllers page's Allow Steam step.
+    static func adHocSteamRow(_ status: SystemStatus) -> StatusRow {
+        let trusted = status.signingIdentityReady != false
+        return StatusRow(
+            title: String(localized: "Controllers need permission again"),
+            value: trusted
+                ? String(localized: "Steam was signed without Bridgeplay's certificate, so macOS forgot its controller permission. Sign Steam again, then turn Steam on in Input Monitoring and restart Steam.")
+                : String(localized: "Steam was signed without a certificate, so macOS forgets its controller permission after every update. Trust Bridgeplay, install again, then turn Steam on in Input Monitoring."),
+            tone: .warning,
+            secondaryAction: trusted
+                ? StatusAction(label: String(localized: "Sign Again"), isEnabled: status.isIdle) {
+                    Task { await status.installIntoSteam() }
                 }
-            )
-        }
+                : StatusAction(label: String(localized: "Trust"), isEnabled: status.isIdle) {
+                    Task { await status.trustThisMac() }
+                },
+            action: StatusAction(label: String(localized: "Open Input Monitoring"), isProminent: true) {
+                SystemStatus.openInputMonitoring()
+            }
+        )
     }
 
     private var dangerSection: some View {
