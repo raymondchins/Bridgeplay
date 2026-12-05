@@ -118,22 +118,55 @@ struct LocalSigningTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: temporary.path(percentEncoded: false)).isEmpty)
     }
 
-    @Test("A keychain without its password signs ad hoc instead of meeting codesign locked")
+    @Test("In the app, a keychain without its password signs ad hoc instead of meeting codesign locked")
     func missingPasswordFallsBack() throws {
         let identity = LocalSigning.Identity(hash: "E9B6B93497770DB40F9E30E511810EC68B9D4D93",
                                              keychain: URL(filePath: "/nonexistent/k.keychain-db"))
         let nothing = LocalSigning.Secrets(save: { _ in }, load: { nil }, delete: {})
-        #expect(LocalSigning.unlocked(identity, secrets: nothing) { $0 } == nil)
+        #expect(try LocalSigning.unlocked(identity, secrets: nothing, promptsAllowed: { true }) { $0 } == nil)
         let login = LocalSigning.Identity(hash: identity.hash, keychain: nil)
-        #expect(LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { true }) { $0 } == login)
+        #expect(try LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { true }) { $0 } == login)
     }
 
-    @Test("With prompts off, a login keychain identity signs ad hoc rather than let codesign ask")
-    func unattendedSkipsLoginIdentity() {
-        let login = LocalSigning.Identity(hash: "E9B6B93497770DB40F9E30E511810EC68B9D4D93", keychain: nil)
+    // The command line and the background check run with prompts off. Ad hoc there gave Steam a
+    // new requirement and silently cost the controller permission (app.log: -25293, 0.7.68-0.7.72).
+    @Test("With prompts off, an identity that can't be used stops the run instead of signing ad hoc")
+    func unattendedRefusesAdHoc() throws {
+        let hash = "E9B6B93497770DB40F9E30E511810EC68B9D4D93"
         let nothing = LocalSigning.Secrets(save: { _ in }, load: { nil }, delete: {})
-        #expect(LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { false }) { $0 } == nil)
-        #expect(LocalSigning.unlocked(nil, secrets: nothing, promptsAllowed: { true }) { $0 } == nil)
+        for keychain in [URL(filePath: "/nonexistent/k.keychain-db"), nil] {
+            var ran = false
+            #expect(throws: StepFailure.self) {
+                try LocalSigning.unlocked(LocalSigning.Identity(hash: hash, keychain: keychain), secrets: nothing,
+                                          promptsAllowed: { false }) { _ in ran = true }
+            }
+            #expect(!ran)
+        }
+        // Without any identity, ad hoc is all there is, and nothing is lost by it.
+        #expect(try LocalSigning.unlocked(nil, secrets: nothing, promptsAllowed: { false }) { $0 } == nil)
+    }
+
+    @Test("The ad hoc flag follows Steam's requirement and survives in the defaults")
+    func adHocFlag() {
+        let defaults = scratchDefaults()
+        #expect(!LocalSigning.steamSignedAdHoc(defaults: defaults))
+        LocalSigning.recordSteamSignature(#"designated => cdhash H"0123456789abcdef0123456789abcdef01234567""#, defaults: defaults)
+        #expect(LocalSigning.steamSignedAdHoc(defaults: defaults))
+        // codesign failing says nothing, so the flag stays.
+        LocalSigning.recordSteamSignature(nil, defaults: defaults)
+        #expect(LocalSigning.steamSignedAdHoc(defaults: defaults))
+        LocalSigning.recordSteamSignature(#"designated => identifier "com.valvesoftware.steam" and certificate leaf = H"ad4bee45ad9a599f6e4107fac1363a83a52be06e""#,
+                                          defaults: defaults)
+        #expect(!LocalSigning.steamSignedAdHoc(defaults: defaults))
+    }
+
+    @Test("Steam counts as signed by an identity only when its requirement names that leaf")
+    func steamSignedByIdentity() {
+        let identity = LocalSigning.Identity(hash: "AD4BEE45AD9A599F6E4107FAC1363A83A52BE06E", keychain: nil)
+        let leaf = #"designated => identifier "com.valvesoftware.steam" and certificate leaf = H"ad4bee45ad9a599f6e4107fac1363a83a52be06e""#
+        #expect(LocalSigning.steamSigned(by: identity, requirement: leaf))
+        #expect(!LocalSigning.steamSigned(by: identity, requirement: #"designated => cdhash H"0123""#))
+        #expect(!LocalSigning.steamSigned(by: identity, requirement: nil))
     }
 
     @Test("An older install's identity in the login keychain is kept")

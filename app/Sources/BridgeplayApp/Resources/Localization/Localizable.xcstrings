@@ -4163,6 +4163,28 @@
         }
       }
     },
+    "Bridgeplay can't use its certificate without asking you, and signing Steam without it would make macOS forget Steam's controller permission. Open Bridgeplay and install from the Status page." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay non può usare il suo certificato senza chiedertelo, e firmare Steam senza di esso farebbe dimenticare a macOS il permesso di Steam per i controller. Apri Bridgeplay e installa dalla pagina Stato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay не может использовать свой сертификат, не спросив вас, а подпись Steam без него заставит macOS забыть разрешение Steam для контроллеров. Откройте Bridgeplay и установите со страницы «Статус»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay 无法在不询问你的情况下使用其证书，而不用它签名 Steam 会让 macOS 忘记 Steam 的控制器权限。请打开 Bridgeplay 并从“状态”页面安装。"
+          }
+        }
+      }
+    },
     "Bridgeplay cannot use Steam from a folder with a colon in its name." : {
       "localizations" : {
         "it" : {
@@ -6276,6 +6298,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "控制器可能无法使用"
+          }
+        }
+      }
+    },
+    "Controllers need permission again" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I controller richiedono di nuovo il permesso"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Контроллерам снова нужно разрешение"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "控制器需要重新授权"
           }
         }
       }
@@ -18298,6 +18342,28 @@
         }
       }
     },
+    "Sign Again" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Firma di nuovo"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подписать снова"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重新签名"
+          }
+        }
+      }
+    },
     "Sign in and download the latest .dmg." : {
       "localizations" : {
         "it" : {
@@ -19779,6 +19845,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Steam 由这台 Mac 上的其他账户安装，只有该账户可以修改。请登录该账户，重新安装 Bridgeplay。"
+          }
+        }
+      }
+    },
+    "Steam was signed without Bridgeplay's certificate, so macOS forgot its controller permission. Sign Steam again, then turn Steam on in Input Monitoring and restart Steam." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam è stato firmato senza il certificato di Bridgeplay, quindi macOS ha dimenticato il suo permesso per i controller. Firma di nuovo Steam, poi attiva Steam in Monitoraggio input e riavvia Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam подписан без сертификата Bridgeplay, поэтому macOS забыла его разрешение для контроллеров. Подпишите Steam снова, затем включите Steam в разделе «Мониторинг ввода» и перезапустите Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 未使用 Bridgeplay 的证书签名，因此 macOS 忘记了它的控制器权限。请重新签名 Steam，然后在“输入监控”中打开 Steam 并重启 Steam。"
+          }
+        }
+      }
+    },
+    "Steam was signed without a certificate, so macOS forgets its controller permission after every update. Trust Bridgeplay, install again, then turn Steam on in Input Monitoring." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam è stato firmato senza certificato, quindi macOS dimentica il suo permesso per i controller dopo ogni aggiornamento. Considera attendibile Bridgeplay, installa di nuovo, poi attiva Steam in Monitoraggio input."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam подписан без сертификата, поэтому macOS забывает его разрешение для контроллеров после каждого обновления. Доверьтесь Bridgeplay, установите снова, затем включите Steam в разделе «Мониторинг ввода»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 未使用证书签名，因此每次更新后 macOS 都会忘记它的控制器权限。请信任 Bridgeplay，重新安装，然后在“输入监控”中打开 Steam。"
           }
         }
       }

@@ -117,7 +117,8 @@ struct SteamInstallerTests {
         stopClient: SteamInstaller.ClientStopper? = nil,
         verifyRunner: (RunnerBuild, URL) throws -> Void = { _, _ in },
         register: SteamInstaller.BundleRegistrar? = nil,
-        onInputReset: ([String]) -> Void = { _ in }
+        onInputReset: ([String]) -> Void = { _ in },
+        recordSignature: (String?) -> Void = { _ in }
     ) throws -> InstallOutcome {
         let outcome = try SteamInstaller.run(
             payload: fixture.payload,
@@ -150,7 +151,8 @@ struct SteamInstallerTests {
             resetInputAccess: { calls.resetInputAccess(); return refusedResets },
             onInputReset: onInputReset,
             // Ad hoc, as on a Mac without the identity: this one's keychain stays out of tests.
-            signingIdentity: { nil }
+            signingIdentity: { nil },
+            recordSignature: recordSignature
         )
         if recordBuild {
             try SteamInstaller.finish(outcome, deployedVersion: fixture.deployedVersion, isCurrent: { _ in true })
@@ -756,6 +758,28 @@ struct SteamInstallerTests {
                 app: fixture.app
             )
         )
+    }
+
+    @Test("An ad hoc install is recorded, and signed again once an identity exists")
+    func adHocInstallIsRecordedAndResigned() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+
+        let defaults = scratchDefaults()
+        _ = try install(fixture, recordSignature: { LocalSigning.recordSteamSignature($0, defaults: defaults) })
+        #expect(LocalSigning.steamSignedAdHoc(defaults: defaults))
+
+        let identity = LocalSigning.Identity(hash: "AD4BEE45AD9A599F6E4107FAC1363A83A52BE06E", keychain: nil)
+        func patching(_ requirement: String?) throws -> Bool {
+            try SteamInstaller.needsPatching(
+                plist: fixture.plist, dylib: fixture.deployedDylib, shipping: fixture.payload.dylib, app: fixture.app,
+                identity: identity, requirement: { _ in requirement })
+        }
+        #expect(try patching(#"designated => cdhash H"0123""#))
+        #expect(try !patching(#"designated => certificate leaf = H"ad4bee45ad9a599f6e4107fac1363a83a52be06e""#))
+        // codesign could not say: left as it is.
+        #expect(try !patching(nil))
     }
 
     @Test("A broken seal this account can't sign again doesn't stop its own install")

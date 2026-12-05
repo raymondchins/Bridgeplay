@@ -905,8 +905,13 @@ final class SystemStatus {
     // nil until checked.
     private(set) var signingIdentityReady: Bool?
 
+    // Bridgeplay last signed Steam ad hoc (any process, the command line too), so macOS dropped
+    // Steam's controller permission. Cleared once an install signs Steam with the identity.
+    private(set) var steamSignedAdHoc = LocalSigning.steamSignedAdHoc()
+
     func refreshSigningIdentity() async {
         signingIdentityReady = await Task.detached(priority: .utility) { LocalSigning.existing() != nil }.value
+        steamSignedAdHoc = LocalSigning.steamSignedAdHoc()
     }
 
     func trustThisMac() async {

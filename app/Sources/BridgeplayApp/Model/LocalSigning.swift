@@ -62,32 +62,122 @@ enum LocalSigning {
              kSecAttrAccount as String: "keychain"]
         }
 
+        private static func add(_ password: String) -> OSStatus {
+            var item = query
+            item[kSecAttrLabel as String] = "Bridgeplay signing keychain"
+            item[kSecValueData as String] = Data(password.utf8)
+            return SecItemAdd(item as CFDictionary, nil)
+        }
+
+        private static func read() -> (OSStatus, String?) {
+            var read = query
+            read[kSecReturnData as String] = true
+            read[kSecMatchLimit as String] = kSecMatchLimitOne
+            var result: CFTypeRef?
+            let status = SecItemCopyMatching(read as CFDictionary, &result)
+            return (status, (result as? Data).flatMap { String(data: $0, encoding: .utf8) })
+        }
+
         static let live = Secrets(
             save: { password in
                 SecItemDelete(query as CFDictionary)
-                var item = query
-                item[kSecAttrLabel as String] = "Bridgeplay signing keychain"
-                item[kSecValueData as String] = Data(password.utf8)
-                let status = SecItemAdd(item as CFDictionary, nil)
+                let status = add(password)
                 guard status == errSecSuccess else {
                     AppLog.note("signing: saving the keychain password failed: \(status)")
                     throw StepFailure(step: step, detail: String(localized: "macOS did not add the certificate to your keychain."))
                 }
             },
             load: {
-                var read = query
-                read[kSecReturnData as String] = true
-                read[kSecMatchLimit as String] = kSecMatchLimitOne
-                var result: CFTypeRef?
-                let status = SecItemCopyMatching(read as CFDictionary, &result)
-                guard status == errSecSuccess, let data = result as? Data else {
+                // The item's ACL and partition list name the build that saved it. A password saved
+                // by an ad hoc or locally built Bridgeplay (every install trusted before 0.7.55) is
+                // refused to every later build without a prompt: errSecAuthFailed with prompts off,
+                // which left the command line and the background check signing Steam ad hoc.
+                // So a quiet read first; if only a prompt can read it, the app (prompts on) asks
+                // once and saves it again, bound to this team-signed build and its updates.
+                let interactive = promptsAllowed()
+                allowPrompts(false)
+                var (status, password) = read()
+                allowPrompts(interactive)
+                if status == errSecAuthFailed, interactive, ownTeamID() != nil {
+                    (status, password) = read()
+                    if status == errSecSuccess, let password { rebind(password) }
+                }
+                guard status == errSecSuccess, let password else {
                     if status != errSecItemNotFound { AppLog.note("signing: reading the keychain password failed (\(status))") }
                     return nil
                 }
-                return String(data: data, encoding: .utf8)
+                return password
             },
             delete: { SecItemDelete(query as CFDictionary) }
         )
+
+        // Saved again by this build so its ACL names this build. The old item goes first (an
+        // add over it fails as a duplicate); a delete macOS refuses leaves it as it was.
+        private static func rebind(_ password: String) {
+            let removed = SecItemDelete(query as CFDictionary)
+            guard removed == errSecSuccess else {
+                AppLog.note("signing: could not replace the keychain password saved by another build (\(removed))")
+                return
+            }
+            let added = add(password)
+            AppLog.note(added == errSecSuccess
+                ? "signing: saved the keychain password again for this build"
+                : "signing: saving the keychain password again failed (\(added))")
+        }
+    }
+
+    // The Team ID this process is signed with; nil for an ad hoc or local build, whose
+    // ACL entry would lock the release builds out instead.
+    static func ownTeamID() -> String? {
+        var code: SecCode?
+        var staticCode: SecStaticCode?
+        var info: CFDictionary?
+        guard SecCodeCopySelf([], &code) == errSecSuccess, let code,
+              SecCodeCopyStaticCode(code, [], &staticCode) == errSecSuccess, let staticCode,
+              SecCodeCopySigningInformation(staticCode, SecCSFlags(rawValue: kSecCSSigningInformation), &info) == errSecSuccess
+        else { return nil }
+        return (info as? [String: Any])?[kSecCodeInfoTeamIdentifier as String] as? String
+    }
+
+    // Why an unattended install stops rather than sign Steam ad hoc: an ad hoc Steam has a new
+    // designated requirement, so macOS forgets its controller permission.
+    static func unattendedRefusal() -> StepFailure {
+        StepFailure(step: step, detail: String(localized: "Bridgeplay can't use its certificate without asking you, and signing Steam without it would make macOS forget Steam's controller permission. Open Bridgeplay and install from the Status page."))
+    }
+
+    // What a run does when it has an identity but can't use it: with nobody to answer a prompt
+    // it stops (nothing is changed yet); in the app, where the user just declined or the
+    // keychain is gone, Steam is signed ad hoc and the Status page says so.
+    static func withoutIdentity<T>(promptsAllowed: Bool, _ body: (Identity?) throws -> T) throws -> T {
+        guard promptsAllowed else { throw unattendedRefusal() }
+        return try body(nil)
+    }
+
+    // The flag the Status page reads: Steam's last signature by Bridgeplay was ad hoc, so macOS
+    // dropped its controller permission. Kept until Steam is signed with a certificate again.
+    static let steamSignedAdHocKey = "steamSignedAdHoc"
+
+    // `requirement` is codesign's "designated => …" line; nil (codesign failed) changes nothing.
+    // Ad hoc, the requirement is the cdhash; signed, it names the certificate leaf.
+    static func recordSteamSignature(_ requirement: String?, defaults: UserDefaults = .standard) {
+        guard let requirement else { return }
+        if requirement.contains("certificate leaf") {
+            defaults.removeObject(forKey: steamSignedAdHocKey)
+        } else {
+            if !defaults.bool(forKey: steamSignedAdHocKey) {
+                AppLog.note("signing: Steam is signed ad hoc, macOS will ask for controller permission again")
+            }
+            defaults.set(true, forKey: steamSignedAdHocKey)
+        }
+    }
+
+    static func steamSignedAdHoc(defaults: UserDefaults = .standard) -> Bool {
+        defaults.bool(forKey: steamSignedAdHocKey)
+    }
+
+    // Steam's signature already names this identity's certificate.
+    static func steamSigned(by identity: Identity, requirement: String?) -> Bool {
+        requirement?.lowercased().contains("h\"\(identity.hash.lowercased())\"") == true
     }
 
     // `security find-identity -p codesigning` without -v, so an untrusted identity, which
@@ -224,33 +314,33 @@ enum LocalSigning {
     }
 
     // Runs `body` with Bridgeplay's keychain unlocked and locks it again after. `body` gets
-    // the identity to sign with: nil when the keychain can't be unlocked, so Steam is signed
-    // ad hoc. codesign must never meet that keychain locked: on macOS 27 an attempt leaves it
-    // refusing its own password afterwards. An identity in the search list needs nothing, but
-    // codesign may ask to use its key, and a run with prompts off has nobody to answer: it signs
-    // ad hoc instead.
+    // the identity to sign with. codesign must never meet that keychain locked: on macOS 27 an
+    // attempt leaves it refusing its own password afterwards. An identity in the search list
+    // needs nothing, but codesign may ask to use its key. An identity that can't be used goes
+    // to withoutIdentity: ad hoc in the app, a refusal with prompts off.
     static func unlocked<T>(_ identity: Identity?, secrets: Secrets = .live, promptsAllowed: () -> Bool = promptsAllowed,
-                            _ body: (Identity?) throws -> T) rethrows -> T {
+                            _ body: (Identity?) throws -> T) throws -> T {
         guard let identity else { return try body(nil) }
+        let interactive = promptsAllowed()
         guard let path = identity.keychain?.path(percentEncoded: false) else {
-            guard promptsAllowed() else {
-                AppLog.note("signing: the login keychain's identity may ask for approval and nobody is watching, signing ad hoc")
-                return try body(nil)
+            guard interactive else {
+                AppLog.note("signing: the login keychain's identity may ask for approval and nobody is watching")
+                return try withoutIdentity(promptsAllowed: false, body)
             }
             return try body(identity)
         }
         var keychain: SecKeychain?
         guard SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain, let password = secrets.load() else {
-            AppLog.note("signing: Bridgeplay's keychain or its password is missing, signing ad hoc")
-            return try body(nil)
+            AppLog.note("signing: Bridgeplay's keychain or its password is missing")
+            return try withoutIdentity(promptsAllowed: interactive, body)
         }
         let bytes = Array(password.utf8)
         let status = SecKeychainUnlock(keychain, UInt32(bytes.count), bytes, true)
         var state: SecKeychainStatus = 0
         guard status == errSecSuccess, SecKeychainGetStatus(keychain, &state) == errSecSuccess,
               state & UInt32(kSecUnlockStateStatus) != 0 else {
-            AppLog.note("signing: unlocking Bridgeplay's keychain failed (\(status)), signing ad hoc")
-            return try body(nil)
+            AppLog.note("signing: unlocking Bridgeplay's keychain failed (\(status))")
+            return try withoutIdentity(promptsAllowed: interactive, body)
         }
         defer { SecKeychainLock(keychain) }
         return try body(identity)
@@ -259,7 +349,7 @@ enum LocalSigning {
     // Only the build that saved the keychain password reads it without asking. Any other build,
     // a local test build for one, gets a macOS prompt, and a run nobody watches (a script, the
     // background check) waited on it forever behind a locked screen. With prompts off the read
-    // fails at once and Steam is signed ad hoc, as when the password is missing.
+    // fails at once and the install stops before changing Steam (withoutIdentity).
     // kSecUseAuthenticationUIFail does not cover this prompt; this switch does (macOS 27).
     static func allowPrompts(_ allowed: Bool) {
         SecKeychainSetUserInteractionAllowed(allowed)

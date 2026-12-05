@@ -387,7 +387,9 @@ struct StatusView: View {
                 if !status.leftoverPrefixes.isEmpty {
                     leftoverPrefixesRow
                 }
-                if status.signingIdentityReady == false {
+                if status.steamSignedAdHoc {
+                    adHocSteamRow
+                } else if status.signingIdentityReady == false {
                     StatusRow(
                         title: String(localized: "Trust Bridgeplay on this Mac"),
                         value: String(localized: "Keeps your controller working after Bridgeplay updates. Adds a certificate for this Mac to your login keychain. If macOS then asks for your password, choose Always Allow."),
@@ -502,6 +504,29 @@ struct StatusView: View {
                 }
             )
         }
+    }
+
+    // Steam was last signed ad hoc, which drops its controller permission. Signing it with the
+    // identity first (Trust makes one), then allowing Steam once, keeps it across updates.
+    private var adHocSteamRow: some View {
+        let trusted = status.signingIdentityReady != false
+        return StatusRow(
+            title: String(localized: "Controllers need permission again"),
+            value: trusted
+                ? String(localized: "Steam was signed without Bridgeplay's certificate, so macOS forgot its controller permission. Sign Steam again, then turn Steam on in Input Monitoring and restart Steam.")
+                : String(localized: "Steam was signed without a certificate, so macOS forgets its controller permission after every update. Trust Bridgeplay, install again, then turn Steam on in Input Monitoring."),
+            tone: .warning,
+            secondaryAction: trusted
+                ? StatusAction(label: String(localized: "Sign Again"), isEnabled: status.isIdle) {
+                    Task { await status.installIntoSteam() }
+                }
+                : StatusAction(label: String(localized: "Trust"), isEnabled: status.isIdle) {
+                    Task { await status.trustThisMac() }
+                },
+            action: StatusAction(label: String(localized: "Open Input Monitoring"), isProminent: true) {
+                SystemStatus.openInputMonitoring()
+            }
+        )
     }
 
     private var dangerSection: some View {
