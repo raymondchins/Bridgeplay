@@ -474,41 +474,28 @@ struct StatusView: View {
         )
     }
 
-    // A reset macOS refused leaves Steam's old approval in place, and macOS then blocks the
-    // controller without asking. Only the user can clear it in System Settings.
-    @ViewBuilder
+    // A summary: the Controllers page does the setup. A reset macOS refused leaves Steam's old
+    // approval in place, and macOS then blocks the controller without asking.
     private var controllerRow: some View {
-        if status.controllerResetFailures.isEmpty {
-            StatusRow(
-                title: String(localized: "Controller permission"),
-                value: String(localized: "Clear Steam's controller permission so macOS asks for it again."),
-                secondaryAction: StatusAction(label: String(localized: "Open Input Monitoring")) {
-                    SystemStatus.openInputMonitoring()
-                },
-                action: StatusAction(
-                    label: String(localized: "Reset"),
-                    isEnabled: status.isIdle
-                ) { Task { await status.resetControllerPermission() } }
-            )
-        } else {
-            StatusRow(
-                title: String(localized: "Controllers may not work"),
-                value: String(localized: "macOS kept Steam's old controller permission. In Input Monitoring, turn Steam off and on again, then restart Steam."),
-                tone: .warning,
-                secondaryAction: StatusAction(
-                    label: String(localized: "Try Again"),
-                    isEnabled: status.isIdle
-                ) { Task { await status.resetControllerPermission() } },
-                action: StatusAction(label: String(localized: "Open Input Monitoring"), isProminent: true) {
-                    SystemStatus.openInputMonitoring()
-                }
-            )
-        }
+        let blocked = !status.controllerResetFailures.isEmpty
+        return StatusRow(
+            title: blocked ? String(localized: "Controllers may not work") : String(localized: "Controllers"),
+            value: blocked
+                ? String(localized: "macOS kept Steam's old controller permission. Open Controllers to fix it.")
+                : String(localized: "Connect, allow and test a controller."),
+            tone: blocked ? .warning : nil,
+            action: openPane.map { open in
+                StatusAction(label: String(localized: "Open Controllers"), isProminent: blocked) { open(.controllers) }
+            }
+        )
     }
 
     // Steam was last signed ad hoc, which drops its controller permission. Signing it with the
     // identity first (Trust makes one), then allowing Steam once, keeps it across updates.
-    private var adHocSteamRow: some View {
+    private var adHocSteamRow: some View { Self.adHocSteamRow(status) }
+
+    // Also shown in the Controllers page's Allow Steam step.
+    static func adHocSteamRow(_ status: SystemStatus) -> StatusRow {
         let trusted = status.signingIdentityReady != false
         return StatusRow(
             title: String(localized: "Controllers need permission again"),

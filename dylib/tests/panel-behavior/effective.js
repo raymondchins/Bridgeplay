@@ -118,8 +118,7 @@ t0.ok(!!legacyFx && legacyFx.g.BRIDGEPLAY_RETINA === '1',
       `a home with only the pre-3.0 support folder is still read (${legacyFx && JSON.stringify(legacyFx.g)})`);
 failed += t0.failed;
 
-const LABELS = ['DLSS', 'AVX2', 'MSync', 'High Resolution',
-                'Direct input'];
+const LABELS = ['DLSS', 'AVX2', 'MSync', 'High Resolution'];
 globalThis.MSCXFx = fx;
 for (const form of Object.keys(FORMS)) {
   const { render: P, written } = panel(emit, form);
@@ -130,6 +129,9 @@ for (const form of Object.keys(FORMS)) {
   const on = checked({ strCompatToolName: '' });
   t.ok(LABELS.every(l => on.includes(l)),
        `a game on the default tool shows every conf and engine default on (${on.join(',')})`);
+  t.ok(walk(P({ details: details('', { unAppID: 1778820, strCompatToolName: '' }) }))
+    .find(x => x.props.label === 'Controller mode').props.selectedOption === '',
+       'the run script\'s raw controllers default shows as Automatic');
   t.ok(hud(walk(P({ details: details('', { unAppID: 1778820, strCompatToolName: '' }) }))).props.checked,
        'the Metal HUD from the global conf shows in the overlay menu');
   t.ok(checked({ strCompatToolName: 'bridgeplay-proton-winecx-11.17' }).includes('MSync'),

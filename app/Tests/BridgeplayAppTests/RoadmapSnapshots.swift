@@ -378,9 +378,15 @@ struct RoadmapSnapshots {
         do { let shown = try await page("F5a-prefixes-move-to-trash") { $0.pendingConfirmation = .delete([cyberpunk]) }; #expect(shown) }
         do { let shown = try await page("D5-prefixes-clear-shader-cache") { $0.pendingConfirmation = .clearShaderCache([cyberpunk]) }; #expect(shown) }
         do { let shown = try await page("F5a-prefixes-no-trash-delete-permanently") { $0.pendingConfirmation = .deletePermanently([cyberpunk], []) }; #expect(shown) }
-        _ = try await page("F5b-backups-page", pane: .backups)
+        // Backups are a tab of the Prefixes page.
+        func backups(_ name: String, _ ask: ((PrefixesModel) -> Void)? = nil) async throws -> Bool {
+            try await render(PrefixesPane(tab: .backups), name, size: CGSize(width: 1100, height: 640),
+                       fixture: fixture, chrome: [.titled, .fullSizeContentView], wait: 2.5,
+                       then: ask.map { ask in { _ in ask(fixture.prefixes) } })
+        }
+        _ = try await backups("F5b-backups-page")
         let backup = try #require(fixture.prefixes.backups.first)
-        do { let shown = try await page("F5b-backups-restore", pane: .backups) { $0.pendingConfirmation = .restore(backup) }; #expect(shown) }
+        do { let shown = try await backups("F5b-backups-restore") { $0.pendingConfirmation = .restore(backup) }; #expect(shown) }
     }
 
     // The report bar a finished game shows, with the new Works After a Tweak answer.
@@ -533,7 +539,7 @@ struct RoadmapSnapshots {
         }
         let status = SystemStatus()
         status.snapshot = Self.engines(current: false)
-        for pane in [Pane.games, .gameDefaults, .prefixes, .backups, .guide] {
+        for pane in [Pane.games, .gameDefaults, .prefixes, .guide] {
             for (width, size) in Self.sizes {
                 try await render(RootView(pane: .constant(pane)), "U3-\(pane.rawValue)-\(width)", size: size, status: status,
                                  fixture: fixture, chrome: [.titled, .fullSizeContentView], wait: 2.0)

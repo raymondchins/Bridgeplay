@@ -8,7 +8,7 @@ struct PaneShortcutTests {
 
     @Test("⌘1 to ⌘6 follow the sidebar's order")
     func followSidebar() {
-        #expect(Pane.allCases == [.status, .games, .gameDefaults, .prefixes, .backups, .guide])
+        #expect(Pane.allCases == [.status, .games, .gameDefaults, .controllers, .prefixes, .guide])
         #expect(Pane.allCases.map(\.shortcut.character) == ["1", "2", "3", "4", "5", "6"])
     }
 

@@ -2724,6 +2724,28 @@
         }
       }
     },
+    "Allow Steam" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consenti a Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Разрешите Steam"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "允许 Steam"
+          }
+        }
+      }
+    },
     "Allow it in Login Items." : {
       "localizations" : {
         "it" : {
@@ -3366,6 +3388,50 @@
         }
       }
     },
+    "Automatic (recommended)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatico (consigliato)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Автоматически (рекомендуется)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "自动（推荐）"
+          }
+        }
+      }
+    },
+    "Automatic lets the game read the pad itself, since Mac Steam has no virtual gamepad for Windows games. Use Steam Input remapping only to remap buttons in Steam. Fix a pad that shows up twice hides the extra copy when a game sees one controller twice or ignores yours." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Automatico lascia che il gioco legga il controller da solo, perché Steam per Mac non ha un gamepad virtuale per i giochi Windows. Usa la rimappatura di Steam Input solo per rimappare i pulsanti in Steam. Correggi un controller che appare due volte nasconde la copia in più quando un gioco vede un controller due volte o ignora il tuo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "«Автоматически» даёт игре самой читать геймпад: в Steam для Mac нет виртуального геймпада для игр Windows. «Переназначение Steam Input» нужно, только чтобы переназначать кнопки в Steam. «Исправить геймпад, который виден дважды» скрывает лишнюю копию, если игра видит один контроллер дважды или не видит ваш."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“自动”让游戏自己读取手柄，因为 Mac 版 Steam 没有为 Windows 游戏提供虚拟手柄。仅在要在 Steam 中重新映射按键时才使用“Steam 输入重新映射”。当游戏把一个手柄识别成两个或无视你的手柄时，“修复显示两次的手柄”会隐藏多出的那个。"
+          }
+        }
+      }
+    },
     "Automatic reports are sent only when the log makes the result clear. You can turn them off in the Prefix menu." : {
       "localizations" : {
         "it" : {
@@ -3694,6 +3760,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "备份并重建游戏容器"
+          }
+        }
+      }
+    },
+    "Backups" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Backup"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Резервные копии"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "备份"
           }
         }
       }
@@ -5684,28 +5772,6 @@
         }
       }
     },
-    "Clear Steam's controller permission so macOS asks for it again." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Azzera il permesso dei controller di Steam, così macOS lo chiede di nuovo."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сбросить разрешение Steam для контроллеров, чтобы macOS запросила его снова."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "清除 Steam 的控制器权限，让 macOS 重新询问授权。"
-          }
-        }
-      }
-    },
     "Clear shader cache" : {
       "localizations" : {
         "it" : {
@@ -6104,6 +6170,138 @@
         }
       }
     },
+    "Connect" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接"
+          }
+        }
+      }
+    },
+    "Connect a controller by USB or Bluetooth." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega un controller via USB o Bluetooth."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите контроллер по USB или Bluetooth."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "通过 USB 或蓝牙连接手柄。"
+          }
+        }
+      }
+    },
+    "Connect a controller to try its buttons here." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega un controller per provarne qui i pulsanti."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите контроллер, чтобы проверить его кнопки здесь."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接手柄后可在这里试按键。"
+          }
+        }
+      }
+    },
+    "Connect it, allow Steam to read it, then press a few buttons." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collegalo, consenti a Steam di leggerlo, poi premi qualche pulsante."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите его, разрешите Steam читать его, затем нажмите несколько кнопок."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接手柄，允许 Steam 读取它，然后按几个按键。"
+          }
+        }
+      }
+    },
+    "Connect, allow and test a controller, whenever you're ready." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega, consenti e prova un controller, quando vuoi."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите, разрешите и проверьте контроллер, когда будете готовы."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备好后，连接、允许并测试手柄。"
+          }
+        }
+      }
+    },
+    "Connect, allow and test a controller." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Collega, consenti e prova un controller."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подключите, разрешите и проверьте контроллер."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "连接、允许并测试手柄。"
+          }
+        }
+      }
+    },
     "Continue" : {
       "localizations" : {
         "it" : {
@@ -6192,24 +6390,24 @@
         }
       }
     },
-    "Controller permission" : {
+    "Controller mode" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Permesso dei controller"
+            "value" : "Modalità controller"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Разрешение для контроллеров"
+            "value" : "Режим контроллера"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "控制器权限"
+            "value" : "手柄模式"
           }
         }
       }
@@ -7325,28 +7523,6 @@
         }
       }
     },
-    "Disable hidraw" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Disable hidraw"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Отключить hidraw"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "停用 hidraw"
-          }
-        }
-      }
-    },
     "Do not run. Their anti-cheat needs a Windows driver." : {
       "localizations" : {
         "it" : {
@@ -7899,24 +8075,24 @@
         }
       }
     },
-    "DualSense, Xbox, GameSir and other pads work without a mapping screen. The first time a game uses one, allow Steam in Input Monitoring." : {
+    "DualSense, Xbox, GameSir and other pads work without a mapping screen. To connect one, allow Steam and test its buttons, open Controllers in the sidebar." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DualSense, Xbox, GameSir e altri pad funzionano senza una schermata di mappatura. La prima volta che un gioco ne usa uno, consenti Steam in Monitoraggio input."
+            "value" : "DualSense, Xbox, GameSir e altri controller funzionano senza schermata di mappatura. Per collegarne uno, consentire Steam e provarne i pulsanti, apri Controller nella barra laterale."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DualSense, Xbox, GameSir и другие геймпады работают без экрана настройки кнопок. Когда игра впервые обратится к геймпаду, разрешите Steam в разделе «Мониторинг ввода»."
+            "value" : "DualSense, Xbox, GameSir и другие геймпады работают без экрана назначения кнопок. Чтобы подключить геймпад, разрешить Steam и проверить кнопки, откройте «Контроллеры» в боковой панели."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "DualSense、Xbox、GameSir 等手柄无需映射界面即可使用。游戏首次使用手柄时，请在“输入监控”中允许 Steam。"
+            "value" : "DualSense、Xbox、GameSir 等手柄无需映射界面即可使用。要连接手柄、允许 Steam 并测试按键，请打开边栏中的“控制器”。"
           }
         }
       }
@@ -9739,28 +9915,6 @@
         }
       }
     },
-    "Hides raw HID devices from the game, so pads only show up through SDL. Try it if a game sees one controller twice or ignores yours." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nasconde al gioco i dispositivi HID grezzi, così i pad appaiono solo tramite SDL. Provalo se un gioco vede un controller due volte o ignora il tuo."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Скрывает от игры «сырые» HID-устройства, поэтому геймпады видны только через SDL. Попробуйте, если игра видит один геймпад дважды или не замечает ваш."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "对游戏隐藏原始 HID 设备，手柄只会通过 SDL 显示。如果游戏把同一个手柄识别成两个，或忽略你的手柄，可以试试。"
-          }
-        }
-      }
-    },
     "Hides the risks" : {
       "localizations" : {
         "it" : {
@@ -10043,6 +10197,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已忽略：%@"
+          }
+        }
+      }
+    },
+    "In Input Monitoring, turn Steam off and on again, then restart Steam." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Monitoraggio input, disattiva e riattiva Steam, poi riavvia Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В «Мониторинге ввода» выключите и снова включите Steam, затем перезапустите Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“输入监控”中关闭再打开 Steam，然后重启 Steam。"
           }
         }
       }
@@ -11193,28 +11369,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在退出测试版"
-          }
-        }
-      }
-    },
-    "Let games read controllers directly (Recommended on Mac. Turn off only for Steam Input remapping)" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Lascia che i giochi leggano direttamente i controller (consigliato su Mac, disattiva solo per la rimappatura di Steam Input)"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Разрешить играм напрямую читать данные геймпадов (рекомендуется на Mac; отключайте только для переназначения кнопок через Steam Input)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "允许游戏直接读取控制器（Mac 上推荐，仅在需要 Steam Input 按键映射时关闭）"
           }
         }
       }
@@ -13406,28 +13560,6 @@
         }
       }
     },
-    "On by default. Mac Steam has no virtual gamepad for Windows games, so games read the pad themselves. Turn it off only to use Steam Input's button remapping." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Attivo per impostazione predefinita. Steam per Mac non ha un gamepad virtuale per i giochi Windows, quindi i giochi leggono il pad da soli. Disattivalo solo per usare la rimappatura dei tasti di Steam Input."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "По умолчанию включено. В Steam для Mac нет виртуального геймпада для Windows-игр, поэтому игры сами читают данные геймпада. Отключайте, только если нужно переназначение кнопок через Steam Input."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "默认开启。Mac 版 Steam 没有适用于 Windows 游戏的虚拟手柄，所以游戏自己读取手柄。仅在需要 Steam Input 的按键映射时才关闭。"
-          }
-        }
-      }
-    },
     "On from Steam's next start." : {
       "localizations" : {
         "it" : {
@@ -13582,6 +13714,28 @@
         }
       }
     },
+    "Open Controllers" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri Controller"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть «Контроллеры»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开“控制器”"
+          }
+        }
+      }
+    },
     "Open CrossOver to activate it." : {
       "localizations" : {
         "it" : {
@@ -13711,6 +13865,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开 Steam 并按“开始游戏”。"
+          }
+        }
+      }
+    },
+    "Open Steam once so it can check. If macOS asks about Input Monitoring, click Allow." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri Steam una volta per il controllo. Se macOS chiede del Monitoraggio input, fai clic su Consenti."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте Steam один раз, чтобы он проверил доступ. Если macOS спросит про мониторинг ввода, нажмите «Разрешить»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开一次 Steam 以便检查。如果 macOS 询问输入监控，请点按“允许”。"
           }
         }
       }
@@ -14697,6 +14873,28 @@
         }
       }
     },
+    "Press any button or move a stick." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Premi un pulsante o muovi una levetta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажмите любую кнопку или сдвиньте стик."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "按任意键或推动摇杆。"
+          }
+        }
+      }
+    },
     "Privacy" : {
       "localizations" : {
         "it" : {
@@ -15199,6 +15397,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已就绪。"
+          }
+        }
+      }
+    },
+    "Ready. Press Play in Steam." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Pronto. Premi Gioca in Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Готово. Нажмите «Играть» в Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "准备就绪。在 Steam 中点按“开始游戏”。"
           }
         }
       }
@@ -16500,6 +16720,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "全部重置"
+          }
+        }
+      }
+    },
+    "Reset Steam's permission so macOS asks again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Reimposta il permesso di Steam così macOS lo chiede di nuovo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сбросьте разрешение Steam, чтобы macOS спросила снова."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "重置 Steam 的权限，让 macOS 重新询问。"
           }
         }
       }
@@ -17812,6 +18054,28 @@
         }
       }
     },
+    "Set Up a Controller" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura un controller"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настроить контроллер"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置手柄"
+          }
+        }
+      }
+    },
     "Set it up for %@ in Bridgeplay, or pick another tool in Steam." : {
       "comment" : "Run script alert; %@ is the compatibility tool's name.",
       "extractionState" : "manual",
@@ -17854,6 +18118,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置 Bridgeplay"
+          }
+        }
+      }
+    },
+    "Set up a controller" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura un controller"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройте контроллер"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置手柄"
           }
         }
       }
@@ -18206,6 +18492,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更清晰，但更慢。"
+          }
+        }
+      }
+    },
+    "Show" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示"
           }
         }
       }
@@ -19007,6 +19315,28 @@
         }
       }
     },
+    "Steam can read your controller." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam può leggere il tuo controller."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam может читать ваш контроллер."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 可以读取你的手柄。"
+          }
+        }
+      }
+    },
     "Steam client updates are allowed." : {
       "localizations" : {
         "it" : {
@@ -19271,6 +19601,28 @@
         }
       }
     },
+    "Steam is checking. If macOS asks about Input Monitoring, click Allow. Or turn on Steam there, then come back." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam sta controllando. Se macOS chiede del Monitoraggio input, fai clic su Consenti. Oppure attiva Steam lì, poi torna qui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam проверяет доступ. Если macOS спросит про мониторинг ввода, нажмите «Разрешить». Или включите там Steam и вернитесь."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 正在检查。如果 macOS 询问输入监控，请点按“允许”。或在那里打开 Steam，然后回来。"
+          }
+        }
+      }
+    },
     "Steam is clean" : {
       "localizations" : {
         "it" : {
@@ -19311,6 +19663,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Steam 退出后会重新下载。"
+          }
+        }
+      }
+    },
+    "Steam is on but the controller still doesn't work?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam è attivo ma il controller non funziona ancora?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam включён, но контроллер всё равно не работает?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 已打开但手柄仍不工作？"
           }
         }
       }
@@ -20773,6 +21147,28 @@
         }
       }
     },
+    "Test" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prova"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Проверьте"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "测试"
+          }
+        }
+      }
+    },
     "Thanks to NotProton's contributors" : {
       "localizations" : {
         "it" : {
@@ -22013,6 +22409,28 @@
         }
       }
     },
+    "This controller can't be used over USB." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo controller non si può usare via USB."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот контроллер нельзя использовать по USB."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手柄无法通过 USB 使用。"
+          }
+        }
+      }
+    },
     "This copy of Bridgeplay cannot repair Steam. Please reinstall Bridgeplay." : {
       "localizations" : {
         "it" : {
@@ -22169,6 +22587,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此库无法存放游戏容器"
+          }
+        }
+      }
+    },
+    "This pad uses Xbox's USB mode, which macOS has no driver for, so games can't read it over USB. Connect it by Bluetooth instead." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo controller usa la modalità USB di Xbox, per cui macOS non ha un driver, quindi i giochi non possono leggerlo via USB. Collegalo via Bluetooth."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот геймпад использует USB-режим Xbox, для которого в macOS нет драйвера, поэтому игры не могут читать его по USB. Подключите его по Bluetooth."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手柄使用 Xbox 的 USB 模式，macOS 没有对应的驱动，游戏无法通过 USB 读取。请改用蓝牙连接。"
           }
         }
       }
@@ -23611,28 +24051,6 @@
         }
       }
     },
-    "When macOS asks about Input Monitoring, click Allow." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quando macOS chiede del Monitoraggio input, fai clic su Consenti."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Когда macOS спросит о мониторинге ввода, нажмите «Разрешить»."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当 macOS 询问“输入监控”时，请点击“允许”。"
-          }
-        }
-      }
-    },
     "When motion is too fast to track, shows the nearest real frame instead of a smeared one." : {
       "localizations" : {
         "it" : {
@@ -24567,6 +24985,28 @@
         }
       }
     },
+    "macOS blocks Steam from reading controllers. In Input Monitoring, turn on Steam, then come back." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS impedisce a Steam di leggere i controller. In Monitoraggio input, attiva Steam, poi torna qui."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS не даёт Steam читать контроллеры. В «Мониторинге ввода» включите Steam и вернитесь."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 阻止 Steam 读取手柄。请在“输入监控”中打开 Steam，然后回来。"
+          }
+        }
+      }
+    },
     "macOS did not add the certificate to your keychain." : {
       "localizations" : {
         "it" : {
@@ -24611,24 +25051,46 @@
         }
       }
     },
-    "macOS kept Steam's old controller permission. In Input Monitoring, turn Steam off and on again, then restart Steam." : {
+    "macOS kept Steam's old controller permission. Open Controllers to fix it." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS ha mantenuto il vecchio permesso del controller di Steam. In Monitoraggio input, disattiva e riattiva Steam, poi riavvia Steam."
+            "value" : "macOS ha mantenuto il vecchio permesso controller di Steam. Apri Controller per sistemarlo."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS сохранила старое разрешение Steam для геймпада. В разделе «Мониторинг ввода» выключите и снова включите Steam, затем перезапустите Steam."
+            "value" : "macOS сохранила старое разрешение Steam на контроллеры. Откройте «Контроллеры», чтобы исправить."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 保留了 Steam 旧的控制器权限。请在“输入监控”中将 Steam 关闭再重新开启，然后重启 Steam。"
+            "value" : "macOS 保留了 Steam 旧的手柄权限。打开“控制器”来修复。"
+          }
+        }
+      }
+    },
+    "macOS kept Steam's old permission" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS ha mantenuto il vecchio permesso di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS сохранила старое разрешение Steam"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 保留了 Steam 的旧权限"
           }
         }
       }
@@ -24651,6 +25113,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "macOS 需要先获得你的许可。"
+          }
+        }
+      }
+    },
+    "macOS sees your controller." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS vede il tuo controller."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS видит ваш контроллер."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "macOS 已识别你的手柄。"
           }
         }
       }

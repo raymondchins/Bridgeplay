@@ -603,8 +603,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
 #define NP_TIP_AVX "npL(\"Tells the game your processor has AVX and AVX2, which Rosetta translates for Apple chips. Some games need this to start; it is on by default.\",\"告诉游戏处理器支持 AVX 和 AVX2，由 Rosetta 为 Apple 芯片转译。有些游戏需要它才能启动，默认开启。\",\"Dice al gioco che il processore ha AVX e AVX2, tradotte da Rosetta per i chip Apple. Alcuni giochi ne hanno bisogno per avviarsi; è attivo in modo predefinito.\",\"Сообщает игре, что процессор поддерживает AVX и AVX2, которые Rosetta переводит для чипов Apple. Некоторым играм это нужно для запуска; включено по умолчанию.\")"
 #define NP_TIP_MSYNC "npL(\"A faster way for the game's threads to wait for each other. It is on by default where supported.\",\"让游戏的各个线程更快地互相等待的方式。在支持时默认开启。\",\"Un modo più rapido con cui i thread del gioco si aspettano a vicenda. È attivo in modo predefinito dove è supportato.\",\"Более быстрый способ, которым потоки игры ждут друг друга. Включено по умолчанию там, где поддерживается.\")"
 #define NP_TIP_METALFX "npL(\"The game draws at a lower resolution and Apple's MetalFX scales it up to the window by this factor. A higher factor runs faster and looks softer.\",\"游戏以较低分辨率绘制，再由 Apple 的 MetalFX 按此倍数放大到窗口大小。倍数越高运行越快，画面越柔和。\",\"Il gioco disegna a una risoluzione più bassa e MetalFX di Apple la ingrandisce alla finestra di questo fattore. Un fattore più alto è più veloce e più morbido.\",\"Игра рисует в меньшем разрешении, а MetalFX от Apple увеличивает картинку до окна в это число раз. Чем больше множитель, тем быстрее и мягче.\")"
-#define NP_TIP_RAW "npL(\"On, the game reads your controllers itself. Off, controllers that Steam Input is using are hidden from the game.\",\"开启时，游戏直接读取手柄。关闭时，Steam 输入正在使用的手柄对游戏隐藏。\",\"Attivo, il gioco legge da sé i controller. Disattivo, i controller usati da Steam Input vengono nascosti al gioco.\",\"Включено: игра сама читает контроллеры. Выключено: контроллеры, которые использует Steam Input, скрыты от игры.\")"
-#define NP_TIP_HIDRAW "npL(\"Stops the game from reading controllers as raw USB or Bluetooth devices, so they go through the usual controller support only. Try it if a controller acts wrong.\",\"不让游戏以原始 USB 或蓝牙设备方式读取手柄，只通过常规手柄支持。手柄表现异常时可以试试。\",\"Impedisce al gioco di leggere i controller come dispositivi USB o Bluetooth grezzi, così passano solo dal supporto controller normale. Provalo se un controller si comporta male.\",\"Не даёт игре читать контроллеры как «сырые» USB- или Bluetooth-устройства, они идут только через обычную поддержку контроллеров. Попробуйте, если контроллер ведёт себя неправильно.\")"
+#define NP_TIP_CM "npL(\"Automatic lets the game read your controllers itself. Use Steam Input remapping when you set up buttons in Steam: the game then sees only Steam's virtual controller. Fix a pad that shows up twice is for a game that sees one controller as two.\",\"自动：游戏直接读取手柄。使用 Steam 输入改键：在 Steam 中设置按键时选择，游戏只会看到 Steam 的虚拟手柄。修复重复出现的手柄：游戏把一个手柄识别成两个时选择。\",\"Automatico: il gioco legge da s\\u00e9 i controller. Rimappatura di Steam Input: se configuri i tasti in Steam, il gioco vede solo il controller virtuale di Steam. Controller che appare due volte: se il gioco vede un controller come due.\",\"Автоматически: игра сама читает контроллеры. Переназначение через Steam Input: если вы настраиваете кнопки в Steam, игра видит только виртуальный контроллер Steam. Исправить двойной контроллер: если игра видит один контроллер как два.\")"
 #define NP_TIP_X87 "npL(\"Runs old-style x87 math at lower precision, which is faster. On by default; turn it off if the game acts oddly.\",\"以较低精度运行旧式 x87 数学运算，速度更快。默认开启；游戏表现异常时请关闭。\",\"Esegue i calcoli x87 di vecchio tipo con precisione ridotta, più veloce. Attivo in modo predefinito; disattivalo se il gioco si comporta in modo strano.\",\"Выполняет старые вычисления x87 с меньшей точностью, это быстрее. Включено по умолчанию; отключите, если игра ведёт себя странно.\")"
 #define NP_TIP_PAD "npL(\"Raw HID suits Unity, SDL and Unreal games, and GameController suits games that use Apple's controller framework. Automatic picks Raw HID for Unity games and both for the rest.\",\"Raw HID 适合 Unity、SDL 和 Unreal 游戏，GameController 适合使用 Apple 手柄框架的游戏。自动：Unity 游戏用 Raw HID，其他游戏两者都用。\",\"Raw HID va bene per i giochi Unity, SDL e Unreal, GameController per i giochi che usano il framework controller di Apple. Automatico sceglie Raw HID per i giochi Unity ed entrambi per gli altri.\",\"Raw HID подходит для игр на Unity, SDL и Unreal, GameController для игр, использующих фреймворк контроллеров Apple. «Автоматически» выбирает Raw HID для игр на Unity и оба варианта для остальных.\")"
 
@@ -795,8 +794,12 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "\"BRIDGEPLAY_FRAMEGEN\",\"BRIDGEPLAY_FRAMEGEN_QUALITY\",\"BRIDGEPLAY_FRAMEGEN_UI\",\"BRIDGEPLAY_FRAMEGEN_FALLBACK\"," \
     "\"BRIDGEPLAY_FRAMEGEN_ENGINE\",\"BRIDGEPLAY_VSYNC\",\"BRIDGEPLAY_BACKEND\",\"BRIDGEPLAY_PERF_OVERLAY\",\"BRIDGEPLAY_FPS_LIMIT\",\"BRIDGEPLAY_FPS_LIMIT_OFF\",\"BRIDGEPLAY_SCALING_FILTER\",\"BRIDGEPLAY_NVAPI\",\"BRIDGEPLAY_SUSTAINED\"].filter(k=>\"DXMT_CONFIG\"===k?fe.some(fk):!!A(k));" \
     "const AO=globalThis.MSCXAdvOpen||(globalThis.MSCXAdvOpen={}),ga=(Fx.a||{})[t.unAppID]||{}," \
-    "ao=t.unAppID in AO?AO[t.unAppID]:[!fex&&\"ROSETTA_ADVERTISE_AVX\",\"WINEMSYNC\",\"BRIDGEPLAY_RAW_CONTROLLERS\",\"BRIDGEPLAY_DISABLE_HIDRAW\"," \
+    "ao=t.unAppID in AO?AO[t.unAppID]:[!fex&&\"ROSETTA_ADVERTISE_AVX\",\"WINEMSYNC\"," \
     "fex&&\"FEX_X87REDUCEDPRECISION\",dx&&\"DXMT_METALFX_SPATIAL_SWAPCHAIN\"].some(k=>k&&(!!A(k)||k in ga))||dx&&fe.some(fk);" \
+    /* The run script reads raw controllers as on when unset or empty, hidraw as off unless 1. */ \
+    "const rw=x=>(x||\"1\")===\"1\",hd=x=>x===\"1\"," \
+    "cm=rw(ev(\"BRIDGEPLAY_RAW_CONTROLLERS\"))?hd(ev(\"BRIDGEPLAY_DISABLE_HIDRAW\"))?\"twice\":\"\":\"steam\"," \
+    "tv=(k,f,on)=>[k,on?(f(dv(k))?\"\":\"1\"):(f(dv(k))?\"0\":\"\")];" \
     "if(nat)return(0," RT ".jsx)(\"div\",{className:\"MSCXPanel\",children:(0," RT ".jsxs)(" RT ".Fragment,{children:[" \
     "(0," RT ".jsx)(\"style\",{children:" NP_CX_OPTIONS_CSS "})," \
     "PO(I(" NP_L_PO_TITLE "," NP_TIP_PO ")," NP_L_PO_OPTIONS ")," \
@@ -836,6 +839,18 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "\"自动（关闭高分辨率时保持锐利）\",\"Automatico (nitido con Alta risoluzione disattivata)\",\"Авто (чётко при выключенном высоком разрешении)\")}," \
     NP_L_SQ_REST "])," \
     "FG()," \
+    /* Controller mode: three choices over two settings. Automatic is raw controllers on \
+       (unset or 1) and hidraw left on; Steam Input remapping is raw off, with hidraw as \
+       saved; twice is raw on and hidraw off. A pick writes only the settings it changes. */ \
+    "(0," RT ".jsx)(" BARREL ".XY,{label:npL(\"Controller\",\"控制器\",\"Controller\",\"Контроллер\"),children:" \
+    "(0," RT ".jsx)(" BARREL ".m,{label:I(npL(\"Controller mode\",\"控制器模式\",\"Modalit\\u00e0 controller\",\"Режим контроллера\")," NP_TIP_CM ")," \
+    "strClassName:\"MSCXDrop\",rgOptions:[{data:\"\",label:npL(\"Automatic (recommended)\",\"自动（推荐）\",\"Automatico (consigliato)\",\"Автоматически (рекомендуется)\")}," \
+    "{data:\"steam\",label:npL(\"Use Steam Input remapping\",\"使用 Steam 输入改键\",\"Usa la rimappatura di Steam Input\",\"Переназначение через Steam Input\")}," \
+    "{data:\"twice\",label:npL(\"Fix a pad that shows up twice\",\"修复重复出现的手柄\",\"Correggi un controller che appare due volte\",\"Исправить двойной контроллер\")}]," \
+    "selectedOption:cm,onChange:v=>{if(v.data===cm)return;const ro=v.data!==\"steam\",ho=v.data===\"twice\",ps=[];" \
+    "rw(ev(\"BRIDGEPLAY_RAW_CONTROLLERS\"))!==ro&&ps.push(tv(\"BRIDGEPLAY_RAW_CONTROLLERS\",rw,ro));" \
+    "ro&&hd(ev(\"BRIDGEPLAY_DISABLE_HIDRAW\"))!==ho&&ps.push(tv(\"BRIDGEPLAY_DISABLE_HIDRAW\",hd,ho));" \
+    "ps.length&&s(ps)}})},\"ctl\")," \
     /* Expert settings, in a group that starts closed unless one of its settings is set, for \
        this game in its launch options or its own conf, or the player opened it this session. */ \
     "(0," RT ".jsxs)(\"details\",{className:\"MSCXAdv\",open:ao,onToggle:e=>{AO[t.unAppID]=!!e.target.open},children:[" \
@@ -847,11 +862,6 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "children:(0," RT ".jsx)(" BARREL ".m,{rgOptions:U," \
     "selectedOption:sw?(U.find(u=>u.data&&+u.data===fn)||{data:String(fn)}).data:\"\"," \
     "onChange:v=>s([[\"DXMT_METALFX_SPATIAL_SWAPCHAIN\",v.data?\"1\":\"\"],[\"DXMT_CONFIG\",fx(v.data)]])})},\"usf\")," \
-    "(0," RT ".jsxs)(" BARREL ".XY,{label:" NP_L_CONTROLLERS ",children:[" \
-    "T([\"BRIDGEPLAY_RAW_CONTROLLERS\"],I(npL(\"Direct input\",\"直接输入\",\"Input diretto\",\"Прямой ввод\")," NP_TIP_RAW "),\"1\",\"\")," \
-    "H(npL(\"Turn off for Steam Input remaps.\",\"用 Steam 输入改键时关闭。\",\"Disattiva per rimappare con Steam Input.\",\"Отключите для переназначения в Steam Input.\"))," \
-    "T([\"BRIDGEPLAY_DISABLE_HIDRAW\"],I(npL(\"Disable hidraw\",\"停用 hidraw\",\"Disattiva hidraw\",\"Отключить hidraw\")," NP_TIP_HIDRAW "),\"1\",\"\")" \
-    "]},\"ctl\")," \
     "fex&&(0," RT ".jsx)(" BARREL ".XY,{label:\"FEX\"," \
     "children:X(\"FEX_X87REDUCEDPRECISION\"," \
     "I(npL(\"Reduced x87 precision\"," \

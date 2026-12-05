@@ -138,6 +138,11 @@ struct GuideView: View {
                          note: String(localized: "Built-in optical flow follows the mode above. MetalFX uses Apple's frame interpolation and makes one frame per pair."))
             }
 
+            SteamBlock(title: String(localized: "Controller")) {
+                SteamRow(.dropdown(String(localized: "Controller mode"), String(localized: "Automatic (recommended)")),
+                         note: String(localized: "Automatic lets the game read the pad itself, since Mac Steam has no virtual gamepad for Windows games. Use Steam Input remapping only to remap buttons in Steam. Fix a pad that shows up twice hides the extra copy when a game sees one controller twice or ignores yours."))
+            }
+
             SteamBlock(title: String(localized: "Advanced")) {
                 Text("Closed until you open it, or until one of these is set for the game.")
                     .font(BP.sans(12))
@@ -150,10 +155,6 @@ struct GuideView: View {
                          note: String(localized: "A faster way for the game's threads to wait on each other. Leave it on unless a game hangs."))
                 SteamRow(.dropdown(String(localized: "MetalFX Upscaling (Samples from the resolution the game is set to)"), String(localized: "Off")),
                          note: String(localized: "Shown with Automatic or DXMT. Renders below your display's resolution and scales up with MetalFX: 1.5×, 1.72×, 2× or 3×. Off keeps the resolution set in the game."))
-                SteamRow(.check(String(localized: "Let games read controllers directly (Recommended on Mac. Turn off only for Steam Input remapping)"), true),
-                         note: String(localized: "On by default. Mac Steam has no virtual gamepad for Windows games, so games read the pad themselves. Turn it off only to use Steam Input's button remapping."))
-                SteamRow(.check(String(localized: "Disable hidraw"), false),
-                         note: String(localized: "Hides raw HID devices from the game, so pads only show up through SDL. Try it if a game sees one controller twice or ignores yours."))
             }
 
             SteamBlock(title: String(localized: "Native Mac games")) {
@@ -190,7 +191,7 @@ struct GuideView: View {
         (String(localized: "The first launch takes longer"),
          String(localized: "Bridgeplay sets the game up and the game prepares its graphics, which can show a black screen for a few minutes. Later launches are quick.")),
         (String(localized: "Controllers"),
-         String(localized: "DualSense, Xbox, GameSir and other pads work without a mapping screen. The first time a game uses one, allow Steam in Input Monitoring.")),
+         String(localized: "DualSense, Xbox, GameSir and other pads work without a mapping screen. To connect one, allow Steam and test its buttons, open Controllers in the sidebar.")),
         (String(localized: "Vulkan in a game's own settings"),
          String(localized: "Games that offer Vulkan as a rendering option run it through MoltenVK, without DLSS. Prefer DirectX 11 or 12.")),
         (String(localized: "Games with kernel anti-cheat"),

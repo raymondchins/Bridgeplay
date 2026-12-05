@@ -51,11 +51,15 @@ for (const form of Object.keys(FORMS)) {
       assert.deepEqual(dropdowns[0].props.rgOptions.map(o => o.data),
         ['', 'd3dmetal', 'dxmt', 'dxvk', 'wined3d']);
       assert(nodes.some(n => n.props.label === t('Graphics', '图形', 'Grafica', 'Графика')));
-      assert(nodes.some(n => n.props.label === t('Controllers', '控制器', 'Controller', 'Контроллеры')));
-      const raw = nodes.find(n => n.props.label === t('Direct input', '直接输入', 'Input diretto', 'Прямой ввод'));
-      assert(nodes.some(n => n.props.label === t('Disable hidraw', '停用 hidraw', 'Disattiva hidraw', 'Отключить hidraw')));
-      raw.props.onChange(true);
-      assert.equal(written.at(-1).opts, 'BRIDGEPLAY_RAW_CONTROLLERS=1 CX_GRAPHICS_BACKEND=dxmt %command%');
+      assert(nodes.some(n => n.type === 'Section' && n.props.label === t('Controller', '控制器', 'Controller', 'Контроллер')));
+      const pad = nodes.find(n => n.type === 'Dropdown' &&
+        n.props.label === t('Controller mode', '控制器模式', 'Modalità controller', 'Режим контроллера'));
+      assert.deepEqual(pad.props.rgOptions.map(o => o.label), [
+        t('Automatic (recommended)', '自动（推荐）', 'Automatico (consigliato)', 'Автоматически (рекомендуется)'),
+        t('Use Steam Input remapping', '使用 Steam 输入改键', 'Usa la rimappatura di Steam Input', 'Переназначение через Steam Input'),
+        t('Fix a pad that shows up twice', '修复重复出现的手柄', 'Correggi un controller che appare due volte', 'Исправить двойной контроллер')]);
+      pad.props.onChange({ data: 'steam' });
+      assert.equal(written.at(-1).opts, 'BRIDGEPLAY_RAW_CONTROLLERS=0 CX_GRAPHICS_BACKEND=dxmt %command%');
       dropdowns[1].props.onChange({ data: 'hud' });
       assert.equal(written.at(-1).opts, 'MTL_HUD_ENABLED=1 CX_GRAPHICS_BACKEND=dxmt %command%');
       // A native Mac game gets its own panel, in the same four languages.
