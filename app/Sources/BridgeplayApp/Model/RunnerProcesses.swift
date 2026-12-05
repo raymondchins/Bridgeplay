@@ -48,6 +48,16 @@ extension RunnerInstaller {
 
     static let stopStep = String(localized: "Stopping leftover Wine processes")
 
+    // Status's engine and runner updates refuse with the processes named, and leftovers carry
+    // the offer to stop them, as the install, repair and removal do (#5664).
+    static func refuseIfBusy(step: String, busy: () -> RunnerActivity? = { RunnerInstaller.activity() }) throws {
+        guard let busy = busy() else { return }
+        throw busy.refusal(
+            step: step,
+            plain: String(localized: "A game or Wine tool is running on build \(busy.build). Quit it before updating Bridgeplay."),
+            named: String(localized: "A game or Wine tool is running on build \(busy.builds): \(busy.names). Quit it before updating Bridgeplay."))
+    }
+
     // Every busy runner at once, so a leftover is never mistaken for one while a game starts.
     static func activity(
         in runners: URL = SupportPaths.runners,

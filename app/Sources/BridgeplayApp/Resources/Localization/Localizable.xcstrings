@@ -2020,28 +2020,6 @@
         }
       }
     },
-    "A game or Wine tool is running. Quit it before updating Bridgeplay." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Un gioco o uno strumento di Wine è in esecuzione. Chiudilo prima di aggiornare Bridgeplay."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Игра или инструмент Wine запущены. Завершите их перед обновлением Bridgeplay."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "有游戏或 Wine 工具正在运行。请先退出，再更新 Bridgeplay。"
-          }
-        }
-      }
-    },
     "A game or Wine tool is still running on build %@. Quit it first." : {
       "localizations" : {
         "it" : {
