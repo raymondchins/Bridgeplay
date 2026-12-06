@@ -623,7 +623,7 @@ struct SteamInstallerTests {
         try FileManager.default.copyItem(at: fixture.app, to: staged)
         let print = try BundlePublisher.fingerprint(staged)
         try JSONEncoder().encode(Journal(original: print, candidate: [:])).write(to: staging.appending(path: "journal.json"))
-        try BundlePublisher.removeStaleStaging(of: fixture.app)
+        try BundlePublisher.removeStaleStaging(of: fixture.app, keepIn: fixture.support)
         #expect(!FileManager.default.fileExists(atPath: staging.path))
 
         // It matches neither: a Steam that changed meanwhile, moved aside and kept.
@@ -631,9 +631,96 @@ struct SteamInstallerTests {
         try FileManager.default.copyItem(at: fixture.app, to: staged)
         try Data("update".utf8).write(to: staged.appending(path: "Contents/updated-by-steam"))
         try JSONEncoder().encode(Journal(original: print, candidate: [:])).write(to: staging.appending(path: "journal.json"))
-        try BundlePublisher.removeStaleStaging(of: fixture.app)
+        try BundlePublisher.removeStaleStaging(of: fixture.app, keepIn: fixture.support)
         #expect(!FileManager.default.fileExists(atPath: staging.path))
         #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.contains("-kept-") })
+    }
+
+    @Test("A second change during the swap back is kept too")
+    func secondChangeDuringRollbackIsKept() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        var checks = 0
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: {
+                checks += 1
+                if checks == 3 { try? Data("second".utf8).write(to: fixture.app.appending(path: "Contents/second-change")) }
+                return true
+            }) { _ in
+                try Data("first".utf8).write(to: fixture.app.appending(path: "Contents/first-change"))
+            }
+        }
+        let folder = fixture.app.deletingLastPathComponent()
+        let kept = try #require(try FileManager.default.contentsOfDirectory(atPath: folder.path).first { $0.contains("-kept-") })
+        let keptBundle = folder.appending(path: kept).appending(path: fixture.app.lastPathComponent)
+        #expect(FileManager.default.fileExists(atPath: keptBundle.appending(path: "Contents/second-change").path))
+        #expect(FileManager.default.fileExists(atPath: fixture.app.appending(path: "Contents/first-change").path))
+    }
+
+    @Test("A group change made while the copy is signed sends Steam back as it was")
+    func groupChangePreventsPublishing() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let resource = fixture.app.appending(path: "Contents/Info.plist")
+        var info = stat()
+        #expect(lstat(resource.path, &info) == 0)
+        let groups = (try Shell.run("/usr/bin/id", ["-G"]).stdout).split(separator: " ")
+            .compactMap { gid_t($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
+        let other = try #require(groups.first { $0 != info.st_gid }, "this account belongs to only one group")
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { _ in
+                #expect(lchown(resource.path, uid_t.max, other) == 0)
+            }
+        }
+        #expect(lstat(resource.path, &info) == 0)
+        #expect(info.st_gid == other)
+    }
+
+    @Test("In a read-only folder, a Steam replaced while the copy is signed is left alone")
+    func replacedBundleInReadOnlyFolderIsNotPatched() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let parent = fixture.app.deletingLastPathComponent()
+        let aside = work.appending(path: "moved-away.app")
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: parent.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: parent.path) }
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }, keepIn: fixture.support) { candidate in
+                try Data("new".utf8).write(to: candidate.appending(path: "Contents/Resources/bridgeplay-publish-test"))
+                try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: parent.path)
+                try FileManager.default.moveItem(at: fixture.app, to: aside)
+                try FileManager.default.copyItem(at: aside, to: fixture.app)
+                try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: parent.path)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: aside.appending(path: "Contents/Resources/bridgeplay-publish-test").path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.app.appending(path: "Contents/Resources/bridgeplay-publish-test").path))
+    }
+
+    @Test("In a read-only folder, a crash leftover that doesn't match its journal is kept in the support folder")
+    func readOnlyFolderLeftoverIsKept() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let staging = try BundlePublisher.stagingFolder(for: fixture.app.resolvingSymlinksInPath(), beside: false)
+        defer { try? FileManager.default.removeItem(at: staging) }
+        let contents = staging.appending(path: fixture.app.lastPathComponent).appending(path: "Contents")
+        try FileManager.default.createDirectory(at: contents.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: fixture.app.appending(path: "Contents"), to: contents)
+        let print = try BundlePublisher.fingerprint(contents)
+        try Data("update".utf8).write(to: contents.appending(path: "updated-by-steam"))
+        struct Journal: Encodable { let original: [String: String]; let candidate: [String: String] }
+        try JSONEncoder().encode(Journal(original: print, candidate: [:])).write(to: staging.appending(path: "journal.json"))
+
+        try BundlePublisher.removeStaleStaging(of: fixture.app, keepIn: fixture.support)
+
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
+        let kept = try #require(try FileManager.default.contentsOfDirectory(atPath: fixture.support.path).first { $0.hasPrefix("kept-steam-") })
+        #expect(FileManager.default.fileExists(atPath: fixture.support.appending(path: kept)
+            .appending(path: "\(fixture.app.lastPathComponent)/Contents/updated-by-steam").path))
     }
 
     @Test("Each account stages under its own name")

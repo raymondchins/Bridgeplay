@@ -58,10 +58,30 @@ enum BundlePublisher {
 
     private static let journalName = "journal.json"
 
-    // What an interrupted run of this account left beside Steam.
-    static func removeStaleStaging(of app: URL, strict: Bool = false) throws {
+    // Where a publish stages: beside Steam, or, when Steam's folder is read-only, under the
+    // TemporaryItems folder macOS keeps on Steam's volume. Both names are fixed per account,
+    // so the next run finds what a crash left.
+    static func stagingFolder(for app: URL, beside: Bool) throws -> URL {
+        let name = stagingName(for: app.lastPathComponent)
+        if beside { return app.deletingLastPathComponent().appending(path: name) }
+        // One TemporaryItems serves the whole volume, so the name also carries Steam's path.
+        let tag = Digest.sha256(of: Data(app.path.utf8)).prefix(12)
+        let probe = try FileManager.default.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                                appropriateFor: app, create: true)
+        defer { try? FileManager.default.removeItem(at: probe) }
+        return probe.deletingLastPathComponent().appending(path: "\(name)-\(tag)")
+    }
+
+    // What an interrupted run of this account left in either staging place.
+    static func removeStaleStaging(of app: URL, keepIn: URL, strict: Bool = false) throws {
         let app = app.resolvingSymlinksInPath()
-        let work = app.deletingLastPathComponent().appending(path: stagingName(for: app.lastPathComponent))
+        for beside in [true, false] {
+            guard let work = try? stagingFolder(for: app, beside: beside) else { continue }
+            try removeStale(work, bundle: app.lastPathComponent, keepIn: beside ? nil : keepIn, strict: strict)
+        }
+    }
+
+    private static func removeStale(_ work: URL, bundle: String, keepIn: URL?, strict: Bool) throws {
         var info = stat()
         guard fstatat(AT_FDCWD, work.path, &info, AT_SYMLINK_NOFOLLOW) == 0 else { return }
         do {
@@ -70,9 +90,12 @@ enum BundlePublisher {
             }
             if let data = try? Data(contentsOf: work.appending(path: journalName)),
                let journal = try? JSONDecoder().decode(Journal.self, from: data) {
-                let staged = try? fingerprint(work.appending(path: app.lastPathComponent))
+                // The journal names the exchanged unit: the bundle, or its Contents.
+                let bundle = work.appending(path: bundle)
+                let unit = journal.original.keys.contains("Contents") ? bundle : bundle.appending(path: "Contents")
+                let staged = try? fingerprint(unit)
                 if staged != journal.original, staged != journal.candidate {
-                    keepAside(work)
+                    keepAside(work, in: keepIn)
                     return
                 }
             }
@@ -84,13 +107,17 @@ enum BundlePublisher {
         }
     }
 
-    // A Steam that changed while it was being replaced is moved out of the way, never deleted.
-    private static func keepAside(_ work: URL) {
-        let kept = work.deletingLastPathComponent()
-            .appending(path: work.lastPathComponent + "-kept-\(Int(Date().timeIntervalSince1970))")
-        if (try? FileManager.default.moveItem(at: work, to: kept)) != nil {
+    // A Steam that changed while it was being replaced is moved out of the way, never deleted:
+    // beside the staging folder, or into `folder` when that sits where macOS empties itself.
+    private static func keepAside(_ work: URL, in folder: URL?) {
+        let stamp = Int(Date().timeIntervalSince1970)
+        let kept = folder.map { $0.appending(path: "kept-steam-\(stamp)") }
+            ?? work.deletingLastPathComponent().appending(path: work.lastPathComponent + "-kept-\(stamp)")
+        do {
+            try FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try FileManager.default.moveItem(at: work, to: kept)
             AppLog.note("install: Steam changed during an update; the version it replaced is kept at \(kept.path)")
-        } else {
+        } catch {
             AppLog.note("install: Steam changed during an update; the version it replaced is at \(work.path)")
         }
     }
@@ -98,6 +125,7 @@ enum BundlePublisher {
     static func publish(
         _ app: URL, steamClosed: () -> Bool,
         swapSupported: (URL) -> Bool = swapSupported,
+        keepIn: URL = SupportPaths.support,
         check: (URL) throws -> Void = { _ in },
         _ prepare: (URL) throws -> Void
     ) throws {
@@ -112,28 +140,34 @@ enum BundlePublisher {
         defer { close(parent) }
         // An owner without write access to the parent folder exchanges Contents instead.
         let publishBundle = faccessat(parent, ".", W_OK, AT_EACCESS) == 0
-        let work: URL
-        if publishBundle {
-            try removeStaleStaging(of: app, strict: true)
-            let staging = stagingName(for: name)
-            guard mkdirat(parent, staging, 0o700) == 0 else {
-                throw WriteRefused(path: folder.appending(path: staging).path, errno: errno)
-            }
-            work = folder.appending(path: staging)
-        } else {
-            // TemporaryItems on Steam's volume, which macOS empties itself after a crash.
-            work = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                 appropriateFor: app, create: true)
+        try removeStaleStaging(of: app, keepIn: keepIn, strict: true)
+        let work = try stagingFolder(for: app, beside: publishBundle)
+        try WriteRefused.catching(work.path) {
+            try files.createDirectory(at: work, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         }
         var keep = false
-        defer { if keep { keepAside(work) } else { try? files.removeItem(at: work) } }
+        defer { if keep { keepAside(work, in: publishBundle ? nil : keepIn) } else { try? files.removeItem(at: work) } }
         let stage = try openFolder(work.path, in: AT_FDCWD, name: work.path)
         defer { close(stage) }
         // The exchanged unit: the whole bundle, or its Contents when the parent is read-only.
         let liveFolder = publishBundle ? dup(parent) : try openFolder(name, in: parent, name: app.path)
         defer { close(liveFolder) }
         guard try sameVolume(liveFolder, stage) else { throw Unsupported() }
+        let liveUnit = publishBundle ? app : app.appending(path: "Contents")
+        // In Contents mode the exchange goes through an open bundle, which must still be Steam.
+        func liveIsSteam() -> Bool {
+            guard !publishBundle else { return true }
+            var open = stat(), named = stat()
+            return fstat(liveFolder, &open) == 0 && fstatat(parent, name, &named, AT_SYMLINK_NOFOLLOW) == 0
+                && open.st_dev == named.st_dev && open.st_ino == named.st_ino
+        }
+        let changed = StepFailure(step: SteamInstaller.step,
+                                  detail: String(localized: "Steam’s bundle changed while Bridgeplay was preparing the update."),
+                                  retryable: true)
 
+        // Steam as it is, owners included; the clone has this account's, so it is compared
+        // without them.
+        let before = try fingerprints(liveUnit)
         if clonefileat(parent, name, stage, name, UInt32(CLONE_NOFOLLOW)) != 0 {
             let cloneError = errno
             guard cloneError == ENOTSUP || cloneError == EXDEV else {
@@ -148,7 +182,8 @@ enum BundlePublisher {
         let stagedFolder = publishBundle ? dup(stage) : try openFolder(name, in: stage, name: candidate.path)
         defer { close(stagedFolder) }
         let stagedUnit = publishBundle ? candidate : candidate.appending(path: "Contents")
-        let original = try fingerprint(stagedUnit)
+        guard try fingerprints(stagedUnit).content == before.content else { throw changed }
+        let original = before.owned
 
         // Checks of Steam's own files (its insert, for one) belong here, on the clone: the
         // exchange only goes ahead if Steam still matches it.
@@ -156,29 +191,27 @@ enum BundlePublisher {
         let journal = Journal(original: original, candidate: try fingerprint(stagedUnit))
         try atomicReplace(work.appending(path: journalName), with: JSONEncoder().encode(journal), step: SteamInstaller.step)
         guard steamClosed() else { throw SteamInstaller.ClientStarted() }
+        guard liveIsSteam() else { throw changed }
 
         func exchange() -> Int32? {
             renameatx_np(stagedFolder, liveName, liveFolder, liveName, UInt32(RENAME_SWAP)) == 0 ? nil : errno
         }
         if let failure = exchange() {
             if failure == ENOTSUP || failure == EINVAL || failure == EXDEV { throw Unsupported() }
-            throw WriteRefused(path: app.appending(path: publishBundle ? "" : "Contents").path, errno: failure)
+            throw WriteRefused(path: liveUnit.path, errno: failure)
         }
-        // stagedUnit now holds what was live. Anything other than the clone means Steam
-        // changed after it was copied, and that version goes back.
+        // stagedUnit now holds what was live. Anything other than Steam as first read means it
+        // changed after it was copied: that version goes back, and nothing staged is deleted,
+        // since what a second exchange brings out may have changed too.
         let displaced = try? fingerprint(stagedUnit)
-        guard displaced != original else { return }
-        let changed = StepFailure(step: SteamInstaller.step,
-                                  detail: String(localized: "Steam’s bundle changed while Bridgeplay was preparing the update."),
-                                  retryable: true)
+        guard displaced != original || !liveIsSteam() else { return }
+        keep = true
         // A Steam started meanwhile runs from the signed bundle; swapping under it is worse.
         guard steamClosed() else {
-            keep = true
             AppLog.note("install: Steam changed while it was being prepared and has started since, so the signed copy stays")
             throw changed
         }
         if let failure = exchange() {
-            keep = true
             AppLog.note("install: putting the changed Steam back failed (\(String(cString: strerror(failure))))")
             throw SteamInstaller.revertFailed(changed, WriteRefused(path: app.path, errno: failure))
         }
@@ -204,25 +237,36 @@ enum BundlePublisher {
     }
 
     // Each entry by relative path: its type and content (a file's digest, a link's target),
-    // mode, flags, ACL and extended attributes. Times and owner are left out: a clone has its
-    // own, and only the content and permissions decide what Steam runs as.
+    // mode, flags, ACL, extended attributes and owner. Times are left out.
     static func fingerprint(_ root: URL) throws -> [String: String] {
+        try fingerprints(root).owned
+    }
+
+    // `owned` adds each entry's owner and group to `content`.
+    static func fingerprints(_ root: URL) throws -> (owned: [String: String], content: [String: String]) {
         let files = FileManager.default
         guard let entries = files.enumerator(atPath: root.path) else { throw SteamInstaller.ClientStarted() }
-        var fingerprint: [String: String] = [".": try metadata(root.path)]
+        var content: [String: String] = [:], owned: [String: String] = [:]
+        func add(_ path: String, _ value: String, _ full: String) throws {
+            var info = stat()
+            guard lstat(full, &info) == 0 else { throw SteamInstaller.ClientStarted() }
+            content[path] = value
+            owned[path] = value + " o\(info.st_uid):\(info.st_gid)"
+        }
+        try add(".", try metadata(root.path), root.path)
         for case let path as String in entries {
             let url = root.appending(path: path)
             let attributes = try files.attributesOfItem(atPath: url.path)
-            let content: String
+            let value: String
             switch attributes[.type] as? FileAttributeType {
-            case .typeRegular: content = try Digest.sha256(of: url)
-            case .typeSymbolicLink: content = try "@" + files.destinationOfSymbolicLink(atPath: url.path)
-            case .typeDirectory: content = "/"
+            case .typeRegular: value = try Digest.sha256(of: url)
+            case .typeSymbolicLink: value = try "@" + files.destinationOfSymbolicLink(atPath: url.path)
+            case .typeDirectory: value = "/"
             default: throw SteamInstaller.ClientStarted()
             }
-            fingerprint[path] = content + " " + (try metadata(url.path))
+            try add(path, value + " " + (try metadata(url.path)), url.path)
         }
-        return fingerprint
+        return (owned, content)
     }
 
     // The system tags new files with com.apple.provenance, so a clone may carry one Steam lacks.

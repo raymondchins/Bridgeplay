@@ -128,7 +128,7 @@ enum SteamInstaller {
         let installationLock = holdingInstallationLock
             ? nil : try DeploymentContent.acquireInstallationLock(in: lockFolder, steamFolder: app.deletingLastPathComponent())
         defer { installationLock?.release() }
-        try? BundlePublisher.removeStaleStaging(of: app)
+        try? BundlePublisher.removeStaleStaging(of: app, keepIn: deployedVersion.deletingLastPathComponent())
         try assertBundleIsPresent(app)
         try assertInsertIsDeployedOrAbsent(at: plist, dylib: dylib)
         guard let dylibHashes = try MachOBuild.hashesIgnoringSignature(of: payload.dylib) else {
@@ -261,7 +261,7 @@ enum SteamInstaller {
                 let priorRequirement = designatedRequirement(of: app)
                 if account.observed == nil { account.observed = priorRequirement }
                 do {
-                    try replaceWithSignedBundle(app, steamClosed: steamClosed, swapSupported: swapSupported) { candidate in
+                    try replaceWithSignedBundle(app, steamClosed: steamClosed, swapSupported: swapSupported, keepIn: support) { candidate in
                         let stagedDylib = SupportPaths.Steam.deployedDylib(inBundle: candidate)
                         let stagedPlist = SupportPaths.Steam.infoPlist(inBundle: candidate)
                         // Checked again on the clone: the preflight read can be stale by now.
@@ -609,12 +609,13 @@ enum SteamInstaller {
     static func replaceWithSignedBundle(
         _ app: URL, steamClosed: () -> Bool,
         swapSupported: (URL) -> Bool = BundlePublisher.swapSupported,
+        keepIn: URL = SupportPaths.support,
         _ signCandidate: (URL) throws -> Void
     ) throws {
         let signedPaths = ["Contents/Info.plist", "Contents/MacOS/steam_osx", "Contents/_CodeSignature/CodeResources",
                            "Contents/MacOS/\(SupportPaths.dylibName)",
                            "Contents/MacOS", "Contents/_CodeSignature", "Contents/CodeResources"]
-        try BundlePublisher.publish(app, steamClosed: steamClosed, swapSupported: swapSupported, check: { candidate in
+        try BundlePublisher.publish(app, steamClosed: steamClosed, swapSupported: swapSupported, keepIn: keepIn, check: { candidate in
             let paths = signedPaths.map { candidate.appending(path: $0) }
                 + [Bundle(url: candidate)?.executableURL].compactMap { $0 }
             guard paths.allSatisfy({ $0.resolvingSymlinksInPath().path.hasPrefix(candidate.path + "/") }) else {
