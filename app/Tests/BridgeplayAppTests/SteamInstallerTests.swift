@@ -120,6 +120,7 @@ struct SteamInstallerTests {
         register: SteamInstaller.BundleRegistrar? = nil,
         onInputReset: ([String]) -> Void = { _ in },
         swapSupported: Bool = true,
+        steamClosed: (() -> Bool)? = nil,
         recordSignature: (String?) -> Void = { _ in }
     ) throws -> InstallOutcome {
         let outcome = try SteamInstaller.run(
@@ -149,7 +150,7 @@ struct SteamInstallerTests {
             },
             unattended: unattended,
             // The scratch bundle is not the Steam that may be open on this Mac.
-            steamClosed: { true },
+            steamClosed: steamClosed ?? { true },
             register: register ?? { calls.register($0) },
             resetInputAccess: { services in calls.resetInputAccess(); return refusedResets.filter(services.contains) },
             onInputReset: onInputReset,
@@ -748,6 +749,22 @@ struct SteamInstallerTests {
         _ = try install(fixture, recordSignature: { recorded.append($0) })
         #expect(recorded.count >= 2, "the ad hoc requirement was only recorded after the exchange")
         #expect(recorded.first??.contains("cdhash") == true)
+    }
+
+    @Test("A publish that fails records the signature Steam kept, not the staged one")
+    func failedPublishCorrectsRecordedSignature() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let kept = SteamInstaller.designatedRequirement(of: fixture.app)
+        var closed = true
+        var recorded: [String?] = []
+        #expect(throws: (any Error).self) {
+            // Steam opens right after the staged copy is signed, so the exchange is refused.
+            _ = try install(fixture, steamClosed: { closed }, recordSignature: { recorded.append($0); closed = false })
+        }
+        #expect(recorded.count == 2)
+        #expect(recorded.last == kept)
     }
 
     @Test("Each account stages under its own name")

@@ -286,8 +286,13 @@ enum SteamInstaller {
                             try atomicReplace(signingStateFile, with: JSONEncoder().encode(signingState), step: step)
                         }
                     }
-                } catch is ClientStarted {
-                    throw StepFailure(step: step, detail: String(localized: "Close Steam before continuing."))
+                } catch {
+                    // The staged signature was recorded ahead of the exchange; Steam kept its own.
+                    recordSignature(designatedRequirement(of: app))
+                    if error is ClientStarted {
+                        throw StepFailure(step: step, detail: String(localized: "Close Steam before continuing."))
+                    }
+                    throw error
                 }
                 // The version is recorded only once finished, but the hashes must name the dylib now
                 // in Steam: if a later step fails, a stale record makes the next build read this
