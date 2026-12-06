@@ -14,6 +14,7 @@ install_app=${BRIDGEPLAY_INSTALL_APP:-1}
 noninteractive=${BRIDGEPLAY_NONINTERACTIVE:-0}
 
 here="$(cd "$(dirname "$0")" && pwd)"
+replace_helper="$here/replace-tree"
 support="$HOME/Library/Application Support/bridgeplay"
 caches="$HOME/Library/Caches/bridgeplay"
 # Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to
@@ -34,6 +35,7 @@ fi
 
 # merge_mappings SHIPPED FILE: appends the SHIPPED mappings whose GUID (the text before the first
 # comma) FILE lacks, with the comment lines right above them that FILE does not have yet.
+# shellcheck disable=SC2329 # called by the lock helper
 merge_mappings() {
     local add
     add=$(awk -F, '
@@ -54,6 +56,63 @@ die()  {
     printf '\n\033[1;31mGagal:\033[0m %s\n' "$*" >&2
     [ "$noninteractive" = 1 ] || read -r -p "Tekan Enter untuk menutup..." _
     exit 1
+}
+
+run_locked() (
+    local lock="$1"
+    shift
+    export replace_helper app_requirement noninteractive here support caches migrate_later
+    export -f die say merge_mappings stage_tree discard_stage check_app_path recover_app publish_app place_components
+    "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
+)
+
+# Stage beside the target. Only a completed publication can put the old tree here.
+# shellcheck disable=SC2329 # called by the lock helper
+stage_tree() {
+    local source="$1" target="$2"
+    stage=$(mktemp -d "${target%/*}/.BridgeplayStage.XXXXXX") || return 1
+    ditto "$source" "$stage/payload"
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
+discard_stage() {
+    local unsafe
+    unsafe=$(find -P "$1" ! -uid "$(id -u)" -print -quit) || return 0
+    [ -n "$unsafe" ] || rm -rf "$1"
+    return 0
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
+check_app_path() {
+    [ ! -L "$1" ] && [ -d "$1" ] &&
+        [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" = com.bridgeplay.Bridgeplay ]
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
+recover_app() {
+    local target="$1" backup="${1%/*}/.Bridgeplay.app.previous"
+    [ ! -L "$target" ] || return 1
+    if [ ! -e "$target" ] && { [ -e "$backup" ] || [ -L "$backup" ]; }; then
+        check_app_path "$backup" && ! pgrep -qx BridgeplayApp &&
+            codesign --verify --strict --deep -R "$app_requirement" "$backup" &&
+            "$replace_helper" restore "$backup" "$target"
+    fi
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
+publish_app() {
+    local source="$1" target="$2" stage=''
+    recover_app "$target" || return 1
+    if [ -e "$target" ]; then check_app_path "$target" || return 1; fi
+    if ! stage_tree "$source" "$target" ||
+        ! codesign --verify --strict --deep -R "$app_requirement" "$stage/payload" ||
+        pgrep -qx BridgeplayApp; then
+        [ -z "$stage" ] || discard_stage "$stage"
+        return 1
+    fi
+    # Leave the displaced app alone if the installer dies at the swap.
+    "$replace_helper" publish "$stage/payload" "$target" || return 1
+    discard_stage "$stage"
 }
 
 # Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
@@ -80,10 +139,81 @@ cleanup() {
 }
 trap cleanup EXIT
 
+# shellcheck disable=SC2329 # called by the lock helper
+place_components() {
+    local stage='' pending="$support/.installer/components-pending"
+    say "Menyalin Game Porting Toolkit, DXMT, DXVK dan config..."
+    if [ "$migrate_later" -eq 1 ]; then
+        say "Data Bridgeplay lama ditemukan di folder notproton. File baru ditaruh di sana dulu; Bridgeplay memindahkannya ke folder bridgeplay saat pertama dibuka (tutup Steam dan game dulu)."
+    fi
+    mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer" "$caches" \
+        || die "Folder Bridgeplay di Library tidak bisa dibuat."
+    if [ -e "$pending" ] && [ ! -d "$here/gptk" ]; then
+        die "Pemasangan Game Porting Toolkit yang terputus membutuhkan salinan toolkit baru."
+    fi
+    # A zip made with --no-gptk has no toolkit; the one already on this Mac stays.
+    if [ -d "$here/gptk" ]; then
+        if [ -L "$support/gptk" ] || { [ -e "$support/gptk" ] && [ ! -d "$support/gptk" ]; }; then
+            die "Game Porting Toolkit gagal disalin."
+        fi
+        stage_tree "$here/gptk" "$support/gptk" || {
+            [ -z "$stage" ] || discard_stage "$stage"
+            die "Game Porting Toolkit gagal disalin."
+        }
+        if [ -L "$pending" ] || ! touch "$pending"; then
+            die "Status pemasangan tidak bisa disimpan."
+        fi
+        "$replace_helper" publish "$stage/payload" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
+    fi
+    # Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
+    # downloaded again. The WineCX runtime is not in the zip; the app downloads it.
+    ditto "$here/cache" "$caches" || die "File engine gagal disalin."
+
+    # Per-game confs and seeds are Bridgeplay's shipped defaults (gamefixes/ in the repository). They go
+    # to gamefixes-default/, which the app owns and refreshes on every update, so a newer
+    # default is never hidden behind an old copy. The user's gamefixes/ holds only overrides.
+    for conf in "$here/config/gamefixes-default/"*.conf "$here/config/gamefixes-default/"*.seed; do
+        [ -f "$conf" ] || continue
+        cp -f "$conf" "$support/gamefixes-default/" || die "Config game gagal disalin."
+    done
+    # Installers up to 3.0.1 copied their own per-game confs into the user's gamefixes/,
+    # where they override the shipped defaults. A copy still byte-identical to one of those
+    # was never edited, so it goes; an edited one stays.
+    for old in 1422450:3ec703897532711d09717384333bce001642c16e9b33875e20f685af8fd09279 \
+               3669870:e5aa727e1f42de9db3a0975a1837974334dd3691fab13138b299902a68737f02 \
+               3764200:fef67384fb54b17d0f9818273f09548b699186e320eeae933b388f3b0aeda02f; do
+        f="$support/gamefixes/${old%%:*}.conf"
+        [ -f "$f" ] || continue
+        [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "${old#*:}" ] || continue
+        rm -f "$f" || die "Config game lama tidak bisa dihapus: $f"
+    done
+
+    # Bridgeplay's defaults for every game are gamefixes-default/default.conf, copied above with
+    # the per-game confs. The user's gamefixes/default.conf holds only their own changes and is
+    # never written here. On its next start the app trims a copy earlier installers wrote there,
+    # using .installer/default.conf, the record of that copy, which therefore stays as it is.
+
+    # The user's own controller mappings: seeded when there are none yet, otherwise only the
+    # shipped mappings whose GUID they lack are appended (their own lines stay).
+    if [ ! -f "$support/gamecontrollerdb.txt" ]; then
+        cp "$here/config/gamecontrollerdb.txt" "$support/" || die "gamecontrollerdb.txt gagal disalin."
+    else
+        merge_mappings "$here/config/gamecontrollerdb.txt" "$support/gamecontrollerdb.txt" || say "gamecontrollerdb.txt tidak bisa diperbarui, dilewati."
+    fi
+    # Show the Setup Assistant again even if an earlier Bridgeplay was dismissed.
+    defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
+    rm -f "$pending" || die "Status pemasangan tidak bisa dihapus."
+    [ -z "$stage" ] || discard_stage "$stage"
+}
+
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] || die "Mac ini bukan Apple Silicon (M1/M2/M3/...). Bridgeplay tidak jalan di Mac Intel."
 major="$(sw_vers -productVersion | cut -d. -f1)"
 [ "$major" -ge 26 ] || die "Butuh macOS 26 atau lebih baru (sekarang $(sw_vers -productVersion)). Update macOS dulu."
 [ -w /Applications ] || die "Akun ini tidak bisa menulis ke folder Applications. Login dengan akun admin, lalu jalankan Install.command lagi."
+if [ "$install_app" = 1 ]; then
+    run_locked /Applications/.Bridgeplay.app.install.lock recover_app /Applications/Bridgeplay.app \
+        || die "Bridgeplay lama tidak bisa dipulihkan."
+fi
 # An installer from before the app was left out still carries Bridgeplay.app; use it.
 app_src="$here/Bridgeplay.app"
 if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
@@ -110,8 +240,8 @@ if [ "$install_app" = 1 ]; then
         sleep 1
         waited=$((waited + 1))
     done
-    rm -rf /Applications/Bridgeplay.app || die "Bridgeplay lama tidak bisa dihapus dari Applications."
-    ditto "$app_src" /Applications/Bridgeplay.app || die "Bridgeplay gagal disalin ke Applications."
+    run_locked /Applications/.Bridgeplay.app.install.lock publish_app "$app_src" /Applications/Bridgeplay.app \
+        || die "Bridgeplay gagal disalin ke Applications."
     xattr -dr com.apple.quarantine /Applications/Bridgeplay.app 2>/dev/null || true
 fi
 
@@ -138,54 +268,8 @@ if [ ! -d /Applications/Steam.app ]; then
     xattr -dr com.apple.quarantine /Applications/Steam.app 2>/dev/null || true
 fi
 
-say "Menyalin Game Porting Toolkit, DXMT, DXVK dan config..."
-if [ "$migrate_later" -eq 1 ]; then
-    say "Data Bridgeplay lama ditemukan di folder notproton. File baru ditaruh di sana dulu; Bridgeplay memindahkannya ke folder bridgeplay saat pertama dibuka (tutup Steam dan game dulu)."
-fi
-mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer" "$caches" \
-    || die "Folder Bridgeplay di Library tidak bisa dibuat."
-# A zip made with --no-gptk has no toolkit; the one already on this Mac stays.
-if [ -d "$here/gptk" ]; then
-    rm -rf "$support/gptk" || die "Game Porting Toolkit lama tidak bisa dihapus."
-    ditto "$here/gptk" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
-fi
-# Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
-# downloaded again. The WineCX runtime is not in the zip; the app downloads it.
-ditto "$here/cache" "$caches" || die "File engine gagal disalin."
-
-# Per-game confs and seeds are Bridgeplay's shipped defaults (gamefixes/ in the repository). They go
-# to gamefixes-default/, which the app owns and refreshes on every update, so a newer
-# default is never hidden behind an old copy. The user's gamefixes/ holds only overrides.
-for conf in "$here/config/gamefixes-default/"*.conf "$here/config/gamefixes-default/"*.seed; do
-    [ -f "$conf" ] || continue
-    cp -f "$conf" "$support/gamefixes-default/" || die "Config game gagal disalin."
-done
-# Installers up to 3.0.1 copied their own per-game confs into the user's gamefixes/,
-# where they override the shipped defaults. A copy still byte-identical to one of those
-# was never edited, so it goes; an edited one stays.
-for old in 1422450:3ec703897532711d09717384333bce001642c16e9b33875e20f685af8fd09279 \
-           3669870:e5aa727e1f42de9db3a0975a1837974334dd3691fab13138b299902a68737f02 \
-           3764200:fef67384fb54b17d0f9818273f09548b699186e320eeae933b388f3b0aeda02f; do
-    f="$support/gamefixes/${old%%:*}.conf"
-    [ -f "$f" ] || continue
-    [ "$(shasum -a 256 "$f" | cut -d' ' -f1)" = "${old#*:}" ] || continue
-    rm -f "$f" || die "Config game lama tidak bisa dihapus: $f"
-done
-
-# Bridgeplay's defaults for every game are gamefixes-default/default.conf, copied above with
-# the per-game confs. The user's gamefixes/default.conf holds only their own changes and is
-# never written here. On its next start the app trims a copy earlier installers wrote there,
-# using .installer/default.conf, the record of that copy, which therefore stays as it is.
-
-# The user's own controller mappings: seeded when there are none yet, otherwise only the
-# shipped mappings whose GUID they lack are appended (their own lines stay).
-if [ ! -f "$support/gamecontrollerdb.txt" ]; then
-    cp "$here/config/gamecontrollerdb.txt" "$support/" || die "gamecontrollerdb.txt gagal disalin."
-else
-    merge_mappings "$here/config/gamecontrollerdb.txt" "$support/gamecontrollerdb.txt" || say "gamecontrollerdb.txt tidak bisa diperbarui, dilewati."
-fi
-# Show the Setup Assistant again even if an earlier Bridgeplay was dismissed.
-defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
+mkdir -p "$support/.installer" || die "Folder Bridgeplay di Library tidak bisa dibuat."
+run_locked "$support/.installer/components.lock" place_components || die "File Bridgeplay gagal disalin."
 
 say "Selesai. Bridgeplay terbuka, ikuti Setup Assistant-nya."
 [ "$noninteractive" = 1 ] && exit 0

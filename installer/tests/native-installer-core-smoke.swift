@@ -10,7 +10,12 @@ struct NativeInstallerCoreSmoke {
 
     static func main() {
         do {
-            try run()
+            if CommandLine.arguments.count == 2 {
+                unsetenv("DYLD_INSERT_LIBRARIES")
+                try placement(in: URL(fileURLWithPath: CommandLine.arguments[1])).place()
+            } else {
+                try run()
+            }
         } catch {
             fputs("FAIL: \(error)\n", stderr)
             exit(EXIT_FAILURE)
@@ -18,8 +23,8 @@ struct NativeInstallerCoreSmoke {
     }
 
     private static func run() throws {
-        guard CommandLine.arguments.count == 2 else {
-            throw SmokeFailure("Pass one temporary work directory.")
+        guard CommandLine.arguments.count == 3 else {
+            throw SmokeFailure("Pass a temporary work directory and the crash hook.")
         }
         let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
@@ -51,7 +56,59 @@ struct NativeInstallerCoreSmoke {
         try testDanglingSymlink(root: root)
 
         print("PASS isolated fresh install, update detection, user-data preservation, backup recovery, rollback, lock, and destination checks")
+        try testToolkitCrashes(root: root, hook: CommandLine.arguments[2])
         print("PASS all native installer core smoke checks")
+    }
+
+    private static func placement(in root: URL) -> ComponentsPlacement {
+        var placement = ComponentsPlacement(source: root.appending(path: "source"))
+        placement.home = root.appending(path: "home")
+        placement.applications = root.appending(path: "Applications")
+        placement.resetSetupAssistant = {}
+        placement.log = { _ in }
+        return placement
+    }
+
+    private static func testToolkitCrashes(root: URL, hook: String) throws {
+        let fm = FileManager.default
+        for point in ["before", "after"] {
+            let directory = root.appending(path: "toolkit-\(point)")
+            let placement = placement(in: directory)
+            let support = placement.folders().support
+            let toolkit = support.appending(path: "gptk")
+            let source = placement.source
+            for folder in [source.appending(path: "gptk"), source.appending(path: "cache"),
+                           source.appending(path: "config"), toolkit,
+                           placement.applications.appending(path: "Steam.app")] {
+                try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+            }
+            let version = toolkit.appending(path: "version")
+            try Data("old".utf8).write(to: version)
+            try Data("new".utf8).write(to: source.appending(path: "gptk/version"))
+            try Data().write(to: source.appending(path: "config/gamecontrollerdb.txt"))
+
+            let child = Process()
+            child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+            child.arguments = [directory.path]
+            child.environment = ProcessInfo.processInfo.environment.merging([
+                "DYLD_INSERT_LIBRARIES": hook,
+                "BRIDGEPLAY_TEST_SWAP_POINT": point,
+                "BRIDGEPLAY_TEST_SWAP_TARGET": toolkit.path,
+            ]) { _, new in new }
+            try child.run()
+            child.waitUntilExit()
+            try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
+                        "toolkit child reached crash checkpoint")
+            let expected = point == "before" ? "old" : "new"
+            try require(try String(contentsOf: version, encoding: .utf8) == expected, "toolkit remains complete")
+            try require(InstallerComponents.needed(home: placement.home, applications: placement.applications),
+                        "interrupted components still needed with Steam and toolkit present")
+            try placement.place()
+            try require(try String(contentsOf: version, encoding: .utf8) == "new", "toolkit retry finished")
+            try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
+                        "successful retry clears pending state")
+            print("PASS native toolkit crash \(point) publication and retry")
+        }
     }
 
     private static func testAppcastValidation() throws {

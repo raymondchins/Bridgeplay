@@ -106,7 +106,6 @@ public struct InstallerService: Sendable {
         let payload = stage.appending(path: "payload", directoryHint: .isDirectory)
         let stagedApp = payload.appending(path: Self.applicationName, directoryHint: .isDirectory)
         let backup = Self.backupURL(in: parent)
-        defer { try? fileManager.removeItem(at: stage) }
 
         do {
             try fileManager.createDirectory(at: payload, withIntermediateDirectories: true)
@@ -114,6 +113,7 @@ public struct InstallerService: Sendable {
             throw InstallerError.writeFailure(error.localizedDescription)
         }
 
+        defer { try? fileManager.removeItem(at: stage) }
         try Self.extract(archive, into: payload)
         let entries = try fileManager.contentsOfDirectory(atPath: payload.path)
         guard entries == [Self.applicationName] else { throw InstallerError.appValidation("The archive does not contain a single Bridgeplay app.") }
@@ -185,30 +185,21 @@ public struct InstallerService: Sendable {
         }
 
         // Foreign-owned or read-only copies remain intact for an administrator to remove.
-        if let retiredBackup, Self.canDiscardRetiredBackup(retiredBackup) {
+        if let retiredBackup, Self.canDiscardTree(retiredBackup) {
             try? fileManager.removeItem(at: retiredBackup)
         }
         // Keep one verified previous app for recovery if the next launch fails.
         return destination
     }
 
-    private static func canDiscardRetiredBackup(_ url: URL) -> Bool {
+    static func canDiscardTree(_ url: URL) -> Bool {
+        var info = stat()
+        guard lstat(url.path, &info) == 0, info.st_uid == geteuid() else { return false }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { return true }
         let fm = FileManager.default
-        guard let attributes = try? fm.attributesOfItem(atPath: url.path),
-              let owner = attributes[.ownerAccountID] as? NSNumber,
-              owner.uint32Value == getuid() else { return false }
-        func writableDirectories(_ directory: URL) -> Bool {
-            guard fm.isWritableFile(atPath: directory.path),
-                  let children = try? fm.contentsOfDirectory(
-                    at: directory, includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey]
-                  ) else { return false }
-            for child in children {
-                guard let values = try? child.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey]) else { return false }
-                if values.isDirectory == true, values.isSymbolicLink != true, !writableDirectories(child) { return false }
-            }
-            return true
-        }
-        return writableDirectories(url)
+        guard fm.isWritableFile(atPath: url.path),
+              let children = try? fm.contentsOfDirectory(at: url, includingPropertiesForKeys: nil) else { return false }
+        return children.allSatisfy(canDiscardTree)
     }
 
     /// Resolve symlinked ancestors once, while preserving the final path component for lstat.
@@ -427,8 +418,8 @@ final class InstallLock {
     static let name = ".Bridgeplay.app.install.lock"
     private let descriptor: Int32
 
-    init(parent: URL) throws {
-        let path = parent.appending(path: Self.name).path
+    init(parent: URL, name: String = InstallLock.name) throws {
+        let path = parent.appending(path: name).path
         var fd = open(path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)
         let created = fd >= 0
         if created, fchmod(fd, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH) != 0 {

@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Puts the unpacked components in place: Steam from Valve when it is missing, then Apple's
@@ -22,6 +23,8 @@ struct ComponentsPlacement {
     var placesToolkit = true
     var log: (String) -> Void = { InstallerLog.write($0) }
 
+    static let pendingPath = ".installer/components-pending"
+
     static let steamStatus = "Installing Steam from Valve"
     static let copyStatus = "Copying the Game Porting Toolkit, DXMT, DXVK and configs"
     static let copyWithoutToolkitStatus = "Copying DXMT, DXVK and configs"
@@ -38,13 +41,21 @@ struct ComponentsPlacement {
     func place(status: @escaping @Sendable (String) -> Void = { _ in },
                download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws {
         let fm = FileManager.default
+        let (support, caches) = folders()
+        let state = support.appending(path: ".installer")
+        try fm.createDirectory(at: state, withIntermediateDirectories: true)
+        let lock = try InstallLock(parent: state, name: "components.lock")
+        defer { lock.release() }
+        let pending = support.appending(path: Self.pendingPath)
+        if !placesToolkit, fm.fileExists(atPath: pending.path) {
+            throw InstallerError.componentsFailure("The interrupted toolkit installation needs a new toolkit copy.")
+        }
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
 
         status(placesToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
-        let (support, caches) = folders()
         for folder in [support.appending(path: "gamefixes"), support.appending(path: "gamefixes-default"),
                        support.appending(path: ".installer"), caches] {
             try fail("Bridgeplay's folders in Library could not be made.") {
@@ -53,9 +64,30 @@ struct ComponentsPlacement {
         }
 
         // Copied beside the old one first, so a failed copy leaves the working toolkit alone.
+        var toolkitStage: URL?
         if placesToolkit {
             try fail("The Game Porting Toolkit could not be copied.") {
-                try Self.put(source.appending(path: "gptk"), at: support.appending(path: "gptk"))
+                let target = support.appending(path: "gptk")
+                let stage = support.appending(path: ".BridgeplayStage.\(UUID().uuidString)")
+                try fm.createDirectory(at: stage, withIntermediateDirectories: false,
+                                       attributes: [.posixPermissions: 0o700])
+                let payload = stage.appending(path: "payload")
+                do {
+                    try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "gptk").path, payload.path])
+                    try Data().write(to: pending, options: .atomic)
+                    var old = stat()
+                    if lstat(target.path, &old) == 0, (old.st_mode & S_IFMT) != S_IFDIR {
+                        throw InstallerError.invalidDestination
+                    }
+                    guard renamex_np(payload.path, target.path, UInt32(RENAME_EXCL)) == 0 ||
+                          (errno == EEXIST && renamex_np(payload.path, target.path, UInt32(RENAME_SWAP)) == 0) else {
+                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                    }
+                } catch {
+                    if InstallerService.canDiscardTree(stage) { try? fm.removeItem(at: stage) }
+                    throw error
+                }
+                toolkitStage = stage
             }
         }
         // Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are
@@ -96,19 +128,24 @@ struct ComponentsPlacement {
             }
         }
         resetSetupAssistant()
+        if let toolkitStage {
+            try fm.removeItem(at: pending)
+            if InstallerService.canDiscardTree(toolkitStage) { try? fm.removeItem(at: toolkitStage) }
+        }
     }
 
     // Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to
     // "bridgeplay" itself on first launch (with a backup); while only the old folders exist,
     // the files go there so that move carries them along.
     func folders() -> (support: URL, caches: URL) {
-        let library = home.appending(path: "Library")
-        func pick(_ parent: String) -> URL {
-            let current = library.appending(path: "\(parent)/bridgeplay"), legacy = library.appending(path: "\(parent)/notproton")
-            let fm = FileManager.default
-            return !fm.fileExists(atPath: current.path) && fm.fileExists(atPath: legacy.path) ? legacy : current
-        }
-        return (pick("Application Support"), pick("Caches"))
+        (Self.libraryFolder("Application Support", home: home), Self.libraryFolder("Caches", home: home))
+    }
+
+    static func libraryFolder(_ name: String, home: URL) -> URL {
+        let parent = home.appending(path: "Library/\(name)")
+        let current = parent.appending(path: "bridgeplay"), legacy = parent.appending(path: "notproton")
+        let fm = FileManager.default
+        return !fm.fileExists(atPath: current.path) && fm.fileExists(atPath: legacy.path) ? legacy : current
     }
 
     // Copies to a name unique to this run beside the target, then swaps it in atomically, so the

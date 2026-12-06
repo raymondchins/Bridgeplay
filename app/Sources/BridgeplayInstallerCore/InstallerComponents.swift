@@ -47,7 +47,9 @@ public struct InstallerComponents: Sendable, Equatable {
             FileManager.default.fileExists(atPath: support.appending(path: "\($0)/gptk").path)
         }
         let steam = FileManager.default.fileExists(atPath: applications.appending(path: "Steam.app").path)
-        return !gptk || !steam
+        let folder = ComponentsPlacement.libraryFolder("Application Support", home: home)
+        let pending = FileManager.default.fileExists(atPath: folder.appending(path: ComponentsPlacement.pendingPath).path)
+        return pending || !gptk || !steam
     }
 
     /// The signature published beside the archive. For testing an unpublished build, the
