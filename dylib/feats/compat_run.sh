@@ -2586,7 +2586,7 @@ rebuild_prefix() {
   if [ "${4:-}" != keep-backup ]; then
     rebuild_message="$rebuild_message
 
-$(alert_text "Without a backup, the old prefix is deleted only if it can be verified safe to discard.")"
+$(alert_text "Rebuilding without a backup moves the old prefix to the Trash. If it cannot be moved, it stays in Backups.")"
   fi
   choice=$(osascript - "$(alert_text "$1")" "$rebuild_message" "$(alert_text "${3:-Cancel}")" "$icon" "${4:-}" \
     "$(alert_text "Rebuild Prefix")" "$(alert_text "Backup & Rebuild Prefix")" <<'APPLESCRIPT'

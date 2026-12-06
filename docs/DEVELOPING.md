@@ -191,6 +191,12 @@ the backend DLLs, the PE import scan and the launcher bundle
 `launch stamps: every step runs in full (<why>)`, after any other outcome, a failed helper, a
 prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm start off.
 
+Rebuild first parks the old prefix in Backups. After the fresh prefix is in
+place, an explicit rebuild without a backup moves the parked entry to the
+volume's Trash. The rename leaves the old tree intact, including symlinks and
+files open in another process. If the installed data could not all be carried
+or the Trash move fails, the parked prefix stays in Backups.
+
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;
 `sh dylib/tests/warmcheck.sh dylib/feats/compat_run.sh --bench <old script>` prints the boots

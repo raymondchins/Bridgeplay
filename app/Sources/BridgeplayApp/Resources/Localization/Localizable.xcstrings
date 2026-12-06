@@ -15360,6 +15360,29 @@
         }
       }
     },
+    "Rebuilding without a backup moves the old prefix to the Trash. If it cannot be moved, it stays in Backups." : {
+      "comment" : "Run script and app rebuild dialog explaining where the old prefix goes.",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La ricostruzione senza backup sposta il vecchio prefisso nel Cestino. Se non è possibile spostarlo, rimane nei backup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При пересоздании без резервной копии старый префикс перемещается в Корзину. Если его не удаётся переместить, он остаётся в резервных копиях."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "选择不备份时，旧容器会移到废纸篓。如果无法移动，它会保留在备份中。"
+          }
+        }
+      }
+    },
     "Rebuilding…" : {
       "localizations" : {
         "it" : {
@@ -23816,29 +23839,6 @@
     },
     "Winetricks…" : {
       "shouldTranslate" : false
-    },
-    "Without a backup, the old prefix is deleted only if it can be verified safe to discard." : {
-      "comment" : "Run script and app rebuild dialog explaining conditional discard.",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Senza backup, il vecchio prefisso viene eliminato solo se è possibile verificare che sia sicuro farlo."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "При пересоздании без резервной копии старый префикс удаляется только после проверки безопасности удаления."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择不备份时，只有确认可以安全丢弃旧容器后才会删除它。"
-          }
-        }
-      }
     },
     "Working…" : {
       "localizations" : {

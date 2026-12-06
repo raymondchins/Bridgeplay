@@ -11,19 +11,19 @@ enum RebuildPhase: String {
 }
 
 extension PrefixTools {
-    // Keep the legacy backup argument for callers. Rebuilds always retain the old prefix.
     @discardableResult
     static func recreate(
         _ prefix: WinePrefix,
         as tool: InstalledTool,
         runners: URL = SupportPaths.runners,
         now: Date = .now,
-        keepBackup _: Bool = true,
+        keepBackup: Bool = true,
+        trash: Trash = systemTrash,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
         try rebuild(
             prefix, runner: SupportPaths.clonedRoot(forBuild: tool.build, runners: runners),
-            flavor: tool.tool.flavor, now: now, record: tool,
+            flavor: tool.tool.flavor, now: now, keepBackup: keepBackup, trash: trash, record: tool,
             progress: progress
         )
     }
@@ -34,11 +34,12 @@ extension PrefixTools {
         runner: URL,
         flavor: CompatTool.Flavor = .fex,
         now: Date = .now,
-        keepBackup _: Bool = true,
+        keepBackup: Bool = true,
+        trash: Trash = systemTrash,
         wineTimeout: DispatchTimeInterval = wineTimeLimit
     ) throws -> URL? {
         try rebuild(
-            prefix, runner: runner, flavor: flavor, now: now,
+            prefix, runner: runner, flavor: flavor, now: now, keepBackup: keepBackup, trash: trash,
             wineTimeout: wineTimeout)
     }
 
@@ -47,7 +48,7 @@ extension PrefixTools {
 
     private static func rebuild(
         _ prefix: WinePrefix, runner: URL, flavor: CompatTool.Flavor,
-        now: Date, record: InstalledTool? = nil,
+        now: Date, keepBackup: Bool, trash: Trash, record: InstalledTool? = nil,
         wineTimeout: DispatchTimeInterval = wineTimeLimit,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
@@ -156,9 +157,18 @@ extension PrefixTools {
         if let record { try writeBuildRecord(record, for: prefix) }
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
-        // The launch lock cannot exclude other writers from the parked directory.
         progress(.finishing)
-        return parked ? previous : nil
+        guard parked else { return nil }
+        guard !keepBackup, carry.lost.isEmpty else { return previous }
+
+        // Trash moves the parked entry intact, including any symlinks and open files.
+        do {
+            try deleteBackup(previous, trash: trash)
+            return nil
+        } catch {
+            AppLog.note("rebuild \(prefix.appID) kept backup: \(error)")
+            return previous
+        }
     }
 
     @discardableResult

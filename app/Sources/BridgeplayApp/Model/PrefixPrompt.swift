@@ -142,7 +142,7 @@ enum PrefixPrompt {
         sentences([
             String(localized: "Fixes a game that stopped working, or after a Rosetta/FEX switch."),
             String(localized: "Saves are kept."),
-            String(localized: "Without a backup, the old prefix is deleted only if it can be verified safe to discard."),
+            String(localized: "Rebuilding without a backup moves the old prefix to the Trash. If it cannot be moved, it stays in Backups."),
         ])
     }
 

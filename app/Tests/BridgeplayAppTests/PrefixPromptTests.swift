@@ -86,7 +86,7 @@ struct PrefixPromptTests {
         #expect(PrefixPrompt.rebuildButton([ikaruga]) == "Rebuild Prefix")
         #expect(message.contains("Rosetta/FEX"))
         #expect(message.contains("Saves are kept."))
-        #expect(message.contains("the old prefix is deleted only if it can be verified safe to discard"))
+        #expect(message.contains("moves the old prefix to the Trash"))
         #expect(!message.contains("Steam"))
         #expect(!message.contains("Continue"))
     }
