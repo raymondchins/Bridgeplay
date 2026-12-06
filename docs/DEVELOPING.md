@@ -225,16 +225,20 @@ macOS. Either way it ends in the `app gate` job.
 |---|---|
 | `scripts/np-test-game.sh`, `np-test-batch.sh` | Launch a game (or a list) with Bridgeplay and record the result under `compat/runs/` |
 | `scripts/np-inventory.py`, `np-seed-games.py`, `np_lookup.py`, `compat-table.py` | Build and query `compat/games.json` and the compatibility table |
-| `scripts/steam-launch-options.py` | Print suggested Steam launch options with a token prepended |
+| `scripts/steam-launch-options.py` | Prepend a token to some games' Steam launch options while Steam is closed |
 | `scripts/sync-upstream.sh` | Merge NotProton upstream; on `main` it also bumps the patch version ([RELEASING.md](RELEASING.md#betas)) |
 | `scripts/update-gamecontrollerdb.sh` | Refresh the SDL controller mappings at a pinned commit |
 | `scripts/worktree-seed.sh` | Seed a new worktree's build caches ([BUILD-LOCAL.md](BUILD-LOCAL.md#a-new-worktree)) |
 
-Run `scripts/steam-launch-options.py <localconfig.vdf> <TOKEN> <appid...>` with
-the token quoted as a single shell argument. The helper reads the saved config
-and prints the app ID and suggested Launch Options value on each line. In
-Steam, open the game's **Properties → General → Launch Options**, check the
-current value for any newer arguments, and paste the suggestion. Steam saves
-the change through its own UI.
+Steam loads `localconfig.vdf` at start, keeps it in memory and writes it back every few
+minutes and on quit, without taking any lock, so an edit made while Steam runs is lost.
+`scripts/steam-launch-options.py <localconfig.vdf> <TOKEN> <appid...>` records the request
+beside the config, writes only while the config owner's `steam_osx` is not running, and
+replaces the file with a rename from the same folder, keeping a
+`localconfig.vdf.bridgeplay-<time>.bak` copy. If Steam is running, or starts during the
+rename and may have loaded the old file, it exits with status 3 and keeps the request; the
+next run for that config, or `--resume <localconfig.vdf>`, re-reads the file and applies it
+again if Steam dropped it. `--wait` waits for Steam to quit and does that itself.
+`--print` only reads the config and prints each app's suggested value.
 
 The inherited NotProton README is kept in [UPSTREAM.md](UPSTREAM.md).
