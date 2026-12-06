@@ -1498,7 +1498,7 @@ hwgl_case
 printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
 functions="$functions
-mv() { case \"\$2\" in *.bridgeplay-orig) printf 'a newer wrapper\\n' > \"\$1\" ;; esac; command mv \"\$@\"; }"
+mv() { case \"\$2\" in *.bridgeplay-old.*) printf 'a newer wrapper\\n' > \"\$1\" ;; esac; command mv \"\$@\"; }"
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 functions=$functions_saved
 is "an opengl32.dll changed before it is set aside is staged over" "yes" "$(staged)"
@@ -1575,6 +1575,34 @@ user_conf 'HWGL_SHIM=0'
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 is "a restore killed half way is finished" "a wrapper of its own|no|no" \
 	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")|$(there "$(hwgl_record)")"
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+# Killed while copying the shim in, after the original was set aside.
+rm "$exe_dir/opengl32.dll"
+printf 'MZ th' > "$exe_dir/opengl32.dll.bridgeplay-new.99998"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a copy cut short is removed and the original put back" "a wrapper of its own||no" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(beside_dll)|$(there "$(hwgl_record)")"
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+ln "$exe_dir/opengl32.dll" "$exe_dir/opengl32.dll.bridgeplay-orig"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a player's own link at the backup name, with no record, is left alone" "a wrapper of its own|a wrapper of its own|no" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)|$(hwgl_overridden)"
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+functions="$functions
+$real_place
+hwgl_shim_place() { case \"\$2\" in *.bridgeplay-orig) printf 'MZ a mod' > \"\$2\" ;; esac; real_hwgl_shim_place \"\$@\"; }"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+functions=$functions_saved
+is "a file put at the backup name meanwhile is never replaced" "MZ a mod|a wrapper of its own|no|" \
+	"$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(hwgl_overridden)|$(beside_dll | sed 's/opengl32.dll.bridgeplay-orig //')"
 
 hwgl_case
 printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"

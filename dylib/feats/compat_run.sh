@@ -1872,12 +1872,16 @@ hwgl_shim_take() {
 # Finish what a launch killed mid-move left in $1: a restored backup still linked under its
 # backup name, and copies it set aside or was about to stage.
 hwgl_shim_settle() {
-  if [ -f "$1/opengl32.dll" ] && [ ! -L "$1/opengl32.dll" ] && [ -f "$1/opengl32.dll.bridgeplay-orig" ] \
-    && [ ! -L "$1/opengl32.dll.bridgeplay-orig" ] && [ "$1/opengl32.dll" -ef "$1/opengl32.dll.bridgeplay-orig" ]; then
+  if [ -f "$1/opengl32.dll" ] && [ ! -L "$1/opengl32.dll" ] && [ "$1/opengl32.dll" -ef "$1/opengl32.dll.bridgeplay-orig" ] \
+    && hwgl_shim_backup_matches "$1/opengl32.dll.bridgeplay-orig" "$(sed -n 's/^backup //p' "$2" 2>/dev/null)"; then
     rm -f "$1/opengl32.dll.bridgeplay-orig" 2>> "$log" || return 1
     graphics_log "hwgl-shim: finished putting the opengl32.dll in $1 back"
   fi
-  for left in "$1"/opengl32.dll.bridgeplay-old.* "$1"/opengl32.dll.bridgeplay-new.*; do
+  # Only ever a copy of the shim, possibly cut short.
+  for left in "$1"/opengl32.dll.bridgeplay-new.*; do
+    [ ! -f "$left" ] || [ -L "$left" ] || rm -f "$left" 2>> "$log" || return 1
+  done
+  for left in "$1"/opengl32.dll.bridgeplay-old.*; do
     [ -e "$left" ] || [ -L "$left" ] || continue
     left_status=0
     hwgl_shim_copy "$left" "$2" || left_status=$?
@@ -2039,9 +2043,22 @@ $hwgl_sum"; then
     fi
   fi
   if [ "$move_original" = 1 ]; then
-    if [ -e "$saved" ] || [ -L "$saved" ] || ! mv "$target" "$saved" 2>> "$log"; then
+    # One rename takes the file; the link then refuses anything put at the backup name.
+    held="$target.bridgeplay-old.$$"
+    if [ -e "$held" ] || [ -L "$held" ] || ! mv "$target" "$held" 2>> "$log"; then
       graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
       hwgl_shim_unrecord
+      return 1
+    fi
+    if ! hwgl_shim_place "$held" "$saved"; then
+      graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
+      if hwgl_shim_place "$held" "$target"; then
+        original_sum=""
+        hwgl_shim_unrecord
+      else
+        # The record stays so the next launch puts it back.
+        graphics_log "hwgl-shim: the opengl32.dll in $dir is kept as ${held##*/}"
+      fi
       return 1
     fi
     # The file moved may have changed after it was hashed: record the one set aside.
