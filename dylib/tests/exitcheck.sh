@@ -334,6 +334,14 @@ if [ -n "$handoff_at" ] && [ -n "$start_at" ] && [ "$handoff_at" -lt "$start_at"
 else
 	bad "a game launch keeps the abort report until the game starts" "the HWGL cleanup trap just before launch_step start" "$handoff_at, $start_at"
 fi
+# A hwgl_mark from the environment (a launch option, say) must never reach rm in the traps.
+mark_at=$(at '^hwgl_mark=""$')
+early_trap_at=$(at '^trap report_early_exit EXIT$')
+victim="$work/a player's file"
+: > "$victim"
+(export hwgl_mark="$victim"; eval "$(sed -n "${mark_at:-0}p" "$SRC")"; hwgl_shim_release)
+is "an inherited hwgl_mark is cleared before the exit trap is set, and never removed" "yes|yes" \
+	"$([ -n "$mark_at" ] && [ -n "$early_trap_at" ] && [ "$mark_at" -lt "$early_trap_at" ] && echo yes)|$([ -e "$victim" ] && echo yes)"
 for code in anticheat_blocked rosetta_missing engine_missing engine_unsupported; do
 	if grep -q "np_outcome=$code" "$SRC"; then ok "$code is set before its exit"; else bad "$code is set before its exit" "np_outcome=$code" "none"; fi
 done
