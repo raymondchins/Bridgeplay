@@ -473,6 +473,22 @@ struct SteamInstallerTests {
         #expect(try FileManager.default.destinationOfSymbolicLink(atPath: executableDirectory.path) == outside.path)
     }
 
+    @Test("Staged signing works when Steam's owner cannot write to the parent folder")
+    func stagedSigningWithReadOnlyParent() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let parent = fixture.app.deletingLastPathComponent()
+        try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: parent.path)
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: parent.path) }
+
+        _ = try install(fixture)
+
+        #expect(SteamBundle.currentInsert(at: fixture.plist) == fixture.deployedDylib.path)
+        let verified = try Shell.run("/usr/bin/codesign", ["--verify", "--strict", fixture.app.path])
+        #expect(verified.succeeded, "\(verified.stderr)")
+    }
+
     @Test("A revert that also failed names the install step once")
     func revertFailureSaysTheStepOnce() {
         let signing = StepFailure(step: SteamInstaller.step, detail: "x could not be signed.", retryable: true)

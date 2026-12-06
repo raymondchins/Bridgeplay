@@ -519,19 +519,26 @@ enum SteamInstaller {
         let files = FileManager.default
         let app = app.resolvingSymlinksInPath()
         let folder = app.deletingLastPathComponent()
-        let work = folder.appending(path: ".bridgeplay-signing-\(UUID())")
-        let candidate = work.appending(path: app.lastPathComponent)
+        let publishBundle = access(folder.path, W_OK) == 0
         let signedFiles = ["Contents/Info.plist", "Contents/MacOS/steam_osx", "Contents/_CodeSignature/CodeResources",
                            "Contents/MacOS/\(SupportPaths.dylibName)"]
         let checkFiles = signedFiles.map { app.appending(path: $0) }
         guard steamClosed() else { throw ClientStarted() }
         let original = checkFiles.map(Digest.sha256IfPresent)
-        try WriteRefused.catching(folder) {
-            try files.createDirectory(at: work, withIntermediateDirectories: false,
-                                      attributes: [.posixPermissions: 0o700])
+        let work: URL
+        if publishBundle {
+            work = folder.appending(path: ".bridgeplay-signing-\(UUID())")
+            try WriteRefused.catching(folder) {
+                try files.createDirectory(at: work, withIntermediateDirectories: false,
+                                          attributes: [.posixPermissions: 0o700])
+            }
+        } else {
+            work = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
+                                 appropriateFor: app, create: true)
         }
         var keepOriginal = false
         defer { if !keepOriginal { try? files.removeItem(at: work) } }
+        let candidate = work.appending(path: app.lastPathComponent)
         try files.copyItem(at: app, to: candidate)
         let signedPaths = signedFiles + ["Contents/MacOS", "Contents/_CodeSignature", "Contents/CodeResources"]
         let candidatePaths = signedPaths.map { candidate.appending(path: $0) }
@@ -542,24 +549,27 @@ enum SteamInstaller {
         try signCandidate(candidate)
         guard steamClosed(), checkFiles.map(Digest.sha256IfPresent) == original else { throw ClientStarted() }
 
-        if renamex_np(candidate.path, app.path, UInt32(RENAME_SWAP)) == 0 { return }
+        // An owner without parent-folder write access can still publish the signed Contents.
+        let live = publishBundle ? app : app.appending(path: "Contents")
+        let staged = publishBundle ? candidate : candidate.appending(path: "Contents")
+        if renamex_np(staged.path, live.path, UInt32(RENAME_SWAP)) == 0 { return }
         let swapError = errno
         guard swapError == ENOTSUP || swapError == EINVAL else {
-            throw WriteRefused(path: app.path, errno: swapError)
+            throw WriteRefused(path: live.path, errno: swapError)
         }
 
         // Volumes without swap support still publish a complete signed bundle by renaming.
         let saved = work.appending(path: "original")
         guard steamClosed() else { throw ClientStarted() }
-        try WriteRefused.catching(app) { try files.moveItem(at: app, to: saved) }
+        try WriteRefused.catching(live) { try files.moveItem(at: live, to: saved) }
         do {
-            try WriteRefused.catching(app) { try files.moveItem(at: candidate, to: app) }
+            try WriteRefused.catching(live) { try files.moveItem(at: staged, to: live) }
         } catch {
             do {
-                try WriteRefused.catching(app) { try files.moveItem(at: saved, to: app) }
+                try WriteRefused.catching(live) { try files.moveItem(at: saved, to: live) }
             } catch let revertFailure {
                 keepOriginal = true
-                AppLog.note("install: Steam's original bundle was kept at \(saved.path)")
+                AppLog.note("install: Steam's original files were kept at \(saved.path)")
                 throw revertFailed(error, revertFailure)
             }
             throw error
