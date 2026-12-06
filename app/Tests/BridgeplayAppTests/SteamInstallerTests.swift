@@ -597,9 +597,12 @@ struct SteamInstallerTests {
         let changed = fixture.app.appending(path: "Contents/updated-by-steam")
         var checks = 0
         #expect(throws: StepFailure.self) {
-            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { checks += 1; return checks < 3 }) { _ in
-                try Data("update".utf8).write(to: changed)
-            }
+            // Written after the pre-exchange check, so only the swap shows it.
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: {
+                checks += 1
+                if checks == 2 { try? Data("update".utf8).write(to: changed) }
+                return checks < 3
+            }) { _ in }
         }
         let folder = fixture.app.deletingLastPathComponent()
         let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains("-kept-") }
@@ -607,6 +610,42 @@ struct SteamInstallerTests {
         let keptUpdate = folder.appending(path: kept.first ?? "none").appending(path: fixture.app.lastPathComponent)
             .appending(path: "Contents/updated-by-steam")
         #expect(try String(contentsOf: keptUpdate, encoding: .utf8) == "update")
+    }
+
+    @Test("A Steam that changed while the copy was signed is left live, with nothing displaced")
+    func changeBeforeExchangeIsCaughtFirst() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let changed = fixture.app.appending(path: "Contents/updated-by-steam")
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { candidate in
+                try Data("new".utf8).write(to: candidate.appending(path: "Contents/Resources/bridgeplay-publish-test"))
+                try Data("update".utf8).write(to: changed)
+            }
+        }
+        #expect(try String(contentsOf: changed, encoding: .utf8) == "update")
+        #expect(!FileManager.default.fileExists(atPath: fixture.app.appending(path: "Contents/Resources/bridgeplay-publish-test").path))
+        let folder = fixture.app.deletingLastPathComponent()
+        #expect(try !FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.contains("-kept-") })
+    }
+
+    @Test("A leftover whose journal can't be looked up is kept, not deleted")
+    func unsearchableLeftoverIsKept() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let folder = fixture.app.deletingLastPathComponent()
+        let staging = folder.appending(path: BundlePublisher.stagingName(for: fixture.app.lastPathComponent))
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: fixture.app, to: staging.appending(path: fixture.app.lastPathComponent))
+        try Data("{}".utf8).write(to: staging.appending(path: "journal.json"))
+        // Without search permission the journal lookup fails with EACCES, not ENOENT.
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: staging.path)
+        try BundlePublisher.removeStaleStaging(of: fixture.app, keepIn: fixture.support)
+        let kept = try #require(try FileManager.default.contentsOfDirectory(atPath: folder.path).first { $0.contains("-kept-") })
+        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: folder.appending(path: kept).path)
+        #expect(FileManager.default.fileExists(atPath: folder.appending(path: kept).appending(path: "journal.json").path))
     }
 
     @Test("A crash after the exchange leaves a staging folder the next run clears or keeps by its journal")
@@ -646,11 +685,10 @@ struct SteamInstallerTests {
         #expect(throws: StepFailure.self) {
             try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: {
                 checks += 1
+                if checks == 2 { try? Data("first".utf8).write(to: fixture.app.appending(path: "Contents/first-change")) }
                 if checks == 3 { try? Data("second".utf8).write(to: fixture.app.appending(path: "Contents/second-change")) }
                 return true
-            }) { _ in
-                try Data("first".utf8).write(to: fixture.app.appending(path: "Contents/first-change"))
-            }
+            }) { _ in }
         }
         let folder = fixture.app.deletingLastPathComponent()
         let kept = try #require(try FileManager.default.contentsOfDirectory(atPath: folder.path).first { $0.contains("-kept-") })

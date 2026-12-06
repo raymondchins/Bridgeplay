@@ -90,7 +90,14 @@ enum BundlePublisher {
             }
             let journalFile = work.appending(path: journalName)
             var journalInfo = stat()
-            if fstatat(AT_FDCWD, journalFile.path, &journalInfo, AT_SYMLINK_NOFOLLOW) == 0 {
+            let journalFound = fstatat(AT_FDCWD, journalFile.path, &journalInfo, AT_SYMLINK_NOFOLLOW) == 0
+            // Only a journal that is certainly absent lets the folder go: any other lookup error
+            // may hide one that names a displaced Steam.
+            guard journalFound || errno == ENOENT else {
+                keepAside(work, in: keepIn)
+                return
+            }
+            if journalFound {
                 // A journal that can't be read can't vouch for what was displaced.
                 guard let data = try? Data(contentsOf: journalFile),
                       let journal = try? JSONDecoder().decode(Journal.self, from: data) else {
@@ -175,7 +182,7 @@ enum BundlePublisher {
         // Steam as it is, owners included; the clone has this account's, so it is compared
         // without them.
         let before = try fingerprints(liveUnit)
-        if clonefileat(parent, name, stage, name, UInt32(CLONE_NOFOLLOW)) != 0 {
+        if clonefileat(parent, name, stage, name, UInt32(CLONE_NOFOLLOW | CLONE_ACL)) != 0 {
             let cloneError = errno
             guard cloneError == ENOTSUP || cloneError == EXDEV else {
                 throw WriteRefused(path: app.path, errno: cloneError)
@@ -197,6 +204,8 @@ enum BundlePublisher {
         try prepare(candidate)
         let journal = Journal(original: original, candidate: try fingerprint(stagedUnit))
         try atomicReplace(work.appending(path: journalName), with: JSONEncoder().encode(journal), step: SteamInstaller.step)
+        // An update that finished while the copy was signed is caught before it is displaced.
+        guard try fingerprint(liveUnit) == original else { throw changed }
         guard steamClosed() else { throw SteamInstaller.ClientStarted() }
         guard liveIsSteam() else { throw changed }
 

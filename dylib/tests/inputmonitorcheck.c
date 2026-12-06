@@ -123,7 +123,12 @@ int main(void) {
 
     fclose(np_log_file);
     np_log_file = NULL;
-    char *log = (char *)np_read_whole_file(logpath, &(size_t){0});
+    size_t log_len = 0;
+    uint8_t *raw = np_read_whole_file(logpath, &log_len);
+    // np_read_whole_file adds no terminator, and log_lines searches with strstr.
+    char *log = raw ? calloc(log_len + 1, 1) : NULL;
+    if (log) memcpy(log, raw, log_len);
+    free(raw);
     // Runs above: granted, granted, unknown>denied>granted, denied>granted, granted>denied, publish granted.
     CHECK("one log line per change", log
           && log_lines(log, "input monitoring: granted") == 6
