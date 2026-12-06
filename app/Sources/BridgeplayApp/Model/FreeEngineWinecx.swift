@@ -101,7 +101,7 @@ struct WinecxRelease: Sendable {
     let ntdllPatches: [NtdllPatch]
 
     // The app's own files, every category above.
-    var bundled: [WinecxBundledFile] { gamepad + network + nvidia + audio + d3dx + loader + rockstar + hwgl + dxmt }
+    var bundled: [WinecxBundledFile] { gamepad + network + nvidia + audio + d3dx + loader + rockstar + hwgl + dxmt + int2e }
 }
 
 enum FreeEngineWinecx {
@@ -492,6 +492,7 @@ enum FreeEngineWinecx {
         ],
         rockstar: v1117.rockstar,
         dxmt: v1117.dxmt,
+        hwgl: [],
         int2e: v1117.int2e,
         runner: RunnerBuild(
             bundleVersion: "winecx-11.23",
