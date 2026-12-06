@@ -119,6 +119,7 @@ struct SteamInstallerTests {
         verifyRunner: (RunnerBuild, URL) throws -> Void = { _, _ in },
         register: SteamInstaller.BundleRegistrar? = nil,
         onInputReset: ([String]) -> Void = { _ in },
+        swapSupported: Bool = true,
         recordSignature: (String?) -> Void = { _ in }
     ) throws -> InstallOutcome {
         let outcome = try SteamInstaller.run(
@@ -152,6 +153,7 @@ struct SteamInstallerTests {
             register: register ?? { calls.register($0) },
             resetInputAccess: { services in calls.resetInputAccess(); return refusedResets.filter(services.contains) },
             onInputReset: onInputReset,
+            swapSupported: { _ in swapSupported },
             // Ad hoc, as on a Mac without the identity: this one's keychain stays out of tests.
             signingIdentity: { nil },
             recordSignature: recordSignature
@@ -548,6 +550,94 @@ struct SteamInstallerTests {
             }
         }
         #expect(try String(contentsOf: changed, encoding: .utf8) == "changed")
+        #expect(SteamBundle.currentInsert(at: fixture.plist) == nil, "the signed candidate stayed in place")
+        #expect(!FileManager.default.fileExists(atPath: fixture.app.deletingLastPathComponent()
+            .appending(path: BundlePublisher.stagingName(for: fixture.app.lastPathComponent)).path))
+    }
+
+    @Test("A volume without directory exchange is refused before Steam is copied or signed")
+    func volumeWithoutSwapIsRefusedFirst() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let before = try BundlePublisher.fingerprint(fixture.app)
+        #expect(throws: BundlePublisher.Unsupported.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }, swapSupported: { _ in false }) { _ in
+                Issue.record("signed a copy on a volume that can't publish it")
+            }
+        }
+        #expect(try BundlePublisher.fingerprint(fixture.app) == before)
+        let left = try FileManager.default.contentsOfDirectory(atPath: fixture.app.deletingLastPathComponent().path)
+        #expect(!left.contains { $0.hasPrefix(".bridgeplay-signing") })
+    }
+
+    @Test("An install on a volume without directory exchange stops before Steam is asked to quit")
+    func installRefusesNonAtomicVolumeBeforeStopping() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let before = try BundlePublisher.fingerprint(fixture.app)
+        let calls = Calls()
+        #expect(throws: BundlePublisher.Unsupported.self) {
+            try install(fixture, calls: calls, recordBuild: false, swapSupported: false)
+        }
+        #expect(calls.stops == 0)
+        #expect(try BundlePublisher.fingerprint(fixture.app) == before)
+    }
+
+    @Test("The volume probe sees directory exchange on the scratch volume")
+    func scratchVolumeSupportsSwap() throws {
+        #expect(BundlePublisher.swapSupported(URL.temporaryDirectory))
+    }
+
+    // Point BRIDGEPLAY_NON_APFS_DIR at a folder on an HFS+ or exFAT volume, for example a
+    // mounted `hdiutil create -fs HFS+` image: the install must stop with Steam untouched.
+    @Test("A real non-APFS volume refuses the install and keeps Steam as it was",
+          .enabled(if: ProcessInfo.processInfo.environment["BRIDGEPLAY_NON_APFS_DIR"] != nil))
+    func realNonAPFSVolume() async throws {
+        let root = URL(filePath: try #require(ProcessInfo.processInfo.environment["BRIDGEPLAY_NON_APFS_DIR"]))
+        #expect(!BundlePublisher.swapSupported(root))
+        let work = root.appending(path: "np-install-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let before = try BundlePublisher.fingerprint(fixture.app)
+        #expect(throws: BundlePublisher.Unsupported.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { _ in
+                Issue.record("signed a copy on a volume that can't publish it")
+            }
+        }
+        #expect(try BundlePublisher.fingerprint(fixture.app) == before)
+    }
+
+    @Test("A staging folder left by a crash is removed by the next install")
+    func staleStagingIsRemoved() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let stale = fixture.app.deletingLastPathComponent()
+            .appending(path: BundlePublisher.stagingName(for: fixture.app.lastPathComponent))
+        try FileManager.default.createDirectory(at: stale.appending(path: "Steam.app/Contents"), withIntermediateDirectories: true)
+
+        _ = try install(fixture)
+
+        #expect(!FileManager.default.fileExists(atPath: stale.path))
+        #expect(SteamBundle.currentInsert(at: fixture.plist) == fixture.deployedDylib.path)
+        #expect(SteamInstaller.sealIsIntact(fixture.app))
+    }
+
+    @Test("A published bundle replaces Steam whole and leaves no staging behind")
+    func publishLeavesNoStaging() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let marker = "Contents/Resources/bridgeplay-publish-test"
+        try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { candidate in
+            try Data("new".utf8).write(to: candidate.appending(path: marker))
+        }
+        #expect(try String(contentsOf: fixture.app.appending(path: marker), encoding: .utf8) == "new")
+        let left = try FileManager.default.contentsOfDirectory(atPath: fixture.app.deletingLastPathComponent().path)
+        #expect(!left.contains { $0.hasPrefix(".bridgeplay-signing") })
     }
 
     @Test("A revert that also failed names the install step once")

@@ -111,6 +111,7 @@ enum SteamInstaller {
         register: BundleRegistrar = { SteamBundle.register($0) },
         resetInputAccess: ([String]) -> [String] = resetInputAccess,
         onInputReset: ([String]) -> Void = { _ in },
+        swapSupported: (URL) -> Bool = BundlePublisher.swapSupported,
         // Tests pass { nil }: the real identity's keychain asks the user for each new test build.
         signingIdentity: () -> LocalSigning.Identity? = SteamInstaller.signingIdentity,
         // Gets Steam's designated requirement after Bridgeplay signed it (the Status page's ad hoc flag).
@@ -127,6 +128,7 @@ enum SteamInstaller {
         let installationLock = holdingInstallationLock
             ? nil : try DeploymentContent.acquireInstallationLock(in: lockFolder, steamFolder: app.deletingLastPathComponent())
         defer { installationLock?.release() }
+        try? BundlePublisher.removeStaleStaging(of: app)
         try assertBundleIsPresent(app)
         try assertInsertIsDeployedOrAbsent(at: plist, dylib: dylib)
         guard let dylibHashes = try MachOBuild.hashesIgnoringSignature(of: payload.dylib) else {
@@ -177,6 +179,10 @@ enum SteamInstaller {
         let identity = signingIdentity()
         let patching = try needsPatching(plist: plist, dylib: dylib, shipping: payload.dylib, app: app,
                                          identity: unattended ? nil : identity, onBrokenSeal: { sealWarning = $0 })
+        // Refused before Steam is stopped: it can only be replaced by an atomic exchange.
+        if patching, !swapSupported(app.resolvingSymlinksInPath().deletingLastPathComponent()) {
+            throw BundlePublisher.Unsupported()
+        }
         let prompts = LocalSigning.promptsAllowed()
         let allowAdHoc = prompts && !unattended
         if unattended { LocalSigning.allowPrompts(false) }
@@ -255,7 +261,7 @@ enum SteamInstaller {
                 let priorRequirement = designatedRequirement(of: app)
                 if account.observed == nil { account.observed = priorRequirement }
                 do {
-                    try replaceWithSignedBundle(app, steamClosed: steamClosed) { candidate in
+                    try replaceWithSignedBundle(app, steamClosed: steamClosed, swapSupported: swapSupported) { candidate in
                         let stagedDylib = SupportPaths.Steam.deployedDylib(inBundle: candidate)
                         report(.copyingDylib)
                         try install(payload.dylib, at: stagedDylib)
@@ -596,70 +602,22 @@ enum SteamInstaller {
         }
     }
 
+    // Signs a staged copy of Steam and publishes it in one exchange (BundlePublisher).
     static func replaceWithSignedBundle(
         _ app: URL, steamClosed: () -> Bool,
+        swapSupported: (URL) -> Bool = BundlePublisher.swapSupported,
         _ signCandidate: (URL) throws -> Void
     ) throws {
-        let files = FileManager.default
-        let app = app.resolvingSymlinksInPath()
-        let folder = app.deletingLastPathComponent()
-        let publishBundle = access(folder.path, W_OK) == 0
-        let signedFiles = ["Contents/Info.plist", "Contents/MacOS/steam_osx", "Contents/_CodeSignature/CodeResources",
-                           "Contents/MacOS/\(SupportPaths.dylibName)"]
-        guard steamClosed() else { throw ClientStarted() }
-        let original = try bundleFingerprint(app)
-        let work: URL
-        if publishBundle {
-            work = folder.appending(path: ".bridgeplay-signing-\(UUID())")
-            try WriteRefused.catching(folder) {
-                try files.createDirectory(at: work, withIntermediateDirectories: false,
-                                          attributes: [.posixPermissions: 0o700])
+        let signedPaths = ["Contents/Info.plist", "Contents/MacOS/steam_osx", "Contents/_CodeSignature/CodeResources",
+                           "Contents/MacOS/\(SupportPaths.dylibName)",
+                           "Contents/MacOS", "Contents/_CodeSignature", "Contents/CodeResources"]
+        try BundlePublisher.publish(app, steamClosed: steamClosed, swapSupported: swapSupported, check: { candidate in
+            let paths = signedPaths.map { candidate.appending(path: $0) }
+                + [Bundle(url: candidate)?.executableURL].compactMap { $0 }
+            guard paths.allSatisfy({ $0.resolvingSymlinksInPath().path.hasPrefix(candidate.path + "/") }) else {
+                throw StepFailure(step: step, detail: String(localized: "Steam contains a signing path outside its application bundle. Repair or reinstall Steam before trying again."))
             }
-        } else {
-            work = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
-                                 appropriateFor: app, create: true)
-        }
-        defer { try? files.removeItem(at: work) }
-        let candidate = work.appending(path: app.lastPathComponent)
-        try files.copyItem(at: app, to: candidate)
-        let signedPaths = signedFiles + ["Contents/MacOS", "Contents/_CodeSignature", "Contents/CodeResources"]
-        let candidatePaths = signedPaths.map { candidate.appending(path: $0) }
-            + [Bundle(url: candidate)?.executableURL].compactMap { $0 }
-        guard candidatePaths.allSatisfy({ $0.resolvingSymlinksInPath().path.hasPrefix(candidate.path + "/") }) else {
-            throw StepFailure(step: step, detail: String(localized: "Steam contains a signing path outside its application bundle. Repair or reinstall Steam before trying again."))
-        }
-        try signCandidate(candidate)
-        guard try bundleFingerprint(app) == original else {
-            throw StepFailure(step: step, detail: String(localized: "Steam’s bundle changed while Bridgeplay was preparing the update."), retryable: true)
-        }
-        guard steamClosed() else { throw ClientStarted() }
-
-        // An owner without parent-folder write access can still publish the signed Contents.
-        let live = publishBundle ? app : app.appending(path: "Contents")
-        let staged = publishBundle ? candidate : candidate.appending(path: "Contents")
-        if renamex_np(staged.path, live.path, UInt32(RENAME_SWAP)) == 0 { return }
-        let swapError = errno
-        if swapError == ENOTSUP || swapError == EINVAL {
-            throw StepFailure(step: step, detail: String(localized: "Steam is on a volume that cannot safely replace its signed bundle. Move Steam to a volume that supports atomic directory exchange."))
-        }
-        throw WriteRefused(path: live.path, errno: swapError)
-    }
-
-    private static func bundleFingerprint(_ app: URL) throws -> [String: String] {
-        let files = FileManager.default
-        guard let entries = files.enumerator(atPath: app.path) else { throw ClientStarted() }
-        var fingerprint: [String: String] = [:]
-        for case let path as String in entries {
-            let url = app.appending(path: path)
-            let attributes = try files.attributesOfItem(atPath: url.path)
-            switch attributes[.type] as? FileAttributeType {
-            case .typeRegular: fingerprint[path] = try Digest.sha256(of: url)
-            case .typeSymbolicLink: fingerprint[path] = try files.destinationOfSymbolicLink(atPath: url.path)
-            case .typeDirectory: fingerprint[path] = "/"
-            default: throw ClientStarted()
-            }
-        }
-        return fingerprint
+        }, signCandidate)
     }
 
     static let retryPause: TimeInterval = 2
