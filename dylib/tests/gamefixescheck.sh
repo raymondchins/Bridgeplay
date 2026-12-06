@@ -1619,7 +1619,7 @@ user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
 (functions="$functions
 $real_place
 mv() { case \"\$2\" in *.bridgeplay-old.*) printf 'a newer wrapper\\n' > \"\$1\" ;; esac; command mv \"\$@\"; }
-hwgl_shim_place() { real_hwgl_shim_place \"\$@\" || return; case \"\$2\" in *.bridgeplay-orig) perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$ ;; esac; }"
+hwgl_shim_place() { real_hwgl_shim_place \"\$@\" || return; case \"\$2\" in *.bridgeplay-orig) perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$ ;; esac; }" \
 	hwgl_launch waitforexitandrun "$case_dir/game/game.exe") > /dev/null 2>&1 || true
 user_conf 'HWGL_SHIM=0'
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
