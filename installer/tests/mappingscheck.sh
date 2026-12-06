@@ -13,7 +13,7 @@ is() { # is <what> <expected> <actual>
 }
 cut_block() { from="$1" to="$2" awk 'BEGIN { from = ENVIRON["from"]; to = ENVIRON["to"] } $0 ~ from { on = 1 } on { print } on && $0 ~ to { exit }' "$SRC"; }
 cut_block '^merge_mappings\(\) \{' '^\}$' >"$work/block.sh"
-cut_block "^# The user's own controller mappings" '^fi$' >>"$work/block.sh"
+cut_block "^[[:space:]]*# The user's own controller mappings" '^[[:space:]]*fi$' >>"$work/block.sh"
 [ "$(grep -c . "$work/block.sh")" -gt 5 ] || { echo "FAIL: no mappings block in $SRC" >&2; exit 1; }
 
 here="$work/here"

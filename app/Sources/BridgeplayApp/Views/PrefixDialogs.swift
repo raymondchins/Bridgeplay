@@ -32,13 +32,10 @@ struct PrefixDialogs: ViewModifier {
                 isPresented: asking { if case .rebuild = $0 { true } else { false } },
                 titleVisibility: .visible
             ) {
-                Button(PrefixPrompt.rebuildWithBackupButton(rebuilding)) {
+                Button(PrefixPrompt.rebuildButton(rebuilding)) {
                     model.confirmRebuild()
                 }
                 .keyboardShortcut(.defaultAction)
-                Button(PrefixPrompt.rebuildWithoutBackupButton(rebuilding)) {
-                    model.confirmRebuild(keepBackup: false)
-                }
                 Button("Cancel", role: .cancel) { model.pendingConfirmation = nil }
             } message: {
                 Text(PrefixPrompt.rebuildMessage())

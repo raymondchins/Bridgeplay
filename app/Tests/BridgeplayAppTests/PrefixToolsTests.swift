@@ -646,6 +646,7 @@ struct PrefixToolsTests {
         }
     }
 
+    // An older run script may still pass discard-backup; the request is the same either way.
     @Test("Steam rebuild requests use the exact selected tool and library", arguments: [true, false])
     func steamRebuildRequest(keepBackup: Bool) throws {
         let (dir, _, prefix) = try usedPrefixAndRunner()
@@ -657,7 +658,6 @@ struct PrefixToolsTests {
         let request = try RebuildPrefixCommand.request(args, tools: [other, selected])
         #expect(request.prefix.root == prefix.root)
         #expect(request.tool == selected)
-        #expect(request.keepBackup == keepBackup)
         for index in 0..<args.count {
             var invalid = args
             invalid[index] = "invalid"
@@ -668,8 +668,8 @@ struct PrefixToolsTests {
         #expect(throws: StepFailure.self) { try RebuildPrefixCommand.request(args, tools: []) }
     }
 
-    @Test("A selected-tool rebuild preserves saves and records the selected build", arguments: [true, false])
-    func steamRebuildSelectedTool(keepBackup: Bool) throws {
+    @Test("A selected-tool rebuild preserves saves, keeps the old prefix and records the selected build")
+    func steamRebuildSelectedTool() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
@@ -679,17 +679,17 @@ struct PrefixToolsTests {
         try FileManager.default.moveItem(at: runner, to: target)
         let claim = try #require(PrefixStore.claim(prefix))
         #expect(throws: StepFailure.self) {
-            try PrefixTools.recreate(prefix, as: tool, runners: runners, keepBackup: keepBackup)
+            try PrefixTools.recreate(prefix, as: tool, runners: runners)
         }
         #expect(PrefixTools.buildRecord(of: prefix) == nil)
         #expect(PrefixStore.backups(of: prefix).isEmpty)
         claim.release()
         var phases: [RebuildPhase] = []
         let backup = try PrefixTools.recreate(
-            prefix, as: tool, runners: runners, keepBackup: keepBackup, progress: { phases.append($0) })
+            prefix, as: tool, runners: runners, progress: { phases.append($0) })
         #expect(phases == [.settingUp, .copying, .finishing])
-        #expect((backup != nil) == keepBackup)
-        #expect(PrefixStore.backups(of: prefix).count == (keepBackup ? 1 : 0))
+        #expect(backup != nil)
+        #expect(PrefixStore.backups(of: prefix).count == 1)
         #expect(PrefixTools.buildRecord(of: prefix)?.build == tool.build)
         let save = prefix.pfx.appending(path: "drive_c/users/steamuser/AppData/Roaming/game/save.dat")
         #expect(try String(contentsOf: save, encoding: .utf8) == "save")
@@ -1014,7 +1014,7 @@ struct PrefixToolsTests {
         }
         try fm.createSymbolicLink(at: users.appending(path: "\(user)/Documents"), withDestinationURL: home)
 
-        try PrefixTools.recreate(prefix, runner: runner, keepBackup: false)
+        try PrefixTools.recreate(prefix, runner: runner)
 
         #expect(try fm.destinationOfSymbolicLink(
             atPath: users.appending(path: user).path(percentEncoded: false)) == "steamuser")
@@ -1046,7 +1046,7 @@ struct PrefixToolsTests {
         try fm.createDirectory(at: save.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("mine".utf8).write(to: save)
 
-        try PrefixTools.recreate(prefix, runner: runner, keepBackup: false)
+        try PrefixTools.recreate(prefix, runner: runner)
 
         #expect((try? users.appending(path: user).resourceValues(forKeys: [.isSymbolicLinkKey]))?
             .isSymbolicLink == false)
@@ -1101,7 +1101,7 @@ struct PrefixToolsTests {
             try Data(text.utf8).write(to: file)
         }
 
-        try PrefixTools.recreate(prefix, runner: runner, keepBackup: false)
+        try PrefixTools.recreate(prefix, runner: runner)
 
         let roaming = users.appending(path: "steamuser/AppData/Roaming")
         func text(_ path: String) -> String? {
@@ -1135,7 +1135,7 @@ struct PrefixToolsTests {
             try Data(text.utf8).write(to: file)
         }
 
-        try PrefixTools.recreate(prefix, runner: runner, keepBackup: false)
+        try PrefixTools.recreate(prefix, runner: runner)
 
         let roaming = users.appending(path: "steamuser/AppData/Roaming")
         let kept = try fm.contentsOfDirectory(at: roaming, includingPropertiesForKeys: nil)
@@ -1162,7 +1162,7 @@ struct PrefixToolsTests {
             try Data(text.utf8).write(to: file)
         }
 
-        try PrefixTools.recreate(prefix, runner: runner, keepBackup: false)
+        try PrefixTools.recreate(prefix, runner: runner)
 
         let roaming = users.appending(path: "steamuser/AppData/Roaming")
         let kept = try fm.contentsOfDirectory(at: roaming, includingPropertiesForKeys: nil)
@@ -1188,7 +1188,7 @@ struct PrefixToolsTests {
         try Data("mine".utf8).write(to: data.appending(path: "save.ini"))
         try Data("template".utf8).write(to: data.appending(path: "same.ini"))
 
-        try PrefixTools.recreate(prefix, runner: runner, keepBackup: false)
+        try PrefixTools.recreate(prefix, runner: runner)
 
         func text(_ name: String) -> String? {
             try? String(contentsOf: data.appending(path: name), encoding: .utf8)
@@ -1217,7 +1217,7 @@ struct PrefixToolsTests {
         try Data("mine".utf8).write(to: game.appending(path: "x.dll"))
 
         for round in 0..<5 {
-            try PrefixTools.recreate(prefix, runner: engines[round % 2], keepBackup: false)
+            try PrefixTools.recreate(prefix, runner: engines[round % 2])
         }
 
         var kept: [String: String] = [:]
@@ -1285,7 +1285,7 @@ struct PrefixToolsTests {
         try Data("save".utf8).write(to: save)
 
         #expect(throws: StepFailure.self) {
-            try PrefixTools.recreate(prefix, runner: runner, keepBackup: false)
+            try PrefixTools.recreate(prefix, runner: runner)
         }
         #expect(fm.fileExists(atPath: save.path(percentEncoded: false)))
     }
@@ -1329,7 +1329,7 @@ struct PrefixToolsTests {
 
         let start = Date.now
         #expect(throws: (any Error).self) {
-            try PrefixTools.recreate(prefix, runner: runner, keepBackup: false, wineTimeout: .seconds(1))
+            try PrefixTools.recreate(prefix, runner: runner, wineTimeout: .seconds(1))
         }
         #expect(Date.now.timeIntervalSince(start) < 10)
         #expect(fm.fileExists(atPath: prefix.pfx.appending(path: "user.reg").path(percentEncoded: false)))
@@ -1661,9 +1661,9 @@ struct PrefixToolsTests {
         #expect(PrefixStore.backups(of: prefix).isEmpty)
     }
 
-    // Ubisoft Connect keeps saves under Program Files (x86), and the discard path deleted them.
-    @Test("A discard rebuild carries Program Files and ProgramData, fresh files win")
-    func discardRebuildCarriesProgramFiles() throws {
+    // Ubisoft Connect keeps saves under Program Files (x86), and an old discard path deleted them.
+    @Test("A rebuild carries Program Files and ProgramData, fresh files win, the old prefix stays")
+    func rebuildCarriesProgramFiles() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appending(path: "np-progfiles-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: dir) }
@@ -1687,7 +1687,9 @@ struct PrefixToolsTests {
             printf fresh > "$WINEPREFIX/drive_c/ProgramData/Shared/both.ini"
             """)
 
-        #expect(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false) == nil)
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner))
+        #expect(try String(contentsOf: backup.appending(path: "drive_c/ProgramData/Shared/both.ini"),
+                           encoding: .utf8) == "old")
 
         func text(_ path: String) -> String? {
             try? String(contentsOf: prefix.pfx.appending(path: "drive_c/\(path)"), encoding: .utf8)
@@ -1696,11 +1698,11 @@ struct PrefixToolsTests {
         #expect(text("ProgramData/Foo/x.dat") == "foo")
         #expect(text("ProgramData/Shared/both.ini") == "fresh")
         #expect(text("windows/system32/ntdll.dll") == "fresh")
-        #expect(PrefixStore.backups(of: prefix).isEmpty)
+        #expect(PrefixStore.backups(of: prefix).count == 1)
     }
 
-    @Test("A discard rebuild keeps the old prefix when Program Files cannot be carried")
-    func discardRebuildKeepsBackupOnMiss() throws {
+    @Test("A rebuild keeps the old prefix when Program Files cannot be carried")
+    func rebuildKeepsBackupOnMiss() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appending(path: "np-progfiles-miss-\(UUID().uuidString)")
         defer { try? fm.removeItem(at: dir) }
@@ -1716,10 +1718,96 @@ struct PrefixToolsTests {
         }
 
         let kept = try #require(try PrefixTools.recreate(
-            prefix, runner: try fakeRunner(in: dir, home: home), keepBackup: false))
+            prefix, runner: try fakeRunner(in: dir, home: home)))
         #expect(PrefixStore.backups(of: prefix).count == 1)
         #expect(fm.fileExists(atPath: kept.appending(path: "drive_c/Program Files/redist/thing.dll")
             .path(percentEncoded: false)))
+    }
+
+    // Option A: nothing is deleted by a rebuild. A save linked out of the prefix, and a pfx
+    // that is itself a link, stay exactly where they were, and Backups holds the old entry.
+    @Test("A rebuild keeps linked saves and a linked prefix root untouched", arguments: [false, true])
+    func rebuildKeepsLinkedSaves(symlinkRoot: Bool) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let outside = dir.appending(path: "outside")
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        let save = outside.appending(path: "save.dat")
+        try Data("outside save".utf8).write(to: save)
+        let linked = "drive_c/users/crossover/AppData/Roaming/linked-saves"
+        try fm.createSymbolicLink(at: prefix.pfx.appending(path: linked), withDestinationURL: outside)
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        if symlinkRoot {
+            try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try fm.moveItem(at: prefix.pfx, to: target)
+            try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        }
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner))
+
+        #expect(PrefixStore.backups(of: prefix).map(\.lastPathComponent) == [backup.lastPathComponent])
+        #expect(try String(contentsOf: save, encoding: .utf8) == "outside save")
+        #expect(try fm.contentsOfDirectory(atPath: outside.path(percentEncoded: false)) == ["save.dat"])
+        let parked = try fm.attributesOfItem(atPath: backup.path(percentEncoded: false))
+        #expect((parked[.type] as? FileAttributeType == .typeSymbolicLink) == symlinkRoot)
+        if symlinkRoot {
+            #expect(try fm.destinationOfSymbolicLink(atPath: backup.path(percentEncoded: false))
+                == target.path(percentEncoded: false))
+            #expect(try String(contentsOf: target.appending(path: "drive_c/users/crossover/AppData/Roaming/game/save.dat"),
+                               encoding: .utf8) == "save")
+        }
+        #expect(try fm.destinationOfSymbolicLink(atPath: backup.appending(path: linked).path(percentEncoded: false))
+            == outside.path(percentEncoded: false))
+        let live = try fm.attributesOfItem(atPath: prefix.pfx.path(percentEncoded: false))
+        #expect(live[.type] as? FileAttributeType == .typeDirectory)
+        let roaming = prefix.pfx.appending(path: "drive_c/users/steamuser/AppData/Roaming")
+        #expect(try String(contentsOf: roaming.appending(path: "linked-saves/save.dat"), encoding: .utf8)
+            == "outside save")
+    }
+
+    @Test("A write to an old save after the rebuild lands in the kept backup")
+    func rebuildKeepsLateWriteToParkedSave() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let path = "drive_c/users/crossover/AppData/Roaming/game/save.dat"
+        let handle = try FileHandle(forWritingTo: prefix.pfx.appending(path: path))
+        defer { try? handle.close() }
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner))
+        try handle.seekToEnd()
+        try handle.write(contentsOf: Data(" late".utf8))
+        try handle.close()
+
+        #expect(try String(contentsOf: backup.appending(path: path), encoding: .utf8) == "save late")
+    }
+
+    @Test("A rebuild keeps a file it does not carry in the old prefix", arguments: [
+        "game.sav", "drive_c/users/game.sav", "drive_c/windows/system32/game.sav",
+    ])
+    func rebuildKeepsUncarriedFile(path: String) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        try Data("save".utf8).write(to: prefix.pfx.appending(path: path))
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner))
+        #expect(try String(contentsOf: backup.appending(path: path), encoding: .utf8) == "save")
+    }
+
+    @Test("A rebuild never copies installed files through a template link outside the prefix")
+    func rebuildKeepsInstalledFilesInsideThePrefix() throws {
+        let (dir, _, prefix) = try usedPrefixAndRunner()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let home = dir.appending(path: "home")
+        let runner = try fakeRunner(in: dir, home: home, extra: """
+            rmdir "$WINEPREFIX/drive_c/Program Files"
+            ln -s "\(home.path(percentEncoded: false))" "$WINEPREFIX/drive_c/Program Files"
+            """)
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner))
+        #expect(!FileManager.default.fileExists(atPath: home.appending(path: "redist").path(percentEncoded: false)))
+        let kept = backup.appending(path: "drive_c/Program Files/redist/thing.dll")
+        #expect(try String(contentsOf: kept, encoding: .utf8) == "installed")
     }
 
     // Steam lays a prefix down in stages, so one caught early holds no profile. That is nothing

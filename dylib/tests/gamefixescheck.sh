@@ -8,8 +8,10 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
-	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
+	prefix_enter prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_owned swap_take swap_recover \
+	swap_install swap_restore swap_pending stage_system_dxgi stage_prefix_folder \
+	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
 $body"
@@ -107,9 +109,9 @@ launch() {
 	shift 2
 	env -i PATH="$PATH" HOME="$HOME" "$@" \
 		functions="$functions" bridge_line="$bridge_line" public_names="$public_names" \
-		app_id=4242 verb="$verb" log="$case_dir/log" \
+		app_id="${fixture_app_id:-4242}" verb="$verb" log="$case_dir/log" \
 		np_support="$case_dir/support" CX_ROOT="$case_dir/engine" \
-		STEAM_COMPAT_DATA_PATH="$case_dir/data" WINEPREFIX="$case_dir/data/pfx" \
+		STEAM_COMPAT_DATA_PATH="${fixture_compat:-$case_dir/data}" WINEPREFIX="${fixture_prefix:-$case_dir/data/pfx}" \
 		sh -ec '
 			eval "$public_names"
 			eval "$functions"
@@ -120,6 +122,15 @@ launch() {
 			resolve_msync
 			export WINEMSYNC="${WINEMSYNC:-0}"
 			select_backend "$1"
+			if [ "${FIXTURE_OCCUPIED_TEMP:-0}" = 1 ]; then
+				mkdir "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.notproton.$$"
+			fi
+			if [ "${FIXTURE_BACKEND_STAMP:-0}" = 1 ]; then
+				np_stamps_ready=1
+				stamp_key() { backend_key=$1; }
+				stamp_hit() { [ "$(cat "$STEAM_COMPAT_DATA_PATH/$1.stamp" 2>/dev/null)" = "$backend_key" ]; }
+				stamp_put() { printf "%s\n" "$backend_key" > "$STEAM_COMPAT_DATA_PATH/$1.stamp"; }
+			fi
 			activate_backend || true
 			record_backend || true
 			stage_rockstar_shim || true
@@ -1821,6 +1832,7 @@ for when in before after; do
 		printf 'user dxgi' > "$win64/dxgi.dll"
 		user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 		# In a subshell: the killed launch's own "ran to the end" failure is expected.
+		# shellcheck disable=SC2030 # the change is meant to stay in the subshell
 		(functions="$functions
 $real_stage
 stage_backend_file() { $hook; }"
@@ -2317,6 +2329,476 @@ done
 seed_call=$(grep -n '^seed_game_files$' "$SRC" | cut -d: -f1)
 cwd_line=$(grep -n '^game_cwd=\${skip_cwd:-\$(pwd)}$' "$SRC" | cut -d: -f1)
 is "the run script seeds right after it notes the game's folder" "$((cwd_line + 1))" "${seed_call:-none}"
+
+echo "== system32 dxgi backup and recovery"
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+pe_fixture "$exe" 64 string
+dll="$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
+saved="$dll.bridgeplay-orig"
+original="$case_dir/custom.dll"
+printf 'custom\000dxgi\377\n' > "$original"
+cp "$original" "$dll"
+cp "$(dirname "$SRC")/../../gamefixes/1665460.conf" "$case_dir/support/gamefixes-default/1665460.conf"
+fixture_app_id=1665460
+launch waitforexitandrun "$exe" FIXTURE_OCCUPIED_TEMP=1
+is "eFootball's shipped gamefix selects DXMT" "dxmt" "$(got backend)"
+has "eFootball got DXMT from the shipped conf" "backend=dxmt (BACKEND in the default conf)" "$case_dir/log"
+is "DXMT stages a regular DLL and saves the original with the old temporary path occupied" "yes" \
+	"$(cmp -s "$original" "$saved" && cmp -s "$dll" "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll" && echo yes)"
+printf 'updated DXMT dxgi\n' > "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "eFootball's explicit D3DMetal choice wins" "d3dmetal" "$(got backend)"
+is "switching back after an engine update restores the exact original" "yes" \
+	"$(cmp -s "$original" "$dll" && [ ! -e "$saved" ] && echo yes)"
+
+# The state after an interrupted rename and before DXMT stages its DLL.
+mv "$dll" "$saved"
+launch waitforexitandrun "$exe"
+is "retry after interruption stages DXMT without changing the backup" "dxmt/yes" \
+	"$(got backend)/$(cmp -s "$original" "$saved" && echo yes)"
+engine dxvk/x86_64-windows/dxgi.dll
+for attempt in first second; do
+	launch waitforexitandrun "$exe" CX_GRAPHICS_BACKEND=dxvk
+	is "DXVK keeps the restored original on the $attempt launch" "dxvk/yes" \
+		"$(got backend)/$(cmp -s "$original" "$dll" && [ ! -e "$saved" ] && echo yes)"
+	is "DXVK uses builtin DXGI on the $attempt launch" "d3d10core,d3d11=n,b;d3d10,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" \
+		"$(got WINEDLLOVERRIDES)"
+done
+mv "$dll" "$saved"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "switching back directly after interruption restores the exact original" "yes" \
+	"$(cmp -s "$original" "$dll" && [ ! -e "$saved" ] && echo yes)"
+
+dxvk_dll="$case_dir/engine/lib/notproton-backends/dxvk/x86_64-windows/dxgi.dll"
+cp "$dxvk_dll" "$dll"
+launch waitforexitandrun "$exe" CX_GRAPHICS_BACKEND=dxvk
+is "DXVK keeps its native override when the unreceipted DLL matches the selected package" \
+	"d3d10core,d3d11,dxgi=n,b;d3d10,d3d12=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
+is "matching DXVK does not claim a preexisting DLL" "yes" "$([ ! -e "$dll.bridgeplay-staged" ] && echo yes)"
+launch waitforexitandrun "$exe"
+is "a manually installed DXVK DLL is backed up even when it matches a shipped DLL" "yes" \
+	"$(cmp -s "$dxvk_dll" "$saved" && echo yes)"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "the manually installed DXVK DLL comes back" "yes" \
+	"$(cmp -s "$dxvk_dll" "$dll" && [ ! -e "$saved" ] && echo yes)"
+
+stock="$case_dir/engine/lib/notproton-backends/wine-stock/x86_64-windows/dxgi.dll"
+cp "$stock" "$dll"
+launch waitforexitandrun "$exe"
+is "stock DXGI does not need a backup" "yes" "$([ ! -e "$saved" ] && echo yes)"
+printf 'another DXMT dxgi update\n' > "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "without a backup the receipt restores Wine stock after an engine update" "yes" \
+	"$(cmp -s "$stock" "$dll" && echo yes)"
+
+dxmt_dll="$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll"
+cp "$dxmt_dll" "$dll"
+printf 'dxmt\n' > "$case_dir/data/notproton-backend"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "a previous backend record cannot establish ownership of an unreceipted DLL" "yes" \
+	"$(cmp -s "$dxmt_dll" "$dll" && echo yes)"
+is "D3DMetal uses builtin DXGI even with an unreceipted DXMT copy in the prefix" \
+	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
+launch waitforexitandrun "$exe"
+is "DXMT saves an unreceipted copy even if the bytes match" "yes" \
+	"$(cmp -s "$dxmt_dll" "$saved" && echo yes)"
+# A launch interrupted after removing the staged copy and before restoring the backup.
+rm -f "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "the restored matching DLL is never mistaken for an owned copy" "yes" \
+	"$(cmp -s "$dxmt_dll" "$dll" && [ ! -e "$saved" ] && [ ! -e "$dll.bridgeplay-staged" ] && echo yes)"
+
+cp "$stock" "$dll"
+launch waitforexitandrun "$exe"
+mv "$case_dir/engine/lib/notproton-backends" "$case_dir/engine/backends-hidden"
+rm "$case_dir/engine/lib/wine/x86_64-windows/dxgi.dll"
+cp "$case_dir/engine/backends-hidden/wine-stock/x86_64-windows/dxgi.dll" "$case_dir/engine/lib/wine/x86_64-windows/dxgi.dll"
+launch waitforexitandrun "$exe"
+is "a legacy layout clears staged DXGI even without an original backup" "dxmt-builtin/yes" \
+	"$(got backend)/$(cmp -s "$case_dir/engine/lib/wine/x86_64-windows/dxgi.dll" "$dll" && echo yes)"
+mv "$case_dir/engine/backends-hidden" "$case_dir/engine/lib/notproton-backends"
+
+launch waitforexitandrun "$exe"
+cp "$dll" "$case_dir/old-dxmt.dll"
+printf 'latest DXMT dxgi\n' > "$dxmt_dll"
+launch waitforexitandrun "$exe"
+cp "$case_dir/old-dxmt.dll" "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "after an update a manually reinstalled old DXMT DLL stays in place" "yes" \
+	"$(cmp -s "$case_dir/old-dxmt.dll" "$dll" && [ ! -e "$saved" ] && echo yes)"
+cp "$dxmt_dll" "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "after observing a custom DLL the launcher forgets the previous ownership receipt" "yes" \
+	"$(cmp -s "$dxmt_dll" "$dll" && [ ! -e "$dll.bridgeplay-staged" ] && echo yes)"
+
+cp "$original" "$dll"
+printf 'older backup\n' > "$saved"
+launch waitforexitandrun "$exe"
+is "a conflict leaves both custom files alone and falls back" "d3dmetal/yes/older backup" \
+	"$(got backend)/$(cmp -s "$original" "$dll" && echo yes)/$(cat "$saved")"
+rm -f "$saved"
+ln -s "$original" "$saved"
+launch waitforexitandrun "$exe"
+is "a backup symlink is left alone" "d3dmetal/yes" \
+	"$(got backend)/$([ -L "$saved" ] && cmp -s "$original" "$dll" && echo yes)"
+rm -f "$saved" "$dll"
+ln -s "$original" "$dll"
+launch waitforexitandrun "$exe"
+is "a DLL symlink is left alone" "d3dmetal/yes" \
+	"$(got backend)/$([ -L "$dll" ] && [ ! -e "$saved" ] && echo yes)"
+rm -f "$dll"
+rmdir "${dll%/*}" 2>/dev/null || mv "${dll%/*}" "$case_dir/old-system32"
+mkdir "$case_dir/outside"
+cp "$original" "$case_dir/outside/dxgi.dll"
+ln -s "$case_dir/outside" "${dll%/*}"
+launch waitforexitandrun "$exe"
+is "a linked system32 cannot redirect the dxgi backup or staging" "d3dmetal/yes" \
+	"$(got backend)/$(cmp -s "$original" "$case_dir/outside/dxgi.dll" && \
+		[ "$(ls "$case_dir/outside")" = dxgi.dll ] && echo yes)"
+is "a linked system32 still uses the fallback's builtin DLL overrides" \
+	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
+is "a linked system32 gets the fallback's engine setting" "d3dmetal" "$(got CX_GRAPHICS_BACKEND)"
+
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+dll="$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
+receipt="$dll.bridgeplay-staged"
+printf 'player DLL\n' > "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+chmod 000 "$dll"
+if [ ! -r "$dll" ]; then
+	launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+	is "an unreadable staged DLL keeps the ownership receipt and backup" "yes" \
+		"$([ -s "$receipt" ] && [ -s "$dll.bridgeplay-orig" ] && echo yes)"
+fi
+chmod 644 "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "once readable the staged DLL is replaced with the original" "player DLL" "$(cat "$dll")"
+
+wow="$case_dir/data/pfx/drive_c/windows/syswow64"
+rmdir "$wow"
+mkdir "$case_dir/outside"
+ln -s "$case_dir/outside" "$wow"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt FIXTURE_BACKEND_STAMP=1
+is "DXMT without i386 DLLs can use a linked syswow64" "dxmt" "$(got backend)"
+is "a linked syswow64 launch does not write a success stamp" "yes" \
+	"$([ ! -e "$case_dir/data/backend.stamp" ] && echo yes)"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk FIXTURE_BACKEND_STAMP=1
+is "DXVK requiring i386 DLLs falls back when syswow64 is linked" "d3dmetal" "$(got backend)"
+is "staging never follows the syswow64 link" "" "$(ls "$case_dir/outside")"
+rm "$wow"
+mkdir "$wow"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk FIXTURE_BACKEND_STAMP=1
+is "DXVK stages i386 DLLs after syswow64 returns" "backend dxvk/i386-windows/d3d11.dll" "$(sys syswow64 d3d11)"
+
+# A linked compatdata/<appid> or pfx moves the prefix; Wine runs the game in the folder it
+# leads to, and staging happens inside that resolved prefix, with the player's DLL kept.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+mv "$case_dir/data" "$case_dir/moved"
+ln -s "$case_dir/moved" "$case_dir/data"
+moved_dll="$case_dir/moved/pfx/drive_c/windows/system32/dxgi.dll"
+printf 'player DLL\n' > "$moved_dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+is "a linked compatdata folder keeps DXMT, staged in the resolved prefix" "dxmt/player DLL" \
+	"$(got backend)/$(cat "$moved_dll.bridgeplay-orig")"
+fixture_compat="$case_dir/data/" fixture_prefix="$case_dir/data//pfx/"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+unset fixture_compat fixture_prefix
+is "slashes in the paths reach the same prefix, and switching away restores the DLL" "d3dmetal/player DLL/yes" \
+	"$(got backend)/$(cat "$moved_dll")/$([ ! -e "$moved_dll.bridgeplay-orig" ] && echo yes)"
+
+# A staged DLL that can't be removed keeps its receipt, so a later launch still restores.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+dll="$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
+printf 'player DLL\n' > "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+if chflags uchg "$dll" 2>/dev/null; then
+	launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+	is "a staged DLL that can't be removed keeps the receipt and backup" "yes" \
+		"$([ -s "$dll.bridgeplay-staged" ] && [ -s "$dll.bridgeplay-orig" ] && echo yes)"
+	chflags nouchg "$dll"
+	launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+	is "once removable the staged DLL gives way to the original" "player DLL/yes" \
+		"$(cat "$dll")/$([ ! -e "$dll.bridgeplay-orig" ] && [ ! -e "$dll.bridgeplay-staged" ] && echo yes)"
+else
+	echo "  skip  chflags uchg is unavailable here"
+fi
+
+# A link at the lock's name: the lock is never taken through it, and DXGI is left alone.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+dll="$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
+printf 'player DLL\n' > "$dll"
+printf 'victim\n' > "$case_dir/victim"
+ln -s "$case_dir/victim" "$dll.bridgeplay-lock"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+is "a linked lock leaves dxgi.dll and the link's target alone and falls back" "d3dmetal/player DLL/victim/no" \
+	"$(got backend)/$(cat "$dll")/$(cat "$case_dir/victim")/$([ -e "$dll.bridgeplay-orig" ] && echo yes || echo no)"
+
+# A library on another volume: steamapps/compatdata links there, the game's own folder and
+# prefix are regular. DXMT still runs, and the user's DLL is saved and restored inside the
+# resolved prefix.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+cp "$(dirname "$SRC")/../../gamefixes/1665460.conf" "$case_dir/support/gamefixes-default/1665460.conf"
+mkdir -p "$case_dir/volume/compatdata" "$case_dir/library/steamapps"
+mv "$case_dir/data" "$case_dir/volume/compatdata/1665460"
+ln -s "$case_dir/volume/compatdata" "$case_dir/library/steamapps/compatdata"
+vol_dll="$case_dir/volume/compatdata/1665460/pfx/drive_c/windows/system32/dxgi.dll"
+original="$case_dir/custom.dll"
+printf 'custom\000dxgi\377\n' > "$original"
+cp "$original" "$vol_dll"
+fixture_compat="$case_dir/library/steamapps/compatdata/1665460"
+fixture_prefix="$fixture_compat/pfx"
+launch waitforexitandrun "$exe"
+is "a library behind a linked compatdata folder still gets DXMT" "dxmt" "$(got backend)"
+lacks "and no symlink fallback is logged" "fell back because a prefix folder is a symlink" "$case_dir/log"
+is "the user's DLL is saved and DXMT's staged in the resolved prefix" "yes" \
+	"$(cmp -s "$original" "$vol_dll.bridgeplay-orig" && \
+		cmp -s "$vol_dll" "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll" && echo yes)"
+is "nothing lands beside the link" "compatdata/link" \
+	"$(ls "$case_dir/library/steamapps")/$([ -L "$case_dir/library/steamapps/compatdata" ] && echo link)"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "switching away restores the user's DLL byte for byte" "d3dmetal/yes" \
+	"$(got backend)/$(cmp -s "$original" "$vol_dll" && [ ! -e "$vol_dll.bridgeplay-orig" ] && \
+		[ ! -e "$vol_dll.bridgeplay-staged" ] && echo yes)"
+unset fixture_compat fixture_prefix
+
+# A linked syswow64 makes DXVK fall back before system32 is written, so a custom DLL there
+# is never replaced and then "restored" to Wine's copy.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+wow="$case_dir/data/pfx/drive_c/windows/syswow64"
+rmdir "$wow"
+mkdir "$case_dir/outside"
+ln -s "$case_dir/outside" "$wow"
+printf 'player d3d11\n' > "$case_dir/data/pfx/drive_c/windows/system32/d3d11.dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk
+is "DXVK with a linked syswow64 falls back without touching system32" "d3dmetal/player d3d11" \
+	"$(got backend)/$(sys system32 d3d11)"
+is "and writes nothing through the link" "" "$(ls "$case_dir/outside")"
+
+echo "== prefix swap helpers"
+# The helpers on their own, in a scratch folder. sw_crash N CODE kills the shell at its N-th
+# mv, rm or cat, as a crash or a kill would; nothing after that point runs.
+sw="$work/swap"
+mkdir -p "$sw"
+printf 'dxmt dxgi\n' > "$sw/dxmt.dll"
+printf 'stock dxgi\n' > "$sw/stock.dll"
+dxmt_sum=$(/usr/bin/shasum -a 256 < "$sw/dxmt.dll" | cut -d ' ' -f 1)
+sw_reset() {
+	rm -rf "$sw/sys"
+	mkdir "$sw/sys"
+	printf '%s\n' "${1:-player dxgi}" > "$sw/sys/dxgi.dll"
+}
+sw_crash() {
+	# shellcheck disable=SC2031 # $functions as the rockstar subshell found it
+	(cd "$sw/sys" && env -i PATH="$PATH" functions="$functions" log="$sw/log" CX_ROOT="$sw" \
+		CRASH_AT="$1" STEPS="$sw/steps" sh -c '
+		eval "$functions"
+		echo 0 > "$STEPS"
+		# Counted in a file, so a step in a subshell counts too.
+		hit() {
+			read -r step < "$STEPS"; step=$((step + 1)); echo "$step" > "$STEPS"
+			[ "$CRASH_AT" = 0 ] || [ "$step" -lt "$CRASH_AT" ] || kill -9 $$
+		}
+		mv() { hit; command mv "$@"; }
+		rm() { hit; command rm "$@"; }
+		cat() { hit; command cat "$@"; }
+		'"$2") > /dev/null 2>&1
+}
+sw_run() { sw_crash 0 "$1"; }
+install='swap_install dxgi.dll "$CX_ROOT/dxmt.dll" "$CX_ROOT/stock.dll"'
+restore='swap_restore dxgi.dll "$CX_ROOT/stock.dll"'
+recover='swap_recover dxgi.dll'
+# dll | original | record | journal | new files
+sw_state() {
+	d="$sw/sys"
+	printf '%s|%s|%s|%s|%s' "$(command cat "$d/dxgi.dll" 2>/dev/null || echo -)" \
+		"$(command cat "$d/dxgi.dll.bridgeplay-orig" 2>/dev/null || echo -)" \
+		"$(if [ -e "$d/dxgi.dll.bridgeplay-staged" ]; then tr '\n' ',' < "$d/dxgi.dll.bridgeplay-staged"; else echo -; fi)" \
+		"$([ -e "$d/dxgi.dll.bridgeplay-journal" ] && echo J || echo -)" \
+		"$(find "$d" -mindepth 1 -maxdepth 1 -name '*bridgeplay-new*' | wc -l | tr -d ' ')"
+}
+undone="player dxgi|-|-|-|0"
+installed="dxmt dxgi|player dxgi|$dxmt_sum,|-|0"
+
+# A kill at every step of an install, then again at every step of the recovery after it.
+k=1
+while :; do
+	sw_reset
+	rc=0; sw_crash $k "$install" || rc=$?
+	[ "$rc" = 137 ] || break
+	j=1
+	while :; do
+		r2=0; sw_crash $j "$recover" || r2=$?
+		[ "$r2" = 137 ] || break
+		j=$((j + 1))
+	done
+	sw_run "$recover" || true
+	got_state=$(sw_state)
+	case "$got_state" in
+		"$undone"|"$installed") is "install killed at step $k recovers to before or after" yes yes ;;
+		*) is "install killed at step $k recovers to before or after" "$undone or $installed" "$got_state" ;;
+	esac
+	sw_run "$install" || true
+	is "and the install then finishes" "$installed" "$(sw_state)"
+	sw_run "$restore" || true
+	is "and the restore gives back the player's file" "$undone" "$(sw_state)"
+	k=$((k + 1))
+done
+is "an install with no kill succeeds after $((k - 1)) killed ones" "0/$installed" "$rc/$(sw_state)"
+[ "$k" -gt 5 ] || is "the install has several steps to kill" "more than 4" "$((k - 1))"
+
+# The same for a restore.
+k=1
+while :; do
+	sw_reset
+	sw_run "$install"
+	rc=0; sw_crash $k "$restore" || rc=$?
+	[ "$rc" = 137 ] || break
+	sw_run "$recover" || true
+	got_state=$(sw_state)
+	case "$got_state" in
+		"$undone"|"$installed") is "restore killed at step $k recovers to before or after" yes yes ;;
+		*) is "restore killed at step $k recovers to before or after" "$undone or $installed" "$got_state" ;;
+	esac
+	sw_run "$restore" || true
+	is "and the restore then finishes" "$undone" "$(sw_state)"
+	k=$((k + 1))
+done
+is "a restore with no kill succeeds" "0/$undone" "$rc/$(sw_state)"
+
+# A player's own copy of the very DXMT build: a kill before it was set aside must never make
+# it ours.
+k=1
+while :; do
+	sw_reset "dxmt dxgi"
+	rc=0; sw_crash $k "$install" || rc=$?
+	[ "$rc" = 137 ] || break
+	sw_run "$recover" || true
+	got_state=$(sw_state)
+	case "$got_state" in
+		"dxmt dxgi|-|-|-|0"|"dxmt dxgi|dxmt dxgi|$dxmt_sum,|-|0") is "a matching player copy killed at step $k is never taken as ours" yes yes ;;
+		*) is "a matching player copy killed at step $k is never taken as ours" "before or after" "$got_state" ;;
+	esac
+	sw_run "$install" || true
+	sw_run "$restore" || true
+	is "and it comes back from its backup" "dxmt dxgi|-|-|-|0" "$(sw_state)"
+	k=$((k + 1))
+done
+sw_reset "dxmt dxgi"
+printf 'install\nsaved=1\nnew=%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+sw_run "$recover"
+is "an install journal with no backup yet leaves a matching player copy the player's" "dxmt dxgi|-|-|-|0" "$(sw_state)"
+
+# Over a copy of ours (Wine's own bytes): it is taken away only after it was renamed aside
+# and checked, and a kill at any point leaves ours, nothing, or the new copy.
+k=1
+while :; do
+	sw_reset "stock dxgi"
+	rc=0; sw_crash $k "$install" || rc=$?
+	[ "$rc" = 137 ] || break
+	sw_run "$recover" || true
+	got_state=$(sw_state)
+	case "$got_state" in
+		"stock dxgi|-|"*"|-|0"|"-|-|"*"|-|0"|"dxmt dxgi|-|$dxmt_sum,|-|0") is "replacing our copy killed at step $k leaves ours, none or the new" yes yes ;;
+		*) is "replacing our copy killed at step $k leaves ours, none or the new" "one of those" "$got_state" ;;
+	esac
+	sw_run "$install" || true
+	is "and the install then finishes, with no backup" "dxmt dxgi|-|$dxmt_sum,|-|0" "$(sw_state)"
+	k=$((k + 1))
+done
+
+# A file set aside when a launch stopped: one the journal lists goes, any other comes back.
+sw_reset
+sw_run "$install"
+command mv "$sw/sys/dxgi.dll" "$sw/sys/.dxgi.dll.bridgeplay-old"
+printf 'restore\nsaved=1\nnew=-\n%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+sw_run "$recover"
+is "a listed copy left aside is removed and the restore finishes" "$undone" "$(sw_state)"
+sw_reset
+sw_run "$install"
+command rm "$sw/sys/dxgi.dll"
+printf 'mod dxgi\n' > "$sw/sys/.dxgi.dll.bridgeplay-old"
+printf 'restore\nsaved=1\nnew=-\n%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+rc=0; sw_run "$recover" || rc=$?
+is "an unlisted file left aside comes back, and the backup stays" "1/mod dxgi/player dxgi" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")"
+
+# A link at any name the helpers use: nothing is written through it or beside it.
+for name in dxgi.dll dxgi.dll.bridgeplay-orig dxgi.dll.bridgeplay-staged dxgi.dll.bridgeplay-journal \
+	.dxgi.dll.bridgeplay-old .dxgi.dll.bridgeplay-new .dxgi.dll.bridgeplay-staged.bridgeplay-new .dxgi.dll.bridgeplay-journal.bridgeplay-new; do
+	sw_reset
+	printf 'victim\n' > "$sw/victim"
+	rm -f "$sw/sys/$name"
+	ln -s "$sw/victim" "$sw/sys/$name"
+	rc=0; sw_run "$install" || rc=$?
+	entries=2
+	[ "$name" != dxgi.dll ] || entries=1
+	is "a link at $name refuses the install and is left alone" "1/victim/link/$entries" \
+		"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/victim")/$([ -L "$sw/sys/$name" ] && echo link)/$(find "$sw/sys" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+	[ "$name" = dxgi.dll ] || is "and the player's file is untouched" "player dxgi" "$(command cat "$sw/sys/dxgi.dll")"
+done
+
+sw_reset
+mkdir "$sw/sys/.dxgi.dll.bridgeplay-new"
+rc=0; sw_run "$install" || rc=$?
+is "a folder at the new file's name refuses the install" "1/player dxgi/dir" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$([ -d "$sw/sys/.dxgi.dll.bridgeplay-new" ] && echo dir)"
+sw_reset
+printf 'left by a kill\n' > "$sw/sys/.dxgi.dll.bridgeplay-new"
+sw_run "$install"
+is "a regular file left at the new file's name is ours and goes" "$installed" "$(sw_state)"
+
+# Stale journals.
+sw_reset
+printf 'nonsense\n' > "$sw/sys/dxgi.dll.bridgeplay-journal"
+rc=0; sw_run "$install" || rc=$?
+is "an unreadable journal leaves everything as it is" "1/player dxgi|-|-|J|0" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state)"
+sw_reset
+sw_run "$install"
+printf 'install\nsaved=1\nnew=%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+sw_run "$recover"
+sw_run "$recover"
+is "a journal for a finished install only finishes it, twice" "$installed" "$(sw_state)"
+sw_run "$restore"
+printf 'restore\nsaved=1\nnew=-\n%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+sw_run "$recover"
+is "a journal for a finished restore only clears itself" "$undone" "$(sw_state)"
+sw_reset
+sw_run "$install"
+printf 'player dxgi again\n' > "$sw/sys/dxgi.dll"
+printf 'restore\nsaved=1\nnew=-\n%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+rc=0; sw_run "$recover" || rc=$?
+is "a restore journal never removes a file it does not name" "1/player dxgi again/player dxgi" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")"
+
+# prefix_enter compares the folder before and after: a link is never entered.
+mkdir -p "$sw/tree/real"
+ln -s real "$sw/tree/linked"
+# shellcheck disable=SC2031 # $functions as the rockstar subshell found it
+is "prefix_enter enters a folder and refuses a link to one" "ok/refused/" \
+	"$(cd "$sw/tree" && env -i PATH="$PATH" functions="$functions" sh -c 'eval "$functions"; (prefix_enter real && echo ok); prefix_enter linked || echo refused' | tr '\n' /)"
 
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"

@@ -47,7 +47,11 @@ public struct InstallerComponents: Sendable, Equatable {
             FileManager.default.fileExists(atPath: support.appending(path: "\($0)/gptk").path)
         }
         let steam = FileManager.default.fileExists(atPath: applications.appending(path: "Steam.app").path)
-        return !gptk || !steam
+        let folder = ComponentsPlacement.libraryFolder("Application Support", home: home)
+        let pending = FileManager.default.fileExists(atPath: folder.appending(path: ComponentsPlacement.pendingPath).path)
+        let interrupted = FileManager.default.fileExists(
+            atPath: TreeReplacement.transaction(for: folder.appending(path: "gptk")).appending(path: "journal").path)
+        return pending || interrupted || !gptk || !steam
     }
 
     /// The signature published beside the archive. For testing an unpublished build, the
@@ -156,9 +160,9 @@ public struct InstallerComponents: Sendable, Equatable {
                       download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws -> ComponentsToolkit {
         var placement = placement
         let toolkit = toolkit(in: placement.source.appending(path: "gptk"), check: check)
-        if toolkit != .placed { placement.log("Game Porting Toolkit left out: \(toolkit)") }
         placement.placesToolkit = toolkit == .placed
-        try placement.place(status: status, download: download)
+        if try placement.place(status: status, download: download) { return .placed }
+        placement.log("Game Porting Toolkit left out: \(toolkit)")
         return toolkit
     }
 
@@ -210,7 +214,7 @@ public struct InstallerComponents: Sendable, Equatable {
     }
 
     @discardableResult
-    static func run(_ executable: String, _ arguments: [String],
+    static func run(_ executable: String, _ arguments: [String], input: FileHandle = .nullDevice,
                     line: @escaping @Sendable (String) -> Void = { _ in }) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
@@ -218,7 +222,7 @@ public struct InstallerComponents: Sendable, Equatable {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        process.standardInput = FileHandle.nullDevice
+        process.standardInput = input
         try process.run()
         var all = ""
         var pending = ""

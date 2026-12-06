@@ -1412,6 +1412,34 @@
         }
       }
     },
+    "The interrupted Game Porting Toolkit replacement could not be finished." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The interrupted Game Porting Toolkit replacement could not be finished."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile completare la sostituzione interrotta del Game Porting Toolkit."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось завершить прерванную замену Game Porting Toolkit."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法完成中断的 Game Porting Toolkit 替换。"
+          }
+        }
+      }
+    },
     "The release information is invalid. Try again later." : {
       "localizations" : {
         "en" : {
@@ -1436,6 +1464,34 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "版本信息无效。请稍后重试。"
+          }
+        }
+      }
+    },
+    "The shipped game configs could not be read." : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "The shipped game configs could not be read."
+          }
+        },
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato possibile leggere le configurazioni dei giochi incluse nel pacchetto."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать настройки игр, входящие в установочный пакет."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取安装包附带的游戏配置。"
           }
         }
       }

@@ -1107,9 +1107,12 @@ native-shim-tests:
 	sh native-shim/tests/run.sh
 
 # Inventory fixtures exercise modern and legacy Steam libraries offline.
-.PHONY: np-inventory-check benchcheck benchabcheck
+.PHONY: np-inventory-check steam-launch-options-check benchcheck benchabcheck
 np-inventory-check:
 	@python3 scripts/tests/np-inventory.py
+
+steam-launch-options-check:
+	@python3 -IB scripts/tests/steam-launch-options.py
 
 # BRIDGEPLAY_BENCH capture reader against a fixed capture.
 benchcheck:
@@ -1132,7 +1135,7 @@ CI_CHECKS := mincheck l10ncheck \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
 	activatecheck breakercheck clientgatecheck pauselistcheck inputmonitorcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck \
-	seedcheck gamefixescheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests \
+	seedcheck gamefixescheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a

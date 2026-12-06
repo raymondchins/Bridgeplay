@@ -244,9 +244,9 @@ in its name' ${skip:+"$skip"}
 		echo launched >> "$data/checks"
 	) && status=0 || status=$?
 }
-rebuild_case 'Backup & Rebuild Prefix' 0 waitforexitandrun
-is "backup rebuild succeeds with lock released for the app" 0 "$status"
-is "selected tool and backup choice reach the app as arguments" "--rebuild-prefix
+rebuild_case 'Rebuild Prefix' 0 waitforexitandrun
+is "rebuild succeeds with lock released for the app" 0 "$status"
+is "selected tool reaches the app and the old prefix is always kept" "--rebuild-prefix
 $data
 chosen
 selected-build
@@ -256,9 +256,6 @@ is "launch retakes its lock and rechecks both mismatches" "locked
 build
 arch
 launched" "$(cat "$data/checks")"
-rebuild_case 'Rebuild Prefix' 0 waitforexitandrun
-is "rebuild without backup succeeds" 0 "$status"
-is "rebuild without backup passes discard-backup" discard-backup "$(tail -1 "$data/arguments")"
 rebuild_case cancel 0 waitforexitandrun
 is "cancel stops the launch" 1 "$status"
 is "cancel never calls the app" no "$([ -f "$data/arguments" ] && echo yes || echo no)"
@@ -274,16 +271,15 @@ is "skipping an offered rebuild goes on with the launch" 0 "$status"
 is "a skipped rebuild retakes the lock and launches" "locked
 launched" "$(cat "$data/checks")"
 is "a skipped rebuild never calls the app" no "$([ -f "$data/arguments" ] && echo yes || echo no)"
-is "the skip button is labelled as asked" "Launch Anyway" "$(tail -5 "$data/prompt-args" | head -1)"
-is "a missing Bridgeplay icon falls back to caution" "" "$(tail -4 "$data/prompt-args" | head -1)"
-is "an offered rebuild keeps the backup choice" "" "$(tail -3 "$data/prompt-args" | head -1)"
-is "the rebuild buttons are labelled in the player's language" "Rebuild Prefix
-Backup & Rebuild Prefix" "$(tail -2 "$data/prompt-args")"
-is "a translated button answers in English" yes "$(grep -q -F 'if button returned of answer is backupLabel then return "Backup & Rebuild Prefix"' "$data/prompt" && echo yes || echo no)"
+is "the skip button is labelled as asked" "Launch Anyway" "$(tail -3 "$data/prompt-args" | head -1)"
+is "a missing Bridgeplay icon falls back to caution" "" "$(tail -2 "$data/prompt-args" | head -1)"
+is "the only rebuild button is labelled in the player's language" "Rebuild Prefix" "$(tail -1 "$data/prompt-args")"
+is "the dialog offers no rebuild without a backup" no "$(grep -q -F 'Backup & Rebuild' "$data/prompt" && echo yes || echo no)"
+is "the message says the old prefix stays in Backups" yes "$(grep -q -F 'The old prefix stays in Backups until you move it to the Trash.' "$data/prompt-args" && echo yes || echo no)"
 rebuild_case 'Rebuild Prefix' 0 waitforexitandrun '' keep-backup
-is "single-choice rebuild succeeds" 0 "$status"
-is "single-choice rebuild passes keep-backup to the prompt" keep-backup "$(tail -3 "$data/prompt-args" | head -1)"
-is "single-choice rebuild keeps the original prefix" keep-backup "$(tail -1 "$data/arguments")"
+is "a rebuild whose message names the backup succeeds" 0 "$status"
+is "it does not repeat the backup sentence" no "$(grep -q -F 'stays in Backups' "$data/prompt-args" && echo yes || echo no)"
+is "it keeps the original prefix" keep-backup "$(tail -1 "$data/arguments")"
 second_rebuild=1
 rebuild_case 'Rebuild Prefix' 0 waitforexitandrun '' keep-backup
 second_rebuild=

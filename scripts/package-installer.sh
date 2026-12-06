@@ -136,6 +136,7 @@ mkdir -p "$stage/cache/engines"
 
 cp installer/Install.command "installer/BACA DULU.txt" installer/README.txt "$stage/"
 chmod 755 "$stage/Install.command"
+xcrun clang -arch arm64 -mmacosx-version-min=26.0 -O2 installer/replace-tree.c -o "$stage/replace-tree"
 cp LICENSE LICENSE.* NOTICE "$stage/"
 # DXMT (LGPL-2.1, plus its pre-0.80 licence) and DXVK (zlib) ship in cache/engines/, so
 # their licence texts ship too, taken from upstream at the pinned commits (installer/licenses/).
