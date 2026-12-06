@@ -16,7 +16,9 @@ export -f defaults pgrep
 here="$root/zip"
 support="$root/home/Library/Application Support/bridgeplay"
 export caches="$root/home/Library/Caches/bridgeplay"
-mkdir -p "$here/gptk" "$here/cache" "$here/config" "$support/.installer"
+export applications="$root/home/Applications"
+command mkdir -p "$applications/Steam.app"
+command mkdir -p "$here/gptk" "$here/cache" "$here/config" "$support/.installer"
 printf 'new\n' > "$here/gptk/version"
 printf 'mapping\n' > "$here/config/gamecontrollerdb.txt"
 pending="$support/.installer/components-pending"
@@ -25,9 +27,8 @@ target="$support/gptk"
 for point in before after; do
     mkdir -p "$target"
     printf 'old\n' > "$target/version"
-    if (export BRIDGEPLAY_TEST_SWAP_POINT="$point" BRIDGEPLAY_TEST_SWAP_TARGET="$target"
-        export DYLD_INSERT_LIBRARIES="$root/kill-swap.dylib"
-        place_components); then
+    if (BRIDGEPLAY_TEST_SWAP_POINT="$point" BRIDGEPLAY_TEST_SWAP_TARGET="$target" \
+        DYLD_INSERT_LIBRARIES="$root/kill-swap.dylib" place_components); then
         exit 1
     fi
     [ -d "$support/.gptk.swap" ]
@@ -47,6 +48,21 @@ for point in before after; do
     [ ! -e "$support/.gptk.swap" ]
     printf 'PASS shell toolkit crash %s publication and retry\n' "$point"
 done
+
+command mkdir "$support/.gptk.prepare"
+# shellcheck disable=SC2329 # exported to the fixture shell
+mkdir() {
+    if [ "${*: -1}" = "$support/.gptk.prepare" ]; then kill -KILL "$$"; fi
+    /bin/mkdir "$@"
+}
+export -f mkdir
+if run_locked "$support/.installer/components.lock" place_components; then exit 1; fi
+unset -f mkdir
+[ ! -e "$support/.gptk.prepare" ]
+[ -f "$pending" ]
+run_locked "$support/.installer/components.lock" place_components
+[ ! -e "$pending" ]
+printf 'PASS shell second interruption after preparing-stage cleanup keeps setup pending\n'
 
 mv "$here/gptk" "$here/gptk-unused"
 mv "$here/cache" "$here/cache-unused"
@@ -89,13 +105,14 @@ grep -qx unknown "$target/Contents/user-file"
 printf 'PASS shell preserves a plist-less tree and asks the user to move it aside\n'
 
 # A copy process dies after creating a partial payload. Retry must still see Steam as absent.
-steam_requirement="$app_requirement"
+export steam_requirement="$app_requirement"
 steam="$root/applications/Steam.app"
 steam_stage="$root/applications/.Steam.app.prepare-$(id -u)"
+# shellcheck disable=SC2329 # exported to the fixture shell
 ditto() {
     mkdir -p "$2/Contents"
     cp "$1/Contents/Info.plist" "$2/Contents"
-    kill -KILL "$BASHPID"
+    kill -KILL "$$"
 }
 export -f ditto
 if run_locked "$root/applications/.Steam.app.install.lock" publish_steam "$here/Bridgeplay.app" "$steam"; then
@@ -108,3 +125,17 @@ run_locked "$root/applications/.Steam.app.install.lock" publish_steam "$here/Bri
 codesign --verify --strict "$steam"
 [ ! -e "$steam_stage" ]
 printf 'PASS shell Steam copy interruption leaves destination absent until verified retry\n'
+
+export steam_source="$here/Bridgeplay.app"
+here="$root/zip"
+rm -r "$applications/Steam.app"
+install_steam() { publish_steam "$steam_source" "$applications/Steam.app"; }
+if (BRIDGEPLAY_TEST_SWAP_POINT=after BRIDGEPLAY_TEST_SWAP_TARGET="$applications/Steam.app" \
+    DYLD_INSERT_LIBRARIES="$root/kill-swap.dylib" place_components); then
+    exit 1
+fi
+codesign --verify --strict "$applications/Steam.app"
+[ -f "$pending" ]
+run_locked "$support/.installer/components.lock" place_components
+[ ! -e "$pending" ]
+printf 'PASS shell interrupted Steam publication leaves component setup pending\n'

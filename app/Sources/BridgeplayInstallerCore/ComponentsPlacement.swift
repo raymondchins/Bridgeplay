@@ -51,12 +51,13 @@ struct ComponentsPlacement {
         let toolkit = support.appending(path: "gptk")
         let toolkitSwap = support.appending(path: ".gptk.swap")
         let toolkitStage = support.appending(path: ".gptk.prepare")
+        let resumingToolkit = try InstallerService.pathExistsWithoutSymlink(toolkitSwap)
+        if placesToolkit || resumingToolkit { _ = try Self.directoryInode(toolkit) }
+        try Data().write(to: pending, options: .atomic)
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
-            try Data().write(to: pending, options: .atomic)
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
-        let resumingToolkit = try InstallerService.pathExistsWithoutSymlink(toolkitSwap)
         status(placesToolkit || resumingToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
         try InstallerService.clearSwap(toolkitStage)
         if resumingToolkit {
@@ -76,7 +77,6 @@ struct ComponentsPlacement {
             }
         }
 
-        try Data().write(to: pending, options: .atomic)
         // Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are
         // not downloaded again. The WineCX runtime is not in the zip; the app downloads it.
         try fail("The engine files could not be copied.") {
@@ -126,7 +126,6 @@ struct ComponentsPlacement {
 
     private func replaceToolkit(stage: URL, swap: URL, target: URL, lock: InstallLock) throws {
         let fm = FileManager.default
-        _ = try Self.directoryInode(target)
         try fm.createDirectory(at: stage, withIntermediateDirectories: false,
                                attributes: [.posixPermissions: 0o700])
         defer { try? InstallerService.clearSwap(stage) }

@@ -180,7 +180,7 @@ struct NativeInstallerCoreSmoke {
 
     private static func testToolkitCrashes(root: URL, hook: String) throws {
         let fm = FileManager.default
-        for point in ["before", "after"] {
+        for point in ["before", "after", "before-mkdir"] {
             let directory = root.appending(path: "toolkit-\(point)")
             let placement = placement(in: directory)
             let support = placement.folders().support
@@ -196,20 +196,30 @@ struct NativeInstallerCoreSmoke {
             try Data("new".utf8).write(to: source.appending(path: "gptk/version"))
             try Data().write(to: source.appending(path: "config/gamecontrollerdb.txt"))
 
-            try crash([directory.path], hook: hook, point: point, target: toolkit)
-            let expected = point == "before" ? "old" : "new"
+            let preparing = support.appending(path: ".gptk.prepare")
+            let isCleanupRetry = point == "before-mkdir"
+            if isCleanupRetry { try fm.createDirectory(at: preparing, withIntermediateDirectories: false) }
+            try crash([directory.path], hook: hook, point: point, target: isCleanupRetry ? preparing : toolkit)
+            if isCleanupRetry {
+                try require(!fm.fileExists(atPath: preparing.path), "previous preparation was reclaimed")
+            }
+            let expected = point == "after" ? "new" : "old"
             try require(try String(contentsOf: version, encoding: .utf8) == expected, "toolkit remains complete")
             try require(InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "interrupted components still needed with Steam and toolkit present")
-            try fm.removeItem(at: source.appending(path: "gptk"))
-            let outcome = try InstallerComponents.place(placement, download: { _ in })
-            try require(outcome == .placed, "recovered toolkit is reported as placed")
+            if isCleanupRetry {
+                try placement.place()
+            } else {
+                try fm.removeItem(at: source.appending(path: "gptk"))
+                let outcome = try InstallerComponents.place(placement, download: { _ in })
+                try require(outcome == .placed, "recovered toolkit is reported as placed")
+            }
             try require(try String(contentsOf: version, encoding: .utf8) == "new", "toolkit retry finished")
             try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "successful retry clears pending state")
             try require(!fm.fileExists(atPath: support.appending(path: ".gptk.swap").path),
                         "retry cleared tracked toolkit stage")
-            print("PASS native toolkit crash \(point) publication and retry")
+            print("PASS native toolkit crash at \(point) and retry")
         }
     }
 

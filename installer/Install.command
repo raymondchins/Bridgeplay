@@ -15,6 +15,7 @@ noninteractive=${BRIDGEPLAY_NONINTERACTIVE:-0}
 
 here="$(cd "$(dirname "$0")" && pwd)"
 replace_helper="$here/replace-tree"
+applications=/Applications
 support="$HOME/Library/Application Support/bridgeplay"
 caches="$HOME/Library/Caches/bridgeplay"
 # Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to
@@ -61,8 +62,8 @@ die()  {
 run_locked() (
     local lock="$1"
     shift
-    export replace_helper app_requirement steam_requirement noninteractive here support caches migrate_later
-    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app publish_steam toolkit_inode finish_toolkit_swap place_components
+    export replace_helper app_requirement steam_requirement steam_url noninteractive here support caches migrate_later applications
+    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app publish_steam install_steam toolkit_inode finish_toolkit_swap place_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
@@ -149,6 +150,30 @@ publish_steam() {
     "$replace_helper" restore "$stage/payload" "$target" && clear_swap "$stage"
 }
 
+# shellcheck disable=SC2329 # called under the components lock
+install_steam() (
+    steam_mnt=''
+    steam_tmp=''
+    trap 'if [ -n "$steam_mnt" ]; then hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1; fi
+          if [ -n "$steam_tmp" ]; then rm -rf "$steam_tmp"; fi' EXIT
+    say "Steam belum terpasang. Mengunduh installer Steam resmi dari Valve..."
+    steam_tmp="$(mktemp -d)" || die "Folder sementara tidak bisa dibuat."
+    dmg="$steam_tmp/steam.dmg"
+    curl -fL --retry 3 --connect-timeout 20 -o "$dmg" "$steam_url" \
+        || die "Steam gagal diunduh. Pastikan Mac tersambung ke internet, lalu jalankan Install.command lagi."
+    # A UDIF disk image ends with a 512-byte trailer that starts with "koly".
+    [ "$(tail -c 512 "$dmg" | head -c 4)" = "koly" ] \
+        || die "File yang diunduh bukan installer Steam (bukan DMG). Coba lagi nanti."
+    say "Memasang Steam..."
+    steam_mnt="$steam_tmp/mnt"
+    mkdir "$steam_mnt" || die "Folder sementara tidak bisa dibuat."
+    hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$steam_mnt" "$dmg" </dev/null \
+        || { steam_mnt=""; die "Installer Steam tidak bisa dibuka."; }
+    "$replace_helper" lock "$applications/.Steam.app.install.lock" /bin/bash -u -o pipefail \
+        -c 'publish_steam "$@"' steam-replace "$steam_mnt/Steam.app" "$applications/Steam.app" \
+        || die "Steam gagal disalin atau tanda tangan Valve tidak valid."
+)
+
 # shellcheck disable=SC2329 # called by the lock helper
 toolkit_inode() {
     [ ! -L "$1" ] && [ -d "$1" ] && stat -f '%i' "$1"
@@ -177,11 +202,18 @@ place_components() {
     fi
     mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer" "$caches" \
         || die "Folder Bridgeplay di Library tidak bisa dibuat."
+    if { [ -e "$swap" ] || [ -d "$here/gptk" ]; } &&
+       { [ -e "$support/gptk" ] || [ -L "$support/gptk" ]; }; then
+        toolkit_inode "$support/gptk" >/dev/null || die "Game Porting Toolkit gagal disalin."
+    fi
+    if [ -L "$pending" ] || ! touch "$pending"; then
+        die "Status pemasangan tidak bisa disimpan."
+    fi
+    if [ ! -d "$applications/Steam.app" ]; then
+        install_steam || die "Steam gagal dipasang."
+    fi
     clear_swap "$stage" || die "Salinan toolkit dari pemasangan sebelumnya tidak bisa dibersihkan."
     if [ ! -e "$swap" ] && [ ! -L "$swap" ] && [ -d "$here/gptk" ]; then
-        if [ -e "$support/gptk" ] || [ -L "$support/gptk" ]; then
-            toolkit_inode "$support/gptk" >/dev/null || die "Game Porting Toolkit gagal disalin."
-        fi
         if ! stage_tree "$here/gptk" "$stage" ||
            ! toolkit_inode "$stage/payload" > "$stage/incoming-inode" ||
            ! "$replace_helper" restore "$stage" "$swap"; then
@@ -190,9 +222,6 @@ place_components() {
     fi
     if [ -e "$swap" ] || [ -L "$swap" ]; then
         finish_toolkit_swap "$swap" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
-    fi
-    if [ -L "$pending" ] || ! touch "$pending"; then
-        die "Status pemasangan tidak bisa disimpan."
     fi
     # Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
     # downloaded again. The WineCX runtime is not in the zip; the app downloads it.
@@ -245,8 +274,6 @@ steam_identifier="com.valvesoftware.steam"
 # A grep -q pipe can SIGPIPE codesign under pipefail; let codesign check the trust chain,
 # Valve's Team ID and Steam's bundle identifier as one requirement.
 steam_requirement="=anchor apple generic and certificate leaf[subject.OU] = \"$valve_team\" and identifier \"$steam_identifier\""
-steam_tmp=""
-steam_mnt=""
 # The installer carries no app, so it never goes stale: it installs the Latest release.
 app_url="https://github.com/raymondchins/Bridgeplay/releases/latest/download/Bridgeplay.zip"
 # Release builds are signed with the maintainer's Developer ID (Team AF38EA29BA); releases
@@ -255,8 +282,6 @@ app_requirement='=identifier "com.bridgeplay.Bridgeplay" and (anchor apple gener
 app_tmp=""
 # shellcheck disable=SC2329 # runs from the EXIT trap
 cleanup() {
-    if [ -n "$steam_mnt" ]; then hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1; fi
-    if [ -n "$steam_tmp" ]; then rm -rf "$steam_tmp"; fi
     if [ -n "$app_tmp" ]; then rm -rf "$app_tmp"; fi
     return 0
 }
@@ -299,26 +324,6 @@ if [ "$install_app" = 1 ]; then
     run_locked /Applications/.Bridgeplay.app.install.lock publish_app "$app_src" /Applications/Bridgeplay.app \
         || die "Bridgeplay gagal disalin ke Applications."
     xattr -dr com.apple.quarantine /Applications/Bridgeplay.app 2>/dev/null || true
-fi
-
-if [ ! -d /Applications/Steam.app ]; then
-    say "Steam belum terpasang. Mengunduh installer Steam resmi dari Valve..."
-    steam_tmp="$(mktemp -d)" || die "Folder sementara tidak bisa dibuat."
-    dmg="$steam_tmp/steam.dmg"
-    curl -fL --retry 3 --connect-timeout 20 -o "$dmg" "$steam_url" \
-        || die "Steam gagal diunduh. Pastikan Mac tersambung ke internet, lalu jalankan Install.command lagi."
-    # A UDIF disk image ends with a 512-byte trailer that starts with "koly".
-    [ "$(tail -c 512 "$dmg" | head -c 4)" = "koly" ] \
-        || die "File yang diunduh bukan installer Steam (bukan DMG). Coba lagi nanti."
-    say "Memasang Steam..."
-    steam_mnt="$steam_tmp/mnt"
-    mkdir "$steam_mnt" || die "Folder sementara tidak bisa dibuat."
-    hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$steam_mnt" "$dmg" </dev/null \
-        || { steam_mnt=""; die "Installer Steam tidak bisa dibuka."; }
-    run_locked /Applications/.Steam.app.install.lock publish_steam "$steam_mnt/Steam.app" /Applications/Steam.app \
-        || die "Steam gagal disalin atau tanda tangan Valve tidak valid."
-    hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1
-    steam_mnt=""
 fi
 
 mkdir -p "$support/.installer" || die "Folder Bridgeplay di Library tidak bisa dibuat."

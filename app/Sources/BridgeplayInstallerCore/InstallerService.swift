@@ -148,7 +148,8 @@ public struct InstallerService: Sendable {
         }
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
-        if try !Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(backup) {
+        if try !Self.pathExistsWithoutSymlink(target),
+           try Self.pathExistsWithoutSymlink(backup) || Self.pathExistsWithoutSymlink(swap) {
             try ensureAppIsClosed()
         }
         try Self.recoverLocked(target: target, backup: backup, swap: swap)
