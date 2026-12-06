@@ -385,12 +385,17 @@ write_last_launch() {
   fi
 }
 
+hwgl_shim_release() {
+  [ -z "${hwgl_mark:-}" ] || rm -f "$hwgl_mark" 2>/dev/null || true
+}
+
 # Set before an exit that has its own outcome code.
 np_outcome=""
 mark startup
 # shellcheck disable=SC2329 # the trap below invokes this
 report_early_exit() {
   status=$?
+  hwgl_shim_release
   # A signal (Steam's Stop) reaches this with status 0, as does only the anti-cheat
   # prompt's exit, which sets its outcome. One the seed's traps caught carries its status.
   if [ "$status" != 0 ] && [ "${np_signalled:-0}" != 1 ]; then
@@ -1812,7 +1817,7 @@ hwgl_shim_other_name() {
 
 # Keep the record if the original cannot be restored yet.
 hwgl_shim_unstage() {
-  if hwgl_shim_copy "$1/opengl32.dll" "$2"; then
+  if ! hwgl_shim_other_name "$1" >/dev/null && hwgl_shim_copy "$1/opengl32.dll" "$2"; then
     rm -f "$1/opengl32.dll" 2>> "$log" || return 1
     graphics_log "hwgl-shim: removed opengl32.dll from $1"
   fi
@@ -1830,11 +1835,13 @@ hwgl_shim_in_use() {
   active=1
   for held in "$hwgl_root"/.bridgeplay-hwgl-shim.inuse.*; do
     [ "$held" != "$hwgl_mark" ] && [ -f "$held" ] && [ ! -L "$held" ] || continue
-    if ! (rockstar_shim_lock_fd 4 "$held" && /usr/bin/lockf -s -t 0 4) 2>/dev/null; then
-      active=0
-    else
-      rm -f "$held" 2>/dev/null || true
-    fi
+    rc=0
+    (rockstar_shim_lock_fd 4 "$held" && /usr/bin/lockf -s -t 0 4) 2>/dev/null || rc=$?
+    case "$rc" in
+      0) rm -f "$held" 2>/dev/null || true ;;
+      75) active=0 ;;
+      *) graphics_log "hwgl-shim: could not probe $held" ;;
+    esac
   done
   return "$active"
 }
@@ -1933,20 +1940,24 @@ stage_hwgl_shim() {
       graphics_log "hwgl-shim: not in this engine, HWGL_SHIM=1 does nothing"
     fi
   fi
-  if [ "$hwgl_wanted" = 0 ]; then
+  if [ -z "$gamefix_hwgl_shim$gamefix_hwgl_dir" ]; then
     set -- "$hwgl_game"/.bridgeplay-hwgl-shim.*.record
     [ -e "$1" ] || [ -L "$1" ] || return 0
   fi
   hwgl_root=$(cd "$hwgl_game" 2>/dev/null && pwd -P) || return 0
-  if ! rockstar_shim_lock_fd 7 "$hwgl_root/.bridgeplay-hwgl-shim.lock" || ! /usr/bin/lockf -s -t 30 7; then
+  hwgl_lock="$hwgl_root/.bridgeplay-hwgl-shim.lock"
+  # Some network volumes require a writable lock descriptor for every user.
+  (umask 000; set -C; : > "$hwgl_lock") 2>/dev/null || true
+  if ! rockstar_shim_lock_fd 7 "$hwgl_lock" || ! /usr/bin/lockf -s -t 30 7; then
     exec 7>&-
     graphics_log "hwgl-shim: could not lock $hwgl_game, left alone"
     return 0
   fi
   if ! hwgl_mark=$(mktemp "$hwgl_root/.bridgeplay-hwgl-shim.inuse.XXXXXXXX") \
-    || ! chmod a+r "$hwgl_mark" || ! rockstar_shim_lock_fd 6 "$hwgl_mark" \
+    || ! chmod a+rw "$hwgl_mark" || ! rockstar_shim_lock_fd 6 "$hwgl_mark" \
     || ! /usr/bin/lockf -s -t 0 6; then
     [ -z "$hwgl_mark" ] || rm -f "$hwgl_mark" 2>/dev/null || true
+    hwgl_mark=""
     exec 6>&- 7>&-
     graphics_log "hwgl-shim: could not mark $hwgl_game in use"
     return 0
@@ -5636,7 +5647,7 @@ for shortcut in "$HOME"/Applications/*.app; do
   [ ! -x "$iconmaker" ] || "$iconmaker" --games-category "$app_id" >> "$log" 2>&1 || true
   break
 done
-trap - EXIT
+trap hwgl_shim_release EXIT
 mark "game start"
 np_started=$np_ms
 np_terminated=0

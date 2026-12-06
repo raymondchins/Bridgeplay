@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_copy hwgl_shim_folder hwgl_shim_other_name hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_copy hwgl_shim_folder hwgl_shim_other_name hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -123,7 +123,12 @@ launch() {
 			activate_backend || true
 			record_backend || true
 			stage_rockstar_shim || true
+			trap hwgl_shim_release EXIT
 			stage_hwgl_shim || true
+			if [ -n "${hwgl_hold:-}" ]; then
+				touch "$hwgl_hold"
+				while [ -e "$hwgl_hold" ]; do sleep 0.1; done
+			fi
 			stage_int2e_shim || true
 			graphics_log "backend=$backend ($backend_from)"
 			compose_dll_overrides
@@ -1465,6 +1470,24 @@ is "disabling leaves that copy in place" "yes" "$(staged)"
 
 hwgl_case
 printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=0'
+ready="$case_dir/inuse-ready"
+launch waitforexitandrun "$case_dir/game/game.exe" STEAM_COMPAT_INSTALL_PATH="$case_dir/game" hwgl_hold="$ready" &
+holder=$!
+while [ ! -e "$ready" ] && kill -0 "$holder" 2>/dev/null; do sleep 0.1; done
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "the first disabled launch prevents concurrent staging" "original DLL|no" \
+	"$(cat "$exe_dir/opengl32.dll")|$(hwgl_overridden)"
+rm -f "$ready"
+wait "$holder"
+set -- "$case_dir/game"/.bridgeplay-hwgl-shim.inuse.*
+is "completed launches remove their markers" "no" "$(there "$1")"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "the next launch can stage the shim" "yes" "$(staged)"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
 (umask 077; hwgl_launch waitforexitandrun "$case_dir/game/game.exe")
 is "the record is readable by other macOS users" "-rw-r--r--" \
@@ -1524,11 +1547,11 @@ printf 'original DLL\n' > "$exe_dir/opengl32.dll"
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 rm "$exe_dir/opengl32.dll"
-printf 'new DLL\n' > "$exe_dir/OpenGL32.DLL"
+cp "$hwgl_src" "$exe_dir/OpenGL32.DLL"
 user_conf 'HWGL_SHIM=0'
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
-is "a differently cased replacement prevents restoring the old backup" "new DLL|original DLL" \
-	"$(cat "$exe_dir/OpenGL32.DLL")|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig")"
+is "a differently cased replacement prevents restoring the old backup" "yes|original DLL" \
+	"$(cmp -s "$hwgl_src" "$exe_dir/OpenGL32.DLL" && echo yes || echo no)|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig")"
 rm "$exe_dir/OpenGL32.DLL"
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 is "removing the differently cased DLL lets cleanup restore the backup" "original DLL" "$(cat "$exe_dir/opengl32.dll")"
