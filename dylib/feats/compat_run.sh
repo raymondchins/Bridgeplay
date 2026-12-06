@@ -1891,7 +1891,8 @@ hwgl_shim_prepare() {
     graphics_log "hwgl-shim: $dir has its own $other_name, left alone"
     return 1
   fi
-  [ ! -L "$record" ] && [ ! -d "$target" ] || return 1
+  [ ! -L "$record" ] && [ ! -L "$target" ] || return 1
+  [ ! -e "$target" ] || [ -f "$target" ] || return 1
   if [ ! -f "$record" ] && { [ -e "$saved" ] || [ -L "$saved" ]; }; then
     graphics_log "hwgl-shim: $dir has an untracked opengl32.dll.bridgeplay-orig, left alone"
     return 1
@@ -1901,13 +1902,19 @@ hwgl_shim_prepare() {
   hwgl_shim_copy "$target" "$record" || copy_status=$?
   case "$copy_status" in 0|1) ;; *) return 1 ;; esac
   if [ "$copy_status" = 0 ]; then
-    cmp -s "$hwgl_src" "$target" && return 0
-  elif [ -e "$target" ] || [ -L "$target" ]; then
+    if cmp -s "$hwgl_src" "$target"; then
+      return 0
+    elif [ "$?" != 1 ]; then
+      return 1
+    fi
+  elif [ -e "$target" ]; then
     if [ -e "$saved" ] || [ -L "$saved" ]; then
       graphics_log "hwgl-shim: $dir has its own opengl32.dll and an opengl32.dll.bridgeplay-orig, both left alone"
       return 1
     fi
-    cmp -s "$hwgl_src" "$target" && return 1
+    cmp_status=0
+    cmp -s "$hwgl_src" "$target" || cmp_status=$?
+    [ "$cmp_status" = 1 ] || return 1
     move_original=1
   fi
   if [ "$in_use" = 1 ]; then

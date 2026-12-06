@@ -1595,6 +1595,22 @@ if [ ! -r "$exe_dir/opengl32.dll" ]; then
 		"$(there "$exe_dir/opengl32.dll")|$(there "$(hwgl_record)")"
 fi
 
+hwgl_case
+printf 'player DLL\n' > "$exe_dir/player.dll"
+ln -s player.dll "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "staging leaves a DLL symlink in place" "player.dll|no" \
+	"$(readlink "$exe_dir/opengl32.dll")|$(hwgl_overridden)"
+rm "$exe_dir/opengl32.dll"
+printf 'unreadable player DLL\n' > "$exe_dir/opengl32.dll"
+chmod 000 "$exe_dir/opengl32.dll"
+if [ ! -r "$exe_dir/opengl32.dll" ]; then
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "staging leaves an unreadable player DLL in place" "yes|no|no" \
+		"$(there "$exe_dir/opengl32.dll")|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")|$(hwgl_overridden)"
+fi
+
 echo "== ROCKSTAR_SHIM stages rockstar-shim/ next to Social Club and the game"
 rockstar_case() {
 	new_case
