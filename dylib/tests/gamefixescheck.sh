@@ -2400,6 +2400,15 @@ is "a legacy layout clears staged DXGI even without an original backup" "dxmt-bu
 	"$(got backend)/$(cmp -s "$case_dir/engine/lib/wine/x86_64-windows/dxgi.dll" "$dll" && echo yes)"
 mv "$case_dir/engine/backends-hidden" "$case_dir/engine/lib/notproton-backends"
 
+launch waitforexitandrun "$exe"
+cp "$dll" "$case_dir/old-dxmt.dll"
+printf 'latest DXMT dxgi\n' > "$dxmt_dll"
+launch waitforexitandrun "$exe"
+cp "$case_dir/old-dxmt.dll" "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "after an update a manually reinstalled old DXMT DLL stays in place" "yes" \
+	"$(cmp -s "$case_dir/old-dxmt.dll" "$dll" && [ ! -e "$saved" ] && echo yes)"
+
 cp "$original" "$dll"
 printf 'older backup\n' > "$saved"
 launch waitforexitandrun "$exe"

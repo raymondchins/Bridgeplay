@@ -1401,7 +1401,9 @@ stage_system_dxgi() (
   sum=$(/usr/bin/shasum -a 256 < "$1") || return 1
   old=""
   if [ -f "$dll" ]; then old=$(/usr/bin/shasum -a 256 < "$dll") || return 1; fi
-  write_dll_note "$receipt" "${sum%% *}" ${old:+"${old%% *}"} && stage_backend_file "$1" "$dll"
+  [ "$old" != "$sum" ] || old=""
+  write_dll_note "$receipt" "${sum%% *}" ${old:+"${old%% *}"} && stage_backend_file "$1" "$dll" || return 1
+  [ -z "$old" ] || write_dll_note "$receipt" "${sum%% *}"
 )
 
 # Copies the chosen backend's DLLs into the prefix and sets them native, and sets every
