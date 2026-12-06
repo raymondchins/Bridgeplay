@@ -1383,7 +1383,8 @@ stage_system_dxgi() (
     [ ! -e "$dll" ] || [ "$owned" = 1 ] || return 1
     # Clear the ownership note before the original is visible, even when the
     # original and the staged DLL have the same bytes.
-    rm -f "$dll" "$receipt" && mv -f "$saved" "$dll" || return 1
+    # The receipt goes only once the staged copy is gone, or a failed rm would strand the original.
+    rm -f "$dll" && [ ! -e "$dll" ] && [ ! -L "$dll" ] && rm -f "$receipt" && mv -f "$saved" "$dll" || return 1
     graphics_log "restored the original system32/dxgi.dll"
     [ -z "$1" ] || cmp -s "$1" "$dll" || return 2
     return 0
@@ -1440,10 +1441,16 @@ activate_backend() {
   backend_overrides=""
   skip_backend_staging=0
   # A linked compatdata/<appid> counts too, so its pfx is never written through the link.
-  compat_dir=${STEAM_COMPAT_DATA_PATH%/}
+  # Trailing slashes are dropped first: [ -L "dir/" ] follows the link.
+  compat_dir=$STEAM_COMPAT_DATA_PATH
+  while [ "$compat_dir" != "${compat_dir%/}" ]; do compat_dir=${compat_dir%/}; done
+  compat_pfx=$WINEPREFIX
+  while [ "$compat_pfx" != "${compat_pfx%/}" ]; do compat_pfx=${compat_pfx%/}; done
+  compat_pfx=${compat_pfx%/pfx}
+  while [ "$compat_pfx" != "${compat_pfx%/}" ]; do compat_pfx=${compat_pfx%/}; done
   if [ -n "$WINEPREFIX" ] && { [ -L "$WINEPREFIX" ] || [ -L "$WINEPREFIX/drive_c" ] \
     || [ -L "$WINEPREFIX/drive_c/windows" ] || [ -L "$WINEPREFIX/drive_c/windows/system32" ] \
-    || { [ -n "$compat_dir" ] && [ "${WINEPREFIX%/}" = "$compat_dir/pfx" ] && [ -L "$compat_dir" ]; }; }; then
+    || { [ -n "$compat_dir" ] && [ "$compat_pfx" = "$compat_dir" ] && [ -L "$compat_dir" ]; }; }; then
     graphics_log "graphics DLL staging skipped: a prefix directory is a symlink"
     skip_backend_staging=1
     case "$backend" in dxmt|dxvk)

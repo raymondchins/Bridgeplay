@@ -109,7 +109,7 @@ launch() {
 		functions="$functions" bridge_line="$bridge_line" public_names="$public_names" \
 		app_id="${fixture_app_id:-4242}" verb="$verb" log="$case_dir/log" \
 		np_support="$case_dir/support" CX_ROOT="$case_dir/engine" \
-		STEAM_COMPAT_DATA_PATH="$case_dir/data" WINEPREFIX="$case_dir/data/pfx" \
+		STEAM_COMPAT_DATA_PATH="${fixture_compat:-$case_dir/data}" WINEPREFIX="${fixture_prefix:-$case_dir/data/pfx}" \
 		sh -ec '
 			eval "$public_names"
 			eval "$functions"
@@ -2510,6 +2510,33 @@ is "a linked compatdata folder keeps the custom DLL and makes no backup" "player
 is "a linked compatdata folder still uses the fallback's builtin DLL overrides" \
 	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
 is "a linked compatdata folder gets the fallback's engine setting" "d3dmetal" "$(got CX_GRAPHICS_BACKEND)"
+
+# Steam can pass the compatdata path with a trailing slash; the link is still seen.
+fixture_compat="$case_dir/data/" fixture_prefix="$case_dir/data//pfx"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+unset fixture_compat fixture_prefix
+is "a linked compatdata folder given with a trailing slash falls back too" "d3dmetal/player DLL/yes" \
+	"$(got backend)/$(cat "$moved_dll")/$([ ! -e "$moved_dll.bridgeplay-orig" ] && echo yes)"
+
+# A staged DLL that can't be removed keeps its receipt, so a later launch still restores.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+dll="$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
+printf 'player DLL\n' > "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+if chflags uchg "$dll" 2>/dev/null; then
+	launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+	is "a staged DLL that can't be removed keeps the receipt and backup" "yes" \
+		"$([ -s "$dll.bridgeplay-staged" ] && [ -s "$dll.bridgeplay-orig" ] && echo yes)"
+	chflags nouchg "$dll"
+	launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+	is "once removable the staged DLL gives way to the original" "player DLL/yes" \
+		"$(cat "$dll")/$([ ! -e "$dll.bridgeplay-orig" ] && [ ! -e "$dll.bridgeplay-staged" ] && echo yes)"
+else
+	echo "  skip  chflags uchg is unavailable here"
+fi
 
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"
