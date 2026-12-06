@@ -67,8 +67,14 @@ struct ComponentsPlacement {
         if resumingToolkit {
             try fail("The interrupted Game Porting Toolkit replacement could not be finished.") {
                 try Self.finishToolkitSwap(toolkitSwap, target: toolkit)
+                // A retry from a newer package still places its own toolkit below.
+                if placesToolkit {
+                    try InstallerService.renameExclusive(toolkitSwap, to: toolkitCleanup)
+                    try InstallerService.clearSwap(toolkitCleanup)
+                }
             }
-        } else if placesToolkit {
+        }
+        if placesToolkit {
             try fail("The Game Porting Toolkit could not be copied.") {
                 try replaceToolkit(stage: toolkitStage, swap: toolkitSwap, target: toolkit, lock: lock)
             }

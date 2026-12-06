@@ -87,6 +87,19 @@ grep -qx imported "$target/version"
 [ ! -e "$pending" ]
 printf 'PASS shell retry keeps a toolkit imported after the swap\n'
 
+# An older package staged its toolkit and stopped; this retry carries a newer one.
+command mkdir "$support/.gptk.swap"
+cp -R "$here/gptk" "$support/.gptk.swap/payload"
+printf 'staged\n' > "$support/.gptk.swap/payload/version"
+stat -f %i "$support/.gptk.swap/payload" > "$support/.gptk.swap/incoming-inode"
+printf 'newer\n' > "$here/gptk/version"
+run_locked "$support/.installer/components.lock" place_components
+grep -qx newer "$target/version"
+[ ! -e "$support/.gptk.swap" ]
+[ ! -e "$pending" ]
+printf 'new\n' > "$here/gptk/version"
+printf 'PASS shell retry from a newer package places its own toolkit\n'
+
 rm -rf "$support/.gptk.prepare"
 command mkdir "$support/.gptk.prepare"
 # shellcheck disable=SC2329 # exported to the fixture shell
@@ -200,6 +213,15 @@ grep -qx local "$target/Contents/local-build"
 [ ! -e "$swap" ]
 rm -rf "$target"
 printf 'PASS shell recovery puts back its unverified previous app when nothing verifies\n'
+
+replaced="$root/applications/.Bridgeplay.app.native-swap-$(id -u)/replaced"
+mkdir -p "$replaced/Contents"
+cp "$here/Bridgeplay.app/Contents/Info.plist" "$replaced/Contents"
+printf 'local\n' > "$replaced/Contents/local-build"
+run_locked "$root/applications/.Bridgeplay.app.install.lock" recover_app "$target"
+grep -qx local "$target/Contents/local-build"
+rm -rf "$target" "${replaced%/replaced}"
+printf 'PASS shell recovery puts back the app the native installer moved aside\n'
 
 # The pending marker and the app publication happen under the components lock.
 # The stub replaces publish_app only for this check, and the zip source stays local.

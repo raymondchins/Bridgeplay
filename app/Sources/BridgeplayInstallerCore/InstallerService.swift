@@ -118,13 +118,25 @@ public struct InstallerService: Sendable {
                 try? restore(copy, to: target)
             }
         }
-        if !hadLive, hadBackup, try !Self.pathExistsWithoutSymlink(target) {
-            do { try restore(backup, to: target) } catch InstallerError.appValidation(_) {
-                // Older installers kept any valid build here, ad hoc ones too. Keep it, outside recovery.
-                try Self.renameExclusive(backup, to: target.deletingLastPathComponent()
-                    .appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)"))
+        // Nothing verified yet: the app the shell moved aside was live before, so it goes back, as in the shell.
+        let shellPrevious = shellSwap.appending(path: "previous")
+        func restoreShellPrevious() throws {
+            if try !Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(shellPrevious),
+               (try? Self.readBundle(at: shellPrevious))?.identifier == Self.bundleIdentifier {
+                try Self.renameExclusive(shellPrevious, to: target)
             }
         }
+        if !hadLive, hadBackup, try !Self.pathExistsWithoutSymlink(target) {
+            do { try restore(backup, to: target) } catch InstallerError.appValidation(_) {
+                try restoreShellPrevious()
+                if try !Self.pathExistsWithoutSymlink(target) {
+                    // Older installers kept any valid build here, ad hoc ones too. Keep it, outside recovery.
+                    try Self.renameExclusive(backup, to: target.deletingLastPathComponent()
+                        .appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)"))
+                }
+            }
+        }
+        try restoreShellPrevious()
         if hasSwap, try Self.pathExistsWithoutSymlink(retired) {
             if try !Self.pathExistsWithoutSymlink(target) {
                 try restore(retired, to: target)

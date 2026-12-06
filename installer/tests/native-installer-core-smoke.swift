@@ -76,6 +76,7 @@ struct NativeInstallerCoreSmoke {
         try testShellTwoRenameRecovery(root: root)
         try testImportedToolkitAfterSwap(root: root)
         try testSetupResetBeforeCopies(root: root)
+        try testNewerPackageAfterInterruptedSwap(root: root)
         print("PASS all native installer core smoke checks")
     }
 
@@ -312,14 +313,15 @@ struct NativeInstallerCoreSmoke {
     }
 
     private static func testShellTwoRenameRecovery(root: URL) throws {
-        for brokenIncoming in [false, true] {
+        for (brokenIncoming, previousBuild, expected) in [(false, "34", "35"), (true, "34", "34"), (true, "30", "30")] {
             // The shell helper moved the live app to `previous` without RENAME_SWAP, beside an older ad hoc backup.
-            let directory = root.appending(path: "shell-two-rename-\(brokenIncoming)")
+            // Build 30 stands for a local build that fails the signer: it was live, so it still goes back.
+            let directory = root.appending(path: "shell-two-rename-\(brokenIncoming)-\(previousBuild)")
             let target = directory.appending(path: "Bridgeplay.app")
             let backup = directory.appending(path: ".Bridgeplay.app.previous")
             let shellSwap = directory.appending(path: ".Bridgeplay.app.shell-swap-\(geteuid())")
             try writeSignedApp(at: backup, version: "3.3.0", build: "33")
-            try writeSignedApp(at: shellSwap.appending(path: "previous"), version: "3.4.1", build: "34")
+            try writeSignedApp(at: shellSwap.appending(path: "previous"), version: "3.4.1", build: previousBuild)
             let incoming = shellSwap.appending(path: "payload")
             try writeSignedApp(at: incoming, version: "3.5.0", build: "35")
             if brokenIncoming { try Data("changed".utf8).write(to: incoming.appending(path: "Contents/Resources-extra")) }
@@ -329,7 +331,7 @@ struct NativeInstallerCoreSmoke {
                 recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay" and (info [CFBundleVersion] = "35" or info [CFBundleVersion] = "34")"#,
                 ensureAppIsClosed: {})
             try service.recoverIfNeeded()
-            try require(try installedBuild(at: target) == (brokenIncoming ? "34" : "35"), "newest verified shell copy goes live")
+            try require(try installedBuild(at: target) == expected, "newest verified shell copy, else the previous app, goes live")
             try require(try installedBuild(at: backup) == "33", "rejected backup stays where it is")
             try require(!FileManager.default.fileExists(atPath: shellSwap.path), "spent shell transaction is cleared")
         }
@@ -352,6 +354,34 @@ struct NativeInstallerCoreSmoke {
         try require(InstallerComponents.needed(home: placement.home, applications: placement.applications),
                     "failed copy leaves setup pending")
         print("PASS native resets the Setup Assistant before a failed copy")
+    }
+
+    private static func testNewerPackageAfterInterruptedSwap(root: URL) throws {
+        let fm = FileManager.default
+        var placement = placement(in: root.appending(path: "toolkit-newer-package"))
+        placement.placesToolkit = true
+        let support = placement.folders().support
+        let toolkit = support.appending(path: "gptk")
+        let swap = support.appending(path: ".gptk.swap")
+        for folder in [placement.source.appending(path: "gptk"), placement.source.appending(path: "cache"),
+                       placement.source.appending(path: "config"), toolkit, swap.appending(path: "payload"),
+                       placement.applications.appending(path: "Steam.app")] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data().write(to: placement.source.appending(path: "config/gamecontrollerdb.txt"))
+        // An older package staged its toolkit and stopped; this retry carries a newer one.
+        try Data("live".utf8).write(to: toolkit.appending(path: "version"))
+        try Data("staged".utf8).write(to: swap.appending(path: "payload/version"))
+        try Data("newer".utf8).write(to: placement.source.appending(path: "gptk/version"))
+        let inode = try fm.attributesOfItem(atPath: swap.appending(path: "payload").path)[.systemFileNumber] as! NSNumber
+        try Data(inode.stringValue.utf8).write(to: swap.appending(path: "incoming-inode"))
+        try placement.place()
+        try require(try String(contentsOf: toolkit.appending(path: "version"), encoding: .utf8) == "newer",
+                    "retry places the current package's toolkit")
+        try require(!fm.fileExists(atPath: swap.path), "retry clears the toolkit swap")
+        try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
+                    "retry clears pending state")
+        print("PASS native retry from a newer package places its own toolkit")
     }
 
     private static func testImportedToolkitAfterSwap(root: URL) throws {

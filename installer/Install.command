@@ -115,10 +115,12 @@ recover_app() {
             ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$copy" "$target" || return 1
         fi
     done
-    # Nothing verified: put back the app this installer moved aside, which was live before.
-    if [ ! -e "$target" ] && check_app_path "$swap/previous"; then
-        ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$swap/previous" "$target" || return 1
-    fi
+    # Nothing verified: put back the app either installer moved aside, which was live before.
+    for copy in "$swap/previous" "${1%/*}/.Bridgeplay.app.native-swap-$(id -u)/replaced"; do
+        if [ ! -e "$target" ] && check_app_path "$copy"; then
+            ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$copy" "$target" || return 1
+        fi
+    done
     clear_swap "$swap"
 }
 
@@ -249,6 +251,13 @@ place_components() {
     fi
     clear_swap "$retired" || die "Salinan toolkit lama tidak bisa dibersihkan."
     clear_swap "$stage" || die "Salinan toolkit dari pemasangan sebelumnya tidak bisa dibersihkan."
+    # Settle an interrupted swap first. A retry from a newer package then places its own toolkit.
+    if { [ -e "$swap" ] || [ -L "$swap" ]; } && [ -d "$here/gptk" ]; then
+        if ! finish_toolkit_swap "$swap" "$support/gptk" ||
+           ! "$replace_helper" restore "$swap" "$retired" || ! clear_swap "$retired"; then
+            die "Game Porting Toolkit gagal disalin."
+        fi
+    fi
     if [ ! -e "$swap" ] && [ ! -L "$swap" ] && [ -d "$here/gptk" ]; then
         if ! stage_tree "$here/gptk" "$stage" ||
            ! verify_toolkit "$stage/payload" ||
