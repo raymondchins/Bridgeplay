@@ -191,6 +191,20 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertEqual(self.path.read_bytes(), EDITED)
         self.assertIsNone(self.record())
 
+    def test_steam_writing_as_it_quits_before_the_rename_is_kept(self):
+        newer = CONFIG.replace(b"-arg", b"-newer")
+
+        def flush_on_quit(call):
+            # Steam quits during the check just before the rename, writing its newer copy.
+            if call == 2:
+                self.path.write_bytes(newer)
+
+        code, _, err = self.apply(steam=Steam(False, on_call=flush_on_quit))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.path.read_bytes(), newer.replace(b"%command%", b"BRIDGEPLAY_TEST=1 %command%"))
+        self.assertIn(newer, [b.read_bytes() for b in self.backups()])
+        self.assertEqual(self.strays(), [])
+
     def test_a_request_belongs_to_its_own_config(self):
         other = self.folder / "other.vdf"
         other.write_bytes(CONFIG)

@@ -275,15 +275,16 @@ def apply(path, record, owner):
             saved = backup(path, before, live)
             staged = write_beside(path, after, live)
         try:
-            # Another writer changed it since the read: start over from its version.
-            if version(os.stat(path)) != version(read):
-                os.unlink(staged)
-                os.unlink(saved)
-                continue
             if steam_running(owner):
                 os.unlink(staged)
                 os.unlink(saved)
                 raise Deferred("Steam is running and would overwrite the edit.")
+            # After that check, so a Steam that wrote as it quit is seen: start over from
+            # whatever changed the file since the read.
+            if version(os.stat(path)) != version(read):
+                os.unlink(staged)
+                os.unlink(saved)
+                continue
             written = os.stat(staged).st_ino
             os.rename(staged, path)
         except BaseException:
