@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_copy hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_backup_matches hwgl_shim_other_name hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_copy hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_backup_matches hwgl_shim_other_name hwgl_shim_place hwgl_shim_take hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare hwgl_shim_write_record stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -1343,6 +1343,7 @@ hwgl_launch() {
 staged() { cmp -s "$hwgl_src" "$exe_dir/opengl32.dll" && echo yes || echo no; }
 there() { [ -e "$1" ] && echo yes || echo no; }
 hwgl_record() { set -- "$case_dir/game"/.bridgeplay-hwgl-shim.*.record; printf '%s\n' "$1"; }
+beside_dll() { for f in "$exe_dir"/*; do [ ! -e "$f" ] || [ "${f##*/}" = opengl32.dll ] || printf '%s ' "${f##*/}"; done; }
 hwgl_overridden() { case "$(got WINEDLLOVERRIDES)" in *'opengl32=n,b'*) echo yes ;; *) echo no ;; esac; }
 
 hwgl_case
@@ -1428,6 +1429,38 @@ printf 'MZ a newer build, hwgl: loaded\n' > "$hwgl_src"
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 is "a copy from an older shim is replaced" "yes" "$(staged)"
 is "and not kept as a backup" "no" "$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
+is "and no older copy is left beside it" "" "$(beside_dll)"
+printf 'MZ this build hwgl: loaded\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a player's copy of the older shim is kept once a newer one was staged" "MZ this build hwgl: loaded" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)"
+
+# A mod installer that writes opengl32.dll while a launch stages or restores never loses it.
+real_place=$(printf '%s\n' "$functions" | sed -n '/^hwgl_shim_place() {$/,/^}$/p' | sed '1s/^hwgl_shim_place/real_hwgl_shim_place/')
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+functions_saved=$functions
+functions="$functions
+$real_place
+hwgl_shim_place() { case \"\$1\" in *.bridgeplay-new.*) printf 'MZ a mod' > \"\$2\" ;; esac; real_hwgl_shim_place \"\$@\"; }"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+functions=$functions_saved
+is "staging never replaces a DLL written meanwhile" "MZ a mod|no" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(hwgl_overridden)"
+is "and leaves no staging copy" "" "$(beside_dll)"
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+user_conf 'HWGL_SHIM=0'
+functions="$functions
+$real_place
+hwgl_shim_place() { case \"\$1\" in *.bridgeplay-orig) printf 'MZ a mod' > \"\$2\" ;; esac; real_hwgl_shim_place \"\$@\"; }"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+functions=$functions_saved
+is "restoring never replaces a DLL written meanwhile, and keeps the backup" "MZ a mod|a wrapper of its own|yes" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)|$(there "$(hwgl_record)")"
 
 hwgl_case
 printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"

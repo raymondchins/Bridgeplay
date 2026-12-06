@@ -1833,18 +1833,38 @@ hwgl_shim_other_name() {
   return 1
 }
 
+# Move $1 to $2 only if nothing (in any spelling) is at $2, so a DLL a mod installer just
+# wrote there is never replaced. A hard link fails atomically; mv -n covers volumes without them.
+hwgl_shim_place() {
+  if ln "$1" "$2" 2>/dev/null; then
+    rm -f "$1" 2>> "$log" || true
+    return 0
+  fi
+  [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
+  mv -n "$1" "$2" 2>> "$log" || return 1
+  [ ! -e "$1" ] && [ ! -L "$1" ]
+}
+
+# Move the recorded copy at $1 aside to $3 and check it there, putting back anything else.
+hwgl_shim_take() {
+  hwgl_shim_place "$1" "$3" || return 1
+  hwgl_shim_copy "$3" "$2" && return 0
+  hwgl_shim_place "$3" "$1" || graphics_log "hwgl-shim: $1 changed while it was removed, kept as $3"
+  return 1
+}
+
 # Keep the record if the original cannot be restored yet.
 hwgl_shim_unstage() {
   [ -r "$1" ] || return 1
   # Enumerate the real spelling even when a lowercase lookup would match an uppercase DLL.
   for candidate in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
     [ "$candidate" = "$1/opengl32.dll" ] || continue
-    if hwgl_shim_copy "$candidate" "$2"; then
-      rm -f "$candidate" 2>> "$log" || return 1
-      graphics_log "hwgl-shim: removed opengl32.dll from $1"
-    elif [ "$?" != 1 ]; then
-      return 1
-    fi
+    copy_status=0
+    hwgl_shim_copy "$candidate" "$2" || copy_status=$?
+    case "$copy_status" in 0) ;; 1) continue ;; *) return 1 ;; esac
+    hwgl_shim_take "$candidate" "$2" "$candidate.bridgeplay-old.$$" || return 1
+    rm -f "$candidate.bridgeplay-old.$$" 2>> "$log" || true
+    graphics_log "hwgl-shim: removed opengl32.dll from $1"
   done
   [ -e "$1/opengl32.dll.bridgeplay-orig" ] || [ -L "$1/opengl32.dll.bridgeplay-orig" ] || return 0
   original_sum=$(sed -n 's/^backup //p' "$2") || return 1
@@ -1857,7 +1877,10 @@ hwgl_shim_unstage() {
     graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
     return 1
   fi
-  mv "$1/opengl32.dll.bridgeplay-orig" "$1/opengl32.dll" 2>> "$log" || return 1
+  if ! hwgl_shim_place "$1/opengl32.dll.bridgeplay-orig" "$1/opengl32.dll"; then
+    graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
+    return 1
+  fi
   graphics_log "hwgl-shim: put the opengl32.dll in $1 back"
 }
 
@@ -1952,26 +1975,50 @@ hwgl_shim_prepare() {
   if [ "$move_original" = 1 ]; then
     original_sum=$(/usr/bin/shasum -a 256 < "$target") || return 1
   fi
-  record_tmp=$(mktemp "$record.XXXXXXXX") || return 1
-  trap 'rm -f "$record_tmp"' EXIT
   # Record recovery information before moving the original or staging the replacement.
-  if ! { { printf '%s\n' "$rel" && { [ ! -f "$record" ] || sed -e '1d' -e '/^backup /d' "$record"; } \
-        && { [ -z "$original_sum" ] || printf 'backup %s\n' "$original_sum"; } \
-        && printf '%s\n' "$hwgl_sum"; } > "$record_tmp" && chmod a+r "$record_tmp" \
-      && mv -f "$record_tmp" "$record"; } 2>> "$log"; then
+  if ! hwgl_shim_write_record 1; then
     graphics_log "hwgl-shim: could not record the copy in $dir, left alone"
     return 1
   fi
-  if [ "$move_original" = 1 ] && ! mv "$target" "$saved" 2>> "$log"; then
+  old=""
+  if [ "$copy_status" = 0 ]; then
+    old="$target.bridgeplay-old.$$"
+    if ! hwgl_shim_take "$target" "$record" "$old"; then
+      graphics_log "hwgl-shim: could not replace the older shim in $dir, left alone"
+      return 1
+    fi
+  fi
+  if [ "$move_original" = 1 ] && ! hwgl_shim_place "$target" "$saved"; then
     graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
     return 1
   fi
-  if ! stage_backend_file "$hwgl_src" "$target"; then
+  new="$target.bridgeplay-new.$$"
+  rm -f "$new" 2>/dev/null || true
+  if ! { { cp -c -f "$hwgl_src" "$new" 2>/dev/null || cp -f "$hwgl_src" "$new" 2>> "$log"; } \
+    && chmod a+r "$new" && hwgl_shim_place "$new" "$target"; }; then
+    rm -f "$new" 2>/dev/null || true
     graphics_log "hwgl-shim: could not stage opengl32.dll into $dir"
-    [ "$move_original" = 0 ] || mv "$saved" "$target" 2>> "$log" || true
+    [ "$move_original" = 0 ] || hwgl_shim_place "$saved" "$target" || true
+    [ -z "$old" ] || hwgl_shim_place "$old" "$target" || true
     return 1
   fi
-  chmod a+r "$target" 2>/dev/null || true
+  [ -z "$old" ] || rm -f "$old" 2>> "$log" || true
+  graphics_log "hwgl-shim: staged opengl32.dll into $dir"
+  # Only the copy now in place may be removed later.
+  hwgl_shim_write_record 0 || true
+}
+
+# Writes the record for $rel; with $1 = 1 it keeps the hashes of copies staged before.
+hwgl_shim_write_record() {
+  record_tmp=$(mktemp "$record.XXXXXXXX") || return 1
+  if { { printf '%s\n' "$rel" && { [ "$1" = 0 ] || [ ! -f "$record" ] || sed -e '1d' -e '/^backup /d' "$record"; } \
+        && { [ -z "$original_sum" ] || printf 'backup %s\n' "$original_sum"; } \
+        && printf '%s\n' "$hwgl_sum"; } > "$record_tmp" && chmod a+r "$record_tmp" \
+      && mv -f "$record_tmp" "$record"; } 2>> "$log"; then
+    return 0
+  fi
+  rm -f "$record_tmp" 2>/dev/null || true
+  return 1
 }
 
 stage_hwgl_shim() {
