@@ -1375,7 +1375,9 @@ stage_system_dxgi() (
 
   if [ "$backend" != dxmt ] && [ -f "$saved" ]; then
     [ ! -e "$dll" ] || [ "$owned" = 1 ] || return 1
-    mv -f "$saved" "$dll" && rm -f "$receipt" || return 1
+    # Clear the ownership note before the original is visible, even when the
+    # original and the staged DLL have the same bytes.
+    rm -f "$dll" "$receipt" && mv -f "$saved" "$dll" || return 1
     graphics_log "restored the original system32/dxgi.dll"
     [ -z "$1" ] || return 2
     return 0
@@ -1430,8 +1432,9 @@ activate_backend() {
     return 0
   fi
   if [ "$backend" = dxmt-builtin ]; then
-    if [ -n "$WINEPREFIX" ] && [ -e "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.bridgeplay-orig" ]; then
-      stage_system_dxgi "" || graphics_log "could not restore the original system32/dxgi.dll"
+    dxgi_path="$WINEPREFIX/drive_c/windows/system32/dxgi.dll"
+    if [ -n "$WINEPREFIX" ] && { [ -e "$dxgi_path.bridgeplay-orig" ] || [ -e "$dxgi_path.bridgeplay-staged" ]; }; then
+      stage_system_dxgi "" || graphics_log "could not restore system32/dxgi.dll"
     fi
     return 0
   fi

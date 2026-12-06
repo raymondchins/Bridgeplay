@@ -2378,6 +2378,28 @@ launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
 is "without a backup the receipt restores Wine stock after an engine update" "yes" \
 	"$(cmp -s "$stock" "$dll" && echo yes)"
 
+dxmt_dll="$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll"
+cp "$dxmt_dll" "$dll"
+launch waitforexitandrun "$exe"
+is "DXMT saves an unreceipted copy even if the bytes match" "yes" \
+	"$(cmp -s "$dxmt_dll" "$saved" && echo yes)"
+# A launch interrupted after removing the staged copy and before restoring the backup.
+rm -f "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "the restored matching DLL is never mistaken for an owned copy" "yes" \
+	"$(cmp -s "$dxmt_dll" "$dll" && [ ! -e "$saved" ] && [ ! -e "$dll.bridgeplay-staged" ] && echo yes)"
+
+cp "$stock" "$dll"
+launch waitforexitandrun "$exe"
+mv "$case_dir/engine/lib/notproton-backends" "$case_dir/engine/backends-hidden"
+rm "$case_dir/engine/lib/wine/x86_64-windows/dxgi.dll"
+cp "$case_dir/engine/backends-hidden/wine-stock/x86_64-windows/dxgi.dll" "$case_dir/engine/lib/wine/x86_64-windows/dxgi.dll"
+launch waitforexitandrun "$exe"
+is "a legacy layout clears staged DXGI even without an original backup" "dxmt-builtin/yes" \
+	"$(got backend)/$(cmp -s "$case_dir/engine/lib/wine/x86_64-windows/dxgi.dll" "$dll" && echo yes)"
+mv "$case_dir/engine/backends-hidden" "$case_dir/engine/lib/notproton-backends"
+
 cp "$original" "$dll"
 printf 'older backup\n' > "$saved"
 launch waitforexitandrun "$exe"
