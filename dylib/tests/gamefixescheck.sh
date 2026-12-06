@@ -1580,6 +1580,21 @@ if [ ! -r "$unknown_mark" ]; then
 fi
 rm -f "$unknown_mark"
 
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+chmod 000 "$exe_dir/opengl32.dll"
+if [ ! -r "$exe_dir/opengl32.dll" ]; then
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "an unreadable staged DLL keeps its recovery record" "yes|yes" \
+		"$(there "$exe_dir/opengl32.dll")|$(there "$(hwgl_record)")"
+	chmod u+r "$exe_dir/opengl32.dll"
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "cleanup retries once the staged DLL can be read" "no|no" \
+		"$(there "$exe_dir/opengl32.dll")|$(there "$(hwgl_record)")"
+fi
+
 echo "== ROCKSTAR_SHIM stages rockstar-shim/ next to Social Club and the game"
 rockstar_case() {
 	new_case

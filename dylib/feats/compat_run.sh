@@ -1794,8 +1794,9 @@ stage_rockstar_shim() {
 # Each staging record stores the relative directory and the SHA-256 of its staged copies.
 hwgl_shim_copy() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
-  hwgl_sum_of=$(/usr/bin/shasum -a 256 < "$1") || return 1
-  grep -qxF "$hwgl_sum_of" "$2"
+  hwgl_sum_of=$(/usr/bin/shasum -a 256 < "$1") || return 2
+  hwgl_hashes=$(sed '1d' "$2") || return 2
+  printf '%s\n' "$hwgl_hashes" | grep -qxF "$hwgl_sum_of"
 }
 
 # Resolve a validated relative directory inside the physical game folder.
@@ -1817,11 +1818,16 @@ hwgl_shim_other_name() {
 
 # Keep the record if the original cannot be restored yet.
 hwgl_shim_unstage() {
+  [ -r "$1" ] || return 1
   # Enumerate the real spelling even when a lowercase lookup would match an uppercase DLL.
   for candidate in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
-    [ "$candidate" = "$1/opengl32.dll" ] && hwgl_shim_copy "$candidate" "$2" || continue
-    rm -f "$candidate" 2>> "$log" || return 1
-    graphics_log "hwgl-shim: removed opengl32.dll from $1"
+    [ "$candidate" = "$1/opengl32.dll" ] || continue
+    if hwgl_shim_copy "$candidate" "$2"; then
+      rm -f "$candidate" 2>> "$log" || return 1
+      graphics_log "hwgl-shim: removed opengl32.dll from $1"
+    elif [ "$?" != 1 ]; then
+      return 1
+    fi
   done
   [ -e "$1/opengl32.dll.bridgeplay-orig" ] || [ -L "$1/opengl32.dll.bridgeplay-orig" ] || return 0
   if [ -e "$1/opengl32.dll" ] || [ -L "$1/opengl32.dll" ] || hwgl_shim_other_name "$1" >/dev/null; then
@@ -1878,7 +1884,7 @@ hwgl_shim_prepare() {
       fi
     done
   fi
-  [ -n "$record" ] || return 1
+  [ -n "$record" ] && [ -r "$dir" ] || return 1
   target="$dir/opengl32.dll"
   saved="$target.bridgeplay-orig"
   if other_name=$(hwgl_shim_other_name "$dir"); then
@@ -1891,7 +1897,10 @@ hwgl_shim_prepare() {
     return 1
   fi
   move_original=0
-  if hwgl_shim_copy "$target" "$record"; then
+  copy_status=0
+  hwgl_shim_copy "$target" "$record" || copy_status=$?
+  case "$copy_status" in 0|1) ;; *) return 1 ;; esac
+  if [ "$copy_status" = 0 ]; then
     cmp -s "$hwgl_src" "$target" && return 0
   elif [ -e "$target" ] || [ -L "$target" ]; then
     if [ -e "$saved" ] || [ -L "$saved" ]; then
