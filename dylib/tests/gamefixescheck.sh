@@ -7,8 +7,10 @@ SRC="${1:-$(dirname "$0")/../feats/compat_run.sh}"
 functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
-	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll stage_system_dxgi \
-	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back noted_dxgi_copy write_dll_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
+	prefix_enter prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_ours swap_recover \
+	swap_install swap_restore swap_pending stage_system_dxgi stage_prefix_folder \
+	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -1830,6 +1832,7 @@ for when in before after; do
 		printf 'user dxgi' > "$win64/dxgi.dll"
 		user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 		# In a subshell: the killed launch's own "ran to the end" failure is expected.
+		# shellcheck disable=SC2030 # the change is meant to stay in the subshell
 		(functions="$functions
 $real_stage
 stage_backend_file() { $hook; }"
@@ -2494,7 +2497,8 @@ mkdir "$wow"
 launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk FIXTURE_BACKEND_STAMP=1
 is "DXVK stages i386 DLLs after syswow64 returns" "backend dxvk/i386-windows/d3d11.dll" "$(sys syswow64 d3d11)"
 
-# A per-game compatdata folder linked elsewhere: nothing is written through the link.
+# A linked compatdata/<appid> or pfx moves the prefix; Wine runs the game in the folder it
+# leads to, and staging happens inside that resolved prefix, with the player's DLL kept.
 new_case
 full_engine
 engine d3dmetal-linked
@@ -2504,18 +2508,12 @@ ln -s "$case_dir/moved" "$case_dir/data"
 moved_dll="$case_dir/moved/pfx/drive_c/windows/system32/dxgi.dll"
 printf 'player DLL\n' > "$moved_dll"
 launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
-is "a linked compatdata folder falls back from DXMT" "d3dmetal" "$(got backend)"
-is "a linked compatdata folder keeps the custom DLL and makes no backup" "player DLL/yes" \
-	"$(cat "$moved_dll")/$([ ! -e "$moved_dll.bridgeplay-orig" ] && [ ! -e "$moved_dll.bridgeplay-staged" ] && echo yes)"
-is "a linked compatdata folder still uses the fallback's builtin DLL overrides" \
-	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
-is "a linked compatdata folder gets the fallback's engine setting" "d3dmetal" "$(got CX_GRAPHICS_BACKEND)"
-
-# Steam can pass the compatdata path with a trailing slash; the link is still seen.
-fixture_compat="$case_dir/data/" fixture_prefix="$case_dir/data//pfx"
-launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+is "a linked compatdata folder keeps DXMT, staged in the resolved prefix" "dxmt/player DLL" \
+	"$(got backend)/$(cat "$moved_dll.bridgeplay-orig")"
+fixture_compat="$case_dir/data/" fixture_prefix="$case_dir/data//pfx/"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
 unset fixture_compat fixture_prefix
-is "a linked compatdata folder given with a trailing slash falls back too" "d3dmetal/player DLL/yes" \
+is "slashes in the paths reach the same prefix, and switching away restores the DLL" "d3dmetal/player DLL/yes" \
 	"$(got backend)/$(cat "$moved_dll")/$([ ! -e "$moved_dll.bridgeplay-orig" ] && echo yes)"
 
 # A staged DLL that can't be removed keeps its receipt, so a later launch still restores.
@@ -2557,7 +2555,7 @@ fixture_compat="$case_dir/library/steamapps/compatdata/1665460"
 fixture_prefix="$fixture_compat/pfx"
 launch waitforexitandrun "$exe"
 is "a library behind a linked compatdata folder still gets DXMT" "dxmt" "$(got backend)"
-lacks "and no symlink fallback is logged" "fell back because a prefix directory is a symlink" "$case_dir/log"
+lacks "and no symlink fallback is logged" "fell back because a prefix folder is a symlink" "$case_dir/log"
 is "the user's DLL is saved and DXMT's staged in the resolved prefix" "yes" \
 	"$(cmp -s "$original" "$vol_dll.bridgeplay-orig" && \
 		cmp -s "$vol_dll" "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll" && echo yes)"
@@ -2584,6 +2582,153 @@ launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk
 is "DXVK with a linked syswow64 falls back without touching system32" "d3dmetal/player d3d11" \
 	"$(got backend)/$(sys system32 d3d11)"
 is "and writes nothing through the link" "" "$(ls "$case_dir/outside")"
+
+echo "== prefix swap helpers"
+# The helpers on their own, in a scratch folder. sw_crash N CODE kills the shell at its N-th
+# mv, rm or cat, as a crash or a kill would; nothing after that point runs.
+sw="$work/swap"
+mkdir -p "$sw"
+printf 'dxmt dxgi\n' > "$sw/dxmt.dll"
+printf 'stock dxgi\n' > "$sw/stock.dll"
+dxmt_sum=$(/usr/bin/shasum -a 256 < "$sw/dxmt.dll" | cut -d ' ' -f 1)
+sw_reset() {
+	rm -rf "$sw/sys"
+	mkdir "$sw/sys"
+	printf 'player dxgi\n' > "$sw/sys/dxgi.dll"
+}
+sw_crash() {
+	# shellcheck disable=SC2031 # $functions as the rockstar subshell found it
+	(cd "$sw/sys" && env -i PATH="$PATH" functions="$functions" log="$sw/log" CX_ROOT="$sw" \
+		CRASH_AT="$1" STEPS="$sw/steps" sh -c '
+		eval "$functions"
+		echo 0 > "$STEPS"
+		# Counted in a file, so a step in a subshell counts too.
+		hit() {
+			read -r step < "$STEPS"; step=$((step + 1)); echo "$step" > "$STEPS"
+			[ "$CRASH_AT" = 0 ] || [ "$step" -lt "$CRASH_AT" ] || kill -9 $$
+		}
+		mv() { hit; command mv "$@"; }
+		rm() { hit; command rm "$@"; }
+		cat() { hit; command cat "$@"; }
+		'"$2") > /dev/null 2>&1
+}
+sw_run() { sw_crash 0 "$1"; }
+install='swap_install dxgi.dll "$CX_ROOT/dxmt.dll" "$CX_ROOT/stock.dll"'
+restore='swap_restore dxgi.dll "$CX_ROOT/stock.dll"'
+recover='swap_recover dxgi.dll'
+# dll | original | record | journal | new files
+sw_state() {
+	d="$sw/sys"
+	printf '%s|%s|%s|%s|%s' "$(command cat "$d/dxgi.dll" 2>/dev/null || echo -)" \
+		"$(command cat "$d/dxgi.dll.bridgeplay-orig" 2>/dev/null || echo -)" \
+		"$(if [ -e "$d/dxgi.dll.bridgeplay-staged" ]; then tr '\n' ',' < "$d/dxgi.dll.bridgeplay-staged"; else echo -; fi)" \
+		"$([ -e "$d/dxgi.dll.bridgeplay-journal" ] && echo J || echo -)" \
+		"$(find "$d" -mindepth 1 -maxdepth 1 -name '*bridgeplay-new*' | wc -l | tr -d ' ')"
+}
+undone="player dxgi|-|-|-|0"
+installed="dxmt dxgi|player dxgi|$dxmt_sum,|-|0"
+
+# A kill at every step of an install, then again at every step of the recovery after it.
+k=1
+while :; do
+	sw_reset
+	rc=0; sw_crash $k "$install" || rc=$?
+	[ "$rc" = 137 ] || break
+	j=1
+	while :; do
+		r2=0; sw_crash $j "$recover" || r2=$?
+		[ "$r2" = 137 ] || break
+		j=$((j + 1))
+	done
+	sw_run "$recover" || true
+	got_state=$(sw_state)
+	case "$got_state" in
+		"$undone"|"$installed") is "install killed at step $k recovers to before or after" yes yes ;;
+		*) is "install killed at step $k recovers to before or after" "$undone or $installed" "$got_state" ;;
+	esac
+	sw_run "$install" || true
+	is "and the install then finishes" "$installed" "$(sw_state)"
+	sw_run "$restore" || true
+	is "and the restore gives back the player's file" "$undone" "$(sw_state)"
+	k=$((k + 1))
+done
+is "an install with no kill succeeds after $((k - 1)) killed ones" "0/$installed" "$rc/$(sw_state)"
+[ "$k" -gt 5 ] || is "the install has several steps to kill" "more than 4" "$((k - 1))"
+
+# The same for a restore.
+k=1
+while :; do
+	sw_reset
+	sw_run "$install"
+	rc=0; sw_crash $k "$restore" || rc=$?
+	[ "$rc" = 137 ] || break
+	sw_run "$recover" || true
+	got_state=$(sw_state)
+	case "$got_state" in
+		"$undone"|"$installed") is "restore killed at step $k recovers to before or after" yes yes ;;
+		*) is "restore killed at step $k recovers to before or after" "$undone or $installed" "$got_state" ;;
+	esac
+	sw_run "$restore" || true
+	is "and the restore then finishes" "$undone" "$(sw_state)"
+	k=$((k + 1))
+done
+is "a restore with no kill succeeds" "0/$undone" "$rc/$(sw_state)"
+
+# A link at any name the helpers use: nothing is written through it or beside it.
+for name in dxgi.dll dxgi.dll.bridgeplay-orig dxgi.dll.bridgeplay-staged dxgi.dll.bridgeplay-journal \
+	.dxgi.dll.bridgeplay-new .dxgi.dll.bridgeplay-staged.bridgeplay-new .dxgi.dll.bridgeplay-journal.bridgeplay-new; do
+	sw_reset
+	printf 'victim\n' > "$sw/victim"
+	rm -f "$sw/sys/$name"
+	ln -s "$sw/victim" "$sw/sys/$name"
+	rc=0; sw_run "$install" || rc=$?
+	entries=2
+	[ "$name" != dxgi.dll ] || entries=1
+	is "a link at $name refuses the install and is left alone" "1/victim/link/$entries" \
+		"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/victim")/$([ -L "$sw/sys/$name" ] && echo link)/$(find "$sw/sys" -mindepth 1 -maxdepth 1 | wc -l | tr -d ' ')"
+	[ "$name" = dxgi.dll ] || is "and the player's file is untouched" "player dxgi" "$(command cat "$sw/sys/dxgi.dll")"
+done
+
+sw_reset
+mkdir "$sw/sys/.dxgi.dll.bridgeplay-new"
+rc=0; sw_run "$install" || rc=$?
+is "a folder at the new file's name refuses the install" "1/player dxgi/dir" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$([ -d "$sw/sys/.dxgi.dll.bridgeplay-new" ] && echo dir)"
+sw_reset
+printf 'left by a kill\n' > "$sw/sys/.dxgi.dll.bridgeplay-new"
+sw_run "$install"
+is "a regular file left at the new file's name is ours and goes" "$installed" "$(sw_state)"
+
+# Stale journals.
+sw_reset
+printf 'nonsense\n' > "$sw/sys/dxgi.dll.bridgeplay-journal"
+rc=0; sw_run "$install" || rc=$?
+is "an unreadable journal leaves everything as it is" "1/player dxgi|-|-|J|0" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state)"
+sw_reset
+sw_run "$install"
+printf 'install\nsaved=1\nnew=%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+sw_run "$recover"
+sw_run "$recover"
+is "a journal for a finished install only finishes it, twice" "$installed" "$(sw_state)"
+sw_run "$restore"
+printf 'restore\nsaved=1\nnew=-\n%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+sw_run "$recover"
+is "a journal for a finished restore only clears itself" "$undone" "$(sw_state)"
+sw_reset
+sw_run "$install"
+printf 'player dxgi again\n' > "$sw/sys/dxgi.dll"
+printf 'restore\nsaved=1\nnew=-\n%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+rc=0; sw_run "$recover" || rc=$?
+is "a restore journal never removes a file it does not name" "1/player dxgi again/player dxgi" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")"
+
+# prefix_enter compares the folder before and after: a link is never entered.
+mkdir -p "$sw/tree/real"
+ln -s real "$sw/tree/linked"
+# shellcheck disable=SC2031 # $functions as the rockstar subshell found it
+is "prefix_enter enters a folder and refuses a link to one" "ok/refused/" \
+	"$(cd "$sw/tree" && env -i PATH="$PATH" functions="$functions" sh -c 'eval "$functions"; (prefix_enter real && echo ok); prefix_enter linked || echo refused' | tr '\n' /)"
 
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"
