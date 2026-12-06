@@ -80,13 +80,14 @@ enum RebuildPrefixCommand {
     struct Request {
         let prefix: WinePrefix
         let tool: InstalledTool
-        let keepBackup: Bool
     }
 
     static func request(_ arguments: [String], tools: [InstalledTool]) throws -> Request {
         func refused(_ detail: String) -> StepFailure {
             StepFailure(step: "Rebuild prefix", detail: detail)
         }
+        // A run script from an older release may still pass discard-backup. The old prefix is
+        // kept either way.
         guard arguments.count == 5,
             ["keep-backup", "discard-backup"].contains(arguments[4]),
             arguments[0].hasPrefix("/")
@@ -106,7 +107,7 @@ enum RebuildPrefixCommand {
         return Request(
             prefix: WinePrefix(appID: appID, name: PrefixStore.appName(appID: appID, in: library),
                                library: library, lastUsed: nil),
-            tool: tool, keepBackup: arguments[4] == "keep-backup"
+            tool: tool
         )
     }
 
@@ -139,7 +140,7 @@ enum RebuildPrefixCommand {
             defer { lock.release() }
             let request = try request(arguments, tools: tools())
             let kept = try PrefixTools.recreate(
-                request.prefix, as: request.tool, keepBackup: request.keepBackup,
+                request.prefix, as: request.tool,
                 progress: { report($0.rawValue); observe(name, $0) })
             report(kept != nil ? "done-backup" : "done")
         } catch {

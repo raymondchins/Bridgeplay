@@ -17,12 +17,11 @@ extension PrefixTools {
         as tool: InstalledTool,
         runners: URL = SupportPaths.runners,
         now: Date = .now,
-        keepBackup: Bool = true,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
         try rebuild(
             prefix, runner: SupportPaths.clonedRoot(forBuild: tool.build, runners: runners),
-            flavor: tool.tool.flavor, now: now, keepBackup: keepBackup, record: tool,
+            flavor: tool.tool.flavor, now: now, record: tool,
             progress: progress
         )
     }
@@ -33,11 +32,10 @@ extension PrefixTools {
         runner: URL,
         flavor: CompatTool.Flavor = .fex,
         now: Date = .now,
-        keepBackup: Bool = true,
         wineTimeout: DispatchTimeInterval = wineTimeLimit
     ) throws -> URL? {
         try rebuild(
-            prefix, runner: runner, flavor: flavor, now: now, keepBackup: keepBackup,
+            prefix, runner: runner, flavor: flavor, now: now,
             wineTimeout: wineTimeout)
     }
 
@@ -46,7 +44,7 @@ extension PrefixTools {
 
     private static func rebuild(
         _ prefix: WinePrefix, runner: URL, flavor: CompatTool.Flavor,
-        now: Date, keepBackup: Bool, record: InstalledTool? = nil,
+        now: Date, record: InstalledTool? = nil,
         wineTimeout: DispatchTimeInterval = wineTimeLimit,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
@@ -131,7 +129,6 @@ extension PrefixTools {
         }
         // A miss here keeps the old prefix as the backup instead of blocking the rebuild.
         carry.installedFolders()
-        let discard = !keepBackup && carry.lost.isEmpty
         if !carry.lost.isEmpty {
             AppLog.note("rebuild \(prefix.appID) kept backup, did not carry: \(carry.lost.joined(separator: ", "))")
         }
@@ -144,7 +141,8 @@ extension PrefixTools {
         }
 
         progress(.finishing)
-        let parked = fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false))
+        // lstat, so a pfx that is a symlink is parked as the link and its target is left alone.
+        let parked = (try? fm.attributesOfItem(atPath: prefix.pfx.path(percentEncoded: false))) != nil
         let previous = backupSlot(in: prefix.root, at: now)
         if parked {
             try fm.moveItem(at: prefix.pfx, to: previous)
@@ -158,12 +156,9 @@ extension PrefixTools {
         if let record { try writeBuildRecord(record, for: prefix) }
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
-        guard parked else { return nil }
-        guard !discard else {
-            try? fm.removeItem(at: previous)
-            return nil
-        }
-        return previous
+        // The old prefix always stays in Backups. Only the player moves it to the Trash there:
+        // a late save write or a file the carry did not know about can still be in it.
+        return parked ? previous : nil
     }
 
     @discardableResult
@@ -377,8 +372,9 @@ private final class Carry {
         for name in ["Program Files", "Program Files (x86)", "ProgramData"] {
             let source = old.appending(path: "drive_c/\(name)")
             let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey])
-            guard values?.isSymbolicLink != true else { continue }
-            fill(fresh.appending(path: "drive_c/\(name)"), from: source)
+            let landing = fresh.appending(path: "drive_c/\(name)")
+            guard values?.isSymbolicLink != true, !escapes(landing) else { continue }
+            fill(landing, from: source)
         }
     }
 

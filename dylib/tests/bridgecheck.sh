@@ -68,7 +68,7 @@ echo "== a second launch copies nothing"
 stage
 is "the launch goes on" reached "$(cat "$work/out")"
 logged "the copy is recognised" "=== bridge already staged ==="
-is "the unix library survives pruning" "aarch64-unix bridge" "$(cat "$steam/lsteamclient.so" 2>/dev/null)"
+is "the unix library is still staged" "aarch64-unix bridge" "$(cat "$steam/lsteamclient.so" 2>/dev/null)"
 
 echo "== a different Wine architecture replaces the unix library"
 wine_unix="$work/runner/x86_64-unix"
@@ -93,19 +93,16 @@ stage
 unlogged "matching metadata does not hide changed contents" "=== bridge already staged ==="
 is "the prefix receives the changed bytes" 8 "$(staged)"
 
-echo "== a DLL the bridge no longer ships is pruned"
-printf 'old\n' > "$steam/old.dll"
-stage
-is "the launch goes on" reached "$(cat "$work/out")"
-logged "the prune is logged" "=== pruned stale old.dll ==="
-is "and the file is gone" no "$([ -e "$steam/old.dll" ] && echo yes || echo no)"
-
 echo "== a changed bridge file is copied again"
+for f in user.dll user.exe user.so; do printf '%s\n' "$f" > "$steam/$f"; done
 printf 'bridge steamclient64.dll, newer build\n' > "$work/bridge/steamclient64.dll"
 stage
 is "the launch goes on" reached "$(cat "$work/out")"
 unlogged "the old copy is not taken as current" "=== bridge already staged ==="
 is "every file matches the bridge" 8 "$(staged)"
+for f in user.dll user.exe user.so; do
+	is "$f survives the refresh" "$f" "$(cat "$steam/$f" 2>/dev/null)"
+done
 
 echo "== a bridge missing a file still stages the rest"
 rm -rf "$prefix"

@@ -86,6 +86,8 @@ struct PrefixPromptTests {
         #expect(PrefixPrompt.rebuildButton([ikaruga]) == "Rebuild Prefix")
         #expect(message.contains("Rosetta/FEX"))
         #expect(message.contains("Saves are kept."))
+        #expect(message.contains("The old prefix stays in Backups"))
+        #expect(!message.contains("Without Backup"))
         #expect(!message.contains("Steam"))
         #expect(!message.contains("Continue"))
     }
@@ -113,14 +115,9 @@ struct PrefixPromptTests {
         #expect(PrefixPrompt.deleteBackupsButton([one, two]) == "Move 2 to Trash")
     }
 
-    @Test("The rebuild prompt offers the backup choice and counts both ways")
-    func rebuildOffersTheBackupChoice() {
-        let targets = [agent, ikaruga, orphan]
-
-        #expect(PrefixPrompt.rebuildWithBackupButton([agent]) == "Back Up and Rebuild")
-        #expect(PrefixPrompt.rebuildWithoutBackupButton([agent]) == "Rebuild Without Backup")
-        #expect(PrefixPrompt.rebuildWithBackupButton(targets) == "Back Up and Rebuild 3")
-        #expect(PrefixPrompt.rebuildWithoutBackupButton(targets) == "Rebuild 3 Without Backup")
+    @Test("The rebuild prompt has one rebuild choice, since the old prefix is always kept")
+    func rebuildHasOneChoice() {
+        #expect(PrefixPrompt.rebuildButton([agent, ikaruga, orphan]) == "Rebuild 3 Prefixes")
     }
 
     @Test("Backing up names the game for one and counts many")

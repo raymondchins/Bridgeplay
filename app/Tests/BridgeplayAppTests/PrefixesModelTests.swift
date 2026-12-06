@@ -66,14 +66,21 @@ private final class Recorder: @unchecked Sendable {
     }
 }
 
+private final class Toggle: @unchecked Sendable {
+    private let lock = NSLock()
+    private var on = false
+    var isSet: Bool { lock.withLock { on } }
+    func set() { lock.withLock { on = true } }
+}
+
 private final class Asked: @unchecked Sendable {
     private let lock = NSLock()
     private var made: [String] = []
 
     var calls: [String] { lock.withLock { made } }
 
-    func add(_ appID: String, _ build: String, _ keep: Bool) {
-        lock.withLock { made.append("\(appID) \(build) \(keep)") }
+    func add(_ appID: String, _ build: String) {
+        lock.withLock { made.append("\(appID) \(build)") }
     }
 }
 
@@ -355,8 +362,8 @@ struct PrefixesModelTests {
         let asked = Asked()
         let model = PrefixesModel.forTests(
             libraries: { [library] },
-            rebuild: { prefix, tool, keep in
-                asked.add(prefix.appID, tool.build, keep)
+            rebuild: { prefix, tool in
+                asked.add(prefix.appID, tool.build)
                 return nil
             })
         await model.load()
@@ -364,31 +371,29 @@ struct PrefixesModelTests {
         #expect(model.confirmRebuild() == nil)
 
         model.pendingConfirmation = .rebuild(model.prefixes, Self.tool)
-        await model.confirmRebuild(keepBackup: false)?.value
+        await model.confirmRebuild()?.value
         #expect(model.pendingConfirmation == nil)
 
-        model.pendingConfirmation = .rebuild(model.prefixes, Self.tool)
-        await model.confirmRebuild()?.value
-
-        let build = Self.tool.build
-        #expect(asked.calls == ["1574480 \(build) false", "1574480 \(build) true"])
+        #expect(asked.calls == ["1574480 \(Self.tool.build)"])
     }
 
-    @Test("Declining the backup tells the rebuild not to keep one")
-    func rebuildForwardsTheBackupChoice() async throws {
+    @Test("A rebuild reports the backup it kept, or none when nothing was parked")
+    func rebuildReportsTheKeptBackup() async throws {
         let (dir, library) = try makeLibrary(appIDs: ["1574480"])
         defer { try? FileManager.default.removeItem(at: dir) }
 
+        let parked = Toggle()
         let model = PrefixesModel.forTests(
             libraries: { [library] },
-            rebuild: { prefix, _, keep in keep ? Recorder.backup(of: prefix) : nil })
+            rebuild: { prefix, _ in parked.isSet ? Recorder.backup(of: prefix) : nil })
         await model.load()
         let targets = model.prefixes
         let title = try #require(targets.first).title
 
-        await model.recreate(targets, as: Self.tool, keepBackup: false)
+        await model.recreate(targets, as: Self.tool)
         #expect(model.outcome == "Rebuilt \(title).")
 
+        parked.set()
         await model.recreate(targets, as: Self.tool)
         #expect(model.outcome?.contains("delete the backup at") == true)
     }
@@ -423,7 +428,7 @@ struct PrefixesModelTests {
         // runner while the first is still going is the failure this queue exists to avoid.
         let log = Recorder()
         let model = PrefixesModel.forTests(
-            libraries: { [library] }, rebuild: { prefix, _, _ in try log.enter(prefix) })
+            libraries: { [library] }, rebuild: { prefix, _ in try log.enter(prefix) })
         await model.load()
         model.selection = Set(model.prefixes.map(\.id))
 
@@ -448,7 +453,7 @@ struct PrefixesModelTests {
         let log = Recorder()
         let model = PrefixesModel.forTests(
             libraries: { [library] },
-            rebuild: { prefix, _, _ in try log.enter(prefix, failing: prefix.appID == "1649240") }
+            rebuild: { prefix, _ in try log.enter(prefix, failing: prefix.appID == "1649240") }
         )
         await model.load()
         let targets = model.prefixes
@@ -469,7 +474,7 @@ struct PrefixesModelTests {
 
         let model = PrefixesModel.forTests(
             libraries: { [library] },
-            rebuild: { prefix, _, _ in
+            rebuild: { prefix, _ in
                 throw WriteRefused(path: prefix.root.path(percentEncoded: false))
             }
         )
@@ -492,7 +497,7 @@ struct PrefixesModelTests {
 
         let log = Recorder()
         let model = PrefixesModel.forTests(
-            libraries: { [library] }, rebuild: { prefix, _, _ in try log.enter(prefix) })
+            libraries: { [library] }, rebuild: { prefix, _ in try log.enter(prefix) })
         await model.load()
         let target = try #require(model.prefixes.first)
 
@@ -508,7 +513,7 @@ struct PrefixesModelTests {
         let (dir, library) = try makeLibrary(appIDs: ["1574480"])
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let model = PrefixesModel.forTests(libraries: { [library] }, rebuild: { _, _, _ in nil })
+        let model = PrefixesModel.forTests(libraries: { [library] }, rebuild: { _, _ in nil })
         await model.load()
         let target = try #require(model.prefixes.first)
 
@@ -632,7 +637,7 @@ struct PrefixesModelTests {
     func rebuildOfAnEmptySelectionDoesNothing() async throws {
         let log = Recorder()
         let model = PrefixesModel.forTests(
-            libraries: { [] }, rebuild: { prefix, _, _ in try log.enter(prefix) })
+            libraries: { [] }, rebuild: { prefix, _ in try log.enter(prefix) })
         model.outcome = "untouched"
         await model.recreate([], as: Self.tool)
 
@@ -649,7 +654,7 @@ struct PrefixesModelTests {
 
         let log = Recorder(holdingEachTurn: true)
         let model = PrefixesModel.forTests(
-            libraries: { [library] }, rebuild: { prefix, _, _ in try log.enter(prefix) })
+            libraries: { [library] }, rebuild: { prefix, _ in try log.enter(prefix) })
         await model.load()
         let targets = model.prefixes
 
@@ -677,7 +682,7 @@ struct PrefixesModelTests {
         let box = Libraries([library])
         let log = Recorder()
         let model = PrefixesModel.forTests(
-            libraries: { box.current }, rebuild: { prefix, _, _ in try log.enter(prefix) })
+            libraries: { box.current }, rebuild: { prefix, _ in try log.enter(prefix) })
         await model.load()
         let targets = model.prefixes
         #expect(targets.count == 2)
@@ -851,8 +856,8 @@ extension PrefixesModel {
     static func forTests(
         libraries: @escaping @Sendable () -> [SteamLibrary] = { [] },
         installedTools: @escaping @Sendable () -> [InstalledTool] = { CompatToolList.installed() },
-        rebuild: @escaping @Sendable (WinePrefix, InstalledTool, Bool) throws -> URL? = {
-            try PrefixTools.recreate($0, as: $1, keepBackup: $2)
+        rebuild: @escaping @Sendable (WinePrefix, InstalledTool) throws -> URL? = {
+            try PrefixTools.recreate($0, as: $1)
         },
         makeBackup: @escaping @Sendable (WinePrefix) throws -> URL = { try PrefixTools.backUp($0) }
     ) -> PrefixesModel {
