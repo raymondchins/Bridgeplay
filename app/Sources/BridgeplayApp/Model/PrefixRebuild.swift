@@ -17,13 +17,11 @@ extension PrefixTools {
         as tool: InstalledTool,
         runners: URL = SupportPaths.runners,
         now: Date = .now,
-        keepBackup: Bool = true,
-        trash: Trash = systemTrash,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
         try rebuild(
             prefix, runner: SupportPaths.clonedRoot(forBuild: tool.build, runners: runners),
-            flavor: tool.tool.flavor, now: now, keepBackup: keepBackup, trash: trash, record: tool,
+            flavor: tool.tool.flavor, now: now, record: tool,
             progress: progress
         )
     }
@@ -34,12 +32,10 @@ extension PrefixTools {
         runner: URL,
         flavor: CompatTool.Flavor = .fex,
         now: Date = .now,
-        keepBackup: Bool = true,
-        trash: Trash = systemTrash,
         wineTimeout: DispatchTimeInterval = wineTimeLimit
     ) throws -> URL? {
         try rebuild(
-            prefix, runner: runner, flavor: flavor, now: now, keepBackup: keepBackup, trash: trash,
+            prefix, runner: runner, flavor: flavor, now: now,
             wineTimeout: wineTimeout)
     }
 
@@ -48,7 +44,7 @@ extension PrefixTools {
 
     private static func rebuild(
         _ prefix: WinePrefix, runner: URL, flavor: CompatTool.Flavor,
-        now: Date, keepBackup: Bool, trash: Trash, record: InstalledTool? = nil,
+        now: Date, record: InstalledTool? = nil,
         wineTimeout: DispatchTimeInterval = wineTimeLimit,
         progress: (RebuildPhase) -> Void = { _ in }
     ) throws -> URL? {
@@ -122,7 +118,7 @@ extension PrefixTools {
         progress(.copying)
         let carry = Carry(from: prefix.pfx, to: fresh, wineUser: wineUser)
         carry.userData()
-        carry.strayFolders(checkSkipped: !keepBackup)
+        carry.strayFolders()
 
         if let first = carry.lost.first {
             AppLog.note("rebuild \(prefix.appID) refused, did not carry: \(carry.lost.joined(separator: ", "))")
@@ -133,18 +129,20 @@ extension PrefixTools {
         }
         // A miss here keeps the old prefix as the backup instead of blocking the rebuild.
         carry.installedFolders()
+        if !carry.lost.isEmpty {
+            AppLog.note("rebuild \(prefix.appID) kept backup, did not carry: \(carry.lost.joined(separator: ", "))")
+        }
+
         let rerun = InstallScriptMarkers.clear(
             userReg: fresh.appending(path: "user.reg"),
             installDirectory: PrefixStore.installDirectory(of: prefix))
         if !rerun.isEmpty {
             AppLog.note("rebuild \(prefix.appID) Steam will rerun: \(rerun.joined(separator: ", "))")
         }
-        if !keepBackup { carry.checkSkippedRootEntries() }
-        if !carry.lost.isEmpty {
-            AppLog.note("rebuild \(prefix.appID) kept backup, did not carry: \(carry.lost.joined(separator: ", "))")
-        }
 
-        let parked = fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false))
+        progress(.finishing)
+        // lstat, so a pfx that is a symlink is parked as the link and its target is left alone.
+        let parked = (try? fm.attributesOfItem(atPath: prefix.pfx.path(percentEncoded: false))) != nil
         let previous = backupSlot(in: prefix.root, at: now)
         if parked {
             try fm.moveItem(at: prefix.pfx, to: previous)
@@ -158,18 +156,9 @@ extension PrefixTools {
         if let record { try writeBuildRecord(record, for: prefix) }
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
-        progress(.finishing)
-        guard parked else { return nil }
-        guard !keepBackup, carry.lost.isEmpty, !carry.hasUncarriedData else { return previous }
-
-        // Trash moves the parked entry intact, including any symlinks and open files.
-        do {
-            try deleteBackup(previous, trash: trash)
-            return nil
-        } catch {
-            AppLog.note("rebuild \(prefix.appID) kept backup: \(error)")
-            return previous
-        }
+        // The old prefix always stays in Backups. Only the player moves it to the Trash there:
+        // a late save write or a file the carry did not know about can still be in it.
+        return parked ? previous : nil
     }
 
     @discardableResult
@@ -319,14 +308,12 @@ extension PrefixTools {
 }
 
 private final class Carry {
-    private static let installed = ["Program Files", "Program Files (x86)", "ProgramData"]
     private let old: URL
     private let fresh: URL
     private let wineUser: String?
     private let fm = FileManager.default
 
     private(set) var lost: [String] = []
-    private(set) var hasUncarriedData = false
 
     private var carried: Set<String> = []
 
@@ -343,10 +330,8 @@ private final class Carry {
         let destination = fresh.appending(path: "drive_c/users")
 
         // Stock Wine's profile goes after steamuser's, so Steam Cloud's copy stays the live one.
-        let real = realEntries(in: source)
-        let folders = real.filter(directoryExists)
-        if folders.count != real.count { hasUncarriedData = true }
-        let profiles = folders.filter { !isWineUser($0) } + folders.filter(isWineUser)
+        let real = realEntries(in: source).filter(directoryExists)
+        let profiles = real.filter { !isWineUser($0) } + real.filter(isWineUser)
         for profile in profiles {
             merge(profile, into: landing(forProfile: profile, under: destination))
         }
@@ -360,7 +345,7 @@ private final class Carry {
         attempt(registry) { try fm.copyItem(at: registry, to: landing) }
     }
 
-    func strayFolders(checkSkipped: Bool) {
+    func strayFolders() {
         let source = old.appending(path: "drive_c")
         let destination = fresh.appending(path: "drive_c")
         guard directoryExists(source) else { return }
@@ -370,15 +355,9 @@ private final class Carry {
         attempt(source) {
             names = try fm.contentsOfDirectory(atPath: source.path(percentEncoded: false))
         }
-        for name in names {
+        for name in names where !template.contains(name) {
             let stray = source.appending(path: name)
             let landing = destination.appending(path: name)
-            if template.contains(name) {
-                if checkSkipped, name != "users", !Self.installed.contains(name) {
-                    checkSkippedEntry(stray, against: landing)
-                }
-                continue
-            }
             // A template folder under another case, on a volume that folds them.
             if fm.fileExists(atPath: landing.path(percentEncoded: false)) {
                 park(stray, beside: landing)
@@ -388,49 +367,13 @@ private final class Carry {
         }
     }
 
-    func checkSkippedRootEntries() {
-        guard directoryExists(old) else { return }
-        for name in ["drive_c", "drive_c/users", "user.reg"] {
-            if (try? fm.destinationOfSymbolicLink(atPath: old.appending(path: name).path(percentEncoded: false))) != nil {
-                hasUncarriedData = true
-                return
-            }
-        }
-        guard let names = try? fm.contentsOfDirectory(atPath: old.path(percentEncoded: false)) else {
-            hasUncarriedData = true
-            return
-        }
-        for name in names where name != "drive_c" && name != "user.reg" {
-            checkSkippedEntry(old.appending(path: name), against: fresh.appending(path: name))
-        }
-    }
-
-    private func checkSkippedEntry(_ source: URL, against target: URL) {
-        if !hasUncarriedData, !fm.contentsEqual(
-            atPath: source.path(percentEncoded: false), andPath: target.path(percentEncoded: false)
-        ) {
-            hasUncarriedData = true
-        }
-    }
-
     // Saves and launchers also live here. Fresh files win, and an old file that differs is parked.
     func installedFolders() {
-        for name in Self.installed {
+        for name in ["Program Files", "Program Files (x86)", "ProgramData"] {
             let source = old.appending(path: "drive_c/\(name)")
             let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey])
-            if values?.isSymbolicLink == true {
-                hasUncarriedData = true
-                continue
-            }
-            guard directoryExists(source) else {
-                if fm.fileExists(atPath: source.path(percentEncoded: false)) { hasUncarriedData = true }
-                continue
-            }
             let landing = fresh.appending(path: "drive_c/\(name)")
-            guard !escapes(landing) else {
-                hasUncarriedData = true
-                continue
-            }
+            guard values?.isSymbolicLink != true, !escapes(landing) else { continue }
             fill(landing, from: source)
         }
     }
@@ -605,19 +548,9 @@ private final class Carry {
             let values = try? entry.resourceValues(forKeys: [.isSymbolicLinkKey])
             guard values?.isSymbolicLink == true else { continue }
             let landing = fresh.appending(path: entry.lastPathComponent)
-            let path = landing.path(percentEncoded: false)
-            guard let points = try? fm.destinationOfSymbolicLink(atPath: entry.path(percentEncoded: false)) else {
-                hasUncarriedData = true
-                continue
-            }
-            let existingLink = try? fm.destinationOfSymbolicLink(atPath: path)
-            if existingLink != nil || fm.fileExists(atPath: path) {
-                // Keep the old route recoverable if a fresh entry takes its name.
-                if existingLink != points {
-                    hasUncarriedData = true
-                }
-                continue
-            }
+            guard !fm.fileExists(atPath: landing.path(percentEncoded: false)) else { continue }
+            guard let points = try? fm.destinationOfSymbolicLink(
+                atPath: entry.path(percentEncoded: false)) else { continue }
             attempt(entry) {
                 try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false),
                                           withDestinationPath: points)

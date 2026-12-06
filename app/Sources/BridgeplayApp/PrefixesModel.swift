@@ -79,7 +79,7 @@ final class PrefixesModel {
 
     private let libraries: @Sendable () -> [SteamLibrary]
     private let installedTools: @Sendable () -> [InstalledTool]
-    private let rebuild: @Sendable (WinePrefix, InstalledTool, Bool) throws -> URL?
+    private let rebuild: @Sendable (WinePrefix, InstalledTool) throws -> URL?
     private let makeBackup: @Sendable (WinePrefix) throws -> URL
     private let trash: PrefixTools.Trash
     private let caches: URL?
@@ -87,8 +87,8 @@ final class PrefixesModel {
     init(
         libraries: @escaping @Sendable () -> [SteamLibrary] = { PrefixStore.libraries() },
         installedTools: @escaping @Sendable () -> [InstalledTool] = { CompatToolList.installed() },
-        rebuild: @escaping @Sendable (WinePrefix, InstalledTool, Bool) throws -> URL? = {
-            try PrefixTools.recreate($0, as: $1, keepBackup: $2)
+        rebuild: @escaping @Sendable (WinePrefix, InstalledTool) throws -> URL? = {
+            try PrefixTools.recreate($0, as: $1)
         },
         makeBackup: @escaping @Sendable (WinePrefix) throws -> URL = {
             try PrefixTools.backUp($0)
@@ -285,15 +285,15 @@ final class PrefixesModel {
     }
 
     @discardableResult
-    func confirmRebuild(keepBackup: Bool = true) -> Task<Void, Never>? {
+    func confirmRebuild() -> Task<Void, Never>? {
         guard case .rebuild(let targets, let tool) = pendingConfirmation else { return nil }
         pendingConfirmation = nil
-        return Task { await recreate(targets, as: tool, keepBackup: keepBackup) }
+        return Task { await recreate(targets, as: tool) }
     }
 
-    func recreate(_ targets: [WinePrefix], as tool: InstalledTool, keepBackup: Bool = true) async {
+    func recreate(_ targets: [WinePrefix], as tool: InstalledTool) async {
         let make = rebuild
-        await eachInTurn(targets, { try make($0, tool, keepBackup) }) { rebuilt in
+        await eachInTurn(targets, { try make($0, tool) }) { rebuilt in
             let kept = rebuilt.compactMap(\.made)
             if rebuilt.count == 1 {
                 let title = rebuilt[0].prefix.title

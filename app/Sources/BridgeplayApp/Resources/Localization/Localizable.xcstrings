@@ -3454,50 +3454,6 @@
         }
       }
     },
-    "Back Up and Rebuild" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Backup e ricostruzione"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Создать копию и пересоздать"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "备份并重建"
-          }
-        }
-      }
-    },
-    "Back Up and Rebuild %lld" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Backup e ricostruisci %lld"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Копировать и пересоздать (%lld)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "备份并重建 %lld 个"
-          }
-        }
-      }
-    },
     "Back up %lld prefixes?" : {
       "localizations" : {
         "it" : {
@@ -3670,30 +3626,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "后台检查"
-          }
-        }
-      }
-    },
-    "Backup & Rebuild Prefix" : {
-      "comment" : "Run script dialog button; the Steam tab's button says the same.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Backup e ricostruisci prefisso"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Создать копию и пересоздать префикс"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "备份并重建游戏容器"
           }
         }
       }
@@ -15159,28 +15091,6 @@
         }
       }
     },
-    "Rebuild %lld Without Backup" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ricostruisci %lld senza backup"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пересоздать (%lld) без копии"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重建 %lld 个且不备份"
-          }
-        }
-      }
-    },
     "Rebuild %lld prefixes%@?" : {
       "localizations" : {
         "it" : {
@@ -15244,28 +15154,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重建前缀…"
-          }
-        }
-      }
-    },
-    "Rebuild Without Backup" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ricostruisci senza backup"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пересоздать без копии"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "重建且不备份"
           }
         }
       }
@@ -15356,29 +15244,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在重建游戏容器"
-          }
-        }
-      }
-    },
-    "Rebuilding without a backup moves the old prefix to the Trash. If it cannot be moved, it stays in Backups." : {
-      "comment" : "Run script and app rebuild dialog explaining where the old prefix goes.",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "La ricostruzione senza backup sposta il vecchio prefisso nel Cestino. Se non è possibile spostarlo, rimane nei backup."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "При пересоздании без резервной копии старый префикс перемещается в Корзину. Если его не удаётся переместить, он остаётся в резервных копиях."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "选择不备份时，旧容器会移到废纸篓。如果无法移动，它会保留在备份中。"
           }
         }
       }
@@ -21636,6 +21501,29 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "旧的仍在 %@，只存于其中的存档或登录信息也在那里。"
+          }
+        }
+      }
+    },
+    "The old prefix stays in Backups until you move it to the Trash." : {
+      "comment" : "Run script and app rebuild dialog: the rebuild never deletes the old prefix.",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il vecchio prefisso resta nei backup finché non lo sposti nel Cestino."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Старый префикс остаётся в резервных копиях, пока вы не переместите его в Корзину."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "旧容器会保留在备份中，直到你将它移到废纸篓。"
           }
         }
       }

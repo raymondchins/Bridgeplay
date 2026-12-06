@@ -191,11 +191,11 @@ the backend DLLs, the PE import scan and the launcher bundle
 `launch stamps: every step runs in full (<why>)`, after any other outcome, a failed helper, a
 prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm start off.
 
-Rebuild first parks the old prefix in Backups. After the fresh prefix is in
-place, an explicit rebuild without a backup moves the parked entry to the
-volume's Trash. The rename leaves the old tree intact, including symlinks and
-files open in another process. If an entry could not be carried, skipped contents differ from the replacement,
-or the Trash move fails, the parked prefix stays in Backups.
+A rebuild parks the old prefix in Backups and never deletes it, whatever was carried: a
+game may still write to it, and it can hold files the carry does not know about. The player
+removes it with Move to Trash in Backups, a rename into the volume's Trash that moves
+symlinks as links and leaves their targets alone. A `pfx` that is itself a symlink is parked
+as the link.
 
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;
