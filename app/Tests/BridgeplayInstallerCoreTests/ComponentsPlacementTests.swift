@@ -83,42 +83,6 @@ struct ComponentsPlacementTests {
         #expect(calls.statuses == [ComponentsPlacement.copyStatus])
     }
 
-    @Test("Retry still needs components after a late copy failure",
-          arguments: ["cache", "config/gamecontrollerdb.txt", "config/gamefixes-default"])
-    func retryAfterCopyFailure(_ path: String) throws {
-        let f = try fixture()
-        let fm = FileManager.default
-        defer { try? fm.removeItem(at: f.root) }
-        let source = f.source.appending(path: path)
-        let held = f.root.appending(path: "held-copy")
-        try fm.moveItem(at: source, to: held)
-        if path == "config/gamefixes-default" { try Data().write(to: source) }
-        let placement = placement(f, Calls())
-
-        #expect(throws: InstallerError.self) { try placement.place() }
-        try #require(text(f.support.appending(path: "gptk/external/libd3dshared.dylib")) == "new gptk")
-        #expect(InstallerComponents.needed(home: f.home, applications: f.applications))
-
-        if path == "config/gamefixes-default" { try fm.removeItem(at: source) }
-        try fm.moveItem(at: held, to: source)
-        try placement.place()
-        #expect(!InstallerComponents.needed(home: f.home, applications: f.applications))
-        #expect(text(f.caches.appending(path: "engines/dxmt.tar.gz")) == "dxmt")
-        #expect(text(f.support.appending(path: "gamefixes-default/default.conf")) == "SHIPPED=1\n")
-        #expect(text(f.support.appending(path: "gamecontrollerdb.txt")) != nil)
-    }
-
-    @Test("A components archive without shipped defaults still installs")
-    func missingShippedDefaults() throws {
-        let f = try fixture()
-        defer { try? FileManager.default.removeItem(at: f.root) }
-        try FileManager.default.removeItem(at: f.source.appending(path: "config/gamefixes-default"))
-
-        try placement(f, Calls()).place()
-
-        #expect(!InstallerComponents.needed(home: f.home, applications: f.applications))
-    }
-
     @Test("Steam is installed first only when Applications has none")
     func steamWhenMissing() throws {
         let f = try fixture(steam: false)

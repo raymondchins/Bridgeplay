@@ -25,7 +25,6 @@ struct ComponentsPlacement {
     static let steamStatus = "Installing Steam from Valve"
     static let copyStatus = "Copying the Game Porting Toolkit, DXMT, DXVK and configs"
     static let copyWithoutToolkitStatus = "Copying DXMT, DXVK and configs"
-    static let pendingPath = ".installer/components-pending"
 
     // Installers up to 3.0.1 copied their own per-game confs into the user's gamefixes/,
     // where they override the shipped defaults. A copy still byte-identical to one of those
@@ -39,25 +38,15 @@ struct ComponentsPlacement {
     func place(status: @escaping @Sendable (String) -> Void = { _ in },
                download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws {
         let fm = FileManager.default
-        let (support, caches) = folders()
-        let pending = support.appending(path: Self.pendingPath)
-        let stateFolder = pending.deletingLastPathComponent()
-        try fail("Bridgeplay's folders in Library could not be made.") {
-            try fm.createDirectory(at: stateFolder, withIntermediateDirectories: true)
-        }
-        let lock = try InstallLock(parent: stateFolder, name: "components.lock", wait: true)
-        defer { lock.release() }
-        try fail("Bridgeplay's folders in Library could not be made.") {
-            try Data().write(to: pending, options: .atomic)
-        }
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
 
         status(placesToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
+        let (support, caches) = folders()
         for folder in [support.appending(path: "gamefixes"), support.appending(path: "gamefixes-default"),
-                       caches] {
+                       support.appending(path: ".installer"), caches] {
             try fail("Bridgeplay's folders in Library could not be made.") {
                 try fm.createDirectory(at: folder, withIntermediateDirectories: true)
             }
@@ -79,12 +68,9 @@ struct ComponentsPlacement {
         // which the app owns and refreshes on every update; the user's gamefixes/ holds only
         // their overrides, and its default.conf is never written here.
         let defaults = source.appending(path: "config/gamefixes-default")
-        try fail("A game config could not be copied.") {
-            let confs: [URL]
-            do { confs = try fm.contentsOfDirectory(at: defaults, includingPropertiesForKeys: nil) }
-            catch let error as NSError where error.domain == NSCocoaErrorDomain
-                && error.code == CocoaError.fileReadNoSuchFile.rawValue { confs = [] }
-            for conf in confs where ["conf", "seed"].contains(conf.pathExtension) {
+        let confs = (try? fm.contentsOfDirectory(at: defaults, includingPropertiesForKeys: nil)) ?? []
+        for conf in confs where ["conf", "seed"].contains(conf.pathExtension) {
+            try fail("A game config could not be copied.") {
                 try Self.put(conf, at: support.appending(path: "gamefixes-default/\(conf.lastPathComponent)"))
             }
         }
@@ -110,21 +96,19 @@ struct ComponentsPlacement {
             }
         }
         resetSetupAssistant()
-        try fm.removeItem(at: pending)
     }
 
     // Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to
     // "bridgeplay" itself on first launch (with a backup); while only the old folders exist,
     // the files go there so that move carries them along.
     func folders() -> (support: URL, caches: URL) {
-        (Self.folder("Application Support", home: home), Self.folder("Caches", home: home))
-    }
-
-    static func folder(_ parent: String, home: URL) -> URL {
-        let library = home.appending(path: "Library/\(parent)")
-        let current = library.appending(path: "bridgeplay"), legacy = library.appending(path: "notproton")
-        let fm = FileManager.default
-        return !fm.fileExists(atPath: current.path) && fm.fileExists(atPath: legacy.path) ? legacy : current
+        let library = home.appending(path: "Library")
+        func pick(_ parent: String) -> URL {
+            let current = library.appending(path: "\(parent)/bridgeplay"), legacy = library.appending(path: "\(parent)/notproton")
+            let fm = FileManager.default
+            return !fm.fileExists(atPath: current.path) && fm.fileExists(atPath: legacy.path) ? legacy : current
+        }
+        return (pick("Application Support"), pick("Caches"))
     }
 
     // Copies to a name unique to this run beside the target, then swaps it in atomically, so the

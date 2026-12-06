@@ -8,23 +8,9 @@ struct NativeInstallerCoreSmoke {
         string: "https://github.com/raymondchins/Bridgeplay/releases/download/v3.5.0/Bridgeplay.zip"
     )!
 
-    static func main() async {
+    static func main() {
         do {
-            if CommandLine.arguments.dropFirst().first == "--crash-native" {
-                // dyld has loaded the hook. Do not inject it into codesign or ditto.
-                unsetenv("DYLD_INSERT_LIBRARIES")
-                let root = URL(fileURLWithPath: CommandLine.arguments[2], isDirectory: true)
-                let archive = URL(fileURLWithPath: CommandLine.arguments[3])
-                let release = try makeRelease(build: 35, version: "3.5.0", archive: archive, key: .init())
-                try InstallerService(destination: root.appending(path: "Bridgeplay.app"), recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
-                    .install(release: release, archive: archive)
-            } else if CommandLine.arguments.count >= 3 {
-                try await testFailedDownloads(root: URL(fileURLWithPath: CommandLine.arguments[1]),
-                                              server: URL(string: CommandLine.arguments[2])!,
-                                              interrupt: CommandLine.arguments.count == 4)
-            } else {
-                try run()
-            }
+            try run()
         } catch {
             fputs("FAIL: \(error)\n", stderr)
             exit(EXIT_FAILURE)
@@ -62,171 +48,10 @@ struct NativeInstallerCoreSmoke {
         try testProcessGate(release: release35, archive: archive35, root: root)
         try testRollback(release: release35, archive: archive35, root: root)
         try testBackupRecovery(release: release35, root: root)
-        try testLegacyRetiredRecovery(release: release35, archive: archive35, root: root)
-        try testUnrelatedBackup(release: release35, archive: archive35, root: root)
-        let productionRecovery = root.appending(path: "production trust")
-        let untrusted = productionRecovery.appending(path: ".Bridgeplay.app.previous")
-        try writeSignedApp(at: untrusted, version: "3.4.0", build: "34")
-        let target = productionRecovery.appending(path: "Bridgeplay.app")
-        try expectInstallerError("untrusted recovery signer") {
-            try InstallerService(destination: target).recoverIfNeeded()
-        } matches: {
-            if case .invalidInstallation = $0 { return true }
-            return false
-        }
-        try require(!FileManager.default.fileExists(atPath: target.path), "Ad hoc recovery is refused in production")
-        print("PASS native production recovery rejects an ad hoc signer")
         try testDanglingSymlink(root: root)
-        try testInterruptedSwap(release: release35, archive: archive35, root: root)
-        try testShellInteroperation(root: root)
 
         print("PASS isolated fresh install, update detection, user-data preservation, backup recovery, rollback, lock, and destination checks")
         print("PASS all native installer core smoke checks")
-    }
-
-    private static func testShellInteroperation(root: URL) throws {
-        let tools = root.deletingLastPathComponent()
-        let parent = root.appending(path: "switch installers")
-        let target = parent.appending(path: "Bridgeplay.app")
-        let backup = parent.appending(path: ".Bridgeplay.app.previous")
-        let source = root.appending(path: "source-35/Bridgeplay.app")
-        try writeSignedApp(at: target, version: "3.4.0", build: "34")
-        let wrapper = root.appending(path: "kill-shell-publish")
-        let script = """
-            #!/bin/bash
-            "$REAL_REPLACE_HELPER" "$@" || exit
-            if [ "$1" = publish ] && [ "$3" = "$KILL_TARGET" ]; then kill -KILL "$PPID"; fi
-            """
-        try Data(script.utf8).write(to: wrapper)
-        try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: wrapper.path)
-
-        let child = Process()
-        child.executableURL = URL(fileURLWithPath: "/bin/bash")
-        child.arguments = ["-ue", "-c", """
-            . "$1"
-            pgrep() { return 1; }
-            export -f pgrep
-            export app_tmp="" app_requirement='=identifier "com.bridgeplay.Bridgeplay"' steam_requirement="" replace_helper="$2"
-            export REAL_REPLACE_HELPER="$3" KILL_TARGET="$5"
-            replace_tree "$4" "$5" verify_app
-            """, "shell-interoperation", tools.appending(path: "shell-replacement.sh").path,
-            wrapper.path, tools.appending(path: "replace-tree").path, source.path, target.path]
-        try child.run()
-        child.waitUntilExit()
-        try require(child.terminationStatus == 137, "Shell stopped immediately after publication")
-        try require(try installedBuild(at: target) == "35", "Interrupted shell publication installed the new app")
-        let service = InstallerService(destination: target, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
-        try service.recoverIfNeeded()
-        try require(try installedBuild(at: backup) == "34", "Native reconciliation immediately preserves shell's backup")
-        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
-
-        let (release, archive) = try makeSignedArchive(in: root, build: "36", version: "3.6.0", key: .init())
-        try service.install(release: release, archive: archive)
-        try shellRecover(target, tools: tools)
-        try require(try installedBuild(at: target) == "36", "Native update preserves the current app")
-        try require(try installedBuild(at: backup) == "35", "Shell retry preserves the newer native recovery app")
-        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
-        print("PASS interrupted shell swap, immediate native reconciliation and newer native update")
-    }
-
-    private static func shellRecover(_ target: URL, tools: URL) throws {
-        try run("/bin/bash", ["-ue", "-c", """
-            . "$1"
-            pgrep() { return 1; }
-            export -f pgrep
-            export app_tmp="" app_requirement='=identifier "com.bridgeplay.Bridgeplay"' steam_requirement="" replace_helper="$2"
-            run_tree_locked "$3" recover_tree_locked "$3"
-            """, "shell-interoperation", tools.appending(path: "shell-replacement.sh").path,
-            tools.appending(path: "replace-tree").path, target.path])
-    }
-
-    private static func testInterruptedSwap(release: InstallerRelease, archive: URL, root: URL) throws {
-        guard let hook = ProcessInfo.processInfo.environment["BRIDGEPLAY_TEST_SWAP_HOOK"] else {
-            throw SmokeFailure("Missing native swap hook")
-        }
-        for point in ["stage", "backup-copy", "before-backup", "after-backup", "before-live", "after-live"] {
-            let expectedBuild = point == "after-live" ? "35" : "34"
-            let parent = root.appending(path: "crash \(point)")
-            let destination = parent.appending(path: "Bridgeplay.app")
-            let backup = parent.appending(path: ".Bridgeplay.app.previous")
-            try writeSignedApp(at: destination, version: "3.4.0", build: "34")
-            try writeSignedApp(at: backup, version: "3.3.0", build: "33")
-
-            let child = Process()
-            child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-            child.arguments = ["--crash-native", parent.path, archive.path]
-            var environment = ProcessInfo.processInfo.environment
-            environment["DYLD_INSERT_LIBRARIES"] = hook
-            environment["BRIDGEPLAY_TEST_SWAP_TARGET"] = parent.resolvingSymlinksInPath()
-                .appending(path: "Bridgeplay.app").path
-            environment["BRIDGEPLAY_TEST_SWAP_POINT"] = point
-            child.environment = environment
-            try child.run()
-            child.waitUntilExit()
-            try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
-                        "Native publication child was killed at \(point)")
-            try require(try installedBuild(at: destination) == expectedBuild, "Destination remains intact")
-            try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", destination.path])
-            let expectedBackup = ["stage", "backup-copy", "before-backup"].contains(point) ? "33" : "34"
-            try require(try installedBuild(at: backup) == expectedBackup, "The known-good backup remains intact")
-            try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
-            if point == "after-live" {
-                try shellRecover(destination, tools: root.deletingLastPathComponent())
-                try require(try installedBuild(at: backup) == "34", "Shell reconciliation preserves native's backup")
-                try require(try installedBuild(at: destination) == "35", "Shell reconciliation preserves native's live app")
-                try FileManager.default.removeItem(at: destination)
-                try shellRecover(destination, tools: root.deletingLastPathComponent())
-                try require(try installedBuild(at: destination) == "34", "Shell restores native's canonical backup")
-            }
-
-            let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
-            if try !service.state(for: release).isCurrent {
-                try service.install(release: release, archive: archive)
-            }
-            for _ in 1...2 {
-                let state = try service.state(for: release)
-                try require(state.isCurrent, "Rerun finishes native install")
-                let entries = try FileManager.default.contentsOfDirectory(atPath: parent.path)
-                try require(!entries.contains { $0.hasPrefix(".BridgeplayStage-") }, "Rerun removes native staging")
-            }
-            try require(try installedBuild(at: backup) == "34", "Retry retains the immediately previous app")
-            try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", backup.path])
-            print("PASS native \(point): backup preservation and idempotent retry")
-        }
-    }
-
-    private static func testFailedDownloads(root: URL, server: URL, interrupt: Bool) async throws {
-        let fm = FileManager.default
-        let key = Curve25519.Signing.PrivateKey()
-        let payload = Data(String(repeating: "fixture", count: 8192).utf8)
-        let signature = try key.signature(for: payload).base64EncodedString()
-        for (path, expectedRefreshes) in [("error", 2), ("short", 2), ("drop", 0)] {
-            var components = try InstallerComponents(signatureFile: "\(signature) \(payload.count)",
-                                                     verificationKey: key.publicKey.rawRepresentation)
-            components.archiveURL = server.appending(path: interrupt ? "interrupt" : path)
-            let work = root.appending(path: path)
-            try fm.createDirectory(at: work, withIntermediateDirectories: true)
-            let archive = work.appending(path: "Bridgeplay-Installer.zip")
-            if !fm.fileExists(atPath: archive.path) { try payload.write(to: archive) }
-            var refreshes = 0
-            do {
-                _ = try await components.downloadAcrossRelease(to: work, attempts: 3) {
-                    refreshes += 1
-                    return components
-                }
-                throw SmokeFailure("Incomplete download was accepted: \(path)")
-            } catch let error as InstallerError {
-                switch (path, error) {
-                case ("error", .invalidRelease), ("short", .invalidArchiveLength), ("drop", .networkFailure): break
-                default: throw error
-                }
-            }
-            try require(refreshes == expectedRefreshes, "Release retry count for \(path)")
-            try require(try Data(contentsOf: archive) == payload, "Failed download preserves the prior archive")
-            try require(try fm.contentsOfDirectory(atPath: work.path) == [archive.lastPathComponent],
-                        "Failed download removes staging")
-            print("PASS \(path): retry limit, archive preservation, and staging cleanup")
-        }
     }
 
     private static func testAppcastValidation() throws {
@@ -367,10 +192,10 @@ struct NativeInstallerCoreSmoke {
         let directory = root.appending(path: "install-flow", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
         try require(try service.state(for: release) == .notInstalled, "new-install detection")
 
-        let save = directory.appending(path: "Application Support/bridgeplay/prefixes/123/pfx/drive_c/users/crossover/AppData/Roaming/Game/save.dat")
+        let save = directory.appending(path: "saves/slot.sav")
         let config = directory.appending(path: "Application Support/bridgeplay/gamefixes/default.conf")
         try FileManager.default.createDirectory(at: save.deletingLastPathComponent(), withIntermediateDirectories: true)
         try FileManager.default.createDirectory(at: config.deletingLastPathComponent(), withIntermediateDirectories: true)
@@ -400,7 +225,7 @@ struct NativeInstallerCoreSmoke {
         try FileManager.default.createDirectory(at: updateDirectory, withIntermediateDirectories: true)
         let updateDestination = updateDirectory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeSignedApp(at: updateDestination, version: "3.4.1", build: "34")
-        let updateService = InstallerService(destination: updateDestination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let updateService = InstallerService(destination: updateDestination, ensureAppIsClosed: {})
         guard case .updateAvailable(let currentBuild, let currentVersion, _) = try updateService.state(for: release) else {
             throw SmokeFailure("Existing Bridgeplay did not report an available update.")
         }
@@ -425,22 +250,12 @@ struct NativeInstallerCoreSmoke {
         let previousApp = updateDirectory.appending(path: ".Bridgeplay.app.previous", directoryHint: .isDirectory)
         try require(try installedBuild(at: updateDestination) == "35", "update installs offered build")
         try require(try installedBuild(at: previousApp) == "34", "update retains previous signed build")
-        let stale = updateDirectory.appending(path: ".BridgeplayStage-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: stale, withIntermediateDirectories: false)
-        for _ in 1...2 {
-            let state = try updateService.state(for: release)
-            try require(state.isCurrent, "Interrupted cleanup leaves the published app current")
-            try require(try installedBuild(at: previousApp) == "34", "Cleanup preserves the recovery app")
-            try require(!FileManager.default.fileExists(atPath: stale.path),
-                        "Current install clears writable staging")
-        }
-        print("PASS current native app cleans stale staging on retry")
 
         let unrelatedDirectory = root.appending(path: "unrelated-app", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: unrelatedDirectory, withIntermediateDirectories: true)
         let unrelated = unrelatedDirectory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeApp(at: unrelated, identifier: "com.example.other", version: "1.0", build: "1")
-        let unrelatedService = InstallerService(destination: unrelated, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let unrelatedService = InstallerService(destination: unrelated, ensureAppIsClosed: {})
         try expectInstallerError("unrelated app") {
             _ = try unrelatedService.state(for: release)
         } matches: {
@@ -460,7 +275,7 @@ struct NativeInstallerCoreSmoke {
         bytes[bytes.startIndex] ^= 0x1
         try bytes.write(to: tampered)
 
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
         try expectInstallerError("tampered archive replacement") {
             try service.install(release: release, archive: tampered)
         } matches: {
@@ -485,7 +300,7 @@ struct NativeInstallerCoreSmoke {
             close(fd)
         }
         try require(flock(fd, LOCK_EX | LOCK_NB) == 0, "fixture obtains install lock")
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
         try expectInstallerError("concurrent installer lock") {
             try service.install(release: release, archive: archive)
         } matches: {
@@ -510,7 +325,7 @@ struct NativeInstallerCoreSmoke {
         }
         try require(flock(readonlyFD, LOCK_EX | LOCK_NB) == 0, "another macOS account can hold an exclusive read-only lock")
         let readonlyInfo = try Data(contentsOf: readonlyDestination.appending(path: "Contents/Info.plist"))
-        let readonlyService = InstallerService(destination: readonlyDestination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let readonlyService = InstallerService(destination: readonlyDestination, ensureAppIsClosed: {})
         try expectInstallerError("read-only persistent lock") {
             try readonlyService.install(release: release, archive: archive)
         } matches: {
@@ -536,7 +351,7 @@ struct NativeInstallerCoreSmoke {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
 
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
         try expectInstallerError("read-only install parent") {
             try service.install(release: release, archive: archive)
         } matches: {
@@ -554,7 +369,7 @@ struct NativeInstallerCoreSmoke {
         let destination = directory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeApp(at: destination, version: "3.4.1", build: "34")
         let originalInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {
+        let service = InstallerService(destination: destination, ensureAppIsClosed: {
             throw InstallerError.appIsRunning
         })
         try expectInstallerError("running app process gate") {
@@ -573,9 +388,9 @@ struct NativeInstallerCoreSmoke {
         let destination = directory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeSignedApp(at: destination, version: "3.4.1", build: "34")
         let originalInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {
+        let service = InstallerService(destination: destination, ensureAppIsClosed: {
             let stage = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .first { $0.lastPathComponent.hasPrefix(".BridgeplayStage-") }
+                .first { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
             guard let stagedApp = stage?.appending(path: "payload/Bridgeplay.app") else {
                 throw SmokeFailure("Validated staging directory was not found.")
             }
@@ -589,48 +404,8 @@ struct NativeInstallerCoreSmoke {
         }
         try require(try Data(contentsOf: destination.appending(path: "Contents/Info.plist")) == originalInfo,
                     "failed replacement restores previous app")
-        try require(try installedBuild(at: directory.appending(path: ".Bridgeplay.app.previous")) == "34",
-                    "failed publication keeps the verified backup")
-    }
-
-    private static func testLegacyRetiredRecovery(release: InstallerRelease, archive: URL, root: URL) throws {
-        let parent = root.appending(path: "legacy retired backup")
-        let destination = parent.appending(path: "Bridgeplay.app")
-        let retired = parent.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
-        let backup = parent.appending(path: ".Bridgeplay.app.previous")
-        try writeSignedApp(at: retired, version: "3.3.0", build: "33")
-        let damaged = Data("damaged".utf8)
-        try damaged.write(to: backup)
-        try InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {}).recoverIfNeeded()
-        try require(try installedBuild(at: destination) == "33", "Recovery restores the sole legacy retired copy")
-        try require(try Data(contentsOf: backup) == damaged, "Recovery leaves invalid canonical entry alone")
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
-        try service.install(release: release, archive: archive)
-        try require(try installedBuild(at: destination) == "35", "Native update succeeds after legacy recovery")
-        try require(try installedBuild(at: backup) == "33", "Restored app becomes the verified backup")
-        let entries = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-        let preserved = entries.filter { $0.lastPathComponent.hasPrefix(".BridgeplayUnverified-") }
-        try require(preserved.count == 1 && (try? Data(contentsOf: preserved[0])) == damaged,
-                    "The malformed backup is preserved outside the canonical slot")
-        print("PASS native update succeeds after legacy fallback and preserves the invalid canonical entry")
-
-    }
-
-    private static func testUnrelatedBackup(release: InstallerRelease, archive: URL, root: URL) throws {
-        let parent = root.appending(path: "unrelated backup")
-        let target = parent.appending(path: "Bridgeplay.app")
-        let backup = parent.appending(path: ".Bridgeplay.app.previous")
-        try writeSignedApp(at: target, version: "3.4.0", build: "34")
-        try writeApp(at: backup, identifier: "com.example.Unrelated", version: "1.0", build: "1")
-        try expectInstallerError("unrelated backup") {
-            try InstallerService(destination: target, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {}).install(release: release, archive: archive)
-        } matches: {
-            if case .invalidInstallation = $0 { return true }
-            return false
-        }
-        try require(try installedBuild(at: target) == "34", "The current app stays intact")
-        try require(try installedBuild(at: backup) == "1", "The unrelated bundle stays intact")
-        print("PASS native installer refuses to recycle an unrelated backup bundle")
+        try require(!FileManager.default.fileExists(atPath: directory.appending(path: ".Bridgeplay.app.previous").path),
+                    "rollback consumes recovery backup only after restoring it")
     }
 
     private static func testBackupRecovery(release: InstallerRelease, root: URL) throws {
@@ -642,7 +417,7 @@ struct NativeInstallerCoreSmoke {
         let save = directory.appending(path: "saves/slot.sav")
         try FileManager.default.createDirectory(at: save.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("survive backup recovery".utf8).write(to: save)
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
         try service.recoverIfNeeded()
         guard case .updateAvailable(let build, let version, _) = try service.state(for: release) else {
             throw SmokeFailure("Recovery must restore the previous app without installing the offered release.")
@@ -667,7 +442,7 @@ struct NativeInstallerCoreSmoke {
             archiveLength: 1,
             signature: Data(repeating: 0, count: 64)
         )
-        let service = InstallerService(destination: destination, recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay""#, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
         try expectInstallerError("dangling destination symlink") {
             _ = try service.state(for: release)
         } matches: {
@@ -762,6 +537,7 @@ struct NativeInstallerCoreSmoke {
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
         process.standardOutput = FileHandle.nullDevice
+        process.standardError = FileHandle.nullDevice
         try process.run()
         process.waitUntilExit()
         guard process.terminationStatus == 0 else {

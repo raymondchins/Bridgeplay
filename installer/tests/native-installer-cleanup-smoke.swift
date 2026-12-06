@@ -9,7 +9,7 @@ struct CleanupSmoke {
     @MainActor
     static func main() throws {
         let fm = FileManager.default
-        let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let root = fm.temporaryDirectory.appendingPathComponent("bridgeplay-cleanup-tests-\(UUID().uuidString)")
         try fm.createDirectory(at: root, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: root) }
         let image = root.appendingPathComponent("Installer.dmg")
