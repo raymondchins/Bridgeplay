@@ -470,7 +470,7 @@ final class InstallLock {
     static let name = ".Bridgeplay.app.install.lock"
     private let descriptor: Int32
 
-    init(parent: URL, name: String = InstallLock.name) throws {
+    init(parent: URL, name: String = InstallLock.name, wait: Bool = false) throws {
         let path = parent.appending(path: name).path
         var fd = open(path, O_CREAT | O_EXCL | O_RDWR | O_NOFOLLOW | O_CLOEXEC, S_IRUSR | S_IWUSR | S_IRGRP | S_IROTH)
         let created = fd >= 0
@@ -502,7 +502,7 @@ final class InstallLock {
             close(fd)
             throw InstallerError.installLocked
         }
-        guard flock(fd, LOCK_EX | LOCK_NB) == 0 else {
+        guard flock(fd, wait ? LOCK_EX : LOCK_EX | LOCK_NB) == 0 else {
             close(fd)
             throw InstallerError.installLocked
         }

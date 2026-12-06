@@ -38,13 +38,14 @@ struct ComponentsPlacement {
         "3764200": "fef67384fb54b17d0f9818273f09548b699186e320eeae933b388f3b0aeda02f",
     ]
 
+    @discardableResult
     func place(status: @escaping @Sendable (String) -> Void = { _ in },
-               download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws {
+               download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws -> Bool {
         let fm = FileManager.default
         let (support, caches) = folders()
         let state = support.appending(path: ".installer")
         try fm.createDirectory(at: state, withIntermediateDirectories: true)
-        let lock = try InstallLock(parent: state, name: "components.lock")
+        let lock = try InstallLock(parent: state, name: "components.lock", wait: true)
         defer { lock.release() }
         let pending = support.appending(path: Self.pendingPath)
         let toolkit = support.appending(path: "gptk")
@@ -55,9 +56,10 @@ struct ComponentsPlacement {
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
-        status(placesToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
+        let resumingToolkit = try InstallerService.pathExistsWithoutSymlink(toolkitSwap)
+        status(placesToolkit || resumingToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
         try InstallerService.clearSwap(toolkitStage)
-        if try InstallerService.pathExistsWithoutSymlink(toolkitSwap) {
+        if resumingToolkit {
             try fail("The interrupted Game Porting Toolkit replacement could not be finished.") {
                 try Self.finishToolkitSwap(toolkitSwap, target: toolkit)
             }
@@ -119,6 +121,7 @@ struct ComponentsPlacement {
         }
         try fm.removeItem(at: pending)
         try InstallerService.clearSwap(toolkitStage)
+        return placesToolkit || resumingToolkit
     }
 
     private func replaceToolkit(stage: URL, swap: URL, target: URL, lock: InstallLock) throws {

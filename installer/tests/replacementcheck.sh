@@ -87,3 +87,24 @@ if run_locked "$root/applications/.Bridgeplay.app.install.lock" publish_app "$he
 fi
 grep -qx unknown "$target/Contents/user-file"
 printf 'PASS shell preserves a plist-less tree and asks the user to move it aside\n'
+
+# A copy process dies after creating a partial payload. Retry must still see Steam as absent.
+steam_requirement="$app_requirement"
+steam="$root/applications/Steam.app"
+steam_stage="$root/applications/.Steam.app.prepare-$(id -u)"
+ditto() {
+    mkdir -p "$2/Contents"
+    cp "$1/Contents/Info.plist" "$2/Contents"
+    kill -KILL "$BASHPID"
+}
+export -f ditto
+if run_locked "$root/applications/.Steam.app.install.lock" publish_steam "$here/Bridgeplay.app" "$steam"; then
+    exit 1
+fi
+unset -f ditto
+[ ! -e "$steam" ]
+[ -f "$steam_stage/payload/Contents/Info.plist" ]
+run_locked "$root/applications/.Steam.app.install.lock" publish_steam "$here/Bridgeplay.app" "$steam"
+codesign --verify --strict "$steam"
+[ ! -e "$steam_stage" ]
+printf 'PASS shell Steam copy interruption leaves destination absent until verified retry\n'

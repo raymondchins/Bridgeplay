@@ -161,9 +161,9 @@ public struct InstallerComponents: Sendable, Equatable {
                       download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws -> ComponentsToolkit {
         var placement = placement
         let toolkit = toolkit(in: placement.source.appending(path: "gptk"), check: check)
-        if toolkit != .placed { placement.log("Game Porting Toolkit left out: \(toolkit)") }
         placement.placesToolkit = toolkit == .placed
-        try placement.place(status: status, download: download)
+        if try placement.place(status: status, download: download) { return .placed }
+        placement.log("Game Porting Toolkit left out: \(toolkit)")
         return toolkit
     }
 

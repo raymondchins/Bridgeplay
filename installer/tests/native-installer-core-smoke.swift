@@ -182,7 +182,7 @@ struct NativeInstallerCoreSmoke {
         let fm = FileManager.default
         for point in ["before", "after"] {
             let directory = root.appending(path: "toolkit-\(point)")
-            var placement = placement(in: directory)
+            let placement = placement(in: directory)
             let support = placement.folders().support
             let toolkit = support.appending(path: "gptk")
             let source = placement.source
@@ -201,8 +201,9 @@ struct NativeInstallerCoreSmoke {
             try require(try String(contentsOf: version, encoding: .utf8) == expected, "toolkit remains complete")
             try require(InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "interrupted components still needed with Steam and toolkit present")
-            placement.placesToolkit = false
-            try placement.place()
+            try fm.removeItem(at: source.appending(path: "gptk"))
+            let outcome = try InstallerComponents.place(placement, download: { _ in })
+            try require(outcome == .placed, "recovered toolkit is reported as placed")
             try require(try String(contentsOf: version, encoding: .utf8) == "new", "toolkit retry finished")
             try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "successful retry clears pending state")

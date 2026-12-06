@@ -170,6 +170,27 @@ struct ComponentsPlacementTests {
         #expect(lines.all.first?.contains("ditto") == true)
     }
 
+    @Test("Component writes without a bundled toolkit stay pending on failure")
+    func retriesWithoutBundledToolkit() throws {
+        let f = try fixture()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: f.root) }
+        try fm.removeItem(at: f.source.appending(path: "gptk"))
+        let installed = try existingToolkit(f)
+        let cache = f.source.appending(path: "cache")
+        let heldCache = f.root.appending(path: "held-cache")
+        try fm.moveItem(at: cache, to: heldCache)
+        let placement = placement(f, Calls())
+        #expect(throws: InstallerError.self) {
+            try InstallerComponents.place(placement, download: { _ in })
+        }
+        #expect(InstallerComponents.needed(home: f.home, applications: f.applications))
+        try fm.moveItem(at: heldCache, to: cache)
+        #expect(try InstallerComponents.place(placement, download: { _ in }) == .notInDownload)
+        #expect(!InstallerComponents.needed(home: f.home, applications: f.applications))
+        #expect(text(installed) == "the user's own toolkit")
+    }
+
     @Test("An older GPTK is replaced whole, and the user's mappings and edited confs stay (missing mappings are appended)")
     func update() throws {
         let f = try fixture()

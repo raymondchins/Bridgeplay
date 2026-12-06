@@ -61,8 +61,8 @@ die()  {
 run_locked() (
     local lock="$1"
     shift
-    export replace_helper app_requirement noninteractive here support caches migrate_later
-    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app toolkit_inode finish_toolkit_swap place_components
+    export replace_helper app_requirement steam_requirement noninteractive here support caches migrate_later
+    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app publish_steam toolkit_inode finish_toolkit_swap place_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
@@ -134,6 +134,19 @@ publish_app() {
     "$replace_helper" restore "$stage" "$swap" || return 1
     "$replace_helper" publish "$swap/payload" "$target" || return 1
     discard_stage "$swap" || true
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
+publish_steam() {
+    local source="$1" target="$2" stage
+    stage="${target%/*}/.Steam.app.prepare-$(id -u)"
+    clear_swap "$stage" || return 1
+    if [ -d "$target" ] && [ ! -L "$target" ]; then return 0; fi
+    if [ -e "$target" ] || [ -L "$target" ]; then return 1; fi
+    stage_tree "$source" "$stage" &&
+        codesign --verify --strict -R "$steam_requirement" "$stage/payload" || return 1
+    xattr -dr com.apple.quarantine "$stage/payload" 2>/dev/null || true
+    "$replace_helper" restore "$stage/payload" "$target" && clear_swap "$stage"
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
@@ -302,13 +315,10 @@ if [ ! -d /Applications/Steam.app ]; then
     mkdir "$steam_mnt" || die "Folder sementara tidak bisa dibuat."
     hdiutil attach -nobrowse -readonly -noautoopen -quiet -mountpoint "$steam_mnt" "$dmg" </dev/null \
         || { steam_mnt=""; die "Installer Steam tidak bisa dibuka."; }
-    if ! codesign --verify --strict -R "$steam_requirement" "$steam_mnt/Steam.app" 2>/dev/null; then
-        die "Steam yang diunduh tidak ditandatangani Valve. Instalasi dibatalkan."
-    fi
-    ditto "$steam_mnt/Steam.app" /Applications/Steam.app || die "Steam gagal disalin ke Applications."
+    run_locked /Applications/.Steam.app.install.lock publish_steam "$steam_mnt/Steam.app" /Applications/Steam.app \
+        || die "Steam gagal disalin atau tanda tangan Valve tidak valid."
     hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1
     steam_mnt=""
-    xattr -dr com.apple.quarantine /Applications/Steam.app 2>/dev/null || true
 fi
 
 mkdir -p "$support/.installer" || die "Folder Bridgeplay di Library tidak bisa dibuat."
