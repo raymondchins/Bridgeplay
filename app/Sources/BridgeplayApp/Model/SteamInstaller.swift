@@ -199,6 +199,13 @@ enum SteamInstaller {
         if patching {
             report(.copyingDylib)
             try install(payload.dylib, at: dylib)
+            // The version is recorded only once finished, but the hashes must name the dylib now
+            // in Steam: if a later step fails, a stale record makes the next build read this
+            // dylib as another app's and refuse to replace it (#5928).
+            if var previousBuild {
+                previousBuild.dylibHashes = dylibHashes
+                try atomicReplace(record, with: JSONEncoder().encode(previousBuild), step: step)
+            }
         }
 
         report(.installingSignatures)
