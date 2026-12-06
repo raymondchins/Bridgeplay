@@ -489,6 +489,36 @@ struct SteamInstallerTests {
         #expect(verified.succeeded, "\(verified.stderr)")
     }
 
+    @Test("An interrupted signing publish restores the original on the next run")
+    func interruptedPublishRecovery() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let recovery = SteamInstaller.signingRecoveryFolder(for: fixture.app)
+        try FileManager.default.createDirectory(at: recovery, withIntermediateDirectories: false)
+        try Data(fixture.app.path.utf8).write(to: recovery.appending(path: "target"))
+        try FileManager.default.moveItem(at: fixture.app, to: recovery.appending(path: "original"))
+
+        try SteamInstaller.recoverInterruptedPublication(fixture.app, steamClosed: { true })
+
+        #expect(SteamInstaller.sealIsIntact(fixture.app))
+        #expect(!FileManager.default.fileExists(atPath: recovery.path))
+    }
+
+    @Test("Changes to another Steam resource invalidate the staged candidate")
+    func otherChangesPreventPublishing() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let changed = fixture.app.appending(path: "Contents/other-resource")
+        #expect(throws: SteamInstaller.ClientStarted.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { _ in
+                try Data("changed".utf8).write(to: changed)
+            }
+        }
+        #expect(try String(contentsOf: changed, encoding: .utf8) == "changed")
+    }
+
     @Test("A revert that also failed names the install step once")
     func revertFailureSaysTheStepOnce() {
         let signing = StepFailure(step: SteamInstaller.step, detail: "x could not be signed.", retryable: true)

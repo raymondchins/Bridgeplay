@@ -124,11 +124,12 @@ enum SteamInstaller {
         report(.preflight)
         let plist = app.appending(path: "Contents/Info.plist")
         let dylib = app.appending(path: "Contents/MacOS/\(SupportPaths.dylibName)")
-        try assertBundleIsPresent(app)
-        try assertInsertIsDeployedOrAbsent(at: plist, dylib: dylib)
         let installationLock = holdingInstallationLock
             ? nil : try DeploymentContent.acquireInstallationLock(in: lockFolder, steamFolder: app.deletingLastPathComponent())
         defer { installationLock?.release() }
+        try recoverInterruptedPublication(app, steamClosed: steamClosed)
+        try assertBundleIsPresent(app)
+        try assertInsertIsDeployedOrAbsent(at: plist, dylib: dylib)
         guard let dylibHashes = try MachOBuild.hashesIgnoringSignature(of: payload.dylib) else {
             throw StepFailure(step: step, detail: String(localized: "The bundled Bridgeplay dylib is invalid."))
         }
@@ -198,22 +199,36 @@ enum SteamInstaller {
             let replacingPinned = existingAccount && pinned.contains { Digest.sha256IfPresent($0.destination) != $0.hash }
 
             var stopped = false
-            if patching || replacingFiles || replacingPinned {
+            let requiresClosedClient = patching || replacingFiles || replacingPinned || !builds.isEmpty
+            if requiresClosedClient {
                 stopped = try stopClient(app) { report(.stoppingClient) }
             }
-            try refuseRunningRunners()
+
+            func checkForNewLaunch(beforeWrites: Bool = false) throws {
+                if requiresClosedClient, !steamClosed() {
+                    if beforeWrites { throw ClientStarted() }
+                    throw StepFailure(step: step, detail: String(localized: "Close Steam before continuing."))
+                }
+                try refuseRunningRunners()
+            }
+
+            try checkForNewLaunch(beforeWrites: true)
             _ = try CompatToolList.sync(runners: runners, bridge: bridge,
                                        file: support.appending(path: "tools"), compatTools: compatTools)
 
             report(.stagingBridge)
-            _ = try BridgePayload.stage(located: bridgeLocated, bridge: bridge)
+            _ = try BridgePayload.stage(located: bridgeLocated, bridge: bridge) {
+                try checkForNewLaunch()
+            }
             for build in builds {
+                try checkForNewLaunch()
                 try patchRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners), bridge)
             }
 
             report(.installingSignatures)
             report(.installingOverlayShim)
             for file in files where file.destination != dylib {
+                if file.needsClientStopped, try !file.matches() { try checkForNewLaunch() }
                 try installIfChanged(file)
             }
             pruneGamefixes(keeping: payload.gamefixes.map(\.lastPathComponent),
@@ -235,18 +250,22 @@ enum SteamInstaller {
                 backedUp = try backUpPlist(plist, into: backups)
 
                 let priorRequirement = designatedRequirement(of: app)
-                try replaceWithSignedBundle(app, steamClosed: steamClosed) { candidate in
-                    let stagedDylib = SupportPaths.Steam.deployedDylib(inBundle: candidate)
-                    report(.copyingDylib)
-                    try install(payload.dylib, at: stagedDylib)
-                    try setInsert(at: SupportPaths.Steam.infoPlist(inBundle: candidate), to: dylib)
+                do {
+                    try replaceWithSignedBundle(app, steamClosed: steamClosed) { candidate in
+                        let stagedDylib = SupportPaths.Steam.deployedDylib(inBundle: candidate)
+                        report(.copyingDylib)
+                        try install(payload.dylib, at: stagedDylib)
+                        try setInsert(at: SupportPaths.Steam.infoPlist(inBundle: candidate), to: dylib)
 
-                    report(.signing)
-                    let executable = candidate.appending(path: "Contents/MacOS/steam_osx")
-                    for target in [stagedDylib, executable, candidate] {
-                        try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
+                        report(.signing)
+                        let executable = candidate.appending(path: "Contents/MacOS/steam_osx")
+                        for target in [stagedDylib, executable, candidate] {
+                            try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
+                        }
+                        _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
                     }
-                    _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
+                } catch is ClientStarted {
+                    throw StepFailure(step: step, detail: String(localized: "Close Steam before continuing."))
                 }
                 let requirement = designatedRequirement(of: app)
                 recordSignature(requirement)
@@ -522,9 +541,8 @@ enum SteamInstaller {
         let publishBundle = access(folder.path, W_OK) == 0
         let signedFiles = ["Contents/Info.plist", "Contents/MacOS/steam_osx", "Contents/_CodeSignature/CodeResources",
                            "Contents/MacOS/\(SupportPaths.dylibName)"]
-        let checkFiles = signedFiles.map { app.appending(path: $0) }
         guard steamClosed() else { throw ClientStarted() }
-        let original = checkFiles.map(Digest.sha256IfPresent)
+        let original = try bundleFingerprint(app)
         let work: URL
         if publishBundle {
             work = folder.appending(path: ".bridgeplay-signing-\(UUID())")
@@ -536,8 +554,7 @@ enum SteamInstaller {
             work = try files.url(for: .itemReplacementDirectory, in: .userDomainMask,
                                  appropriateFor: app, create: true)
         }
-        var keepOriginal = false
-        defer { if !keepOriginal { try? files.removeItem(at: work) } }
+        defer { try? files.removeItem(at: work) }
         let candidate = work.appending(path: app.lastPathComponent)
         try files.copyItem(at: app, to: candidate)
         let signedPaths = signedFiles + ["Contents/MacOS", "Contents/_CodeSignature", "Contents/CodeResources"]
@@ -547,7 +564,7 @@ enum SteamInstaller {
             throw StepFailure(step: step, detail: String(localized: "Steam contains a signing path outside its application bundle. Repair or reinstall Steam before trying again."))
         }
         try signCandidate(candidate)
-        guard steamClosed(), checkFiles.map(Digest.sha256IfPresent) == original else { throw ClientStarted() }
+        guard try bundleFingerprint(app) == original, steamClosed() else { throw ClientStarted() }
 
         // An owner without parent-folder write access can still publish the signed Contents.
         let live = publishBundle ? app : app.appending(path: "Contents")
@@ -558,8 +575,17 @@ enum SteamInstaller {
             throw WriteRefused(path: live.path, errno: swapError)
         }
 
-        // Volumes without swap support still publish a complete signed bundle by renaming.
-        let saved = work.appending(path: "original")
+        // The recovery location survives a crash between the two renames.
+        let recovery = signingRecoveryFolder(for: live)
+        let saved = recovery.appending(path: "original")
+        guard steamClosed() else { throw ClientStarted() }
+        try WriteRefused.catching(live) {
+            try files.createDirectory(at: recovery, withIntermediateDirectories: false,
+                                      attributes: [.posixPermissions: 0o700])
+        }
+        var keepOriginal = false
+        defer { if !keepOriginal { try? files.removeItem(at: recovery) } }
+        try Data(live.path.utf8).write(to: recovery.appending(path: "target"))
         guard steamClosed() else { throw ClientStarted() }
         try WriteRefused.catching(live) { try files.moveItem(at: live, to: saved) }
         do {
@@ -574,6 +600,53 @@ enum SteamInstaller {
             }
             throw error
         }
+    }
+
+    static func signingRecoveryFolder(for live: URL) -> URL {
+        live.deletingLastPathComponent().appending(path: ".bridgeplay-signing-original-\(live.lastPathComponent)")
+    }
+
+    static func recoverInterruptedPublication(_ app: URL, steamClosed: () -> Bool) throws {
+        let files = FileManager.default
+        let app = app.resolvingSymlinksInPath()
+        for live in [app, app.appending(path: "Contents")] {
+            let recovery = signingRecoveryFolder(for: live)
+            guard let attributes = try? files.attributesOfItem(atPath: recovery.path),
+                  attributes[.type] as? FileAttributeType == .typeDirectory,
+                  (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
+                  (try? String(contentsOf: recovery.appending(path: "target"), encoding: .utf8)) == live.path
+            else { continue }
+            guard steamClosed() else { throw ClientStarted() }
+            let saved = recovery.appending(path: "original")
+            if files.fileExists(atPath: saved.path) {
+                if files.fileExists(atPath: live.path) {
+                    guard sealIsIntact(app) else {
+                        AppLog.note("install: a previous Steam bundle is saved at \(saved.path)")
+                        throw StepFailure(step: step, detail: String(localized: "Steam could not be fully restored. Please run Repair Steam again."))
+                    }
+                } else {
+                    try WriteRefused.catching(live) { try files.moveItem(at: saved, to: live) }
+                }
+            }
+            try files.removeItem(at: recovery)
+        }
+    }
+
+    private static func bundleFingerprint(_ app: URL) throws -> [String: String] {
+        let files = FileManager.default
+        guard let entries = files.enumerator(atPath: app.path) else { throw ClientStarted() }
+        var fingerprint: [String: String] = [:]
+        for case let path as String in entries {
+            let url = app.appending(path: path)
+            let attributes = try files.attributesOfItem(atPath: url.path)
+            switch attributes[.type] as? FileAttributeType {
+            case .typeRegular: fingerprint[path] = try Digest.sha256(of: url)
+            case .typeSymbolicLink: fingerprint[path] = try files.destinationOfSymbolicLink(atPath: url.path)
+            case .typeDirectory: fingerprint[path] = "/"
+            default: throw ClientStarted()
+            }
+        }
+        return fingerprint
     }
 
     static let retryPause: TimeInterval = 2

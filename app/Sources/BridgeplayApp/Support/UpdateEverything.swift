@@ -56,7 +56,7 @@ extension SystemStatus {
         for step in plan {
             guard canInstall else { return }
             switch step {
-            case .steamPatch: await requestInstall(unattended: true)
+            case .steamPatch: await requestInstall()
             case .winecx: await installWinecxEngine()
             case .winehq: await installFreeEngine()
             }

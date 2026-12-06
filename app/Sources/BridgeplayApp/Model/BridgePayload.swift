@@ -81,7 +81,8 @@ enum BridgePayload {
 
     static func stage(
         located: Located,
-        bridge: URL = SupportPaths.bridge
+        bridge: URL = SupportPaths.bridge,
+        beforeReplace: () throws -> Void = {}
     ) throws -> Outcome {
         var staged: [String] = []
         var unchanged: [String] = []
@@ -95,6 +96,7 @@ enum BridgePayload {
                     continue
                 }
 
+                try beforeReplace()
                 try WriteRefused.catching(destination) {
                     try atomicReplace(destination, from: entry.source, step: step)
                 }
