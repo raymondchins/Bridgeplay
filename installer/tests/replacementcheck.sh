@@ -135,7 +135,9 @@ if (BRIDGEPLAY_TEST_SWAP_POINT=after BRIDGEPLAY_TEST_SWAP_TARGET="$applications/
     exit 1
 fi
 codesign --verify --strict "$applications/Steam.app"
+[ -d "$applications/.Steam.app.prepare-$(id -u)" ]
 [ -f "$pending" ]
 run_locked "$support/.installer/components.lock" place_components
 [ ! -e "$pending" ]
+[ ! -e "$applications/.Steam.app.prepare-$(id -u)" ]
 printf 'PASS shell interrupted Steam publication leaves component setup pending\n'

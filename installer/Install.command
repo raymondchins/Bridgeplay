@@ -196,6 +196,8 @@ finish_toolkit_swap() {
 # shellcheck disable=SC2329 # called by the lock helper
 place_components() {
     local stage="$support/.gptk.prepare" pending="$support/.installer/components-pending" swap="$support/.gptk.swap"
+    local retired="$support/.gptk.cleanup" steam_stage
+    steam_stage="$applications/.Steam.app.prepare-$(id -u)"
     say "Menyalin Game Porting Toolkit, DXMT, DXVK dan config..."
     if [ "$migrate_later" -eq 1 ]; then
         say "Data Bridgeplay lama ditemukan di folder notproton. File baru ditaruh di sana dulu; Bridgeplay memindahkannya ke folder bridgeplay saat pertama dibuka (tutup Steam dan game dulu)."
@@ -211,7 +213,11 @@ place_components() {
     fi
     if [ ! -d "$applications/Steam.app" ]; then
         install_steam || die "Steam gagal dipasang."
+    elif [ -e "$steam_stage" ] || [ -L "$steam_stage" ]; then
+        "$replace_helper" lock "$applications/.Steam.app.install.lock" /bin/bash -u -o pipefail \
+            -c '"$@"' steam-cleanup clear_swap "$steam_stage" || die "Salinan sementara Steam tidak bisa dibersihkan."
     fi
+    clear_swap "$retired" || die "Salinan toolkit lama tidak bisa dibersihkan."
     clear_swap "$stage" || die "Salinan toolkit dari pemasangan sebelumnya tidak bisa dibersihkan."
     if [ ! -e "$swap" ] && [ ! -L "$swap" ] && [ -d "$here/gptk" ]; then
         if ! stage_tree "$here/gptk" "$stage" ||
@@ -261,10 +267,10 @@ place_components() {
     # Show the Setup Assistant again even if an earlier Bridgeplay was dismissed.
     defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
     if [ -d "$swap" ]; then
-        "$replace_helper" restore "$swap" "$stage" || die "Salinan toolkit lama tidak bisa disimpan."
+        "$replace_helper" restore "$swap" "$retired" || die "Salinan toolkit lama tidak bisa disimpan."
     fi
     rm -f "$pending" || die "Status pemasangan tidak bisa dihapus."
-    clear_swap "$stage" || die "Salinan toolkit lama tidak bisa dibersihkan."
+    clear_swap "$retired" || die "Salinan toolkit lama tidak bisa dibersihkan."
 }
 
 # Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.

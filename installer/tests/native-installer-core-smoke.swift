@@ -219,6 +219,10 @@ struct NativeInstallerCoreSmoke {
                         "successful retry clears pending state")
             try require(!fm.fileExists(atPath: support.appending(path: ".gptk.swap").path),
                         "retry cleared tracked toolkit stage")
+            let retired = support.appending(path: ".gptk.cleanup")
+            try fm.createDirectory(at: retired, withIntermediateDirectories: false)
+            try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
+                        "interrupted post-commit cleanup does not request component setup")
             print("PASS native toolkit crash at \(point) and retry")
         }
     }

@@ -51,6 +51,8 @@ struct ComponentsPlacement {
         let toolkit = support.appending(path: "gptk")
         let toolkitSwap = support.appending(path: ".gptk.swap")
         let toolkitStage = support.appending(path: ".gptk.prepare")
+        let toolkitCleanup = support.appending(path: ".gptk.cleanup")
+        try InstallerService.clearSwap(toolkitCleanup)
         let resumingToolkit = try InstallerService.pathExistsWithoutSymlink(toolkitSwap)
         if placesToolkit || resumingToolkit { _ = try Self.directoryInode(toolkit) }
         try Data().write(to: pending, options: .atomic)
@@ -117,10 +119,10 @@ struct ComponentsPlacement {
         }
         resetSetupAssistant()
         if try InstallerService.pathExistsWithoutSymlink(toolkitSwap) {
-            try InstallerService.renameExclusive(toolkitSwap, to: toolkitStage)
+            try InstallerService.renameExclusive(toolkitSwap, to: toolkitCleanup)
         }
         try fm.removeItem(at: pending)
-        try InstallerService.clearSwap(toolkitStage)
+        try InstallerService.clearSwap(toolkitCleanup)
         return placesToolkit || resumingToolkit
     }
 
