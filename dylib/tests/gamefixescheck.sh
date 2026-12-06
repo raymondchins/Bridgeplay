@@ -2538,6 +2538,37 @@ else
 	echo "  skip  chflags uchg is unavailable here"
 fi
 
+# A library on another volume: steamapps/compatdata links there, the game's own folder and
+# prefix are regular. DXMT still runs, and the user's DLL is saved and restored inside the
+# resolved prefix.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+cp "$(dirname "$SRC")/../../gamefixes/1665460.conf" "$case_dir/support/gamefixes-default/1665460.conf"
+mkdir -p "$case_dir/volume/compatdata" "$case_dir/library/steamapps"
+mv "$case_dir/data" "$case_dir/volume/compatdata/1665460"
+ln -s "$case_dir/volume/compatdata" "$case_dir/library/steamapps/compatdata"
+vol_dll="$case_dir/volume/compatdata/1665460/pfx/drive_c/windows/system32/dxgi.dll"
+original="$case_dir/custom.dll"
+printf 'custom\000dxgi\377\n' > "$original"
+cp "$original" "$vol_dll"
+fixture_compat="$case_dir/library/steamapps/compatdata/1665460"
+fixture_prefix="$fixture_compat/pfx"
+launch waitforexitandrun "$exe"
+is "a library behind a linked compatdata folder still gets DXMT" "dxmt" "$(got backend)"
+lacks "and no symlink fallback is logged" "fell back because a prefix directory is a symlink" "$case_dir/log"
+is "the user's DLL is saved and DXMT's staged in the resolved prefix" "yes" \
+	"$(cmp -s "$original" "$vol_dll.bridgeplay-orig" && \
+		cmp -s "$vol_dll" "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll" && echo yes)"
+is "nothing lands beside the link" "compatdata/link" \
+	"$(ls "$case_dir/library/steamapps")/$([ -L "$case_dir/library/steamapps/compatdata" ] && echo link)"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "switching away restores the user's DLL byte for byte" "d3dmetal/yes" \
+	"$(got backend)/$(cmp -s "$original" "$vol_dll" && [ ! -e "$vol_dll.bridgeplay-orig" ] && \
+		[ ! -e "$vol_dll.bridgeplay-staged" ] && echo yes)"
+unset fixture_compat fixture_prefix
+
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"
 else

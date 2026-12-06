@@ -1355,8 +1355,8 @@ restore_stock_dll() {
 # The prefix lock covers both renames. A launch killed after saving the original
 # can either finish staging DXMT or put the original back on the next launch.
 stage_system_dxgi() (
-  [ -n "$WINEPREFIX" ] && [ ! -L "$WINEPREFIX" ] || return 1
-  CDPATH='' cd -P "$WINEPREFIX" || return 1
+  [ -n "$stage_pfx" ] && [ ! -L "$stage_pfx" ] || return 1
+  CDPATH='' cd -P "$stage_pfx" || return 1
   for part in drive_c windows system32; do
     [ ! -L "$part" ] && CDPATH='' cd -P "$part" || return 1
   done
@@ -1440,16 +1440,23 @@ backend_inputs() {
 activate_backend() {
   backend_overrides=""
   skip_backend_staging=0
-  # A linked compatdata/<appid> counts too, so its pfx is never written through the link.
-  # Trailing slashes are dropped first: [ -L "dir/" ] follows the link.
+  # A linked pfx or compatdata/<appid> can lead to a prefix another game also uses, so
+  # neither is staged through. Folders above them (compatdata, steamapps, a library on
+  # another volume) may be links: the prefix is resolved once and every check and write
+  # below happens inside the resolved prefix. Trailing slashes are dropped first, since
+  # [ -L "dir/" ] follows the link.
+  stage_pfx=$WINEPREFIX
+  if [ -n "$WINEPREFIX" ] && [ -d "$WINEPREFIX" ] && [ ! -L "$WINEPREFIX" ]; then
+    stage_pfx=$(CDPATH='' cd -P "$WINEPREFIX" 2>/dev/null && pwd -P) || stage_pfx=$WINEPREFIX
+  fi
   compat_dir=$STEAM_COMPAT_DATA_PATH
   while [ "$compat_dir" != "${compat_dir%/}" ]; do compat_dir=${compat_dir%/}; done
   compat_pfx=$WINEPREFIX
   while [ "$compat_pfx" != "${compat_pfx%/}" ]; do compat_pfx=${compat_pfx%/}; done
   compat_pfx=${compat_pfx%/pfx}
   while [ "$compat_pfx" != "${compat_pfx%/}" ]; do compat_pfx=${compat_pfx%/}; done
-  if [ -n "$WINEPREFIX" ] && { [ -L "$WINEPREFIX" ] || [ -L "$WINEPREFIX/drive_c" ] \
-    || [ -L "$WINEPREFIX/drive_c/windows" ] || [ -L "$WINEPREFIX/drive_c/windows/system32" ] \
+  if [ -n "$WINEPREFIX" ] && { [ -L "$WINEPREFIX" ] || [ -L "$stage_pfx/drive_c" ] \
+    || [ -L "$stage_pfx/drive_c/windows" ] || [ -L "$stage_pfx/drive_c/windows/system32" ] \
     || { [ -n "$compat_dir" ] && [ "$compat_pfx" = "$compat_dir" ] && [ -L "$compat_dir" ]; }; }; then
     graphics_log "graphics DLL staging skipped: a prefix directory is a symlink"
     skip_backend_staging=1
@@ -1459,7 +1466,7 @@ activate_backend() {
     esac
   fi
   if [ "$backend" = dxmt-builtin ]; then
-    dxgi_path="$WINEPREFIX/drive_c/windows/system32/dxgi.dll"
+    dxgi_path="$stage_pfx/drive_c/windows/system32/dxgi.dll"
     if [ "$skip_backend_staging" = 0 ] && [ -n "$WINEPREFIX" ] \
       && { [ -e "$dxgi_path.bridgeplay-orig" ] || [ -e "$dxgi_path.bridgeplay-staged" ]; }; then
       stage_system_dxgi "" || graphics_log "could not restore system32/dxgi.dll"
@@ -1496,7 +1503,7 @@ activate_backend() {
   for pair in x86_64-windows:system32 i386-windows:syswow64; do
     [ "$skip_backend_staging:$backend_stamped" = 0:0 ] || break
     arch=${pair%%:*}
-    dir="$WINEPREFIX/drive_c/windows/${pair##*:}"
+    dir="$stage_pfx/drive_c/windows/${pair##*:}"
     [ -n "$WINEPREFIX" ] || continue
     ships=""
     case "$backend" in
@@ -1548,8 +1555,8 @@ activate_backend() {
   # D3DMetal was unlinked goes back to Wine's copy here.
   stub="$backend_root/d3d12-stub/x86_64-windows/d3d12.dll"
   if [ "$skip_backend_staging:$backend_stamped" = 0:0 ] && ! d3dmetal_engine && [ -n "$WINEPREFIX" ] && [ -f "$stub" ] \
-    && cmp -s "$stub" "$WINEPREFIX/drive_c/windows/system32/d3d12.dll"; then
-    restore_stock_dll x86_64-windows d3d12 "$WINEPREFIX/drive_c/windows/system32/d3d12.dll" \
+    && cmp -s "$stub" "$stage_pfx/drive_c/windows/system32/d3d12.dll"; then
+    restore_stock_dll x86_64-windows d3d12 "$stage_pfx/drive_c/windows/system32/d3d12.dll" \
       || { backend_warned=1; graphics_log "could not restore Wine's x86_64-windows/d3d12.dll in the prefix"; }
   fi
   if [ "$staging_failed" -eq 1 ]; then
@@ -1593,9 +1600,9 @@ activate_backend() {
       # The shim reaches Apple's nvapi by its internal name nvapi.dll, which Wine only maps to
       # the lib/wine builtin when a builtin-marked placeholder of that name is in system32.
       if [ "$skip_backend_staging" = 0 ] && stage_backend_file "$CX_ROOT/lib/wine/x86_64-windows/nvapi.dll" \
-          "$WINEPREFIX/drive_c/windows/system32/nvapi.dll" \
+          "$stage_pfx/drive_c/windows/system32/nvapi.dll" \
         && stage_backend_file "$backend_root/nvapi-shim/x86_64-windows/nvapi64.dll" \
-          "$WINEPREFIX/drive_c/windows/system32/nvapi64.dll"; then
+          "$stage_pfx/drive_c/windows/system32/nvapi64.dll"; then
         backend_overrides="${backend_overrides:+$backend_overrides;}nvapi64=n,b"
         nv_dlls=${nv_dlls#nvapi64}
         nv_dlls=${nv_dlls#,}
