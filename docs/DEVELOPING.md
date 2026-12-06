@@ -191,25 +191,6 @@ the backend DLLs, the PE import scan and the launcher bundle
 `launch stamps: every step runs in full (<why>)`, after any other outcome, a failed helper, a
 prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm start off.
 
-A rebuild without a backup discards the old prefix only after verifying that
-its data was carried over or matches the replacement. A regenerated
-`.update-timestamp` marker may differ, as may the timestamps inside
-`system.reg` and `userdef.reg`. Registry keys and values still have to match.
-If a parked file's timestamps changed, its bytes must match both the pre-swap
-snapshot and the live copy.
-
-Discard moves the old prefix to a unique location on a local volume with
-private access. The open-file query comes before the content scan so a write
-that finishes during the query is still visible. The replacement tree must
-also match its pre-swap versions so a removed or changed live copy keeps the
-parked original. Before unlinking a parked file, cleanup rechecks that file
-and its live counterpart, including names changed to preserve conflicts. If a check fails, the
-remaining old files stay in Backups and the app log records the reason. Only
-empty directories are removed. The launch lock excludes Bridgeplay launches.
-macOS cannot check a file version and unlink it atomically, so a same-user
-writer outside Bridgeplay can still write in the interval between the
-per-file check and unlink.
-
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;
 `sh dylib/tests/warmcheck.sh dylib/feats/compat_run.sh --bench <old script>` prints the boots
