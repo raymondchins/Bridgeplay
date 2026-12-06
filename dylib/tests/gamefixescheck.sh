@@ -1576,7 +1576,7 @@ if [ ! -r "$unknown_mark" ]; then
 	user_conf 'HWGL_SHIM=0'
 	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 	is "an unreadable marker defers cleanup" "yes" "$(staged)"
-	has "a failed marker probe is logged" "hwgl-shim: could not probe $unknown_mark" "$case_dir/log"
+	has "a failed marker probe is logged" "hwgl-shim: could not probe $(cd "$case_dir/game" && pwd -P)/${unknown_mark##*/}" "$case_dir/log"
 fi
 rm -f "$unknown_mark"
 
