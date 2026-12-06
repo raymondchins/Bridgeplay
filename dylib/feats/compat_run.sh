@@ -1817,10 +1817,12 @@ hwgl_shim_other_name() {
 
 # Keep the record if the original cannot be restored yet.
 hwgl_shim_unstage() {
-  if ! hwgl_shim_other_name "$1" >/dev/null && hwgl_shim_copy "$1/opengl32.dll" "$2"; then
-    rm -f "$1/opengl32.dll" 2>> "$log" || return 1
+  # Enumerate the real spelling even when a lowercase lookup would match an uppercase DLL.
+  for candidate in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
+    [ "$candidate" = "$1/opengl32.dll" ] && hwgl_shim_copy "$candidate" "$2" || continue
+    rm -f "$candidate" 2>> "$log" || return 1
     graphics_log "hwgl-shim: removed opengl32.dll from $1"
-  fi
+  done
   [ -e "$1/opengl32.dll.bridgeplay-orig" ] || [ -L "$1/opengl32.dll.bridgeplay-orig" ] || return 0
   if [ -e "$1/opengl32.dll" ] || [ -L "$1/opengl32.dll" ] || hwgl_shim_other_name "$1" >/dev/null; then
     graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
@@ -1840,7 +1842,7 @@ hwgl_shim_in_use() {
     case "$rc" in
       0) rm -f "$held" 2>/dev/null || true ;;
       75) active=0 ;;
-      *) graphics_log "hwgl-shim: could not probe $held" ;;
+      *) active=0; graphics_log "hwgl-shim: could not probe $held" ;;
     esac
   done
   return "$active"

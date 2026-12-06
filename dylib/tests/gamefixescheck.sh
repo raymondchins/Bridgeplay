@@ -1556,6 +1556,30 @@ rm "$exe_dir/OpenGL32.DLL"
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 is "removing the differently cased DLL lets cleanup restore the backup" "original DLL" "$(cat "$exe_dir/opengl32.dll")"
 
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+if (set -C; printf 'separate DLL\n' > "$exe_dir/OpenGL32.DLL") 2>/dev/null; then
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "cleanup removes the staged lowercase DLL when both spellings exist" "no" "$(there "$exe_dir/opengl32.dll")"
+	is "cleanup leaves the separate differently cased DLL alone" "separate DLL" "$(cat "$exe_dir/OpenGL32.DLL")"
+fi
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+unknown_mark="$case_dir/game/.bridgeplay-hwgl-shim.inuse.unreadable"
+touch "$unknown_mark"
+chmod 000 "$unknown_mark"
+if [ ! -r "$unknown_mark" ]; then
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "an unreadable marker defers cleanup" "yes" "$(staged)"
+	has "a failed marker probe is logged" "hwgl-shim: could not probe $unknown_mark" "$case_dir/log"
+fi
+rm -f "$unknown_mark"
+
 echo "== ROCKSTAR_SHIM stages rockstar-shim/ next to Social Club and the game"
 rockstar_case() {
 	new_case
