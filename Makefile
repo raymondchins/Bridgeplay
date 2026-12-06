@@ -708,7 +708,7 @@ OVERLAY_SHIM_TEST_FLAGS := -mmacosx-version-min=$(MIN_VER) -O2 -Wall -Wextra \
 overlay-shim: $(OVERLAY_SHIM)
 
 $(OVERLAY_SHIM): $(OVERLAY_SHIM_SRC) overlay-shim/framegen.m overlay-shim/quitkey.m overlay-shim/perfhud.m overlay-shim/framelimit.m overlay-shim/scalefilter.m overlay-shim/cursor.m overlay-shim/sidebar.m overlay-shim/battery-gauge.h \
-                overlay-shim/displaymode.m overlay-shim/bench.m $(OVERLAY_SHIM_FONT)
+                overlay-shim/displaymode.m overlay-shim/bench.m overlay-shim/residency.m $(OVERLAY_SHIM_FONT)
 	@mkdir -p $(OUT_DIR)
 	$(CC) -arch arm64 $(OVERLAY_SHIM_FLAGS) -o $(OVERLAY_SHIM_ARM) $<
 	$(CC) -arch x86_64 $(OVERLAY_SHIM_FLAGS) -o $(OVERLAY_SHIM_X86) $<
@@ -731,7 +731,7 @@ overlay-shim-tests: $(OVERLAY_SHIM)
 		$(call SKIP,overlay-shim-tests,$(OVERLAY_SHIM_TESTS)); exit 0; fi; \
 	mkdir -p $(OUT_DIR); \
 	fail=0; ran=0; skipped=0; \
-	for t in displaymode device bridge delivery framegen ownership perfhud perfhud-snapshot framelimit sustained scalefilter quicksettings quitkey battery-gauge handoff bench racehook; do \
+	for t in displaymode device bridge delivery framegen ownership perfhud perfhud-snapshot framelimit sustained scalefilter quicksettings quitkey battery-gauge handoff bench racehook residency; do \
 		for a in arm64 x86_64; do \
 			$(CC) -arch $$a $(OVERLAY_SHIM_TEST_FLAGS) -o $(OUT_DIR)/$$t.$$a \
 				$(OVERLAY_SHIM_TESTS)/$$t.m || exit 1; \
