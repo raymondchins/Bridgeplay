@@ -42,7 +42,7 @@ import time
 DEFERRED = 3
 WAIT_LIMIT = 30 * 60
 POLL = 2
-RECORD = ".bridgeplay-launch-options.json"
+RECORD = ".bridgeplay-launch-options.{}.json"
 LOCK = ".bridgeplay-launch-options.lock"
 
 
@@ -106,7 +106,8 @@ def has_token(value, token):
 def suggested(value, token):
     if value is not None and has_token(value, token):
         return value
-    rest = (value or "") if "%command%" in (value or "") else ((value or "") + " %command%").strip()
+    # Without %command%, Steam appends the options to the game's command line.
+    rest = (value or "") if "%command%" in (value or "") else ("%command% " + (value or "")).strip()
     return f"{token} {rest}"
 
 
@@ -127,8 +128,13 @@ def rewrite(text, token, ids):
     return text, set(apps)
 
 
+def unescape(value):
+    return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t"}.get(m[1], m[1]), value)
+
+
 def launch_options(text, token, ids):
-    return {app: suggested(option[0][1:-1] if option else None, token)
+    # As typed into Steam's field: VDF escapes undone.
+    return {app: suggested(unescape(option[0][1:-1]) if option else None, token)
             for app, (_, option) in parse(text, ids).items()}
 
 
@@ -201,23 +207,28 @@ def helper_lock(folder):
         os.close(fd)
 
 
-def load_record(folder):
+def record_path(path):
+    return os.path.join(os.path.dirname(path), RECORD.format(os.path.basename(path)))
+
+
+def load_record(path):
+    name = os.path.basename(record_path(path))
     try:
-        with open(os.path.join(folder, RECORD), encoding="utf-8") as file:
+        with open(record_path(path), encoding="utf-8") as file:
             record = json.load(file)
     except FileNotFoundError:
         return {}
     except (OSError, ValueError) as error:
-        raise ValueError(f"Could not read {RECORD}: {error}") from error
+        raise ValueError(f"Could not read {name}: {error}") from error
     if not isinstance(record, dict) or not all(
             isinstance(k, str) and isinstance(v, list) and all(isinstance(i, str) for i in v)
             for k, v in record.items()):
-        raise ValueError(f"{RECORD} is not a launch options request.")
+        raise ValueError(f"{name} is not a launch options request.")
     return {token: set(ids) for token, ids in record.items()}
 
 
-def save_record(folder, record):
-    path = os.path.join(folder, RECORD)
+def save_record(config, record):
+    path = record_path(config)
     record = {token: sorted(ids) for token, ids in record.items() if ids}
     if not record:
         try:
@@ -227,7 +238,7 @@ def save_record(folder, record):
         return
     temp = write_beside(path, json.dumps(record, indent=1, sort_keys=True).encode() + b"\n")
     os.rename(temp, path)
-    fsync_folder(folder)
+    fsync_folder(os.path.dirname(path))
 
 
 def backup(path, data, like):
@@ -273,6 +284,7 @@ def apply(path, record, owner):
                 os.unlink(staged)
                 os.unlink(saved)
                 raise Deferred("Steam is running and would overwrite the edit.")
+            written = os.stat(staged).st_ino
             os.rename(staged, path)
         except BaseException:
             if os.path.lexists(staged):
@@ -283,7 +295,11 @@ def apply(path, record, owner):
         # it back. Only a check after it quits can tell.
         if steam_running(owner):
             raise Deferred(f"Steam started during the edit and may keep the old options. Backup at {saved}.")
-        return found, saved
+        # A Steam that started before the rename and quit before that check wrote back what
+        # it loaded. Anything but our file means start over from what is there now.
+        with open(path, "rb") as live:
+            if os.fstat(live.fileno()).st_ino == written and live.read() == after:
+                return found, saved
     raise ValueError("The config kept changing. Run the command again.")
 
 
@@ -292,13 +308,13 @@ def run(path, request, wait):
     folder = os.path.dirname(path)
     owner = os.stat(path).st_uid
     with helper_lock(folder):
-        record = load_record(folder)
+        record = load_record(path)
         for token, ids in request.items():
             record.setdefault(token, set()).update(ids)
         for token in record:
             if not VALID_TOKEN.fullmatch(token):
                 raise ValueError("Expected a one-line launch token with quotes and backslashes VDF-escaped.")
-        save_record(folder, record)
+        save_record(path, record)
         backups = []
         deadline = time.monotonic() + WAIT_LIMIT
         while True:
@@ -313,7 +329,7 @@ def run(path, request, wait):
             if saved:
                 backups.append(saved)
             # Satisfied while Steam stayed closed: nothing left to check.
-            save_record(folder, {})
+            save_record(path, {})
             return found, backups, set().union(*record.values())
 
 

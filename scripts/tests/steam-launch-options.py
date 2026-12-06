@@ -77,7 +77,7 @@ class LaunchOptionsTests(unittest.TestCase):
                          steam=steam)
 
     def record(self):
-        path = self.folder / helper.RECORD
+        path = Path(helper.record_path(str(self.path)))
         return json.loads(path.read_text()) if path.exists() else None
 
     def backups(self):
@@ -85,7 +85,7 @@ class LaunchOptionsTests(unittest.TestCase):
 
     def strays(self):
         return [p.name for p in self.folder.iterdir()
-                if p.name not in ("localconfig.vdf", helper.LOCK, helper.RECORD)
+                if p.name not in ("localconfig.vdf", helper.LOCK, Path(helper.record_path(str(self.path))).name)
                 and not p.name.endswith(".bak")]
 
     def test_no_matching_app_leaves_bytes_and_inode_alone(self):
@@ -178,6 +178,35 @@ class LaunchOptionsTests(unittest.TestCase):
             self.assertEqual(code, 0, err)
             self.assertEqual(self.path.read_bytes(), EDITED)
             self.assertIsNone(self.record())
+
+    def test_steam_starting_and_quitting_between_the_checks_is_caught(self):
+        def flush_on_quit(call):
+            # Steam loaded the old file before the rename and wrote it back as it quit,
+            # just before the check after the rename.
+            if call == 3:
+                self.path.write_bytes(CONFIG)
+
+        code, _, err = self.apply(steam=Steam(False, on_call=flush_on_quit))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.path.read_bytes(), EDITED)
+        self.assertIsNone(self.record())
+
+    def test_a_request_belongs_to_its_own_config(self):
+        other = self.folder / "other.vdf"
+        other.write_bytes(CONFIG)
+        self.apply(steam=Steam(True))
+        code, _, err = self.main("--resume", str(other))
+        self.assertEqual(code, 0, err)
+        self.assertEqual(other.read_bytes(), CONFIG)
+        self.assertEqual(self.record(), {TOKEN: ["480"]})
+        self.assertEqual(self.main("--resume", str(self.path))[0], 0)
+        self.assertEqual(self.path.read_bytes(), EDITED)
+
+    def test_arguments_without_command_stay_after_it(self):
+        self.path.write_bytes(CONFIG.replace(b"%command% -arg", b"-dx11 -windowed"))
+        self.assertEqual(self.apply()[0], 0)
+        self.assertEqual(self.path.read_bytes(),
+                         CONFIG.replace(b"%command% -arg", b"BRIDGEPLAY_TEST=1 %command% -dx11 -windowed"))
 
     def test_steam_that_kept_the_edit_is_verified_without_another_write(self):
         self.apply(steam=Steam(False, False, True))
@@ -315,6 +344,12 @@ class LaunchOptionsTests(unittest.TestCase):
                 self.assertNotEqual(code, 0)
         self.assertEqual(self.path.read_bytes(), CONFIG)
         self.assertIsNone(self.record())
+
+    def test_print_shows_values_as_typed_in_steam(self):
+        self.path.write_bytes(CONFIG.replace(b"%command% -arg", b'%command% -name \\"a b\\"'))
+        code, out, err = self.main("--print", str(self.path), TOKEN, "480")
+        self.assertEqual(code, 0, err)
+        self.assertEqual(out, '480\tBRIDGEPLAY_TEST=1 %command% -name "a b"\n')
 
     def test_print_only_reads(self):
         before = self.path.stat()
