@@ -202,6 +202,51 @@ struct LocalSigningTests {
         #expect(untouched.commands.count == 1)
     }
 
+    private struct Item { var status: OSStatus; var password: String? }
+
+    private func load(current: Item, legacy: Item, interactive: Bool, rebind: OSStatus = errSecSuccess,
+                      opens: String = "pw") -> (unlocked: Bool, prompted: [LocalSigning.Secrets.Account], rebound: Int) {
+        var prompted: [LocalSigning.Secrets.Account] = []
+        var rebound = 0
+        let unlocked = LocalSigning.Secrets.loadPassword(
+            interactive: interactive, team: true,
+            read: { account, prompt in
+                let item = account == .current ? current : legacy
+                if prompt { prompted.append(account); return (errSecSuccess, item.password) }
+                return item.status == errSecSuccess ? (item.status, item.password) : (item.status, nil)
+            },
+            rebind: { _ in rebound += 1; return rebind },
+            unlock: { $0 == opens })
+        return (unlocked, prompted, rebound)
+    }
+
+    @Test("A team item whose ACL refuses the update doesn't fail an unlock the legacy password did")
+    func staleTeamItemAclIsNotFatal() {
+        let result = load(current: Item(status: errSecInteractionNotAllowed, password: "old"),
+                          legacy: Item(status: errSecSuccess, password: "pw"),
+                          interactive: true, rebind: errSecAuthFailed)
+        #expect(result.unlocked)
+        #expect(result.rebound == 1)
+        #expect(result.prompted.isEmpty)
+    }
+
+    @Test("An unattended run never asks for an item that needs approval and reports it can't unlock")
+    func unattendedNeverPrompts() {
+        let result = load(current: Item(status: errSecInteractionNotAllowed, password: "pw"),
+                          legacy: Item(status: errSecItemNotFound, password: nil), interactive: false)
+        #expect(!result.unlocked)
+        #expect(result.prompted.isEmpty)
+        #expect(result.rebound == 0)
+    }
+
+    @Test("An open Bridgeplay asks once for an item whose ACL wants approval")
+    func interactiveAsksForApproval() {
+        let result = load(current: Item(status: errSecInteractionNotAllowed, password: "pw"),
+                          legacy: Item(status: errSecItemNotFound, password: nil), interactive: true)
+        #expect(result.unlocked)
+        #expect(result.prompted == [.current])
+    }
+
     @Test("A refused import is reported and leaves no key, keychain or password behind")
     func refusedImport() throws {
         let temporary = try directory("work")

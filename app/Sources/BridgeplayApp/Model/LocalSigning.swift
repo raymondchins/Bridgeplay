@@ -90,6 +90,49 @@ enum LocalSigning {
             return StepFailure(step: step, detail: String(localized: "macOS did not add the certificate to your keychain."))
         }
 
+        enum Account { case current, legacy }
+
+        // Reads without prompts first. Only an interactive run then asks macOS for an item whose
+        // ACL wants approval; a run nobody watches gets false and refuses before Steam changes
+        // (withoutIdentity). Copying a legacy password to the team item is best effort: a team
+        // item left with an ACL this build can't update must not fail an unlock that worked.
+        static func loadPassword(
+            interactive: Bool, team: Bool,
+            read: (Account, _ prompt: Bool) -> (OSStatus, String?),
+            rebind: (String) -> OSStatus,
+            unlock: (String) -> Bool
+        ) -> Bool {
+            let (currentStatus, current) = read(.current, false)
+            let (legacyStatus, legacy) = read(.legacy, false)
+
+            func useLegacy(_ password: String) -> Bool {
+                guard unlock(password) else { return false }
+                if interactive, team {
+                    let status = rebind(password)
+                    if status != errSecSuccess {
+                        AppLog.note("signing: could not copy the keychain password to the team item (\(status)); it stays in the old one")
+                    }
+                }
+                return true
+            }
+
+            if let current, unlock(current) { return true }
+            if let legacy, useLegacy(legacy) { return true }
+            guard interactive else {
+                if needsAuthorization(currentStatus) || needsAuthorization(legacyStatus) {
+                    AppLog.note("signing: the keychain password needs approval, which only an open Bridgeplay can ask for")
+                }
+                return false
+            }
+            if needsAuthorization(currentStatus), let password = read(.current, true).1, unlock(password) {
+                return true
+            }
+            if needsAuthorization(legacyStatus), let password = read(.legacy, true).1 {
+                return useLegacy(password)
+            }
+            return false
+        }
+
         static let live = Secrets(
             save: { password in
                 let account = ownTeamID() == nil ? legacyAccount : currentAccount
@@ -109,36 +152,22 @@ enum LocalSigning {
             },
             load: { unlock in
                 let interactive = promptsAllowed()
-                allowPrompts(false)
-                let (currentStatus, current) = read(currentAccount)
-                let (legacyStatus, legacy) = read(legacyAccount)
-                allowPrompts(interactive)
-
-                func useLegacy(_ password: String) throws -> Bool {
-                    guard unlock(password) else { return false }
-                    if interactive, ownTeamID() != nil {
-                        let added = add(password, account: currentAccount)
-                        if added == errSecDuplicateItem {
-                            let updated = SecItemUpdate(query(currentAccount) as CFDictionary,
-                                                        [kSecValueData as String: Data(password.utf8)] as CFDictionary)
-                            guard updated == errSecSuccess else { throw savingFailure(updated) }
-                        } else if added != errSecSuccess {
-                            throw savingFailure(added)
+                return loadPassword(
+                    interactive: interactive, team: ownTeamID() != nil,
+                    read: { account, prompt in
+                        allowPrompts(prompt && interactive)
+                        defer { allowPrompts(interactive) }
+                        return read(account == .current ? currentAccount : legacyAccount)
+                    },
+                    rebind: { password in
+                        var status = add(password, account: currentAccount)
+                        if status == errSecDuplicateItem {
+                            status = SecItemUpdate(query(currentAccount) as CFDictionary,
+                                                   [kSecValueData as String: Data(password.utf8)] as CFDictionary)
                         }
-                    }
-                    return true
-                }
-
-                if let current, unlock(current) { return true }
-                if let legacy, try useLegacy(legacy) { return true }
-                guard interactive else { return false }
-                if needsAuthorization(currentStatus), let password = read(currentAccount).1, unlock(password) {
-                    return true
-                }
-                if needsAuthorization(legacyStatus), let password = read(legacyAccount).1 {
-                    return try useLegacy(password)
-                }
-                return false
+                        return status
+                    },
+                    unlock: unlock)
             },
             delete: {
                 SecItemDelete(query(currentAccount) as CFDictionary)
