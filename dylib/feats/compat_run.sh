@@ -1430,18 +1430,20 @@ backend_inputs() {
 
 activate_backend() {
   backend_overrides=""
+  skip_backend_staging=0
   if [ -n "$WINEPREFIX" ] && { [ -L "$WINEPREFIX" ] || [ -L "$WINEPREFIX/drive_c" ] \
     || [ -L "$WINEPREFIX/drive_c/windows" ] || [ -L "$WINEPREFIX/drive_c/windows/system32" ]; }; then
     graphics_log "graphics DLL staging skipped: a prefix directory is a symlink"
+    skip_backend_staging=1
     case "$backend" in dxmt|dxvk)
       if d3dmetal_engine; then backend=d3dmetal; else backend=wined3d; fi
       backend_from="$backend_from, fell back because a prefix directory is a symlink"
     esac
-    return 0
   fi
   if [ "$backend" = dxmt-builtin ]; then
     dxgi_path="$WINEPREFIX/drive_c/windows/system32/dxgi.dll"
-    if [ -n "$WINEPREFIX" ] && { [ -e "$dxgi_path.bridgeplay-orig" ] || [ -e "$dxgi_path.bridgeplay-staged" ]; }; then
+    if [ "$skip_backend_staging" = 0 ] && [ -n "$WINEPREFIX" ] \
+      && { [ -e "$dxgi_path.bridgeplay-orig" ] || [ -e "$dxgi_path.bridgeplay-staged" ]; }; then
       stage_system_dxgi "" || graphics_log "could not restore system32/dxgi.dll"
     fi
     return 0
@@ -1466,7 +1468,7 @@ activate_backend() {
   dxgi_builtin=0
   backend_warned=0
   backend_stamped=0
-  if [ "${np_stamps_ready:-0}" = 1 ]; then
+  if [ "$skip_backend_staging" = 0 ] && [ "${np_stamps_ready:-0}" = 1 ]; then
     stamp_key "$(backend_inputs)"
     if stamp_hit backend; then
       backend_stamped=1
@@ -1474,7 +1476,7 @@ activate_backend() {
     fi
   fi
   for pair in x86_64-windows:system32 i386-windows:syswow64; do
-    [ "$backend_stamped" = 0 ] || break
+    [ "$skip_backend_staging:$backend_stamped" = 0:0 ] || break
     arch=${pair%%:*}
     dir="$WINEPREFIX/drive_c/windows/${pair##*:}"
     [ -n "$WINEPREFIX" ] && [ ! -L "$dir" ] && [ -d "$dir" ] || continue
@@ -1520,7 +1522,7 @@ activate_backend() {
   # d3d12 is managed only on a D3DMetal engine, so a stub left from before the engine's
   # D3DMetal was unlinked goes back to Wine's copy here.
   stub="$backend_root/d3d12-stub/x86_64-windows/d3d12.dll"
-  if [ "$backend_stamped" = 0 ] && ! d3dmetal_engine && [ -n "$WINEPREFIX" ] && [ -f "$stub" ] \
+  if [ "$skip_backend_staging:$backend_stamped" = 0:0 ] && ! d3dmetal_engine && [ -n "$WINEPREFIX" ] && [ -f "$stub" ] \
     && cmp -s "$stub" "$WINEPREFIX/drive_c/windows/system32/d3d12.dll"; then
     restore_stock_dll x86_64-windows d3d12 "$WINEPREFIX/drive_c/windows/system32/d3d12.dll" \
       || { backend_warned=1; graphics_log "could not restore Wine's x86_64-windows/d3d12.dll in the prefix"; }
@@ -1533,7 +1535,7 @@ activate_backend() {
     activate_backend
     return
   fi
-  if [ "$backend_stamped" = 0 ] && [ "$backend_warned" = 0 ] && [ "${np_stamps_ready:-0}" = 1 ]; then
+  if [ "$skip_backend_staging:$backend_stamped:$backend_warned" = 0:0:0 ] && [ "${np_stamps_ready:-0}" = 1 ]; then
     stamp_key "$(backend_inputs)"
     stamp_put backend
   fi
@@ -1565,7 +1567,7 @@ activate_backend() {
       # driver (NOTPROTON_NVAPI_DRIVER), passing everything else to Apple's nvapi.dll.
       # The shim reaches Apple's nvapi by its internal name nvapi.dll, which Wine only maps to
       # the lib/wine builtin when a builtin-marked placeholder of that name is in system32.
-      if stage_backend_file "$CX_ROOT/lib/wine/x86_64-windows/nvapi.dll" \
+      if [ "$skip_backend_staging" = 0 ] && stage_backend_file "$CX_ROOT/lib/wine/x86_64-windows/nvapi.dll" \
           "$WINEPREFIX/drive_c/windows/system32/nvapi.dll" \
         && stage_backend_file "$backend_root/nvapi-shim/x86_64-windows/nvapi64.dll" \
           "$WINEPREFIX/drive_c/windows/system32/nvapi64.dll"; then

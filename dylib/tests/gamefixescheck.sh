@@ -2444,6 +2444,9 @@ launch waitforexitandrun "$exe"
 is "a linked system32 cannot redirect the dxgi backup or staging" "d3dmetal/yes" \
 	"$(got backend)/$(cmp -s "$original" "$case_dir/outside/dxgi.dll" && \
 		[ "$(ls "$case_dir/outside")" = dxgi.dll ] && echo yes)"
+is "a linked system32 still uses the fallback's builtin DLL overrides" \
+	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
+is "a linked system32 gets the fallback's engine setting" "d3dmetal" "$(got CX_GRAPHICS_BACKEND)"
 
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"
