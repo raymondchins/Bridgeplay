@@ -102,6 +102,14 @@ static int place(int from_dir, const char *from, int to_dir, const char *to, int
     return sync_rename(from_dir, from, to_dir, to, RENAME_EXCL);
 }
 
+// T is named for its target, .TARGET.replace-UID, so a journal can only act on that target.
+static int owns(const struct txn *t, const char *target)
+{
+    char expected[NAME_MAX + 2];
+    int len = snprintf(expected, sizeof expected, ".%s.replace-%u", target, (unsigned)geteuid());
+    return len > 0 && (size_t)len < sizeof expected && strcmp(expected, t->name) == 0;
+}
+
 static int read_journal(struct txn *t, struct journal *j)
 {
     int fd = openat(t->dir, "journal", O_RDONLY | O_NOFOLLOW);
@@ -111,12 +119,18 @@ static int read_journal(struct txn *t, struct journal *j)
     close(fd);
     if (n <= 0) { errno = 0; return fail("journal"); }
     buf[n] = 0;
+    char again[2048];
     if (sscanf(buf, "bridgeplay-replace 1\ntarget %255[^\n]\nkeep %255[^\n]\nnew %" SCNu64 "\nold %" SCNu64 "\n",
                j->target, j->keep, &j->new_ino, &j->old_ino) != 4 ||
-        !valid_name(j->target) || (strcmp(j->keep, "-") != 0 && !valid_name(j->keep)) || j->new_ino == 0) {
+        !valid_name(j->target) || (strcmp(j->keep, "-") != 0 && !valid_name(j->keep)) || j->new_ino == 0 ||
+        !owns(t, j->target)) {
         errno = 0;
         return fail("malformed journal");
     }
+    // The whole record, nothing more, so a damaged or appended journal is refused.
+    snprintf(again, sizeof again, "bridgeplay-replace 1\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
+             j->target, j->keep, j->new_ino, j->old_ino);
+    if (strcmp(again, buf) != 0) { errno = 0; return fail("malformed journal"); }
     return FOUND;
 }
 
@@ -187,8 +201,10 @@ static int roll(struct txn *t, const struct journal *j)
     uint64_t live = 0, staged = 0, aside = 0;
     int target = dir_at(t->parent, j->target, &live);
     if (target < 0) return -1;
-    int has_new = dir_at(t->dir, "new", &staged) == FOUND && staged == j->new_ino;
-    int has_old = dir_at(t->dir, "old", &aside) == FOUND && aside == j->old_ino;
+    int new_state = dir_at(t->dir, "new", &staged), old_state = dir_at(t->dir, "old", &aside);
+    if (new_state < 0 || old_state < 0) return -1;
+    int has_new = new_state == FOUND && staged == j->new_ino;
+    int has_old = j->old_ino != 0 && old_state == FOUND && aside == j->old_ino;
     int committed = 0;
     if (target == FOUND && live == j->new_ino) {
         committed = 1;
@@ -198,12 +214,13 @@ static int roll(struct txn *t, const struct journal *j)
                 return fail(j->target);
             committed = 1;
         }
-    } else if (target == ABSENT) {
-        // Stopped between the two renames of the fallback.
+    } else if (target == ABSENT && has_old) {
+        // Stopped between the two renames of the fallback. Without T/old the target was
+        // removed on purpose, so nothing comes back.
         if (has_new) {
             if (sync_rename(t->dir, "new", t->parent, j->target, RENAME_EXCL) != 0) return fail(j->target);
             committed = 1;
-        } else if (has_old && sync_rename(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0) {
+        } else if (sync_rename(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0) {
             return fail(j->target);
         }
     }
@@ -235,7 +252,10 @@ static int recover(struct txn *t)
 static int commit(struct txn *t, const char *target, const char *keep)
 {
     struct journal j = {0};
-    if (!valid_name(target) || (strcmp(keep, "-") != 0 && !valid_name(keep))) { errno = 0; return fail("name"); }
+    if (!valid_name(target) || (strcmp(keep, "-") != 0 && !valid_name(keep)) || !owns(t, target)) {
+        errno = 0;
+        return fail("name");
+    }
     if (open_dir(t) != FOUND) { errno = 0; return fail(t->name); }
     uint64_t ino = 0;
     if (dir_at(t->dir, "new", &j.new_ino) != FOUND) { errno = 0; return fail("new"); }

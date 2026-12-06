@@ -53,6 +53,13 @@ struct ComponentsPlacement {
         try Data().write(to: pending, options: .atomic)
         // Before any copy, so a stop part way still shows the Setup Assistant on the next launch.
         resetSetupAssistant()
+        // A first Steam copy Install.command journaled and did not finish.
+        let steamTxn = TreeReplacement.transaction(for: applications.appending(path: "Steam.app"))
+        if try InstallerService.pathExists(steamTxn) {
+            let steamLock = try InstallLock(parent: applications, name: ".Steam.app.install.lock")
+            defer { steamLock.release() }
+            try fail("Steam's interrupted copy could not be finished.") { try TreeReplacement.recover(steamTxn) }
+        }
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
             status(Self.steamStatus)
             try installSteam(applications, download, log)

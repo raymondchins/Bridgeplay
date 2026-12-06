@@ -34,8 +34,11 @@ enum TreeReplacement {
 
     @discardableResult
     static func commit(_ txn: URL, target: String, keep: String? = nil) throws -> Outcome {
-        guard valid(target), keep.map(valid) ?? true else { throw InstallerError.invalidDestination }
         let handle = try Handle(txn)
+        guard valid(target), keep.map(valid) ?? true, handle.owns(target) else {
+            handle.close()
+            throw InstallerError.invalidDestination
+        }
         defer { handle.close() }
         guard try handle.openDirectory() else { throw InstallerError.invalidDestination }
         guard let new = try directory(handle.dir, "new") else { throw InstallerError.invalidDestination }
@@ -71,7 +74,8 @@ enum TreeReplacement {
         var buffer = [UInt8](repeating: 0, count: 2048)
         let count = read(fd, &buffer, buffer.count - 1)
         Darwin.close(fd)
-        guard count > 0, let journal = Journal(String(decoding: buffer[..<count], as: UTF8.self)) else {
+        guard count > 0, let journal = Journal(String(decoding: buffer[..<count], as: UTF8.self)),
+              handle.owns(journal.target) else {
             throw InstallerError.invalidInstallation("The record of an interrupted replacement is damaged.")
         }
         return try roll(handle, journal)
@@ -92,12 +96,13 @@ enum TreeReplacement {
                 try place(handle.dir, "new", handle.parent, journal.target, aside: "old", in: handle.dir, exists: live != nil)
                 committed = true
             }
-        } else if live == nil {
-            // Stopped between the two renames of the fallback.
+        } else if live == nil, hasOld {
+            // Stopped between the two renames of the fallback. Without T/old the target was
+            // removed on purpose, so nothing comes back.
             if hasNew {
                 try rename(handle.dir, "new", handle.parent, journal.target, RENAME_EXCL)
                 committed = true
-            } else if hasOld {
+            } else {
                 try rename(handle.dir, "old", handle.parent, journal.target, RENAME_EXCL)
             }
         }
@@ -158,6 +163,9 @@ enum TreeReplacement {
             guard parent >= 0 else { throw TreeReplacement.posix(parentURL.path) }
         }
 
+        /// `T` is named for its target, `.TARGET.replace-UID`, so a journal can only act on that target.
+        func owns(_ target: String) -> Bool { name == ".\(target).replace-\(geteuid())" }
+
         /// Opens `T` without following a link: false when absent, an error unless it is this user's private folder.
         func openDirectory() throws -> Bool {
             var info = stat()
@@ -199,6 +207,8 @@ enum TreeReplacement {
             let target = String(lines[1].dropFirst(7)), keep = String(lines[2].dropFirst(5))
             guard TreeReplacement.valid(target), keep == "-" || TreeReplacement.valid(keep) else { return nil }
             self.init(target: target, keep: keep == "-" ? nil : keep, new: new, old: old)
+            // The whole record, nothing more, so a damaged or appended journal is refused.
+            guard self.text == text else { return nil }
         }
 
         var text: String { "bridgeplay-replace 1\ntarget \(target)\nkeep \(keep ?? "-")\nnew \(new)\nold \(old)\n" }

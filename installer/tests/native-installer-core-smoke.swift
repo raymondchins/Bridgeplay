@@ -77,6 +77,7 @@ struct NativeInstallerCoreSmoke {
         try testImportedToolkitAfterSwap(root: root, hook: hook)
         try testSetupResetBeforeCopies(root: root)
         try testNewerPackageAfterInterruptedSwap(root: root, hook: hook)
+        try testShellSteamJournal(root: root, hook: hook)
         guard let helper = ProcessInfo.processInfo.environment["BRIDGEPLAY_TEST_REPLACE_TREE"] else {
             throw SmokeFailure("Set BRIDGEPLAY_TEST_REPLACE_TREE to the built replace-tree helper.")
         }
@@ -349,6 +350,29 @@ struct NativeInstallerCoreSmoke {
         try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
                     "retry clears pending state")
         print("PASS native retry from a newer package places its own toolkit")
+    }
+
+    private static func testShellSteamJournal(root: URL, hook: String) throws {
+        let fm = FileManager.default
+        var placement = placement(in: root.appending(path: "shell-steam"))
+        placement.placesToolkit = false
+        placement.installSteam = { _, _, _ in throw SmokeFailure("A journaled Steam copy must not be downloaded again.") }
+        for folder in [placement.source.appending(path: "cache"), placement.source.appending(path: "config"), placement.applications] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data().write(to: placement.source.appending(path: "config/gamecontrollerdb.txt"))
+        // Install.command journaled its first Steam copy and stopped before publishing it.
+        let steam = placement.applications.appending(path: "Steam.app")
+        let txn = TreeReplacement.transaction(for: steam)
+        try TreeReplacement.begin(txn)
+        try fm.createDirectory(at: txn.appending(path: "new"), withIntermediateDirectories: false)
+        try Data("valve".utf8).write(to: txn.appending(path: "new/marker"))
+        try crashHelperCommit(txn, target: "Steam.app", hook: hook, point: "before", at: steam)
+        try placement.place()
+        try require(try String(contentsOf: steam.appending(path: "marker"), encoding: .utf8) == "valve",
+                    "native setup finishes the shell's Steam copy")
+        try require(!fm.fileExists(atPath: txn.path), "Steam transaction cleared")
+        print("PASS native setup finishes a first Steam copy the shell installer journaled")
     }
 
     private static func testImportedToolkitAfterSwap(root: URL, hook: String) throws {

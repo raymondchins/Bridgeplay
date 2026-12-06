@@ -190,6 +190,38 @@ enum TreeReplacementSmoke {
             try require(recover(other, txn), "\(other) rolls back between the fallback's renames")
             try require(try content(dir, "t") == "old", "old tree restored")
 
+            // The target was removed on purpose after the journal: nothing comes back.
+            dir = base.appending(path: "removed-\(impl)")
+            txn = try fixture(dir, impl: impl, old: true, keep: false)
+            _ = try commit(impl, txn, "t", nil, crash: ("before", dir.appending(path: "t")), noSwap: false)
+            try fm.removeItem(at: dir.appending(path: "t"))
+            try require(recover(other, txn), "\(other) drops a journal whose target was removed")
+            try require(!exists(dir.appending(path: "t")), "a removed target is not brought back")
+            try require(!exists(txn), "transaction removed after a removed target")
+
+            // A journal for another target, or with data after the record, is refused.
+            for (label, journal) in [("another target", "bridgeplay-replace 1\ntarget other\nkeep -\nnew 1\nold 0\n"),
+                                     ("appended data", "bridgeplay-replace 1\ntarget t\nkeep -\nnew 1\nold 0\nextra\n")] {
+                dir = base.appending(path: "foreign-\(impl)")
+                txn = try fixture(dir, impl: impl, old: true, keep: false)
+                try Data(journal.utf8).write(to: txn.appending(path: "journal"))
+                try require(!recover(other, txn), "\(other) refuses a journal with \(label)")
+                try require(exists(txn.appending(path: "journal")), "journal with \(label) is kept")
+                try require(!exists(dir.appending(path: "other")), "nothing published for \(label)")
+            }
+            dir = base.appending(path: "misnamed-\(impl)")
+            txn = try fixture(dir, impl: impl, old: true, keep: false)
+            try require(try commit(impl, txn, "other", nil) != 0, "\(impl) refuses to commit T for another target")
+
+            // A link put at T/new after the journal is refused, and the journal is kept.
+            dir = base.appending(path: "linked-new-\(impl)")
+            txn = try fixture(dir, impl: impl, old: true, keep: false)
+            _ = try commit(impl, txn, "t", nil, crash: ("before", dir.appending(path: "t")), noSwap: false)
+            try fm.removeItem(at: txn.appending(path: "new"))
+            try fm.createSymbolicLink(at: txn.appending(path: "new"), withDestinationURL: dir.appending(path: "t"))
+            try require(!recover(other, txn), "\(other) refuses a link at T/new after the journal")
+            try require(exists(txn.appending(path: "journal")), "journal kept after refusing T/new")
+
             // A damaged journal is refused and kept for a person to look at.
             dir = base.appending(path: "malformed-\(impl)")
             txn = try fixture(dir, impl: impl, old: true, keep: false)
@@ -198,7 +230,7 @@ enum TreeReplacementSmoke {
             try require(exists(txn.appending(path: "journal")), "malformed journal is kept")
             try require(try content(dir, "t") == "old", "target untouched by a malformed journal")
         }
-        print("PASS replacement primitive drops superseded and vanished transactions, rolls back, and refuses a damaged journal")
+        print("PASS replacement primitive drops superseded, vanished and removed targets, rolls back, and refuses foreign, appended, linked or damaged journals")
     }
 
     // MARK: - Helpers
