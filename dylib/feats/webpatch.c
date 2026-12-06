@@ -855,6 +855,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
        this game in its launch options or its own conf, or the player opened it this session. */ \
     "(0," RT ".jsxs)(\"details\",{className:\"MSCXAdv\",open:ao,onToggle:e=>{AO[t.unAppID]=!!e.target.open},children:[" \
     "(0," RT ".jsx)(\"summary\",{children:npL(\"Advanced\",\"高级\",\"Avanzate\",\"Дополнительно\")})," \
+    "\"steam\"===cm&&T([\"BRIDGEPLAY_DISABLE_HIDRAW\"],npL(\"Disable hidraw while remapping\",\"改键时禁用 hidraw\",\"Disattiva hidraw durante la rimappatura\",\"Отключить hidraw при переназначении\"),\"1\",\"0\")," \
     "!fex&&X(\"ROSETTA_ADVERTISE_AVX\",I(\"AVX2\"," NP_TIP_AVX "))," \
     "T([\"WINEMSYNC\"],I(\"MSync\"," NP_TIP_MSYNC "),\"1\",\"0\")," \
     "dx&&(0," RT ".jsx)(" BARREL ".XY," \

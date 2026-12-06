@@ -109,6 +109,7 @@ struct SteamInstallerTests {
         calls: Calls = Calls(),
         stopped: Bool = false,
         running: Bool = false,
+        unattended: Bool = false,
         recordBuild: Bool = true,
         refusedResets: [String] = [],
         runnerIsRunning: (@Sendable (URL) -> Bool)? = nil,
@@ -145,6 +146,7 @@ struct SteamInstallerTests {
                 if stopped { onStopping() }
                 return stopped
             },
+            unattended: unattended,
             // The scratch bundle is not the Steam that may be open on this Mac.
             steamClosed: { true },
             register: register ?? { calls.register($0) },
@@ -437,7 +439,7 @@ struct SteamInstallerTests {
         struct PatchFailed: Error {}
         #expect(throws: PatchFailed.self) {
             try SteamInstaller.withSigningRollback([plist, executable, dylib, signature], steamClosed: { true },
-                                                    temporaryRoot: work) {
+                                                    backupRoot: work) {
                 for url in [plist, executable, resources, dylib] { try new.write(to: url, options: .atomic) }
                 throw PatchFailed()
             }
@@ -447,6 +449,26 @@ struct SteamInstallerTests {
         }
         #expect(!FileManager.default.fileExists(atPath: dylib.path))
         #expect(try FileManager.default.attributesOfItem(atPath: plist.path)[.posixPermissions] as? Int == 0o444)
+    }
+
+    @Test("A failed rollback retains the signed files for recovery")
+    func signingRollbackRetainsBackup() throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let executable = work.appending(path: "steam_osx")
+        let old = Data("old".utf8)
+        try old.write(to: executable)
+        var closed = true
+
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.withSigningRollback([executable], steamClosed: { closed }, backupRoot: work) {
+                closed = false
+                throw SteamInstaller.ClientStarted()
+            }
+        }
+        let retained = try #require(FileManager.default.contentsOfDirectory(at: work, includingPropertiesForKeys: nil)
+            .first { $0.lastPathComponent.hasPrefix("steam-signing-") })
+        #expect(try Data(contentsOf: retained.appending(path: "0")) == old)
     }
 
     @Test("A Steam rollback retries and surfaces persistent failures")
@@ -831,7 +853,23 @@ struct SteamInstallerTests {
         #expect(try fixture.modifications.paths().map(\.path) == [fixture.app.standardizedFileURL.path])
     }
 
-    @Test("A failed install records the bundle before copying its dylib")
+    @Test("An unattended install with no signing identity leaves Steam alone")
+    func unattendedInstallRefusesBeforeSteamWrites() async throws {
+        let work = try scratchDirectory("install-no-identity")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let before = try Data(contentsOf: fixture.plist)
+        let calls = Calls()
+
+        #expect(throws: StepFailure.self) { try install(fixture, calls: calls, unattended: true) }
+
+        #expect(calls.stops == 0)
+        #expect(try Data(contentsOf: fixture.plist) == before)
+        #expect(!FileManager.default.fileExists(atPath: fixture.deployedDylib.path))
+        #expect(try fixture.modifications.paths().isEmpty)
+    }
+
+    @Test("Failing to stage support files leaves the Steam signature intact")
     func tracksFailedInstallation() async throws {
         let work = try scratchDirectory("install-failure-record")
         defer { try? FileManager.default.removeItem(at: work) }
@@ -841,7 +879,7 @@ struct SteamInstallerTests {
 
         #expect(throws: (any Error).self) { try install(fixture) }
 
-        #expect(FileManager.default.fileExists(atPath: fixture.deployedDylib.path))
+        #expect(!FileManager.default.fileExists(atPath: fixture.deployedDylib.path))
         #expect(try fixture.modifications.paths().map(\.path) == [fixture.app.standardizedFileURL.path])
         #expect(try DeploymentContent.readBuild(at: DeploymentContent.record(beside: fixture.deployedVersion)) == nil)
     }

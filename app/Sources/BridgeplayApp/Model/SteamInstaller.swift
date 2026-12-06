@@ -182,6 +182,7 @@ enum SteamInstaller {
         if unattended { LocalSigning.allowPrompts(false) }
         defer { if unattended { LocalSigning.allowPrompts(prompts) } }
 
+        // An account-only sync does not sign Steam and needs no signing identity.
         if patching, identity == nil, !allowAdHoc { throw LocalSigning.unattendedRefusal() }
         return try LocalSigning.unlocked(patching ? identity : nil) { identity in
             if patching, !allowAdHoc, let identity {
@@ -242,7 +243,7 @@ enum SteamInstaller {
                 if mainExecutable.standardizedFileURL != executable.standardizedFileURL {
                     signedPaths.append(mainExecutable)
                 }
-                try withSigningRollback(signedPaths, steamClosed: steamClosed) {
+                try withSigningRollback(signedPaths, steamClosed: steamClosed, backupRoot: backups) {
                     report(.copyingDylib)
                     try install(payload.dylib, at: dylib)
                     try setInsert(at: plist, to: dylib)
@@ -524,14 +525,15 @@ enum SteamInstaller {
 
     static func withSigningRollback(
         _ paths: [URL], steamClosed: () -> Bool,
-        temporaryRoot: URL = FileManager.default.temporaryDirectory,
+        backupRoot: URL,
         _ patch: () throws -> Void
     ) throws {
         let files = FileManager.default
-        let work = temporaryRoot.appending(path: "bridgeplay-steam-backup-\(UUID())")
-        try files.createDirectory(at: work, withIntermediateDirectories: false,
+        let work = backupRoot.appending(path: "steam-signing-\(UUID())")
+        try files.createDirectory(at: work, withIntermediateDirectories: true,
                                   attributes: [.posixPermissions: 0o700])
-        defer { try? files.removeItem(at: work) }
+        var keepBackup = false
+        defer { if !keepBackup { try? files.removeItem(at: work) } }
 
         let originals = try paths.enumerated().map { index, url -> (url: URL, saved: URL?, directory: Bool) in
             let saved = work.appending(path: String(index))
@@ -544,6 +546,7 @@ enum SteamInstaller {
             try files.copyItem(at: url, to: saved)
             return (url, saved, metadata[.type] as? FileAttributeType == .typeDirectory)
         }
+        try JSONEncoder().encode(paths.map(\.path)).write(to: work.appending(path: "paths.json"))
         guard steamClosed() else { throw ClientStarted() }
         do {
             try patch()
@@ -563,7 +566,9 @@ enum SteamInstaller {
                     }
                 }
             } catch let revertFailure {
+                keepBackup = true
                 AppLog.note("install: restoring Steam's original signature failed: \(revertFailure.localizedDescription)")
+                AppLog.note("install: Steam's original files were kept in \(work.path)")
                 throw revertFailed(error, revertFailure)
             }
             throw error

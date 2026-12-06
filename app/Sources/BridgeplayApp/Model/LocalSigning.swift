@@ -322,21 +322,14 @@ enum LocalSigning {
     }
 
     // Runs `body` with Bridgeplay's keychain unlocked and locks it again after. `body` gets
-    // the identity to sign with. codesign must never meet that keychain locked: on macOS 27 an
-    // attempt leaves it refusing its own password afterwards. An identity in the search list
-    // needs nothing, but codesign may ask to use its key. An identity that can't be used goes
-    // to withoutIdentity: ad hoc in the app, a refusal with prompts off.
+    // the identity to sign with. A private keychain that can't be unlocked falls back only
+    // with prompts on. The installer checks whether codesign can use the key itself.
     static func unlocked<T>(_ identity: Identity?, secrets: Secrets = .live, promptsAllowed: () -> Bool = promptsAllowed,
                             _ body: (Identity?) throws -> T) throws -> T {
         guard let identity else { return try body(nil) }
         let interactive = promptsAllowed()
-        guard let path = identity.keychain?.path(percentEncoded: false) else {
-            guard interactive else {
-                AppLog.note("signing: the login keychain's identity may ask for approval and nobody is watching")
-                return try withoutIdentity(promptsAllowed: false, body)
-            }
-            return try body(identity)
-        }
+        // The installer probes the login key with a scratch dylib before an unattended patch.
+        guard let path = identity.keychain?.path(percentEncoded: false) else { return try body(identity) }
         var keychain: SecKeychain?
         guard SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain, let password = try secrets.load() else {
             AppLog.note("signing: Bridgeplay's keychain or its password is missing")

@@ -134,16 +134,15 @@ struct LocalSigningTests {
     func unattendedRefusesAdHoc() throws {
         let hash = "E9B6B93497770DB40F9E30E511810EC68B9D4D93"
         let nothing = LocalSigning.Secrets(save: { _ in }, load: { nil }, delete: {})
-        for keychain in [URL(filePath: "/nonexistent/k.keychain-db"), nil] {
-            var ran = false
-            #expect(throws: StepFailure.self) {
-                try LocalSigning.unlocked(LocalSigning.Identity(hash: hash, keychain: keychain), secrets: nothing,
-                                          promptsAllowed: { false }) { _ in ran = true }
-            }
-            #expect(!ran)
+        let missing = LocalSigning.Identity(hash: hash, keychain: URL(filePath: "/nonexistent/k.keychain-db"))
+        var ran = false
+        #expect(throws: StepFailure.self) {
+            try LocalSigning.unlocked(missing, secrets: nothing, promptsAllowed: { false }) { _ in ran = true }
         }
-        // Without any identity, ad hoc is all there is, and nothing is lost by it.
-        #expect(try LocalSigning.unlocked(nil, secrets: nothing, promptsAllowed: { false }) { $0 } == nil)
+        #expect(!ran)
+        // Login keychain identities reach the installer's bounded codesign probe.
+        let login = LocalSigning.Identity(hash: hash, keychain: nil)
+        #expect(try LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { false }) { $0 } == login)
     }
 
     @Test("The ad hoc flag follows Steam's requirement and survives in the defaults")
@@ -260,7 +259,7 @@ struct LocalSigningTests {
 
     // A password saved by another program (here `security`, the only app its ACL names) is
     // what a test build meets: with prompts on, macOS asks and the read waits for an answer.
-    // With prompts off it must fail at once, so an unattended install signs ad hoc instead.
+    // With prompts off it must fail at once, so an unattended install refuses before patching.
     @Test("With prompts off, a password another program saved is refused at once",
           .enabled(if: ProcessInfo.processInfo.environment["NOTPROTON_KEYCHAIN_TEST"] != nil))
     func refusedWithoutPrompt() throws {

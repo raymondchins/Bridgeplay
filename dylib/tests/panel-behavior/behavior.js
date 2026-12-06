@@ -293,6 +293,12 @@ for (const form of Object.keys(FORMS)) {
     cmd(o).props.onChange({ data: cm(o) });
     t.ok(written.length === 0, `picking the shown choice writes nothing (${o || 'nothing set'})`);
   }
+  const remapHidraw = o => nodes(o).find(x => x.props.label === 'Disable hidraw while remapping');
+  t.ok(!remapHidraw(''), 'the remapping hidraw override is hidden in Automatic');
+  t.ok(remapHidraw('BRIDGEPLAY_RAW_CONTROLLERS=0 NOTPROTON_DISABLE_HIDRAW=1').props.checked,
+       'the remapping override displays the legacy hidraw setting');
+  remapHidraw('BRIDGEPLAY_RAW_CONTROLLERS=0 NOTPROTON_DISABLE_HIDRAW=1').props.onChange(false);
+  t.ok(last().trim() === 'BRIDGEPLAY_RAW_CONTROLLERS=0 %command%', 'disabling the override keeps remapping');
   // Settings that come from the gamefix confs or the engine show as they will apply.
   globalThis.MSCXFx = {
     g: { MTL_HUD_ENABLED: '1', BRIDGEPLAY_RETINA: '1' },

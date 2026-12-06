@@ -11615,6 +11615,28 @@
         }
       }
     },
+    "Live testing is unavailable for this controller. Try its buttons in a game." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il test in tempo reale non è disponibile per questo controller. Prova i pulsanti in un gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для этого контроллера проверка здесь недоступна. Проверьте кнопки в игре."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手柄无法在此处实时测试。请在游戏中试用按键。"
+          }
+        }
+      }
+    },
     "Location" : {
       "localizations" : {
         "it" : {
