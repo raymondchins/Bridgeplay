@@ -6164,6 +6164,7 @@ block_loader_links() {
   bl_dir="${bl_tmp%/}/winetemp-$bl_stamp-${bl_ns:-0}"
   [ ! -L "$bl_dir" ] || return 0
   if [ -d "$bl_dir" ]; then
+    # shellcheck disable=SC2115 # bl_dir always starts with the winetemp- prefix, never empty
     chmod 700 "$bl_dir" && rm -f "$bl_dir"/* "$bl_dir"/.[!.]* 2>/dev/null
   fi
   if mkdir -p "$bl_dir" && chmod 500 "$bl_dir"; then
