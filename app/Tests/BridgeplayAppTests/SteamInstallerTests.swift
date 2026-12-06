@@ -571,14 +571,25 @@ struct SteamInstallerTests {
     @Test("A Steam that opened during the pause is not signed again")
     func signingStopsWhenSteamOpens() throws {
         var calls = 0
+        var closed = true
         let failure = try #require(throws: StepFailure.self) {
             try SteamInstaller.sign(URL(filePath: "/tmp/x.dylib"), identity: "-", codesign: { _ in
                 calls += 1
                 return Self.codesignResult("x: internal error in Code Signing subsystem")
-            }, pause: { _ in }, steamClosed: { false })
+            }, pause: { _ in closed = false }, steamClosed: { closed })
         }
         #expect(calls == 1)
         #expect(failure.retryable)
+    }
+
+    @Test("Codesign does not start if Steam has reopened")
+    func signingChecksBeforeFirstAttempt() {
+        #expect(throws: SteamInstaller.ClientStarted.self) {
+            try SteamInstaller.sign(URL(filePath: "/tmp/x.dylib"), identity: "-", codesign: { _ in
+                Issue.record("signed Steam while it was running")
+                return Self.codesignResult("")
+            }, steamClosed: { false })
+        }
     }
 
     @Test("A real codesign failure is reported at once and not marked as passing")

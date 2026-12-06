@@ -159,15 +159,6 @@ struct LocalSigningTests {
         #expect(!LocalSigning.steamSignedAdHoc(defaults: defaults))
     }
 
-    @Test("Steam counts as signed by an identity only when its requirement names that leaf")
-    func steamSignedByIdentity() {
-        let identity = LocalSigning.Identity(hash: "AD4BEE45AD9A599F6E4107FAC1363A83A52BE06E", keychain: nil)
-        let leaf = #"designated => identifier "com.valvesoftware.steam" and certificate leaf = H"ad4bee45ad9a599f6e4107fac1363a83a52be06e""#
-        #expect(LocalSigning.steamSigned(by: identity, requirement: leaf))
-        #expect(!LocalSigning.steamSigned(by: identity, requirement: #"designated => cdhash H"0123""#))
-        #expect(!LocalSigning.steamSigned(by: identity, requirement: nil))
-    }
-
     @Test("An older install's identity in the login keychain is kept")
     func keepsLoginKeychainIdentity() throws {
         let fake = FakeSecurity(listings: [Self.listing])

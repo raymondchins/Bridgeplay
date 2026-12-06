@@ -109,23 +109,17 @@ enum LocalSigning {
                 let (legacyStatus, legacy) = current == nil ? read(legacyAccount) : (errSecSuccess, nil)
                 allowPrompts(interactive)
                 if let current { return current }
-                if let legacy { return legacy }
-                guard interactive else { return nil }
-
-                if needsAuthorization(currentStatus) {
+                if interactive, legacy == nil, needsAuthorization(currentStatus) {
                     let (_, password) = read(currentAccount)
                     if let password { return password }
                 }
-                if needsAuthorization(legacyStatus) {
-                    let (_, password) = read(legacyAccount)
-                    if let password, ownTeamID() != nil, currentStatus == errSecItemNotFound {
-                        // Keep the old item available to older builds if the new write fails.
-                        let added = add(password, account: currentAccount)
-                        guard added == errSecSuccess else { throw savingFailure(added) }
-                    }
-                    return password
+                let password = legacy ?? (interactive && needsAuthorization(legacyStatus) ? read(legacyAccount).1 : nil)
+                if let password, interactive, currentStatus == errSecItemNotFound, ownTeamID() != nil {
+                    // Keep the old item available to older builds if the new write fails.
+                    let added = add(password, account: currentAccount)
+                    guard added == errSecSuccess else { throw savingFailure(added) }
                 }
-                return nil
+                return password
             },
             delete: {
                 SecItemDelete(query(currentAccount) as CFDictionary)
@@ -181,11 +175,6 @@ enum LocalSigning {
 
     static func steamSignedAdHoc(defaults: UserDefaults = .standard) -> Bool {
         defaults.bool(forKey: steamSignedAdHocKey)
-    }
-
-    // Steam's signature already names this identity's certificate.
-    static func steamSigned(by identity: Identity, requirement: String?) -> Bool {
-        requirement?.lowercased().contains("h\"\(identity.hash.lowercased())\"") == true
     }
 
     // `security find-identity -p codesigning` without -v, so an untrusted identity, which
