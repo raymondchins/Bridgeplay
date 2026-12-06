@@ -1316,14 +1316,15 @@ stage_backend_file() {
     && cmp -s "$1" "$2"; then
     return 0
   fi
-  staging="$2.notproton.$$"
-  rm -f "$staging" 2>/dev/null || true
-  if { cp -c -f "$1" "$staging" 2>/dev/null || cp -f "$1" "$staging" 2>> "$log"; } \
-    && mv -f "$staging" "$2" 2>> "$log"; then
+  staging=$(mktemp -d "$2.notproton.XXXXXX") || return 1
+  if { cp -c -f "$1" "$staging/dll" 2>/dev/null || cp -f "$1" "$staging/dll" 2>> "$log"; } \
+    && mv -f "$staging/dll" "$2" 2>> "$log"; then
+    rmdir "$staging" 2>/dev/null || true
     graphics_log "staged ${1#"$CX_ROOT/"} as ${2#"$WINEPREFIX/"}"
     return 0
   fi
-  rm -f "$staging" 2>/dev/null || true
+  rm -f "$staging/dll" 2>/dev/null || true
+  rmdir "$staging" 2>/dev/null || true
   return 1
 }
 

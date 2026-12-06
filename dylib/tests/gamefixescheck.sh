@@ -120,6 +120,9 @@ launch() {
 			resolve_msync
 			export WINEMSYNC="${WINEMSYNC:-0}"
 			select_backend "$1"
+			if [ "${FIXTURE_OCCUPIED_TEMP:-0}" = 1 ]; then
+				mkdir "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.notproton.$$"
+			fi
 			activate_backend || true
 			record_backend || true
 			stage_rockstar_shim || true
@@ -2331,10 +2334,10 @@ printf 'custom\000dxgi\377\n' > "$original"
 cp "$original" "$dll"
 cp "$(dirname "$SRC")/../../gamefixes/1665460.conf" "$case_dir/support/gamefixes-default/1665460.conf"
 fixture_app_id=1665460
-launch waitforexitandrun "$exe"
+launch waitforexitandrun "$exe" FIXTURE_OCCUPIED_TEMP=1
 is "eFootball's shipped gamefix selects DXMT" "dxmt" "$(got backend)"
 has "eFootball got DXMT from the shipped conf" "backend=dxmt (BACKEND in the default conf)" "$case_dir/log"
-is "DXMT staged dxgi.dll and saved the custom DLL byte for byte" "yes" \
+is "DXMT stages a regular DLL and saves the original with the old temporary path occupied" "yes" \
 	"$(cmp -s "$original" "$saved" && cmp -s "$dll" "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll" && echo yes)"
 printf 'updated DXMT dxgi\n' > "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll"
 launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
