@@ -2569,6 +2569,22 @@ is "switching away restores the user's DLL byte for byte" "d3dmetal/yes" \
 		[ ! -e "$vol_dll.bridgeplay-staged" ] && echo yes)"
 unset fixture_compat fixture_prefix
 
+# A linked syswow64 makes DXVK fall back before system32 is written, so a custom DLL there
+# is never replaced and then "restored" to Wine's copy.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+wow="$case_dir/data/pfx/drive_c/windows/syswow64"
+rmdir "$wow"
+mkdir "$case_dir/outside"
+ln -s "$case_dir/outside" "$wow"
+printf 'player d3d11\n' > "$case_dir/data/pfx/drive_c/windows/system32/d3d11.dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk
+is "DXVK with a linked syswow64 falls back without touching system32" "d3dmetal/player d3d11" \
+	"$(got backend)/$(sys system32 d3d11)"
+is "and writes nothing through the link" "" "$(ls "$case_dir/outside")"
+
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"
 else

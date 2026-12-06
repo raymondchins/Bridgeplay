@@ -1500,8 +1500,19 @@ activate_backend() {
       graphics_log "$backend DLLs in the prefix unchanged since the last good launch, not staged again"
     fi
   fi
+  # A backend that needs i386 DLLs can't be staged through a linked syswow64. Decide that
+  # before system32 is touched, so the fallback has nothing of this launch to undo.
+  if [ "$skip_backend_staging:$backend_stamped" = 0:0 ] && [ -n "$WINEPREFIX" ] \
+    && [ -L "$stage_pfx/drive_c/windows/syswow64" ]; then
+    case "$backend" in dxmt|dxvk)
+      if [ -n "$(backend_dlls "$backend_root/$backend/i386-windows")" ]; then
+        graphics_log "graphics DLL staging skipped: syswow64 is a symlink"
+        staging_failed=1
+      fi
+    esac
+  fi
   for pair in x86_64-windows:system32 i386-windows:syswow64; do
-    [ "$skip_backend_staging:$backend_stamped" = 0:0 ] || break
+    [ "$skip_backend_staging:$backend_stamped:$staging_failed" = 0:0:0 ] || break
     arch=${pair%%:*}
     dir="$stage_pfx/drive_c/windows/${pair##*:}"
     [ -n "$WINEPREFIX" ] || continue
