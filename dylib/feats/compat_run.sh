@@ -385,6 +385,7 @@ write_last_launch() {
   fi
 }
 
+# shellcheck disable=SC2329 # the exit traps invoke this
 hwgl_shim_release() {
   [ -z "${hwgl_mark:-}" ] || rm -f "$hwgl_mark" 2>/dev/null || true
 }
