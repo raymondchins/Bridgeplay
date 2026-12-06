@@ -115,6 +115,10 @@ recover_app() {
             ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$copy" "$target" || return 1
         fi
     done
+    # Nothing verified: put back the app this installer moved aside, which was live before.
+    if [ ! -e "$target" ] && check_app_path "$swap/previous"; then
+        ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$swap/previous" "$target" || return 1
+    fi
     clear_swap "$swap"
 }
 
@@ -234,6 +238,9 @@ place_components() {
     if [ -L "$pending" ] || ! touch "$pending"; then
         die "Status pemasangan tidak bisa disimpan."
     fi
+    # Show the Setup Assistant again even if an earlier Bridgeplay was dismissed. Before any
+    # copy, so a stop part way still shows it on the next launch.
+    defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
     if [ ! -d "$applications/Steam.app" ]; then
         install_steam || die "Steam gagal dipasang."
     elif [ -e "$steam_stage" ] || [ -L "$steam_stage" ]; then
@@ -288,8 +295,6 @@ place_components() {
     else
         merge_mappings "$here/config/gamecontrollerdb.txt" "$support/gamecontrollerdb.txt" || say "gamecontrollerdb.txt tidak bisa diperbarui, dilewati."
     fi
-    # Show the Setup Assistant again even if an earlier Bridgeplay was dismissed.
-    defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
     if [ -d "$swap" ]; then
         "$replace_helper" restore "$swap" "$retired" || die "Salinan toolkit lama tidak bisa disimpan."
     fi

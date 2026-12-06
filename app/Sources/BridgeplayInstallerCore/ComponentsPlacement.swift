@@ -56,6 +56,8 @@ struct ComponentsPlacement {
         let resumingToolkit = try InstallerService.pathExistsWithoutSymlink(toolkitSwap)
         if placesToolkit || resumingToolkit { _ = try Self.directoryInode(toolkit) }
         try Data().write(to: pending, options: .atomic)
+        // Before any copy, so a stop part way still shows the Setup Assistant on the next launch.
+        resetSetupAssistant()
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
             status(Self.steamStatus)
             try installSteam(applications, download, log)
@@ -122,7 +124,6 @@ struct ComponentsPlacement {
                 try Self.put(shippedMappings, at: mappings, replacing: false)
             }
         }
-        resetSetupAssistant()
         if try InstallerService.pathExistsWithoutSymlink(toolkitSwap) {
             try InstallerService.renameExclusive(toolkitSwap, to: toolkitCleanup)
         }

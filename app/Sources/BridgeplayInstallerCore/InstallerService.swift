@@ -118,7 +118,13 @@ public struct InstallerService: Sendable {
                 try? restore(copy, to: target)
             }
         }
-        if !hadLive, hadBackup, try !Self.pathExistsWithoutSymlink(target) { try restore(backup, to: target) }
+        if !hadLive, hadBackup, try !Self.pathExistsWithoutSymlink(target) {
+            do { try restore(backup, to: target) } catch InstallerError.appValidation(_) {
+                // Older installers kept any valid build here, ad hoc ones too. Keep it, outside recovery.
+                try Self.renameExclusive(backup, to: target.deletingLastPathComponent()
+                    .appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)"))
+            }
+        }
         if hasSwap, try Self.pathExistsWithoutSymlink(retired) {
             if try !Self.pathExistsWithoutSymlink(target) {
                 try restore(retired, to: target)
@@ -136,6 +142,10 @@ public struct InstallerService: Sendable {
                 try restore(incoming, to: target)
             }
             try Self.clearSwap(swap)
+        }
+        // The live app is settled, so the shell's interrupted transaction is spent.
+        if try Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(shellSwap) {
+            try Self.clearSwap(shellSwap)
         }
     }
 

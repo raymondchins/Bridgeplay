@@ -75,6 +75,7 @@ struct NativeInstallerCoreSmoke {
         try testTwoRenameRecovery(root: root)
         try testShellTwoRenameRecovery(root: root)
         try testImportedToolkitAfterSwap(root: root)
+        try testSetupResetBeforeCopies(root: root)
         print("PASS all native installer core smoke checks")
     }
 
@@ -284,6 +285,7 @@ struct NativeInstallerCoreSmoke {
         try writeSignedApp(at: payload, version: "3.4.1", build: "34")
         try service.recoverIfNeeded()
         try require(try installedBuild(at: target) == "34", "verified shell payload is published")
+        try require(!fm.fileExists(atPath: payload.deletingLastPathComponent().path), "spent shell transaction is cleared")
         print("PASS native recovery publishes a verified app the shell installer staged")
     }
 
@@ -329,8 +331,27 @@ struct NativeInstallerCoreSmoke {
             try service.recoverIfNeeded()
             try require(try installedBuild(at: target) == (brokenIncoming ? "34" : "35"), "newest verified shell copy goes live")
             try require(try installedBuild(at: backup) == "33", "rejected backup stays where it is")
+            try require(!FileManager.default.fileExists(atPath: shellSwap.path), "spent shell transaction is cleared")
         }
         print("PASS native recovery prefers the shell's verified copies over an older backup")
+    }
+
+    private final class Flag: @unchecked Sendable { var set = false }
+
+    private static func testSetupResetBeforeCopies(root: URL) throws {
+        let fm = FileManager.default
+        var placement = placement(in: root.appending(path: "setup-reset"))
+        let reset = Flag()
+        placement.resetSetupAssistant = { reset.set = true }
+        // No cache folder in the source, so the engine copy fails after setup starts.
+        for folder in [placement.source.appending(path: "config"), placement.applications.appending(path: "Steam.app")] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        if (try? placement.place()) != nil { throw SmokeFailure("Placement without a cache folder must fail.") }
+        try require(reset.set, "Setup Assistant is reset before the first copy")
+        try require(InstallerComponents.needed(home: placement.home, applications: placement.applications),
+                    "failed copy leaves setup pending")
+        print("PASS native resets the Setup Assistant before a failed copy")
     }
 
     private static func testImportedToolkitAfterSwap(root: URL) throws {
@@ -732,13 +753,13 @@ struct NativeInstallerCoreSmoke {
         try FileManager.default.createDirectory(at: save.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("survive backup recovery".utf8).write(to: save)
         let production = InstallerService(destination: destination, ensureAppIsClosed: {})
-        try expectInstallerError("untrusted recovery signer") {
-            try production.recoverIfNeeded()
-        } matches: {
-            if case .appValidation = $0 { return true }
-            return false
-        }
+        try production.recoverIfNeeded()
         try require(!FileManager.default.fileExists(atPath: destination.path), "ad hoc recovery never publishes")
+        // A legacy ad hoc backup is kept aside, so recovery and a fresh install can go on.
+        let kept = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+            .filter { $0.hasPrefix(".Bridgeplay.app.previous-") }
+        try require(kept.count == 1, "untrusted backup is kept aside")
+        try FileManager.default.moveItem(at: directory.appending(path: kept[0]), to: backup)
         let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try service.recoverIfNeeded()
         guard case .updateAvailable(let build, let version, _) = try service.state(for: release) else {

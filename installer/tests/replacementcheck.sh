@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 
-root="$1"
+export root="$1"
 repo="$2"
 export replace_helper="$root/replace-tree"
 export noninteractive=1
@@ -9,7 +9,8 @@ export migrate_later=0
 export app_requirement='=identifier "com.bridgeplay.Bridgeplay"'
 # Use the installer functions with explicit fixture paths. Never run its top-level entry.
 eval "$(sed -n '/^merge_mappings() {/,/^# Valve/{ /^# Valve/!p; }' "$repo/installer/Install.command")"
-defaults() { :; }
+# Record a Setup Assistant reset in the fixture instead of writing real preferences.
+defaults() { if [ "${1:-}" = delete ]; then : > "$root/setup-reset"; fi; }
 pgrep() { return 1; }
 export -f defaults pgrep
 
@@ -104,12 +105,15 @@ printf 'PASS shell second interruption after preparing-stage cleanup keeps setup
 
 mv "$here/gptk" "$here/gptk-unused"
 mv "$here/cache" "$here/cache-unused"
+rm -f "$root/setup-reset"
 if run_locked "$support/.installer/components.lock" place_components; then exit 1; fi
 [ -f "$pending" ]
+[ -e "$root/setup-reset" ]
 mv "$here/cache-unused" "$here/cache"
 run_locked "$support/.installer/components.lock" place_components
 [ ! -e "$pending" ]
 printf 'PASS shell engine-copy failure with no bundled toolkit stays pending until retry\n'
+printf 'PASS shell resets the Setup Assistant before a failed copy\n'
 
 here="$root/fixtures/source-35"
 mkdir "$root/applications"
@@ -185,6 +189,17 @@ for broken in 0 1; do
     rm -rf "$target" "$backup"
 done
 printf 'PASS shell recovery prefers the newest verified copy over an older backup\n'
+
+# Neither copy verifies: the app moved aside was live before, so it goes back unverified.
+mkdir -p "$swap/payload/Contents" "$swap/previous/Contents"
+cp "$here/Bridgeplay.app/Contents/Info.plist" "$swap/payload/Contents"
+cp "$here/Bridgeplay.app/Contents/Info.plist" "$swap/previous/Contents"
+printf 'local\n' > "$swap/previous/Contents/local-build"
+run_locked "$root/applications/.Bridgeplay.app.install.lock" recover_app "$target"
+grep -qx local "$target/Contents/local-build"
+[ ! -e "$swap" ]
+rm -rf "$target"
+printf 'PASS shell recovery puts back its unverified previous app when nothing verifies\n'
 
 # The pending marker and the app publication happen under the components lock.
 # The stub replaces publish_app only for this check, and the zip source stays local.
