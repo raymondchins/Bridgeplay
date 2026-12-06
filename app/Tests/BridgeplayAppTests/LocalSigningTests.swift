@@ -140,9 +140,11 @@ struct LocalSigningTests {
             try LocalSigning.unlocked(missing, secrets: nothing, promptsAllowed: { false }) { _ in ran = true }
         }
         #expect(!ran)
-        // Login keychain identities reach the installer's bounded codesign probe.
         let login = LocalSigning.Identity(hash: hash, keychain: nil)
-        #expect(try LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { false }) { $0 } == login)
+        #expect(throws: StepFailure.self) {
+            try LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { false }) { _ in ran = true }
+        }
+        #expect(!ran)
     }
 
     @Test("The ad hoc flag follows Steam's requirement and survives in the defaults")

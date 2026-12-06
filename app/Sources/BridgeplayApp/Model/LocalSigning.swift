@@ -322,8 +322,11 @@ enum LocalSigning {
                             _ body: (Identity?) throws -> T) throws -> T {
         guard let identity else { return try body(nil) }
         let interactive = promptsAllowed()
-        // The installer probes the login key with a scratch dylib before an unattended patch.
-        guard let path = identity.keychain?.path(percentEncoded: false) else { return try body(identity) }
+        guard let path = identity.keychain?.path(percentEncoded: false) else {
+            // The login key's ACL can prompt inside codesign, outside this process.
+            guard interactive else { throw unattendedRefusal() }
+            return try body(identity)
+        }
         var keychain: SecKeychain?
         guard SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain, let password = try secrets.load() else {
             AppLog.note("signing: Bridgeplay's keychain or its password is missing")

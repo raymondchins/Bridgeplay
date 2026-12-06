@@ -244,12 +244,16 @@ enum SteamInstaller {
 
             var backedUp = false
             var failedInputResets: [String]?
-            let pendingReset = support.appending(path: "pending-steam-input-reset.json")
+            let signingStateFile = support.appending(path: "steam-input-signing-state.json")
+            let signingKey = app.resolvingSymlinksInPath().path
+            var signingState = try readInputSigningState(at: signingStateFile)
+            var account = signingState[signingKey] ?? InputSigningState()
             if patching {
                 report(.settingInsert)
                 backedUp = try backUpPlist(plist, into: backups)
 
                 let priorRequirement = designatedRequirement(of: app)
+                if account.observed == nil { account.observed = priorRequirement }
                 do {
                     try replaceWithSignedBundle(app, steamClosed: steamClosed) { candidate in
                         let stagedDylib = SupportPaths.Steam.deployedDylib(inBundle: candidate)
@@ -264,27 +268,32 @@ enum SteamInstaller {
                         }
                         _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
                         if let requirement = designatedRequirement(of: candidate), requirement != priorRequirement {
-                            let reset = PendingInputReset(app: app.standardizedFileURL.path, requirement: requirement)
-                            try atomicReplace(pendingReset, with: JSONEncoder().encode(reset), step: step)
+                            account.pending.insert(requirement)
+                            signingState[signingKey] = account
+                            try atomicReplace(signingStateFile, with: JSONEncoder().encode(signingState), step: step)
                         }
                     }
                 } catch is ClientStarted {
                     throw StepFailure(step: step, detail: String(localized: "Close Steam before continuing."))
                 }
-                recordSignature(designatedRequirement(of: app))
             }
 
-            if let reset = try readPendingInputReset(at: pendingReset),
-               reset.app == app.standardizedFileURL.path {
-                let requirement = designatedRequirement(of: app)
-                if requirement == reset.requirement {
-                    recordSignature(requirement)
+            if let requirement = designatedRequirement(of: app) {
+                recordSignature(requirement)
+                let changed = account.observed.map { $0 != requirement } ?? false
+                if changed || account.pending.contains(requirement) {
+                    account.pending.insert(requirement)
+                    signingState[signingKey] = account
+                    try atomicReplace(signingStateFile, with: JSONEncoder().encode(signingState), step: step)
                     let failed = resetInputAccess()
                     failedInputResets = failed
                     onInputReset(failed)
+                    if failed.isEmpty { account.pending.remove(requirement) }
                 }
-                if requirement != nil {
-                    try FileManager.default.removeItem(at: pendingReset)
+                account.observed = requirement
+                if signingState[signingKey] != account {
+                    signingState[signingKey] = account
+                    try atomicReplace(signingStateFile, with: JSONEncoder().encode(signingState), step: step)
                 }
             }
 
@@ -539,16 +548,16 @@ enum SteamInstaller {
             retryable: own?.retryable == true)
     }
 
-    private struct PendingInputReset: Codable {
-        let app: String
-        let requirement: String
+    private struct InputSigningState: Codable, Equatable {
+        var observed: String?
+        var pending: Set<String> = []
     }
 
-    private static func readPendingInputReset(at file: URL) throws -> PendingInputReset? {
+    private static func readInputSigningState(at file: URL) throws -> [String: InputSigningState] {
         do {
-            return try JSONDecoder().decode(PendingInputReset.self, from: Data(contentsOf: file))
+            return try JSONDecoder().decode([String: InputSigningState].self, from: Data(contentsOf: file))
         } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-            return nil
+            return [:]
         }
     }
 

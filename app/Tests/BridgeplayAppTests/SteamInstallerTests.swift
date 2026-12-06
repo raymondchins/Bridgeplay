@@ -232,7 +232,7 @@ struct SteamInstallerTests {
         let fixture = try await self.fixture(into: work)
         let calls = Calls()
 
-        #expect(try install(fixture, calls: calls, refusedResets: ["ListenEvent"]).failedInputResets == ["ListenEvent"])
+        #expect(try install(fixture, calls: calls).failedInputResets == [])
         #expect(try install(fixture, calls: calls).failedInputResets == nil)
         #expect(calls.inputAccessResets == 1)
     }
@@ -496,15 +496,21 @@ struct SteamInstallerTests {
         let fixture = try await self.fixture(into: work)
         _ = try install(fixture)
         let requirement = try #require(SteamInstaller.designatedRequirement(of: fixture.app))
-        let pending = fixture.support.appending(path: "pending-steam-input-reset.json")
-        try JSONEncoder().encode(["app": fixture.app.standardizedFileURL.path, "requirement": requirement])
-            .write(to: pending)
+        let state = fixture.support.appending(path: "steam-input-signing-state.json")
+        let app = fixture.app.resolvingSymlinksInPath().path
+        struct SigningState: Codable { let observed: String; let pending: Set<String> }
+        try JSONEncoder().encode([app: SigningState(observed: requirement, pending: [requirement, "unpublished candidate"])])
+            .write(to: state)
         let calls = Calls()
 
-        _ = try install(fixture, calls: calls)
+        _ = try install(fixture, calls: calls, refusedResets: ["ListenEvent"])
+        let waiting = try JSONDecoder().decode([String: SigningState].self, from: Data(contentsOf: state))
+        #expect(waiting[app]?.pending == [requirement, "unpublished candidate"])
 
-        #expect(calls.inputAccessResets == 1)
-        #expect(!FileManager.default.fileExists(atPath: pending.path))
+        _ = try install(fixture, calls: calls)
+        let finished = try JSONDecoder().decode([String: SigningState].self, from: Data(contentsOf: state))
+        #expect(calls.inputAccessResets == 2)
+        #expect(finished[app]?.pending == ["unpublished candidate"])
     }
 
     @Test("Changes to another Steam resource invalidate the staged candidate")
