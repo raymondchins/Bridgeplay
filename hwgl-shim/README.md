@@ -22,11 +22,17 @@ never into `system32`, and adds `opengl32=n,b`. An existing lowercase `opengl32.
 with different contents is moved to
 `opengl32.dll.bridgeplay-orig` and put back when the key is off, the engine has no shim or
 `HWGL_SHIM_DIR` names another folder. Per-folder `.bridgeplay-hwgl-shim.*.record` files in
-the install folder track the relative folder and hashes of staged copies, so a player's own `opengl32.dll` is never
-taken for one. An untracked DLL with identical contents or a differently cased name
-is left in place. A launch holds an in-use mark until it exits, so other launches sharing
-the installation can reuse the same copy and defer replacement or cleanup. Recovery
-records for unavailable folders or backups blocked by a newer DLL stay for a later launch.
+the install folder are the only account of what is Bridgeplay's there: the relative folder,
+the hash of the backup and of the staged copy, and a journal line while a file is being
+moved. Every move goes through `hwgl_swap` in `dylib/feats/compat_run.sh`: one file at a
+time, through `opengl32.dll.bridgeplay-swap`, with `renameatx_np(RENAME_EXCL)` (via
+`/usr/bin/perl`), so nothing at a destination is ever replaced and no link is followed. A
+launch killed mid-move is finished or undone by the next one from the journal alone. Volumes
+that can't rename that way (exFAT, FAT) are left alone, so the game runs without the shim
+there. An untracked DLL with identical contents or a differently cased name is left in
+place. A launch holds an in-use mark until it exits, so other launches sharing the
+installation can reuse the same copy and defer replacement or cleanup. Recovery records for
+unavailable folders or backups blocked by a newer DLL stay for a later launch.
 
 `make hwglcheck` runs `attribcheck.c`, the attribute rewrite at its longest list under
 AddressSanitizer.

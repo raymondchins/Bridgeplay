@@ -1794,14 +1794,6 @@ stage_rockstar_shim() {
   fi
 }
 
-# Each staging record stores the relative directory and the SHA-256 of its staged copies.
-hwgl_shim_copy() {
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$2" ] && [ ! -L "$2" ] || return 1
-  hwgl_sum_of=$(/usr/bin/shasum -a 256 < "$1") || return 2
-  hwgl_hashes=$(sed '1d' "$2") || return 2
-  printf '%s\n' "$hwgl_hashes" | grep -qxF "$hwgl_sum_of"
-}
-
 # Resolve a validated relative directory inside the physical game folder.
 hwgl_shim_folder() {
   hwgl_real=$(cd "$1${2:+/$2}" 2>/dev/null && pwd -P) || return 1
@@ -1818,12 +1810,6 @@ hwgl_shim_recorded_folder() {
   hwgl_shim_folder "$1" "$2"
 }
 
-hwgl_shim_backup_matches() {
-  [ -f "$1" ] && [ ! -L "$1" ] && [ -n "$2" ] || return 1
-  backup_sum=$(/usr/bin/shasum -a 256 < "$1") || return 1
-  [ "$backup_sum" = "$2" ]
-}
-
 # Find an alternate spelling so staging or restoration cannot shadow a user's DLL.
 hwgl_shim_other_name() {
   for other in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
@@ -1835,104 +1821,240 @@ hwgl_shim_other_name() {
   return 1
 }
 
-# Make $2 a hard link to $1; fails if anything at all is at $2.
-hwgl_shim_link() {
-  /bin/link "$1" "$2" 2>/dev/null
+# File operations that never follow a link and never replace what is at the destination.
+#   kind PATH       prints file, link, folder, other or none (lstat)
+#   move FROM TO    rename(2) with RENAME_EXCL (renameatx_np): exit 3 if TO exists in any form,
+#                   4 if the volume cannot (exFAT, FAT)
+#   copy FROM TO    creates TO with O_EXCL|O_NOFOLLOW, mode 0644, and copies FROM into it
+#   replace FROM TO plain rename(2), for Bridgeplay's own record
+hwgl_fs() {
+  /usr/bin/perl -e '
+    use Fcntl;
+    my ($op, $from, $to) = @ARGV;
+    if ($op eq "kind") {
+      lstat($from);
+      print -l _ ? "link" : -f _ ? "file" : -d _ ? "folder" : -e _ ? "other" : "none";
+      exit 0;
+    }
+    if ($op eq "move") {
+      exit 0 if syscall(488, -2, $from, -2, $to, 4) == 0;
+      exit($!{EEXIST} ? 3 : $!{ENOTSUP} ? 4 : 1);
+    }
+    if ($op eq "copy") {
+      sysopen(my $in, $from, O_RDONLY) or exit 1;
+      sysopen(my $out, $to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644) or exit($!{EEXIST} ? 3 : 1);
+      chmod(0644, $out) or exit 1;
+      while (1) {
+        my $n = sysread($in, my $buf, 65536);
+        defined $n or exit 1;
+        last if $n == 0;
+        (syswrite($out, $buf) // -1) == $n or exit 1;
+      }
+      close($out) or exit 1;
+      exit 0;
+    }
+    exit(rename($from, $to) ? 0 : 1) if $op eq "replace";
+    exit 2;
+  ' "$@"
 }
 
-# Move Bridgeplay's own file $1 to $2 only if nothing (in any spelling) is at $2, so a DLL,
-# folder or link a mod installer just put there is never replaced or written into. link(2)
-# refuses an existing $2 atomically; volumes without hard links fall back to mv -n.
-hwgl_shim_place() {
-  if hwgl_shim_link "$1" "$2"; then
-    rm -f "$1" 2>> "$log" || true
+# The SHA-256 of a regular file (never through a link): 1 if it is not $2, 2 if it can't be read.
+hwgl_is() {
+  [ "$(hwgl_fs kind "$1")" = file ] || return 1
+  is_sum=$(/usr/bin/shasum -a 256 < "$1") || return 2
+  [ "${is_sum%% *}" = "$2" ]
+}
+
+# Each folder's record, in the game folder, is the only account of what is Bridgeplay's there:
+# line 1 is the folder, relative to the game folder; "backup <sha>" is the player's opengl32.dll
+# set aside as opengl32.dll.bridgeplay-orig, "shim <sha>" the copy staged as opengl32.dll, and
+# "move <from> <to> <sha>" the journal of a hwgl_swap that has not finished.
+hwgl_record_load() {
+  rec_backup="" rec_shim="" rec_move=""
+  case "$(hwgl_fs kind "$record")" in
+    none) return 0 ;;
+    file) ;;
+    *) return 1 ;;
+  esac
+  rec_backup=$(sed -n 's/^backup //p' "$record") && rec_shim=$(sed -n 's/^shim //p' "$record") \
+    && rec_move=$(sed -n 's/^move //p' "$record")
+}
+
+# Replaces the record in one rename, or removes it once nothing in the folder is Bridgeplay's.
+hwgl_record_save() {
+  if [ -z "$rec_backup$rec_shim$rec_move" ]; then
+    rm -f "$record" 2>> "$log"
+    return
+  fi
+  record_tmp=$(mktemp "$record.XXXXXXXX") || return 1
+  if { { printf '%s\n' "$rel" && { [ -z "$rec_backup" ] || printf 'backup %s\n' "$rec_backup"; } \
+        && { [ -z "$rec_shim" ] || printf 'shim %s\n' "$rec_shim"; } \
+        && { [ -z "$rec_move" ] || printf 'move %s\n' "$rec_move"; }; } > "$record_tmp" \
+      && chmod a+r "$record_tmp" && hwgl_fs replace "$record_tmp" "$record"; } 2>> "$log"; then
     return 0
   fi
-  [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
-  mv -n "$1" "$2" 2>> "$log" || return 1
-  if [ -e "$1" ] || [ -L "$1" ]; then return 1; fi
-  if [ -d "$2" ]; then
-    # A folder appeared at $2 and took the file: bring it back out.
-    mv -n "$2/${1##*/}" "$1" 2>> "$log" || graphics_log "hwgl-shim: ${1##*/} was left inside $2"
-    return 1
-  fi
-  [ -f "$2" ] && [ ! -L "$2" ]
-}
-
-# Rename the recorded copy at $1 to $3 and check it there, putting back anything else. One
-# rename takes whatever file is at $1 then, so nothing put there later is removed.
-hwgl_shim_take() {
-  [ ! -e "$3" ] && [ ! -L "$3" ] || return 1
-  mv "$1" "$3" 2>> "$log" || return 1
-  hwgl_shim_copy "$3" "$2" && return 0
-  hwgl_shim_place "$3" "$1" || graphics_log "hwgl-shim: $1 changed while it was removed, kept as $3"
+  rm -f "$record_tmp" 2>/dev/null || true
   return 1
 }
 
-# Finish what a launch killed mid-move left in $1: a restored backup still linked under its
-# backup name, and copies it set aside or was about to stage.
-hwgl_shim_settle() {
-  if [ -f "$1/opengl32.dll" ] && [ ! -L "$1/opengl32.dll" ] && [ "$1/opengl32.dll" -ef "$1/opengl32.dll.bridgeplay-orig" ] \
-    && hwgl_shim_backup_matches "$1/opengl32.dll.bridgeplay-orig" "$(sed -n 's/^backup //p' "$2" 2>/dev/null)"; then
-    rm -f "$1/opengl32.dll.bridgeplay-orig" 2>> "$log" || return 1
-    graphics_log "hwgl-shim: finished putting the opengl32.dll in $1 back"
-  fi
-  # Only ever a copy of the shim, possibly cut short. The names end in a launch's process ID.
-  for left in "$1"/opengl32.dll.bridgeplay-new.[0-9]*; do
-    case "${left##*.}" in *[!0-9]*) continue ;; esac
-    [ ! -f "$left" ] || [ -L "$left" ] || rm -f "$left" 2>> "$log" || return 1
-  done
-  for left in "$1"/opengl32.dll.bridgeplay-old.[0-9]*; do
-    case "${left##*.}" in *[!0-9]*) continue ;; esac
-    [ -e "$left" ] || [ -L "$left" ] || continue
-    left_status=0
-    hwgl_shim_copy "$left" "$2" || left_status=$?
-    case "$left_status" in
-      0) rm -f "$left" 2>> "$log" || return 1 ;;
-      1)
-        # Someone else's file, taken just before the launch stopped.
-        if [ -f "$left" ] && [ ! -L "$left" ] && ! hwgl_shim_other_name "$1" >/dev/null \
-          && hwgl_shim_place "$left" "$1/opengl32.dll"; then
-          graphics_log "hwgl-shim: put the opengl32.dll set aside in $1 back"
-        else
-          graphics_log "hwgl-shim: ${left##*/} in $1 is not Bridgeplay's, left alone"
-          return 1
-        fi ;;
-      *) return 1 ;;
-    esac
-  done
+# Called between the steps of a swap; the checks stop a launch there.
+hwgl_swap_at() {
+  :
 }
 
-# Keep the record if the original cannot be restored yet.
-hwgl_shim_unstage() {
-  [ -r "$1" ] || return 1
-  hwgl_shim_settle "$1" "$2" || return 1
-  # Enumerate the real spelling even when a lowercase lookup would match an uppercase DLL.
+# The path behind a swap's end $2 in folder $1.
+hwgl_swap_path() {
+  case "$2" in
+    dll) printf '%s\n' "$1/opengl32.dll" ;;
+    backup) printf '%s\n' "$1/opengl32.dll.bridgeplay-orig" ;;
+    engine) printf '%s\n' "$hwgl_src" ;;
+    none) ;;
+    *) return 1 ;;
+  esac
+}
+
+hwgl_swap_paths() {
+  swap_x="$1/opengl32.dll.bridgeplay-swap"
+  swap_from=$(hwgl_swap_path "$1" "$2") && swap_to=$(hwgl_swap_path "$1" "$3")
+}
+
+# hwgl_swap DIR FROM TO SHA moves one file in DIR: FROM is dll, backup or engine (a copy of
+# $hwgl_src), TO is dll, backup or none. It writes the journal to the record, takes FROM to
+# opengl32.dll.bridgeplay-swap, checks it is the regular file SHA, then renames it to TO (or
+# removes it for none) and records who owns what. Every rename refuses an existing destination
+# and none follows a link. Nothing is changed when anything is in the way. A launch killed at
+# any step leaves the journal, and hwgl_recover finishes or undoes the move from it alone.
+hwgl_swap() {
+  hwgl_swap_paths "$1" "$2" "$3" || return 1
+  [ -z "$rec_move" ] && [ "$(hwgl_fs kind "$swap_x")" = none ] && [ "$(hwgl_fs kind "$swap_from")" = file ] || return 1
+  [ "$3" = none ] || [ "$(hwgl_fs kind "$swap_to")" = none ] || return 1
+  rec_move="$2 $3 $4"
+  if ! hwgl_record_save; then
+    rec_move=""
+    return 1
+  fi
+  hwgl_swap_at journaled
+  take=0
+  if [ "$2" = engine ]; then
+    hwgl_fs copy "$swap_from" "$swap_x" || take=$?
+  else
+    hwgl_fs move "$swap_from" "$swap_x" || take=$?
+  fi
+  [ "$take" != 4 ] || graphics_log "hwgl-shim: the volume of $1 cannot move files without replacing them, left alone"
+  hwgl_swap_at taken
+  hwgl_recover "$1" && [ "$swap_done" = 1 ]
+}
+
+# Puts the file at opengl32.dll.bridgeplay-swap back where the move took it from; a copy of
+# the engine's shim is just dropped.
+hwgl_swap_back() {
+  if [ "$2" = engine ]; then
+    rm -f "$swap_x" 2>> "$log" && return 0
+  elif hwgl_fs move "$swap_x" "$swap_from"; then
+    return 0
+  fi
+  graphics_log "hwgl-shim: could not put ${swap_from##*/} back in $1, kept as ${swap_x##*/}"
+  return 1
+}
+
+# Finishes or undoes the move in the record's journal, using only the journal and what is at
+# the three paths, so it can run any number of times. Without a journal the swap name must be
+# free. Fails, leaving everything as it is, while a file can go neither forward nor back.
+hwgl_recover() {
+  swap_done=0
+  swap_x="$1/opengl32.dll.bridgeplay-swap"
+  x_kind=$(hwgl_fs kind "$swap_x") || return 1
+  if [ -z "$rec_move" ]; then
+    [ "$x_kind" = none ] && return 0
+    graphics_log "hwgl-shim: ${swap_x##*/} in $1 is not Bridgeplay's, left alone"
+    return 1
+  fi
+  # shellcheck disable=SC2086 # the journal is three words
+  set -- "$1" $rec_move
+  [ "$#" = 4 ] && hwgl_swap_paths "$1" "$2" "$3" || return 1
+  if [ "$x_kind" = none ]; then
+    # Nothing in flight: the move finished, or never took the file.
+    if [ "$3" = none ]; then
+      is=0
+      hwgl_is "$swap_from" "$4" || is=$?
+      case "$is" in 0) ;; 1) swap_done=1 ;; *) return 1 ;; esac
+    else
+      ! hwgl_is "$swap_to" "$4" || swap_done=1
+    fi
+  else
+    is=0
+    [ "$x_kind" = file ] && hwgl_is "$swap_x" "$4" || is=$?
+    if [ "$is" != 0 ]; then
+      # Not the file the move meant (a copy cut short, or one changed before it was taken).
+      [ "$is" = 1 ] && hwgl_swap_back "$1" "$2" || return 1
+    elif [ "$3" = none ]; then
+      rm -f "$swap_x" 2>> "$log" || return 1
+      swap_done=1
+    else
+      hwgl_swap_at placing
+      if hwgl_fs move "$swap_x" "$swap_to"; then
+        swap_done=1
+      else
+        hwgl_swap_back "$1" "$2" || return 1
+      fi
+    fi
+  fi
+  hwgl_swap_at placed
+  if [ "$swap_done" = 1 ]; then
+    case "$2-$3" in
+      dll-none) rec_shim="" ;;
+      dll-backup) rec_backup=$4 ;;
+      engine-dll) rec_shim=$4 ;;
+      backup-dll) rec_backup="" ;;
+    esac
+  fi
+  rec_move=""
+  hwgl_record_save
+}
+
+# Is opengl32.dll in $1 spelled exactly so? A case-insensitive lookup also finds OpenGL32.DLL.
+hwgl_shim_exact() {
   for candidate in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
-    [ "$candidate" = "$1/opengl32.dll" ] || continue
-    copy_status=0
-    hwgl_shim_copy "$candidate" "$2" || copy_status=$?
-    case "$copy_status" in 0) ;; 1) continue ;; *) return 1 ;; esac
-    hwgl_shim_take "$candidate" "$2" "$candidate.bridgeplay-old.$$" || return 1
-    rm -f "$candidate.bridgeplay-old.$$" 2>> "$log" || true
-    graphics_log "hwgl-shim: removed opengl32.dll from $1"
+    [ "$candidate" != "$1/opengl32.dll" ] || return 0
   done
-  [ -e "$1/opengl32.dll.bridgeplay-orig" ] || [ -L "$1/opengl32.dll.bridgeplay-orig" ] || return 0
-  original_sum=$(sed -n 's/^backup //p' "$2") || return 1
-  [ -n "$original_sum" ] || return 0
-  if ! hwgl_shim_backup_matches "$1/opengl32.dll.bridgeplay-orig" "$original_sum"; then
-    graphics_log "hwgl-shim: could not verify the backup in $1, left alone"
-    return 1
+  return 1
+}
+
+# Takes Bridgeplay's copy out of $1 and puts the player's back; the record ($record, for $rel)
+# goes once nothing there is Bridgeplay's, and stays while something cannot be undone yet.
+hwgl_shim_unstage() {
+  [ -r "$1" ] && hwgl_record_load && hwgl_recover "$1" || return 1
+  if [ -n "$rec_shim" ] && hwgl_shim_exact "$1"; then
+    is=0
+    hwgl_is "$1/opengl32.dll" "$rec_shim" || is=$?
+    case "$is" in
+      0)
+        hwgl_swap "$1" dll none "$rec_shim" || return 1
+        graphics_log "hwgl-shim: removed opengl32.dll from $1" ;;
+      1) ;;
+      *) return 1 ;;
+    esac
   fi
-  if [ -e "$1/opengl32.dll" ] || [ -L "$1/opengl32.dll" ] || hwgl_shim_other_name "$1" >/dev/null; then
-    graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
-    return 1
+  # Whatever is at opengl32.dll now is not Bridgeplay's.
+  rec_shim=""
+  if [ -n "$rec_backup" ]; then
+    is=0
+    hwgl_is "$1/opengl32.dll.bridgeplay-orig" "$rec_backup" || is=$?
+    if [ "$is" = 1 ] && [ "$(hwgl_fs kind "$1/opengl32.dll.bridgeplay-orig")" = none ]; then
+      rec_backup=""
+    elif [ "$is" != 0 ]; then
+      graphics_log "hwgl-shim: could not verify the backup in $1, left alone"
+      hwgl_record_save
+      return 1
+    elif hwgl_shim_other_name "$1" >/dev/null || ! hwgl_swap "$1" backup dll "$rec_backup"; then
+      graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
+      hwgl_record_save
+      return 1
+    else
+      graphics_log "hwgl-shim: put the opengl32.dll in $1 back"
+    fi
   fi
-  if ! hwgl_shim_place "$1/opengl32.dll.bridgeplay-orig" "$1/opengl32.dll"; then
-    graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
-    return 1
-  fi
-  graphics_log "hwgl-shim: put the opengl32.dll in $1 back"
+  hwgl_record_save
 }
 
 # Run under the game-folder lock. Check all other launches and remove expired marks.
@@ -1976,136 +2098,72 @@ hwgl_shim_prepare() {
     old_dir=$(hwgl_shim_recorded_folder "$hwgl_root" "$old_rel") || continue
     if [ "$old_dir" = "$dir" ]; then
       [ -e "$record" ] || record=$old_record
-    elif [ "$in_use" = 0 ] && hwgl_shim_unstage "$old_dir" "$old_record"; then
-      rm -f "$old_record" 2>> "$log" || true
+    elif [ "$in_use" = 0 ]; then
+      (record=$old_record rel=$old_rel; hwgl_shim_unstage "$old_dir") || true
     fi
   done
-  [ -n "$record" ] && [ -r "$dir" ] || return 1
-  if [ "$in_use" = 0 ]; then hwgl_shim_settle "$dir" "$record" || return 1; fi
+  [ -n "$record" ] && [ -r "$dir" ] && hwgl_record_load || return 1
+  if [ "$in_use" = 1 ]; then
+    [ -z "$rec_move" ] || return 1
+  elif ! hwgl_recover "$dir"; then
+    return 1
+  fi
   target="$dir/opengl32.dll"
   saved="$target.bridgeplay-orig"
   if other_name=$(hwgl_shim_other_name "$dir"); then
     graphics_log "hwgl-shim: $dir has its own $other_name, left alone"
     return 1
   fi
-  [ ! -L "$record" ] && [ ! -L "$target" ] || return 1
-  [ ! -e "$target" ] || [ -f "$target" ] || return 1
-  original_sum=""
-  if [ -e "$saved" ] || [ -L "$saved" ]; then
-    if [ -f "$record" ]; then original_sum=$(sed -n 's/^backup //p' "$record") || return 1; fi
-    if ! hwgl_shim_backup_matches "$saved" "$original_sum"; then
-      graphics_log "hwgl-shim: $dir has an unverified opengl32.dll.bridgeplay-orig, left alone"
-      return 1
-    fi
+  hwgl_sum=$(/usr/bin/shasum -a 256 < "$hwgl_src") || return 1
+  hwgl_sum=${hwgl_sum%% *}
+  target_kind=$(hwgl_fs kind "$target") || return 1
+  ours=0
+  if [ "$target_kind" = file ] && [ -n "$rec_shim" ]; then
+    is=0
+    hwgl_is "$target" "$rec_shim" || is=$?
+    case "$is" in 0) ours=1 ;; 1) ;; *) return 1 ;; esac
+    [ "$ours" = 0 ] || [ "$rec_shim" != "$hwgl_sum" ] || return 0
   fi
-  move_original=0
-  copy_status=0
-  hwgl_shim_copy "$target" "$record" || copy_status=$?
-  case "$copy_status" in 0|1) ;; *) return 1 ;; esac
-  if [ "$copy_status" = 0 ]; then
-    if cmp -s "$hwgl_src" "$target"; then
-      return 0
-    elif [ "$?" != 1 ]; then
-      return 1
-    fi
-  elif [ -e "$target" ]; then
-    if [ -e "$saved" ] || [ -L "$saved" ]; then
+  case "$target_kind" in
+    none|file) ;;
+    *) graphics_log "hwgl-shim: $dir has a $target_kind at opengl32.dll, left alone"; return 1 ;;
+  esac
+  saved_kind=$(hwgl_fs kind "$saved") || return 1
+  if [ "$saved_kind" != none ] && { [ -z "$rec_backup" ] || ! hwgl_is "$saved" "$rec_backup"; }; then
+    graphics_log "hwgl-shim: $dir has an unverified opengl32.dll.bridgeplay-orig, left alone"
+    return 1
+  fi
+  original_sum=""
+  if [ "$target_kind" = file ] && [ "$ours" = 0 ]; then
+    if [ "$saved_kind" != none ]; then
       graphics_log "hwgl-shim: $dir has its own opengl32.dll and an opengl32.dll.bridgeplay-orig, both left alone"
       return 1
     fi
-    cmp_status=0
-    cmp -s "$hwgl_src" "$target" || cmp_status=$?
-    [ "$cmp_status" = 1 ] || return 1
-    move_original=1
+    original_sum=$(/usr/bin/shasum -a 256 < "$target") || return 1
+    original_sum=${original_sum%% *}
+    # A copy of this shim that Bridgeplay did not stage is the player's: never claimed.
+    [ "$original_sum" != "$hwgl_sum" ] || return 1
   fi
   if [ "$in_use" = 1 ]; then
     graphics_log "hwgl-shim: another launch is using the shim in $hwgl_root, left alone"
     return 1
   fi
-  [ ! -e "$record" ] || [ -f "$record" ] || return 1
-  hwgl_sum=$(/usr/bin/shasum -a 256 < "$hwgl_src") || return 1
-  if [ "$move_original" = 1 ]; then
-    original_sum=$(/usr/bin/shasum -a 256 < "$target") || return 1
-  fi
-  prior_hashes=""
-  if [ -f "$record" ]; then prior_hashes=$(sed -e '1d' -e '/^backup /d' "$record") || return 1; fi
-  # Record recovery information before moving the original or staging the replacement.
-  if ! hwgl_shim_write_record "$prior_hashes
-$hwgl_sum"; then
-    graphics_log "hwgl-shim: could not record the copy in $dir, left alone"
+  if [ "$ours" = 1 ] && ! hwgl_swap "$dir" dll none "$rec_shim"; then
+    graphics_log "hwgl-shim: could not replace the older shim in $dir, left alone"
     return 1
   fi
-  old=""
-  if [ "$copy_status" = 0 ]; then
-    old="$target.bridgeplay-old.$$"
-    if ! hwgl_shim_take "$target" "$record" "$old"; then
-      graphics_log "hwgl-shim: could not replace the older shim in $dir, left alone"
-      hwgl_shim_unrecord
-      return 1
-    fi
+  if [ -n "$original_sum" ] && ! hwgl_swap "$dir" dll backup "$original_sum"; then
+    graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
+    return 1
   fi
-  if [ "$move_original" = 1 ]; then
-    # One rename takes the file; the link then refuses anything put at the backup name.
-    held="$target.bridgeplay-old.$$"
-    if [ -e "$held" ] || [ -L "$held" ] || ! mv "$target" "$held" 2>> "$log"; then
-      graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
-      hwgl_shim_unrecord
-      return 1
-    fi
-    # The file taken may have changed after it was hashed: record it before it is the backup.
-    moved_sum=$(/usr/bin/shasum -a 256 < "$held") || moved_sum=""
-    if [ -z "$moved_sum" ] || { [ "$moved_sum" != "$original_sum" ] && ! { original_sum=$moved_sum \
-        && hwgl_shim_write_record "$prior_hashes
-$hwgl_sum"; }; } || ! hwgl_shim_place "$held" "$saved"; then
-      graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
-      if hwgl_shim_place "$held" "$target"; then
-        original_sum=""
-        hwgl_shim_unrecord
-      else
-        # The record stays so the next launch puts it back.
-        graphics_log "hwgl-shim: the opengl32.dll in $dir is kept as ${held##*/}"
-      fi
-      return 1
-    fi
-  fi
-  new="$target.bridgeplay-new.$$"
-  rm -f "$new" 2>/dev/null || true
-  if ! { { cp -c -f "$hwgl_src" "$new" 2>/dev/null || cp -f "$hwgl_src" "$new" 2>> "$log"; } \
-    && chmod a+r "$new" && hwgl_shim_place "$new" "$target"; }; then
-    rm -f "$new" 2>/dev/null || true
+  if ! hwgl_swap "$dir" engine dll "$hwgl_sum"; then
     graphics_log "hwgl-shim: could not stage opengl32.dll into $dir"
-    [ "$move_original" = 0 ] || hwgl_shim_place "$saved" "$target" || true
-    [ -z "$old" ] || hwgl_shim_place "$old" "$target" || true
-    hwgl_shim_unrecord
+    if [ -n "$original_sum" ] && [ -z "$rec_move" ]; then
+      hwgl_swap "$dir" backup dll "$original_sum" || true
+    fi
     return 1
   fi
-  [ -z "$old" ] || rm -f "$old" 2>> "$log" || true
   graphics_log "hwgl-shim: staged opengl32.dll into $dir"
-  # Only the copy now in place may be removed later.
-  hwgl_shim_write_record "$hwgl_sum" || true
-}
-
-# Writes the record for $rel: the backup's hash if there is one, then the hashes in $1.
-hwgl_shim_write_record() {
-  record_tmp=$(mktemp "$record.XXXXXXXX") || return 1
-  if { { printf '%s\n' "$rel" && { [ -z "$original_sum" ] || printf 'backup %s\n' "$original_sum"; } \
-        && printf '%s\n' "$1" | sed '/^$/d'; } > "$record_tmp" && chmod a+r "$record_tmp" \
-      && mv -f "$record_tmp" "$record"; } 2>> "$log"; then
-    return 0
-  fi
-  rm -f "$record_tmp" 2>/dev/null || true
-  return 1
-}
-
-# A failed stage takes its copy's hash back out of the record, so a file someone else puts
-# there is never taken for Bridgeplay's.
-hwgl_shim_unrecord() {
-  if [ "$move_original" = 1 ] && [ ! -e "$saved" ] && [ ! -L "$saved" ]; then original_sum=""; fi
-  if [ -z "$prior_hashes" ] && [ -z "$original_sum" ]; then
-    rm -f "$record" 2>> "$log" || true
-  elif ! hwgl_shim_write_record "$prior_hashes"; then
-    graphics_log "hwgl-shim: could not update the record in $dir"
-  fi
 }
 
 stage_hwgl_shim() {
@@ -2125,6 +2183,10 @@ stage_hwgl_shim() {
   if [ -z "$gamefix_hwgl_shim$gamefix_hwgl_dir" ]; then
     set -- "$hwgl_game"/.bridgeplay-hwgl-shim.*.record
     [ -e "$1" ] || [ -L "$1" ] || return 0
+  fi
+  if [ ! -x /usr/bin/perl ]; then
+    graphics_log "hwgl-shim: needs /usr/bin/perl to move files safely, left alone"
+    return 0
   fi
   hwgl_root=$(cd "$hwgl_game" 2>/dev/null && pwd -P) || return 0
   hwgl_lock="$hwgl_root/.bridgeplay-hwgl-shim.lock"
