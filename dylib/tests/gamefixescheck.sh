@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll stage_system_dxgi \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back noted_dxgi_copy write_dll_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back noted_dxgi_copy write_dll_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -122,6 +122,12 @@ launch() {
 			select_backend "$1"
 			if [ "${FIXTURE_OCCUPIED_TEMP:-0}" = 1 ]; then
 				mkdir "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.notproton.$$"
+			fi
+			if [ "${FIXTURE_BACKEND_STAMP:-0}" = 1 ]; then
+				np_stamps_ready=1
+				stamp_key() { backend_key=$1; }
+				stamp_hit() { [ "$(cat "$STEAM_COMPAT_DATA_PATH/$1.stamp" 2>/dev/null)" = "$backend_key" ]; }
+				stamp_put() { printf "%s\n" "$backend_key" > "$STEAM_COMPAT_DATA_PATH/$1.stamp"; }
 			fi
 			activate_backend || true
 			record_backend || true
@@ -2387,6 +2393,12 @@ is "without a backup the receipt restores Wine stock after an engine update" "ye
 
 dxmt_dll="$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll"
 cp "$dxmt_dll" "$dll"
+printf 'dxmt\n' > "$case_dir/data/notproton-backend"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "a previous backend record cannot establish ownership of an unreceipted DLL" "yes" \
+	"$(cmp -s "$dxmt_dll" "$dll" && echo yes)"
+is "D3DMetal uses builtin DXGI even with an unreceipted DXMT copy in the prefix" \
+	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
 launch waitforexitandrun "$exe"
 is "DXMT saves an unreceipted copy even if the bytes match" "yes" \
 	"$(cmp -s "$dxmt_dll" "$saved" && echo yes)"
@@ -2447,6 +2459,40 @@ is "a linked system32 cannot redirect the dxgi backup or staging" "d3dmetal/yes"
 is "a linked system32 still uses the fallback's builtin DLL overrides" \
 	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
 is "a linked system32 gets the fallback's engine setting" "d3dmetal" "$(got CX_GRAPHICS_BACKEND)"
+
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+dll="$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
+receipt="$dll.bridgeplay-staged"
+printf 'player DLL\n' > "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+chmod 000 "$dll"
+if [ ! -r "$dll" ]; then
+	launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+	is "an unreadable staged DLL keeps the ownership receipt and backup" "yes" \
+		"$([ -s "$receipt" ] && [ -s "$dll.bridgeplay-orig" ] && echo yes)"
+fi
+chmod 644 "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "once readable the staged DLL is replaced with the original" "player DLL" "$(cat "$dll")"
+
+wow="$case_dir/data/pfx/drive_c/windows/syswow64"
+rmdir "$wow"
+mkdir "$case_dir/outside"
+ln -s "$case_dir/outside" "$wow"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt FIXTURE_BACKEND_STAMP=1
+is "DXMT without i386 DLLs can use a linked syswow64" "dxmt" "$(got backend)"
+is "a linked syswow64 launch does not write a success stamp" "yes" \
+	"$([ ! -e "$case_dir/data/backend.stamp" ] && echo yes)"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk FIXTURE_BACKEND_STAMP=1
+is "DXVK requiring i386 DLLs falls back when syswow64 is linked" "d3dmetal" "$(got backend)"
+is "staging never follows the syswow64 link" "" "$(ls "$case_dir/outside")"
+rm "$wow"
+mkdir "$wow"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk FIXTURE_BACKEND_STAMP=1
+is "DXVK stages i386 DLLs after syswow64 returns" "backend dxvk/i386-windows/d3d11.dll" "$(sys syswow64 d3d11)"
 
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"

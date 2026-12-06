@@ -1369,8 +1369,11 @@ stage_system_dxgi() (
 
   stock="$backend_root/wine-stock/x86_64-windows/dxgi.dll"
   [ -f "$stock" ] && [ ! -L "$stock" ] || stock="$CX_ROOT/lib/wine/x86_64-windows/dxgi.dll"
+  note_status=0
+  noted_dxgi_copy "$dll" || note_status=$?
+  [ "$note_status" -le 1 ] || return 1
   owned=0
-  if noted_dxgi_copy "$dll" || { [ -f "$stock" ] && [ ! -L "$stock" ] && cmp -s "$stock" "$dll"; }; then
+  if [ "$note_status" = 0 ] || { [ -f "$stock" ] && [ ! -L "$stock" ] && cmp -s "$stock" "$dll"; }; then
     owned=1
   elif [ -f "$dll" ]; then
     rm -f "$receipt" || return 1
@@ -1418,10 +1421,15 @@ stage_system_dxgi() (
 backend_inputs() {
   printf '%s\n' "$backend $backend_root $d3d12_stub" "$managed" "$shipped"
   ! d3dmetal_engine || echo d3dmetal
+  wow64="$WINEPREFIX/drive_c/windows/syswow64"
+  if [ -L "$wow64" ]; then echo syswow64-linked; else echo syswow64-local; fi
   for name in $managed; do
     stat -f '%N %d:%i:%z:%Fm:%Fc' "$WINEPREFIX/drive_c/windows/system32/$name.dll" \
-      "$WINEPREFIX/drive_c/windows/syswow64/$name.dll" "$CX_ROOT/lib/wine/x86_64-windows/$name.dll" \
+      "$CX_ROOT/lib/wine/x86_64-windows/$name.dll" \
       "$CX_ROOT/lib/wine/i386-windows/$name.dll" 2>/dev/null || echo "$name -"
+    if [ ! -L "$wow64" ]; then
+      stat -f '%N %d:%i:%z:%Fm:%Fc' "$wow64/$name.dll" 2>/dev/null || echo "syswow64/$name -"
+    fi
   done
   stat -f '%N %d:%i:%z:%Fm:%Fc' "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.bridgeplay-orig" \
     "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.bridgeplay-staged" 2>/dev/null || true
@@ -1479,12 +1487,19 @@ activate_backend() {
     [ "$skip_backend_staging:$backend_stamped" = 0:0 ] || break
     arch=${pair%%:*}
     dir="$WINEPREFIX/drive_c/windows/${pair##*:}"
-    [ -n "$WINEPREFIX" ] && [ ! -L "$dir" ] && [ -d "$dir" ] || continue
+    [ -n "$WINEPREFIX" ] || continue
     ships=""
     case "$backend" in
       dxmt|dxvk) ships=$(backend_dlls "$backend_root/$backend/$arch" | tr '\n' ' ') ;;
     esac
     [ "$arch" != x86_64-windows ] || ships="$ships $d3d12_stub"
+    if [ -L "$dir" ]; then
+      graphics_log "graphics DLL staging skipped: ${pair##*:} is a symlink"
+      backend_warned=1
+      [ -z "$ships" ] || staging_failed=1
+      continue
+    fi
+    [ -d "$dir" ] || continue
     for name in $managed; do
       if [ "$arch:$name" = x86_64-windows:dxgi ]; then
         dxgi_src=""
@@ -1631,8 +1646,8 @@ rockstar_put_back() {
 # also holds after an engine update changed dxgx.dll and on an engine without it.
 noted_dxgi_copy() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$1.bridgeplay-staged" ] && [ ! -L "$1.bridgeplay-staged" ] || return 1
-  sum=$(/usr/bin/shasum -a 256 "$1" 2>/dev/null | cut -d ' ' -f 1)
-  [ -n "$sum" ] && grep -qxF -- "$sum" "$1.bridgeplay-staged"
+  sum=$(/usr/bin/shasum -a 256 "$1" 2>/dev/null) || return 2
+  grep -qxF -- "${sum%% *}" "$1.bridgeplay-staged"
 }
 
 # Writes the sha256s after $1 to the note $1, one per line. Written aside and renamed over, so
