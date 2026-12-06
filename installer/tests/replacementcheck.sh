@@ -76,6 +76,8 @@ command mkdir -p "$support/.gptk.swap/payload"
 printf 'old\n' > "$support/.gptk.swap/payload/version"
 printf '1\n' > "$support/.gptk.swap/incoming-inode"
 printf 'imported\n' > "$target/version"
+# Bridgeplay's import copies the licence only when it can.
+rm "$target/License.rtf"
 mv "$here/gptk" "$here/gptk-unused"
 run_locked "$support/.installer/components.lock" place_components
 mv "$here/gptk-unused" "$here/gptk"
@@ -166,6 +168,42 @@ codesign --verify --strict "$target"
 [ ! -e "$swap" ]
 rm -rf "$target" "$backup"
 printf 'PASS shell recovery skips an unverified backup for its verified payload\n'
+
+# A stop between the fallback renames: prefer the staged update, then the app moved aside,
+# over an older verified backup.
+for broken in 0 1; do
+    cp -R "$here/Bridgeplay.app" "$backup"
+    mkdir -p "$swap"
+    cp -R "$here/Bridgeplay.app" "$swap/payload"
+    cp -R "$here/Bridgeplay.app" "$swap/previous"
+    if [ "$broken" = 1 ]; then printf 'changed\n' > "$swap/payload/Contents/Resources-extra"; fi
+    expected=$(stat -f %i "$swap/payload")
+    if [ "$broken" = 1 ]; then expected=$(stat -f %i "$swap/previous"); fi
+    run_locked "$root/applications/.Bridgeplay.app.install.lock" recover_app "$target"
+    [ "$(stat -f %i "$target")" = "$expected" ]
+    codesign --verify --strict "$backup"
+    rm -rf "$target" "$backup"
+done
+printf 'PASS shell recovery prefers the newest verified copy over an older backup\n'
+
+# The pending marker and the app publication happen under the components lock.
+# The stub replaces publish_app only for this check, and the zip source stays local.
+lock_check() {
+    local here="$root/zip" original status=0
+    original=$(declare -f publish_app)
+    # shellcheck disable=SC2329 # exported to the fixture shell
+    publish_app() {
+        [ -f "$support/.installer/components-pending" ] &&
+            ! "$replace_helper" lock "$support/.installer/components.lock" /usr/bin/true 2>/dev/null
+    }
+    run_locked "$support/.installer/components.lock" install_components "$root/unused.app" "$target" || status=1
+    eval "$original"
+    return "$status"
+}
+rm -f "$pending"
+lock_check
+[ ! -e "$pending" ]
+printf 'PASS shell holds the components lock from the pending marker through app publication\n'
 
 # A copy process dies after creating a partial payload. Retry must still see Steam as absent.
 export steam_requirement="$app_requirement"

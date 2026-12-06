@@ -157,7 +157,7 @@ struct ComponentsPlacement {
         if live == expected { return }
         guard try directoryInode(payload) == expected else {
             // The swap finished and Bridgeplay later imported another toolkit.
-            if live != nil, looksLikeToolkit(target) { return }
+            if live != nil, isPayloadRoot(target) { return }
             throw InstallerError.invalidDestination
         }
         if live == nil { return try InstallerService.renameExclusive(payload, to: target) }
@@ -168,10 +168,19 @@ struct ComponentsPlacement {
         try InstallerService.renameExclusive(payload, to: target)
     }
 
-    private static func looksLikeToolkit(_ url: URL) -> Bool {
+    /// The check Bridgeplay's own toolkit import makes (WinecxD3DMetal.isPayloadRoot). The licence is optional there.
+    private static func isPayloadRoot(_ url: URL) -> Bool {
         let fm = FileManager.default
-        let license = (try? fm.attributesOfItem(atPath: url.appending(path: "License.rtf").path)[.size] as? NSNumber)?.intValue ?? 0
-        return license > 0 && fm.fileExists(atPath: url.appending(path: "external/D3DMetal.framework/D3DMetal").path)
+        var isDirectory: ObjCBool = false
+        guard fm.fileExists(atPath: url.appending(path: "external/libd3dshared.dylib").path),
+              fm.fileExists(atPath: url.appending(path: "external/D3DMetal.framework").path, isDirectory: &isDirectory),
+              isDirectory.boolValue else { return false }
+        return ["d3d10", "d3d11", "d3d12", "dxgi"].allSatisfy { name in
+            guard let handle = try? FileHandle(forReadingFrom: url.appending(path: "wine/x86_64-windows/\(name).dll")) else { return false }
+            defer { try? handle.close() }
+            guard (try? handle.seek(toOffset: 64)) != nil else { return false }
+            return (try? handle.read(upToCount: 17)) == Data("Wine builtin DLL\0".utf8)
+        }
     }
 
     private static func directoryInode(_ url: URL) throws -> UInt64? {

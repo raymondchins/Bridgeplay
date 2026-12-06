@@ -63,7 +63,7 @@ run_locked() (
     local lock="$1"
     shift
     export replace_helper app_requirement steam_requirement steam_url noninteractive here support caches migrate_later applications
-    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app publish_steam install_steam toolkit_inode verify_toolkit finish_toolkit_swap place_components
+    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app publish_steam install_steam toolkit_inode verify_payload verify_toolkit finish_toolkit_swap place_components install_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
@@ -106,10 +106,10 @@ recover_app() {
     stage="${1%/*}/.Bridgeplay.app.shell-prepare-$(id -u)"
     [ ! -L "$target" ] && [ ! -L "$swap" ] || return 1
     clear_swap "$stage" || return 1
-    # Publish the first verified copy: the backup, this installer's payload, or the native
-    # installer's. A copy that fails the check stays where it is.
+    # Publish the newest verified copy: a staged update from either installer, then the app
+    # this installer moved aside, then the older backup. A copy that fails the check stays.
     native="${1%/*}/.Bridgeplay.app.native-swap-$(id -u)/payload/Bridgeplay.app"
-    for copy in "$backup" "$swap/payload" "$native"; do
+    for copy in "$swap/payload" "$native" "$swap/previous" "$backup"; do
         [ ! -e "$target" ] || break
         if check_app_path "$copy" && codesign --verify --strict --deep -R "$app_requirement" "$copy" 2>/dev/null; then
             ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$copy" "$target" || return 1
@@ -181,14 +181,22 @@ toolkit_inode() {
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
-verify_toolkit() {
-    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib" dll
-    [ -s "$1/License.rtf" ] || return 1
-    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ] || return 1
+verify_payload() {
+    local dll
+    # Match WinecxD3DMetal.isPayloadRoot, the check Bridgeplay's own toolkit import makes.
+    [ -e "$1/external/libd3dshared.dylib" ] && [ -d "$1/external/D3DMetal.framework" ] || return 1
     # Match WinecxD3DMetal.isBuiltin, including the NUL at the end of the marker.
     for dll in "$1/wine/x86_64-windows/"{d3d10,d3d11,d3d12,dxgi}.dll; do
         [ -f "$dll" ] && printf 'Wine builtin DLL\0' | cmp -s - <(dd if="$dll" bs=1 skip=64 count=17 2>/dev/null) || return 1
     done
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
+verify_toolkit() {
+    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib"
+    [ -s "$1/License.rtf" ] || return 1
+    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ] || return 1
+    verify_payload "$1"
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
@@ -201,7 +209,7 @@ finish_toolkit_swap() {
         live=$(toolkit_inode "$target") || return 1
         if [ "$live" = "$expected" ]; then return 0; fi
         # The swap finished and Bridgeplay later imported another toolkit.
-        if [ "$(toolkit_inode "$swap/payload")" != "$expected" ]; then verify_toolkit "$target"; return; fi
+        if [ "$(toolkit_inode "$swap/payload")" != "$expected" ]; then verify_payload "$target"; return; fi
     fi
     [ "$(toolkit_inode "$swap/payload")" = "$expected" ] &&
         verify_toolkit "$swap/payload" &&
@@ -289,6 +297,20 @@ place_components() {
     clear_swap "$retired" || die "Salinan toolkit lama tidak bisa dibersihkan."
 }
 
+# shellcheck disable=SC2329 # called by the lock helper
+install_components() {
+    local source="$1" target="$2" pending="$support/.installer/components-pending"
+    # Under the components lock, so no other installer clears the marker before setup is done.
+    if [ -L "$pending" ] || ! touch "$pending"; then die "Status pemasangan tidak bisa disimpan."; fi
+    if [ -n "$target" ]; then
+        "$replace_helper" lock "${target%/*}/.Bridgeplay.app.install.lock" /bin/bash -u -o pipefail \
+            -c '"$@"' bridgeplay-replace publish_app "$source" "$target" \
+            || die "Bridgeplay gagal disalin ke Applications."
+        xattr -dr com.apple.quarantine "$target" 2>/dev/null || true
+    fi
+    place_components
+}
+
 # Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
 steam_url="https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg"
 valve_team="MXGJJ98X76"
@@ -343,17 +365,14 @@ if [ "$install_app" = 1 ]; then
         sleep 1
         waited=$((waited + 1))
     done
-    # Mark setup pending before the new app appears, so a stop before place_components shows.
-    pending="$support/.installer/components-pending"
-    mkdir -p "$support/.installer" || die "Folder Bridgeplay di Library tidak bisa dibuat."
-    if [ -L "$pending" ] || ! touch "$pending"; then die "Status pemasangan tidak bisa disimpan."; fi
-    run_locked /Applications/.Bridgeplay.app.install.lock publish_app "$app_src" /Applications/Bridgeplay.app \
-        || die "Bridgeplay gagal disalin ke Applications."
-    xattr -dr com.apple.quarantine /Applications/Bridgeplay.app 2>/dev/null || true
+    app_target=/Applications/Bridgeplay.app
+else
+    app_src='' app_target=''
 fi
 
 mkdir -p "$support/.installer" || die "Folder Bridgeplay di Library tidak bisa dibuat."
-run_locked "$support/.installer/components.lock" place_components || die "File Bridgeplay gagal disalin."
+run_locked "$support/.installer/components.lock" install_components "$app_src" "$app_target" \
+    || die "File Bridgeplay gagal disalin."
 
 say "Selesai. Bridgeplay terbuka, ikuti Setup Assistant-nya."
 [ "$noninteractive" = 1 ] && exit 0

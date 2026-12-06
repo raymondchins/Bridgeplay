@@ -106,15 +106,24 @@ public struct InstallerService: Sendable {
 
         let incoming = swap.appending(path: "payload/\(Self.applicationName)")
         let replaced = swap.appending(path: "replaced")
+        let shellSwap = Self.shellSwapURL(in: target.deletingLastPathComponent())
         if !hadLive, hasSwap, try Self.pathExistsWithoutSymlink(replaced), try Self.pathExistsWithoutSymlink(incoming) {
             // Two-rename replacement of an unverified app stopped in between: finish it, or put the old app back.
             do { try restore(incoming, to: target) } catch { try Self.renameExclusive(replaced, to: target) }
-        } else if !hadLive, hadBackup {
-            try restore(backup, to: target)
         }
+        // The shell installer stopped mid-publication. Its staged update, then the app it moved
+        // aside, are newer than the backup. A copy that fails verification stays where it is.
+        for copy in [shellSwap.appending(path: "payload"), shellSwap.appending(path: "previous")] {
+            if try !Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(copy) {
+                try? restore(copy, to: target)
+            }
+        }
+        if !hadLive, hadBackup, try !Self.pathExistsWithoutSymlink(target) { try restore(backup, to: target) }
         if hasSwap, try Self.pathExistsWithoutSymlink(retired) {
-            if !hadLive || !hadBackup {
-                try restore(retired, to: hadLive || hadBackup ? backup : target)
+            if try !Self.pathExistsWithoutSymlink(target) {
+                try restore(retired, to: target)
+            } else if try !Self.pathExistsWithoutSymlink(backup) {
+                try restore(retired, to: backup)
             } else if !Self.canDiscardTree(retired) {
                 // Keep a protected older backup intact, outside the recovered transaction.
                 let preserved = backup.deletingLastPathComponent()
@@ -127,11 +136,6 @@ public struct InstallerService: Sendable {
                 try restore(incoming, to: target)
             }
             try Self.clearSwap(swap)
-        }
-        let shellPayload = Self.shellPayloadURL(in: target.deletingLastPathComponent())
-        if try !Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(shellPayload) {
-            // The shell installer stopped before publishing its copy. Use it only if it verifies.
-            try? restore(shellPayload, to: target)
         }
     }
 
@@ -267,8 +271,12 @@ public struct InstallerService: Sendable {
         parent.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())")
     }
 
+    private static func shellSwapURL(in parent: URL) -> URL {
+        parent.appending(path: ".Bridgeplay.app.shell-swap-\(geteuid())")
+    }
+
     private static func shellPayloadURL(in parent: URL) -> URL {
-        parent.appending(path: ".Bridgeplay.app.shell-swap-\(geteuid())/payload")
+        shellSwapURL(in: parent).appending(path: "payload")
     }
 
     private static func stageURL(in parent: URL) -> URL {

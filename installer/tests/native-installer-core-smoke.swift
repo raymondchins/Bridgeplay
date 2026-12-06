@@ -73,6 +73,7 @@ struct NativeInstallerCoreSmoke {
         try testUnverifiedLiveReplacement(release: release35, archive: archive35, root: root)
         try testShellPayloadRecovery(root: root)
         try testTwoRenameRecovery(root: root)
+        try testShellTwoRenameRecovery(root: root)
         try testImportedToolkitAfterSwap(root: root)
         print("PASS all native installer core smoke checks")
     }
@@ -308,6 +309,30 @@ struct NativeInstallerCoreSmoke {
         print("PASS native recovery finishes or undoes a two-rename replacement")
     }
 
+    private static func testShellTwoRenameRecovery(root: URL) throws {
+        for brokenIncoming in [false, true] {
+            // The shell helper moved the live app to `previous` without RENAME_SWAP, beside an older ad hoc backup.
+            let directory = root.appending(path: "shell-two-rename-\(brokenIncoming)")
+            let target = directory.appending(path: "Bridgeplay.app")
+            let backup = directory.appending(path: ".Bridgeplay.app.previous")
+            let shellSwap = directory.appending(path: ".Bridgeplay.app.shell-swap-\(geteuid())")
+            try writeSignedApp(at: backup, version: "3.3.0", build: "33")
+            try writeSignedApp(at: shellSwap.appending(path: "previous"), version: "3.4.1", build: "34")
+            let incoming = shellSwap.appending(path: "payload")
+            try writeSignedApp(at: incoming, version: "3.5.0", build: "35")
+            if brokenIncoming { try Data("changed".utf8).write(to: incoming.appending(path: "Contents/Resources-extra")) }
+            // Only release builds 34 and 35 meet the recovery signer; the backup does not.
+            let service = InstallerService(
+                destination: target,
+                recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay" and (info [CFBundleVersion] = "35" or info [CFBundleVersion] = "34")"#,
+                ensureAppIsClosed: {})
+            try service.recoverIfNeeded()
+            try require(try installedBuild(at: target) == (brokenIncoming ? "34" : "35"), "newest verified shell copy goes live")
+            try require(try installedBuild(at: backup) == "33", "rejected backup stays where it is")
+        }
+        print("PASS native recovery prefers the shell's verified copies over an older backup")
+    }
+
     private static func testImportedToolkitAfterSwap(root: URL) throws {
         let fm = FileManager.default
         let directory = root.appending(path: "toolkit-imported")
@@ -316,7 +341,8 @@ struct NativeInstallerCoreSmoke {
         let toolkit = support.appending(path: "gptk")
         let swap = support.appending(path: ".gptk.swap")
         for folder in [placement.source.appending(path: "cache"), placement.source.appending(path: "config"),
-                       toolkit.appending(path: "external/D3DMetal.framework"), swap.appending(path: "payload"),
+                       toolkit.appending(path: "external/D3DMetal.framework"), toolkit.appending(path: "wine/x86_64-windows"),
+                       swap.appending(path: "payload"),
                        placement.applications.appending(path: "Steam.app")] {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         }
@@ -324,8 +350,13 @@ struct NativeInstallerCoreSmoke {
         // The swap finished, then Bridgeplay imported a toolkit: no inode matches the witness.
         try Data("old".utf8).write(to: swap.appending(path: "payload/version"))
         try Data("1".utf8).write(to: swap.appending(path: "incoming-inode"))
-        for file in ["License.rtf", "external/D3DMetal.framework/D3DMetal", "version"] {
+        // Bridgeplay's import copies the licence only when it can, so the imported copy has none.
+        for file in ["external/libd3dshared.dylib", "version"] {
             try Data("imported".utf8).write(to: toolkit.appending(path: file))
+        }
+        let forwarder = Data(count: 64) + Data("Wine builtin DLL\0".utf8)
+        for name in ["d3d10", "d3d11", "d3d12", "dxgi"] {
+            try forwarder.write(to: toolkit.appending(path: "wine/x86_64-windows/\(name).dll"))
         }
         let outcome = try InstallerComponents.place(placement, download: { _ in })
         try require(outcome == .placed, "imported toolkit is reported as placed")
