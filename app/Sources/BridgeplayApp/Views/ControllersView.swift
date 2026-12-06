@@ -277,11 +277,11 @@ final class ControllerMonitor {
         for controller in controllers {
             controller.extendedGamepad?.valueChangedHandler = { [weak self, weak controller] gamepad, _ in
                 MainActor.assumeIsolated {
-                    guard let self, let controller, controllers.contains(where: { $0 === controller }) else { return }
+                    guard let self, let controller, self.controllers.contains(where: { $0 === controller }) else { return }
                     let input = PadInput(gamepad)
-                    if activeController !== controller {
+                    if self.activeController !== controller {
                         guard input.isActive else { return }
-                        selectController(controller)
+                        self.selectController(controller)
                     }
                     self.input = input
                     if input.isActive { self.tested = true }

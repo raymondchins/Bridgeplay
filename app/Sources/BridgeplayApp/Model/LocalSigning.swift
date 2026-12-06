@@ -81,6 +81,10 @@ enum LocalSigning {
             return (status, (result as? Data).flatMap { String(data: $0, encoding: .utf8) })
         }
 
+        private static func needsAuthorization(_ status: OSStatus) -> Bool {
+            status == errSecAuthFailed || status == errSecInteractionNotAllowed
+        }
+
         private static func savingFailure(_ status: OSStatus) -> StepFailure {
             AppLog.note("signing: saving the keychain password failed (\(status))")
             return StepFailure(step: step, detail: String(localized: "macOS did not add the certificate to your keychain."))
@@ -108,11 +112,11 @@ enum LocalSigning {
                 if let legacy { return legacy }
                 guard interactive else { return nil }
 
-                if currentStatus == errSecAuthFailed {
+                if needsAuthorization(currentStatus) {
                     let (_, password) = read(currentAccount)
                     if let password { return password }
                 }
-                if legacyStatus == errSecAuthFailed {
+                if needsAuthorization(legacyStatus) {
                     let (_, password) = read(legacyAccount)
                     if let password, ownTeamID() != nil, currentStatus == errSecItemNotFound {
                         // Keep the old item available to older builds if the new write fails.

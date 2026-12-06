@@ -210,11 +210,6 @@ enum SteamInstaller {
                 try patchRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners), bridge)
             }
 
-            if patching {
-                report(.copyingDylib)
-                try install(payload.dylib, at: dylib)
-            }
-
             report(.installingSignatures)
             report(.installingOverlayShim)
             for file in files where file.destination != dylib {
@@ -238,27 +233,24 @@ enum SteamInstaller {
                 report(.settingInsert)
                 backedUp = try backUpPlist(plist, into: backups)
 
-                let priorPlist = try? Data(contentsOf: plist)
                 let priorRequirement = designatedRequirement(of: app)
-                do {
+                let contents = app.appending(path: "Contents")
+                let executable = contents.appending(path: "MacOS/steam_osx")
+                let mainExecutable = Bundle(url: app)?.executableURL ?? executable
+                var signedPaths = [plist, dylib, executable, contents.appending(path: "_CodeSignature"),
+                                   contents.appending(path: "CodeResources")]
+                if mainExecutable.standardizedFileURL != executable.standardizedFileURL {
+                    signedPaths.append(mainExecutable)
+                }
+                try withSigningRollback(signedPaths, steamClosed: steamClosed) {
+                    report(.copyingDylib)
+                    try install(payload.dylib, at: dylib)
                     try setInsert(at: plist, to: dylib)
 
                     report(.signing)
                     try sign(dylib, identity: identity, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
-                    try sign(app.appending(path: "Contents/MacOS/steam_osx"), identity: identity,
-                             allowAdHoc: allowAdHoc, steamClosed: steamClosed)
+                    try sign(executable, identity: identity, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
                     try sign(app, identity: identity, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
-                } catch {
-                    do {
-                        try revertPlist(priorPlist, at: plist, app: app, steamClosed: steamClosed) {
-                            try sign($0, identity: identity, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
-                        }
-                    } catch let revertFailure {
-                        AppLog.note("install: putting the plist back failed: \(revertFailure.localizedDescription)")
-                        throw revertFailed(error, revertFailure)
-                    }
-                    recordSignature(designatedRequirement(of: app))
-                    throw error
                 }
                 let requirement = designatedRequirement(of: app)
                 recordSignature(requirement)
@@ -530,30 +522,68 @@ enum SteamInstaller {
             retryable: own?.retryable == true)
     }
 
-    // Throws when either half fails: a plist that still declares the insert, or a bundle
-    // whose seal no longer matches it, is a Steam that does not start. Tried again after a
-    // pause first, since what made signing fail (Steam's updater still writing, #1931) can
-    // refuse this write for a moment too.
-    static func revertPlist(
-        _ bytes: Data?, at plist: URL, app: URL,
+    static func withSigningRollback(
+        _ paths: [URL], steamClosed: () -> Bool,
+        temporaryRoot: URL = FileManager.default.temporaryDirectory,
+        _ patch: () throws -> Void
+    ) throws {
+        let files = FileManager.default
+        let work = temporaryRoot.appending(path: "bridgeplay-steam-backup-\(UUID())")
+        try files.createDirectory(at: work, withIntermediateDirectories: false,
+                                  attributes: [.posixPermissions: 0o700])
+        defer { try? files.removeItem(at: work) }
+
+        let originals = try paths.enumerated().map { index, url -> (url: URL, saved: URL?, directory: Bool) in
+            let saved = work.appending(path: String(index))
+            let metadata: [FileAttributeKey: Any]
+            do {
+                metadata = try files.attributesOfItem(atPath: url.path)
+            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return (url, nil, false)
+            }
+            try files.copyItem(at: url, to: saved)
+            return (url, saved, metadata[.type] as? FileAttributeType == .typeDirectory)
+        }
+        guard steamClosed() else { throw ClientStarted() }
+        do {
+            try patch()
+        } catch {
+            do {
+                try restoreSigningFiles(steamClosed: steamClosed) {
+                    for (url, saved, directory) in originals {
+                        try WriteRefused.catching(url) {
+                            if !directory, let saved {
+                                try atomicReplace(url, from: saved, step: step)
+                            } else {
+                                do { try files.removeItem(at: url) }
+                                catch let error as CocoaError where error.code == .fileNoSuchFile {}
+                                if let saved { try files.copyItem(at: saved, to: url) }
+                            }
+                        }
+                    }
+                }
+            } catch let revertFailure {
+                AppLog.note("install: restoring Steam's original signature failed: \(revertFailure.localizedDescription)")
+                throw revertFailed(error, revertFailure)
+            }
+            throw error
+        }
+    }
+
+    // Steam's updater can briefly hold the files that made signing fail (#1931).
+    static func restoreSigningFiles(
         attempts: Int = 3,
         pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
-        steamClosed: () -> Bool = steamStaysClosed,
-        resign: (URL) throws -> Void = { try adHocSign($0) }
+        steamClosed: () -> Bool,
+        restore: () throws -> Void
     ) throws {
-        guard let bytes else { return }
-        // Signing may have stopped because Steam opened; re-signing a running Steam can get
-        // it killed, so it is left as it is and reported.
         guard steamClosed() else { throw ClientStarted() }
         for attempt in 1... {
             do {
-                // Atomic like the write being undone: a read-only plist can be replaced but
-                // not opened, so a plain write fails every time.
-                try WriteRefused.catching(plist) { try bytes.write(to: plist, options: .atomic) }
-                try resign(app)
+                try restore()
                 return
             } catch where attempt < attempts {
-                AppLog.note("install: putting the plist back failed (try \(attempt)): \(error.localizedDescription)")
+                AppLog.note("install: restoring Steam files failed (try \(attempt)): \(error.localizedDescription)")
                 pause(retryPause * Double(attempt))
                 guard steamClosed() else { throw error }
             }
@@ -619,7 +649,9 @@ enum SteamInstaller {
                      steamClosed: () -> Bool = steamStaysClosed) throws {
         guard identity != nil || allowAdHoc else { throw LocalSigning.unattendedRefusal() }
         try sign(url, identity: identity?.hash ?? "-", keychain: identity?.keychain,
-                 step: step, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
+                 step: step, allowAdHoc: allowAdHoc,
+                 codesign: { try Shell.run("/usr/bin/codesign", $0, timeout: allowAdHoc ? nil : .seconds(30)) },
+                 steamClosed: steamClosed)
     }
 
     typealias Codesign = ([String]) throws -> CommandResult

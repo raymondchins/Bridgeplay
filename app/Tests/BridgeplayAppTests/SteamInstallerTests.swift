@@ -419,69 +419,64 @@ struct SteamInstallerTests {
         #expect(!FileManager.default.fileExists(atPath: fixture.deployedVersion.path))
     }
 
-    // Both halves used to be try?, so a Steam left with the insert reported nothing.
-    @Test("Putting the plist back reports a write it could not make")
-    func revertReportsItsOwnFailure() throws {
+    @Test("A failed patch restores Steam's original signed files")
+    func signingRollbackRestoresFiles() throws {
         let work = try scratchDirectory("install")
         defer { try? FileManager.default.removeItem(at: work) }
-        let missing = work.appending(path: "gone/Steam.app")
+        let plist = work.appending(path: "Info.plist")
+        let executable = work.appending(path: "steam_osx")
+        let dylib = work.appending(path: "notproton.dylib")
+        let signature = work.appending(path: "_CodeSignature")
+        let resources = signature.appending(path: "CodeResources")
+        let old = Data("old".utf8)
+        let new = Data("new".utf8)
+        try FileManager.default.createDirectory(at: signature, withIntermediateDirectories: false)
+        for url in [plist, executable, resources] { try old.write(to: url) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: plist.path)
 
-        #expect(throws: (any Error).self) {
-            try SteamInstaller.revertPlist(Data("plist".utf8), at: missing.appending(path: "Contents/Info.plist"), app: missing,
-                                           pause: { _ in }, steamClosed: { true })
+        struct PatchFailed: Error {}
+        #expect(throws: PatchFailed.self) {
+            try SteamInstaller.withSigningRollback([plist, executable, dylib, signature], steamClosed: { true },
+                                                    temporaryRoot: work) {
+                for url in [plist, executable, resources, dylib] { try new.write(to: url, options: .atomic) }
+                throw PatchFailed()
+            }
         }
-        #expect(throws: Never.self) {
-            try SteamInstaller.revertPlist(nil, at: missing.appending(path: "Contents/Info.plist"), app: missing)
+        for url in [plist, executable, resources] {
+            #expect(try Data(contentsOf: url) == old)
         }
+        #expect(!FileManager.default.fileExists(atPath: dylib.path))
+        #expect(try FileManager.default.attributesOfItem(atPath: plist.path)[.posixPermissions] as? Int == 0o444)
     }
 
-    @Test("Putting the plist back is tried again before it is reported")
+    @Test("A Steam rollback retries and surfaces persistent failures")
     func revertRetries() throws {
-        let work = try scratchDirectory("install")
-        defer { try? FileManager.default.removeItem(at: work) }
-        let app = work.appending(path: "Steam.app")
-        let plist = app.appending(path: "Contents/Info.plist")
-        var pauses: [TimeInterval] = []
-        var signed = 0
-
-        // The folder is back by the second try, as when Steam's updater finished writing.
-        try SteamInstaller.revertPlist(Data("plist".utf8), at: plist, app: app, pause: {
-            pauses.append($0)
-            try? FileManager.default.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
-        }, steamClosed: { true }, resign: { _ in signed += 1 })
-        #expect(try Data(contentsOf: plist) == Data("plist".utf8))
-        #expect(pauses.count == 1)
-        #expect(signed == 1)
-
-        // A write that keeps failing is reported after the last try, not retried forever.
+        struct RestoreFailed: Error {}
         var tries = 0
-        #expect(throws: (any Error).self) {
-            try SteamInstaller.revertPlist(Data("plist".utf8), at: plist, app: app, pause: { _ in }, steamClosed: { true },
-                                           resign: { _ in tries += 1; throw StepFailure(step: "s", detail: "d") })
+        var pauses: [TimeInterval] = []
+        try SteamInstaller.restoreSigningFiles(pause: { pauses.append($0) }, steamClosed: { true }) {
+            tries += 1
+            if tries == 1 { throw RestoreFailed() }
+        }
+        #expect(tries == 2)
+        #expect(pauses.count == 1)
+
+        tries = 0
+        #expect(throws: RestoreFailed.self) {
+            try SteamInstaller.restoreSigningFiles(pause: { _ in }, steamClosed: { true }) {
+                tries += 1
+                throw RestoreFailed()
+            }
         }
         #expect(tries == 3)
 
-        // Steam opened (signing stopped for it): its bundle is left as it is.
         tries = 0
         #expect(throws: SteamInstaller.ClientStarted.self) {
-            try SteamInstaller.revertPlist(Data("plist".utf8), at: plist, app: app, pause: { _ in }, steamClosed: { false },
-                                           resign: { _ in tries += 1; throw StepFailure(step: "s", detail: "d") })
+            try SteamInstaller.restoreSigningFiles(pause: { _ in }, steamClosed: { false }) {
+                tries += 1
+            }
         }
         #expect(tries == 0)
-    }
-
-    @Test("A read-only plist can still be put back")
-    func revertReplacesReadOnlyPlist() throws {
-        let work = try scratchDirectory("install")
-        defer { try? FileManager.default.removeItem(at: work) }
-        let app = work.appending(path: "Steam.app")
-        let plist = app.appending(path: "Contents/Info.plist")
-        try FileManager.default.createDirectory(at: plist.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try Data("changed".utf8).write(to: plist)
-        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: plist.path(percentEncoded: false))
-
-        try SteamInstaller.revertPlist(Data("plist".utf8), at: plist, app: app, pause: { _ in }, steamClosed: { true }, resign: { _ in })
-        #expect(try Data(contentsOf: plist) == Data("plist".utf8))
     }
 
     @Test("A revert that also failed names the install step once")
