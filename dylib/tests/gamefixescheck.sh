@@ -2605,7 +2605,7 @@ printf 'dxmt dxgi\n' > "$sw/dxmt.dll"
 printf 'stock dxgi\n' > "$sw/stock.dll"
 dxmt_sum=$(/usr/bin/shasum -a 256 < "$sw/dxmt.dll" | cut -d ' ' -f 1)
 sw_reset() {
-	rm -rf "$sw/sys"
+	rm -rf "${sw:?}/sys"
 	mkdir "$sw/sys"
 	printf '%s\n' "${1:-player dxgi}" > "$sw/sys/dxgi.dll"
 }
