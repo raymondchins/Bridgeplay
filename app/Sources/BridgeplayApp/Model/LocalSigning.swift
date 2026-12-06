@@ -51,7 +51,7 @@ enum LocalSigning {
     // The private keychain's password, kept in the login keychain.
     struct Secrets: Sendable {
         var save: @Sendable (String) throws -> Void
-        var load: @Sendable () throws -> String?
+        var load: @Sendable (_ unlock: (String) -> Bool) throws -> Bool
         var delete: @Sendable () -> Void
 
         static let service = "com.bridgeplay.local-signing"
@@ -107,24 +107,38 @@ enum LocalSigning {
                     throw savingFailure(status)
                 }
             },
-            load: {
+            load: { unlock in
                 let interactive = promptsAllowed()
                 allowPrompts(false)
                 let (currentStatus, current) = read(currentAccount)
-                let (legacyStatus, legacy) = current == nil ? read(legacyAccount) : (errSecSuccess, nil)
+                let (legacyStatus, legacy) = read(legacyAccount)
                 allowPrompts(interactive)
-                if let current { return current }
-                if interactive, legacy == nil, needsAuthorization(currentStatus) {
-                    let (_, password) = read(currentAccount)
-                    if let password { return password }
+
+                func useLegacy(_ password: String) throws -> Bool {
+                    guard unlock(password) else { return false }
+                    if interactive, ownTeamID() != nil {
+                        let added = add(password, account: currentAccount)
+                        if added == errSecDuplicateItem {
+                            let updated = SecItemUpdate(query(currentAccount) as CFDictionary,
+                                                        [kSecValueData as String: Data(password.utf8)] as CFDictionary)
+                            guard updated == errSecSuccess else { throw savingFailure(updated) }
+                        } else if added != errSecSuccess {
+                            throw savingFailure(added)
+                        }
+                    }
+                    return true
                 }
-                let password = legacy ?? (interactive && needsAuthorization(legacyStatus) ? read(legacyAccount).1 : nil)
-                if let password, interactive, currentStatus == errSecItemNotFound, ownTeamID() != nil {
-                    // Keep the old item available to older builds if the new write fails.
-                    let added = add(password, account: currentAccount)
-                    guard added == errSecSuccess else { throw savingFailure(added) }
+
+                if let current, unlock(current) { return true }
+                if let legacy, try useLegacy(legacy) { return true }
+                guard interactive else { return false }
+                if needsAuthorization(currentStatus), let password = read(currentAccount).1, unlock(password) {
+                    return true
                 }
-                return password
+                if needsAuthorization(legacyStatus), let password = read(legacyAccount).1 {
+                    return try useLegacy(password)
+                }
+                return false
             },
             delete: {
                 SecItemDelete(query(currentAccount) as CFDictionary)
@@ -328,19 +342,22 @@ enum LocalSigning {
             return try body(identity)
         }
         var keychain: SecKeychain?
-        guard SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain, let password = try secrets.load() else {
-            AppLog.note("signing: Bridgeplay's keychain or its password is missing")
-            return try withoutIdentity(promptsAllowed: interactive, body)
-        }
-        let bytes = Array(password.utf8)
-        let status = SecKeychainUnlock(keychain, UInt32(bytes.count), bytes, true)
-        var state: SecKeychainStatus = 0
-        guard status == errSecSuccess, SecKeychainGetStatus(keychain, &state) == errSecSuccess,
-              state & UInt32(kSecUnlockStateStatus) != 0 else {
-            AppLog.note("signing: unlocking Bridgeplay's keychain failed (\(status))")
+        guard SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain else {
+            AppLog.note("signing: Bridgeplay's keychain is missing")
             return try withoutIdentity(promptsAllowed: interactive, body)
         }
         defer { SecKeychainLock(keychain) }
+        let unlocked = try secrets.load { password in
+            let bytes = Array(password.utf8)
+            var state: SecKeychainStatus = 0
+            return SecKeychainUnlock(keychain, UInt32(bytes.count), bytes, true) == errSecSuccess
+                && SecKeychainGetStatus(keychain, &state) == errSecSuccess
+                && state & UInt32(kSecUnlockStateStatus) != 0
+        }
+        guard unlocked else {
+            AppLog.note("signing: no readable password unlocked Bridgeplay's keychain")
+            return try withoutIdentity(promptsAllowed: interactive, body)
+        }
         return try body(identity)
     }
 

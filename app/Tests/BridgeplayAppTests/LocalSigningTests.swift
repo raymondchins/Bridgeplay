@@ -76,7 +76,7 @@ struct LocalSigningTests {
         var value: String? { lock.withLock { stored } }
         var secrets: LocalSigning.Secrets {
             LocalSigning.Secrets(save: { value in self.lock.withLock { self.stored = value } },
-                                 load: { self.lock.withLock { self.stored } },
+                                 load: { unlock in self.lock.withLock { self.stored }.map(unlock) ?? false },
                                  delete: { self.lock.withLock { self.stored = nil } })
         }
     }
@@ -122,7 +122,7 @@ struct LocalSigningTests {
     func missingPasswordFallsBack() throws {
         let identity = LocalSigning.Identity(hash: "E9B6B93497770DB40F9E30E511810EC68B9D4D93",
                                              keychain: URL(filePath: "/nonexistent/k.keychain-db"))
-        let nothing = LocalSigning.Secrets(save: { _ in }, load: { nil }, delete: {})
+        let nothing = LocalSigning.Secrets(save: { _ in }, load: { _ in false }, delete: {})
         #expect(try LocalSigning.unlocked(identity, secrets: nothing, promptsAllowed: { true }) { $0 } == nil)
         let login = LocalSigning.Identity(hash: identity.hash, keychain: nil)
         #expect(try LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { true }) { $0 } == login)
@@ -133,7 +133,7 @@ struct LocalSigningTests {
     @Test("With prompts off, an identity that can't be used stops the run instead of signing ad hoc")
     func unattendedRefusesAdHoc() throws {
         let hash = "E9B6B93497770DB40F9E30E511810EC68B9D4D93"
-        let nothing = LocalSigning.Secrets(save: { _ in }, load: { nil }, delete: {})
+        let nothing = LocalSigning.Secrets(save: { _ in }, load: { _ in false }, delete: {})
         let missing = LocalSigning.Identity(hash: hash, keychain: URL(filePath: "/nonexistent/k.keychain-db"))
         var ran = false
         #expect(throws: StepFailure.self) {

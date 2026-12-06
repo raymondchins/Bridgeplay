@@ -109,7 +109,7 @@ enum SteamInstaller {
         unattended: Bool = false,
         steamClosed: () -> Bool = steamStaysClosed,
         register: BundleRegistrar = { SteamBundle.register($0) },
-        resetInputAccess: () -> [String] = resetInputAccess,
+        resetInputAccess: ([String]) -> [String] = resetInputAccess,
         onInputReset: ([String]) -> Void = { _ in },
         // Tests pass { nil }: the real identity's keychain asks the user for each new test build.
         signingIdentity: () -> LocalSigning.Identity? = SteamInstaller.signingIdentity,
@@ -267,8 +267,9 @@ enum SteamInstaller {
                             try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
                         }
                         _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
-                        if let requirement = designatedRequirement(of: candidate), requirement != priorRequirement {
-                            account.pending.insert(requirement)
+                        let requirement = try requiredDesignatedRequirement(of: candidate)
+                        if requirement != priorRequirement {
+                            account.pending[requirement] = Set(inputAccessServices)
                             signingState[signingKey] = account
                             try atomicReplace(signingStateFile, with: JSONEncoder().encode(signingState), step: step)
                         }
@@ -280,15 +281,18 @@ enum SteamInstaller {
 
             if let requirement = designatedRequirement(of: app) {
                 recordSignature(requirement)
-                let changed = account.observed.map { $0 != requirement } ?? false
-                if changed || account.pending.contains(requirement) {
-                    account.pending.insert(requirement)
+                // A deployed account upgrading from before the journal may hold an old grant.
+                let changed = account.observed.map { $0 != requirement } ?? existingAccount
+                let pending = account.pending[requirement] ?? (changed ? Set(inputAccessServices) : [])
+                if !pending.isEmpty {
+                    account.observed = requirement
+                    account.pending[requirement] = pending
                     signingState[signingKey] = account
                     try atomicReplace(signingStateFile, with: JSONEncoder().encode(signingState), step: step)
-                    let failed = resetInputAccess()
+                    let failed = resetInputAccess(inputAccessServices.filter(pending.contains))
                     failedInputResets = failed
                     onInputReset(failed)
-                    if failed.isEmpty { account.pending.remove(requirement) }
+                    account.pending[requirement] = failed.isEmpty ? nil : Set(failed)
                 }
                 account.observed = requirement
                 if signingState[signingKey] != account {
@@ -550,7 +554,19 @@ enum SteamInstaller {
 
     private struct InputSigningState: Codable, Equatable {
         var observed: String?
-        var pending: Set<String> = []
+        var pending: [String: Set<String>] = [:]
+
+        init() {}
+
+        init(from decoder: any Decoder) throws {
+            let fields = try decoder.container(keyedBy: CodingKeys.self)
+            observed = try fields.decodeIfPresent(String.self, forKey: .observed)
+            if let old = try? fields.decode(Set<String>.self, forKey: .pending) {
+                pending = Dictionary(uniqueKeysWithValues: old.map { ($0, Set(inputAccessServices)) })
+            } else {
+                pending = try fields.decode([String: Set<String>].self, forKey: .pending)
+            }
+        }
     }
 
     private static func inputSigningStateFile(in support: URL) -> URL {
@@ -559,13 +575,13 @@ enum SteamInstaller {
 
     // The caller holds the installation lock while performing and recording the manual reset.
     static func acknowledgeInputReset(app: URL = SupportPaths.Steam.app, support: URL = SupportPaths.support) throws {
-        guard let requirement = designatedRequirement(of: app) else { return }
         let key = app.resolvingSymlinksInPath().path
         let file = inputSigningStateFile(in: support)
         var signingState = try readInputSigningState(at: file)
         guard var account = signingState[key] else { return }
+        let requirement = try requiredDesignatedRequirement(of: app)
         account.observed = requirement
-        account.pending.remove(requirement)
+        account.pending.removeValue(forKey: requirement)
         if signingState[key] != account {
             signingState[key] = account
             try atomicReplace(file, with: JSONEncoder().encode(signingState), step: step)
@@ -613,7 +629,10 @@ enum SteamInstaller {
             throw StepFailure(step: step, detail: String(localized: "Steam contains a signing path outside its application bundle. Repair or reinstall Steam before trying again."))
         }
         try signCandidate(candidate)
-        guard try bundleFingerprint(app) == original, steamClosed() else { throw ClientStarted() }
+        guard try bundleFingerprint(app) == original else {
+            throw StepFailure(step: step, detail: String(localized: "Steam’s bundle changed while Bridgeplay was preparing the update."), retryable: true)
+        }
+        guard steamClosed() else { throw ClientStarted() }
 
         // An owner without parent-folder write access can still publish the signed Contents.
         let live = publishBundle ? app : app.appending(path: "Contents")
@@ -756,6 +775,13 @@ enum SteamInstaller {
         }
     }
 
+    private static func requiredDesignatedRequirement(of url: URL) throws -> String {
+        guard let requirement = designatedRequirement(of: url) else {
+            throw StepFailure(step: step, detail: String(localized: "Could not read Steam’s signing requirement."), retryable: true)
+        }
+        return requirement
+    }
+
     static func designatedRequirement(of url: URL) -> String? {
         guard let result = try? Shell.run("/usr/bin/codesign", ["-d", "-r-", url.path(percentEncoded: false)])
         else { return nil }
@@ -794,20 +820,20 @@ enum SteamInstaller {
     static let inputAccessServices = ["Accessibility", "PostEvent", "ListenEvent"]
 
     // Returns what macOS refused to reset, so the Status page can say so.
-    static func resetInputAccess() -> [String] {
-        let failed = failedInputAccessResets()
+    static func resetInputAccess(_ services: [String]) -> [String] {
+        let failed = failedInputAccessResets(services)
         for service in failed {
             AppLog.note("install: could not reset \(service) for Steam")
         }
         return failed
     }
 
-    static func failedInputAccessResets() -> [String] {
-        let failed = inputAccessServices.filter { service in
+    static func failedInputAccessResets(_ services: [String] = inputAccessServices) -> [String] {
+        let failed = services.filter { service in
             let result = try? Shell.run("/usr/bin/tccutil", ["reset", service, "com.valvesoftware.steam"])
             return result?.succeeded != true
         }
-        if !failed.contains("ListenEvent") { ControllerSetup.clearAccess() }
+        if services.contains("ListenEvent"), !failed.contains("ListenEvent") { ControllerSetup.clearAccess() }
         return failed
     }
 

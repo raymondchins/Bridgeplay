@@ -6830,6 +6830,28 @@
         }
       }
     },
+    "Could not read Steam’s signing requirement." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile leggere il requisito di firma di Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось прочитать требование к подписи Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法读取 Steam 的签名要求。"
+          }
+        }
+      }
+    },
     "Could not remove prefix template %@: %@ Refresh to retry." : {
       "localizations" : {
         "it" : {
@@ -20527,6 +20549,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Steam 的更新移除了 Bridgeplay，因此 Windows 游戏无法启动。"
+          }
+        }
+      }
+    },
+    "Steam’s bundle changed while Bridgeplay was preparing the update." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il bundle di Steam è cambiato mentre Bridgeplay preparava l’aggiornamento."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Пакет Steam изменился, пока Bridgeplay готовил обновление."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay 准备更新时，Steam 应用程序包发生了变化。"
           }
         }
       }

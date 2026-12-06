@@ -150,7 +150,7 @@ struct SteamInstallerTests {
             // The scratch bundle is not the Steam that may be open on this Mac.
             steamClosed: { true },
             register: register ?? { calls.register($0) },
-            resetInputAccess: { calls.resetInputAccess(); return refusedResets },
+            resetInputAccess: { services in calls.resetInputAccess(); return refusedResets.filter(services.contains) },
             onInputReset: onInputReset,
             // Ad hoc, as on a Mac without the identity: this one's keychain stays out of tests.
             signingIdentity: { nil },
@@ -498,19 +498,19 @@ struct SteamInstallerTests {
         let requirement = try #require(SteamInstaller.designatedRequirement(of: fixture.app))
         let state = fixture.support.appending(path: "steam-input-signing-state.json")
         let app = fixture.app.resolvingSymlinksInPath().path
-        struct SigningState: Codable { let observed: String; let pending: Set<String> }
-        try JSONEncoder().encode([app: SigningState(observed: requirement, pending: [requirement, "unpublished candidate"])])
+        struct SigningState: Codable { let observed: String; let pending: [String: Set<String>] }
+        try JSONEncoder().encode([app: SigningState(observed: requirement, pending: [requirement: ["Accessibility"], "unpublished candidate": ["ListenEvent"]])])
             .write(to: state)
         let calls = Calls()
 
-        _ = try install(fixture, calls: calls, refusedResets: ["ListenEvent"])
+        _ = try install(fixture, calls: calls, refusedResets: ["Accessibility", "ListenEvent"])
         let waiting = try JSONDecoder().decode([String: SigningState].self, from: Data(contentsOf: state))
-        #expect(waiting[app]?.pending == [requirement, "unpublished candidate"])
+        #expect(waiting[app]?.pending == [requirement: ["Accessibility"], "unpublished candidate": ["ListenEvent"]])
 
         _ = try install(fixture, calls: calls)
         let finished = try JSONDecoder().decode([String: SigningState].self, from: Data(contentsOf: state))
         #expect(calls.inputAccessResets == 2)
-        #expect(finished[app]?.pending == ["unpublished candidate"])
+        #expect(finished[app]?.pending == ["unpublished candidate": ["ListenEvent"]])
 
         try JSONEncoder().encode(waiting).write(to: state)
         try SteamInstaller.acknowledgeInputReset(app: fixture.app, support: fixture.support)
@@ -524,7 +524,7 @@ struct SteamInstallerTests {
         defer { try? FileManager.default.removeItem(at: work) }
         let fixture = try await self.fixture(into: work)
         let changed = fixture.app.appending(path: "Contents/other-resource")
-        #expect(throws: SteamInstaller.ClientStarted.self) {
+        #expect(throws: StepFailure.self) {
             try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { _ in
                 try Data("changed".utf8).write(to: changed)
             }
