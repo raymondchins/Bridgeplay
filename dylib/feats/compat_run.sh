@@ -1877,11 +1877,13 @@ hwgl_shim_settle() {
     rm -f "$1/opengl32.dll.bridgeplay-orig" 2>> "$log" || return 1
     graphics_log "hwgl-shim: finished putting the opengl32.dll in $1 back"
   fi
-  # Only ever a copy of the shim, possibly cut short.
-  for left in "$1"/opengl32.dll.bridgeplay-new.*; do
+  # Only ever a copy of the shim, possibly cut short. The names end in a launch's process ID.
+  for left in "$1"/opengl32.dll.bridgeplay-new.[0-9]*; do
+    case "${left##*.}" in *[!0-9]*) continue ;; esac
     [ ! -f "$left" ] || [ -L "$left" ] || rm -f "$left" 2>> "$log" || return 1
   done
-  for left in "$1"/opengl32.dll.bridgeplay-old.*; do
+  for left in "$1"/opengl32.dll.bridgeplay-old.[0-9]*; do
+    case "${left##*.}" in *[!0-9]*) continue ;; esac
     [ -e "$left" ] || [ -L "$left" ] || continue
     left_status=0
     hwgl_shim_copy "$left" "$2" || left_status=$?
@@ -2050,7 +2052,11 @@ $hwgl_sum"; then
       hwgl_shim_unrecord
       return 1
     fi
-    if ! hwgl_shim_place "$held" "$saved"; then
+    # The file taken may have changed after it was hashed: record it before it is the backup.
+    moved_sum=$(/usr/bin/shasum -a 256 < "$held") || moved_sum=""
+    if [ -z "$moved_sum" ] || { [ "$moved_sum" != "$original_sum" ] && ! { original_sum=$moved_sum \
+        && hwgl_shim_write_record "$prior_hashes
+$hwgl_sum"; }; } || ! hwgl_shim_place "$held" "$saved"; then
       graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
       if hwgl_shim_place "$held" "$target"; then
         original_sum=""
@@ -2060,18 +2066,6 @@ $hwgl_sum"; then
         graphics_log "hwgl-shim: the opengl32.dll in $dir is kept as ${held##*/}"
       fi
       return 1
-    fi
-    # The file moved may have changed after it was hashed: record the one set aside.
-    moved_sum=$(/usr/bin/shasum -a 256 < "$saved") || moved_sum=""
-    if [ "$moved_sum" != "$original_sum" ]; then
-      original_sum=$moved_sum
-      if [ -z "$original_sum" ] || ! hwgl_shim_write_record "$prior_hashes
-$hwgl_sum"; then
-        graphics_log "hwgl-shim: could not record the opengl32.dll set aside in $dir"
-        hwgl_shim_place "$saved" "$target" || true
-        hwgl_shim_unrecord
-        return 1
-      fi
     fi
   fi
   new="$target.bridgeplay-new.$$"

@@ -1603,6 +1603,28 @@ hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 functions=$functions_saved
 is "a file put at the backup name meanwhile is never replaced" "MZ a mod|a wrapper of its own|no|" \
 	"$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(hwgl_overridden)|$(beside_dll | sed 's/opengl32.dll.bridgeplay-orig //')"
+hwgl_case
+printf 'mine\n' > "$exe_dir/opengl32.dll.bridgeplay-new.my-backup"
+printf 'mine too\n' > "$exe_dir/opengl32.dll.bridgeplay-old.1x"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a player's files named like Bridgeplay's leftovers are kept" "mine|mine too" \
+	"$(cat "$exe_dir/opengl32.dll.bridgeplay-new.my-backup" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll.bridgeplay-old.1x" 2>/dev/null)"
+# A mod changes opengl32.dll after it was hashed, and the launch is killed once it is the backup.
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+(functions="$functions
+$real_place
+mv() { case \"\$2\" in *.bridgeplay-old.*) printf 'a newer wrapper\\n' > \"\$1\" ;; esac; command mv \"\$@\"; }
+hwgl_shim_place() { real_hwgl_shim_place \"\$@\" || return; case \"\$2\" in *.bridgeplay-orig) perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$ ;; esac; }"
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe") > /dev/null 2>&1 || true
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a launch killed once the changed file is the backup leaves it to be put back" "a newer wrapper|no|no" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")|$(there "$(hwgl_record)")"
 
 hwgl_case
 printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
