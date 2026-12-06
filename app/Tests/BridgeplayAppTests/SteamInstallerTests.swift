@@ -723,6 +723,33 @@ struct SteamInstallerTests {
             .appending(path: "\(fixture.app.lastPathComponent)/Contents/updated-by-steam").path))
     }
 
+    @Test("A leftover whose journal can't be read is kept, not deleted")
+    func unreadableJournalKeepsLeftover() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let folder = fixture.app.deletingLastPathComponent()
+        let staging = folder.appending(path: BundlePublisher.stagingName(for: fixture.app.lastPathComponent))
+        try FileManager.default.createDirectory(at: staging.appending(path: fixture.app.lastPathComponent), withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: staging.appending(path: "journal.json"))
+
+        try BundlePublisher.removeStaleStaging(of: fixture.app, keepIn: fixture.support)
+
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.contains("-kept-") })
+    }
+
+    @Test("An ad hoc signature is recorded before the signed Steam is published")
+    func adHocRecordedBeforePublishing() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        var recorded: [String?] = []
+        _ = try install(fixture, recordSignature: { recorded.append($0) })
+        #expect(recorded.count >= 2, "the ad hoc requirement was only recorded after the exchange")
+        #expect(recorded.first??.contains("cdhash") == true)
+    }
+
     @Test("Each account stages under its own name")
     func stagingIsPerAccount() {
         #expect(BundlePublisher.stagingName(for: "Steam.app", uid: 501) != BundlePublisher.stagingName(for: "Steam.app", uid: 502))

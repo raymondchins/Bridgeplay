@@ -277,6 +277,9 @@ enum SteamInstaller {
                         }
                         _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
                         let requirement = try requiredDesignatedRequirement(of: candidate)
+                        // Recorded ahead of the exchange, so a crash right after it still
+                        // leaves the ad hoc warning; a publish that fails is corrected below.
+                        if !requirement.contains("certificate leaf") { recordSignature(requirement) }
                         if requirement != priorRequirement {
                             account.pending[requirement] = Set(inputAccessServices)
                             signingState[signingKey] = account

@@ -88,8 +88,15 @@ enum BundlePublisher {
             guard info.st_uid == getuid(), info.st_mode & S_IFMT == S_IFDIR else {
                 throw WriteRefused(path: work.path, remedy: .otherAccount)
             }
-            if let data = try? Data(contentsOf: work.appending(path: journalName)),
-               let journal = try? JSONDecoder().decode(Journal.self, from: data) {
+            let journalFile = work.appending(path: journalName)
+            var journalInfo = stat()
+            if fstatat(AT_FDCWD, journalFile.path, &journalInfo, AT_SYMLINK_NOFOLLOW) == 0 {
+                // A journal that can't be read can't vouch for what was displaced.
+                guard let data = try? Data(contentsOf: journalFile),
+                      let journal = try? JSONDecoder().decode(Journal.self, from: data) else {
+                    keepAside(work, in: keepIn)
+                    return
+                }
                 // The journal names the exchanged unit: the bundle, or its Contents.
                 let bundle = work.appending(path: bundle)
                 let unit = journal.original.keys.contains("Contents") ? bundle : bundle.appending(path: "Contents")
