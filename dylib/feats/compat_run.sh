@@ -1366,37 +1366,29 @@ stage_system_dxgi() (
     [ ! -L "$file" ] && { [ ! -e "$file" ] || [ -f "$file" ]; } || return 1
   done
 
+  stock="$backend_root/wine-stock/x86_64-windows/dxgi.dll"
+  [ -f "$stock" ] && [ ! -L "$stock" ] || stock="$CX_ROOT/lib/wine/x86_64-windows/dxgi.dll"
   owned=0
-  if [ -f "$dll" ]; then
-    if noted_dxgi_copy "$dll"; then
-      owned=1
-    else
-      for file in "$backend_root/wine-stock/x86_64-windows/dxgi.dll" \
-        "$backend_root/dxmt/x86_64-windows/dxgi.dll" "$backend_root/dxvk/x86_64-windows/dxgi.dll" \
-        "$CX_ROOT/lib/wine/x86_64-windows/dxgi.dll"; do
-        if [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$file" "$dll"; then
-          owned=1
-          break
-        fi
-      done
-    fi
+  if noted_dxgi_copy "$dll" || { [ -f "$stock" ] && [ ! -L "$stock" ] && cmp -s "$stock" "$dll"; }; then
+    owned=1
   fi
 
-  if [ "$backend" != dxmt ] || [ -z "$1" ]; then
-    if [ -f "$saved" ]; then
-      [ ! -e "$dll" ] || [ "$owned" = 1 ] || return 1
-      mv -f "$saved" "$dll" && rm -f "$receipt" || return 1
-      graphics_log "restored the original system32/dxgi.dll"
-    elif [ -n "$1" ]; then
-      [ ! -e "$dll" ] || [ "$owned" = 1 ] || return 1
-      stage_backend_file "$1" "$dll" || return 1
-    elif [ "$backend" != dxmt-builtin ]; then
-      restore_stock_dll x86_64-windows dxgi "$dll" || return 1
+  if [ "$backend" != dxmt ] && [ -f "$saved" ]; then
+    [ ! -e "$dll" ] || [ "$owned" = 1 ] || return 1
+    mv -f "$saved" "$dll" && rm -f "$receipt" || return 1
+    graphics_log "restored the original system32/dxgi.dll"
+    [ -z "$1" ] || return 2
+    return 0
+  fi
+  if [ -z "$1" ]; then
+    if [ "$owned" = 1 ] && [ -f "$stock" ] && [ ! -L "$stock" ]; then
+      stage_backend_file "$stock" "$dll" && rm -f "$receipt" || return 1
     fi
     return 0
   fi
 
   if [ -f "$dll" ] && [ "$owned" = 0 ]; then
+    [ "$backend" = dxmt ] || return 2
     [ ! -e "$saved" ] || return 1
     rm -f "$receipt" && mv -n "$dll" "$saved" && [ ! -e "$dll" ] || return 1
     graphics_log "saved the original system32/dxgi.dll as $saved"
@@ -1460,6 +1452,7 @@ activate_backend() {
     fi
   fi
   staging_failed=0
+  dxgi_builtin=0
   backend_warned=0
   backend_stamped=0
   if [ "${np_stamps_ready:-0}" = 1 ]; then
@@ -1483,11 +1476,20 @@ activate_backend() {
       if [ "$arch:$name" = x86_64-windows:dxgi ]; then
         dxgi_src=""
         case " $ships " in *" dxgi "*) dxgi_src="$backend_root/$backend/$arch/dxgi.dll" ;; esac
-        if ! stage_system_dxgi "$dxgi_src"; then
-          graphics_log "could not safely update system32/dxgi.dll, original and backup left in place"
-          backend_warned=1
-          [ -z "$dxgi_src" ] || staging_failed=1
-        fi
+        dxgi_status=0
+        stage_system_dxgi "$dxgi_src" || dxgi_status=$?
+        case "$dxgi_status" in
+          0) ;;
+          2)
+            # A DXVK package with DXGI can use Wine's builtin when a custom DLL is present.
+            dxgi_builtin=1
+            graphics_log "kept the custom system32/dxgi.dll, using builtin dxgi for $backend"
+            backend_warned=1 ;;
+          *)
+            graphics_log "could not safely update system32/dxgi.dll; check the DLL and backup"
+            backend_warned=1
+            [ -z "$dxgi_src" ] || staging_failed=1 ;;
+        esac
         continue
       fi
       case " $ships " in
@@ -1527,6 +1529,10 @@ activate_backend() {
   native=""
   builtin=""
   for name in $managed; do
+    if [ "$name:$dxgi_builtin" = dxgi:1 ]; then
+      builtin="${builtin:+$builtin,}dxgi"
+      continue
+    fi
     case " $shipped " in
       *" $name "*) native="${native:+$native,}$name" ;;
       *) builtin="${builtin:+$builtin,}$name" ;;
