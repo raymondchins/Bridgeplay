@@ -1252,9 +1252,18 @@ struct SteamInstallerTests {
         let record = DeploymentContent.record(beside: fixture.deployedVersion)
         let old = DeploymentContent.Build(version: "1.2.9", builtAt: 1, dylibHashes: ["stale"])
         try JSONEncoder().encode(old).write(to: record)
-        try Data("blocked".utf8).write(to: fixture.support.appending(path: "signatures"))
+        let plist = fixture.plist
 
-        #expect(throws: (any Error).self) { try install(fixture) }
+        // Fails after Steam was swapped: another writer changes the insert while registering.
+        #expect(throws: (any Error).self) {
+            try install(fixture, register: { _ in
+                guard var dict = SteamBundle.readInfoPlist(at: plist),
+                      var env = dict[SteamBundle.environmentKey] as? [String: Any] else { return }
+                env[SteamBundle.insertKey] = "/elsewhere.dylib"
+                dict[SteamBundle.environmentKey] = env
+                try? SteamBundle.writeInfoPlist(dict, at: plist)
+            })
+        }
 
         #expect(FileManager.default.fileExists(atPath: fixture.deployedDylib.path))
         let recorded = try #require(try DeploymentContent.readBuild(at: record))
