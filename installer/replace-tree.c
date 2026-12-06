@@ -12,6 +12,16 @@ int main(int argc, char **argv)
         if (renamex_np(argv[2], argv[3], RENAME_EXCL) == 0 ||
             (errno == EEXIST && strcmp(argv[1], "publish") == 0 && renamex_np(argv[2], argv[3], RENAME_SWAP) == 0))
             return 0;
+        if (errno == ENOTSUP && strcmp(argv[1], "publish") == 0) {
+            // No atomic exchange on this volume: move the old tree beside the source first.
+            // A retry publishes the source if we stop in between.
+            char previous[4096];
+            const char *slash = strrchr(argv[2], '/');
+            if (slash && snprintf(previous, sizeof previous, "%.*s/previous", (int)(slash - argv[2]), argv[2]) <
+                    (int)sizeof previous &&
+                renamex_np(argv[3], previous, RENAME_EXCL) == 0 && renamex_np(argv[2], argv[3], RENAME_EXCL) == 0)
+                return 0;
+        }
         perror("publish");
         return 1;
     }

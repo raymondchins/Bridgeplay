@@ -155,11 +155,23 @@ struct ComponentsPlacement {
         }
         let live = try directoryInode(target)
         if live == expected { return }
-        guard try directoryInode(payload) == expected else { throw InstallerError.invalidDestination }
-        let flags = live == nil ? RENAME_EXCL : RENAME_SWAP
-        guard renamex_np(payload.path, target.path, UInt32(flags)) == 0 else {
-            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        guard try directoryInode(payload) == expected else {
+            // The swap finished and Bridgeplay later imported another toolkit.
+            if live != nil, looksLikeToolkit(target) { return }
+            throw InstallerError.invalidDestination
         }
+        if live == nil { return try InstallerService.renameExclusive(payload, to: target) }
+        if renamex_np(payload.path, target.path, UInt32(RENAME_SWAP)) == 0 { return }
+        guard errno == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+        // No atomic exchange on this volume. A retry publishes the payload if we stop in between.
+        try InstallerService.renameExclusive(target, to: swap.appending(path: "previous"))
+        try InstallerService.renameExclusive(payload, to: target)
+    }
+
+    private static func looksLikeToolkit(_ url: URL) -> Bool {
+        let fm = FileManager.default
+        let license = (try? fm.attributesOfItem(atPath: url.appending(path: "License.rtf").path)[.size] as? NSNumber)?.intValue ?? 0
+        return license > 0 && fm.fileExists(atPath: url.appending(path: "external/D3DMetal.framework/D3DMetal").path)
     }
 
     private static func directoryInode(_ url: URL) throws -> UInt64? {

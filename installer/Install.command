@@ -101,7 +101,7 @@ check_app_path() {
 # shellcheck disable=SC2329 # called by the lock helper
 recover_app() {
     local target="$1" backup="${1%/*}/.Bridgeplay.app.previous"
-    local swap stage
+    local swap stage native
     swap="${1%/*}/.Bridgeplay.app.shell-swap-$(id -u)"
     stage="${1%/*}/.Bridgeplay.app.shell-prepare-$(id -u)"
     [ ! -L "$target" ] && [ ! -L "$swap" ] || return 1
@@ -113,6 +113,12 @@ recover_app() {
                 codesign --verify --strict --deep -R "$app_requirement" "$backup" &&
                 "$replace_helper" restore "$backup" "$target" || return 1
         fi
+    fi
+    # The native installer stopped before publishing its copy. Use it only if it verifies.
+    native="${1%/*}/.Bridgeplay.app.native-swap-$(id -u)/payload/Bridgeplay.app"
+    if [ ! -e "$target" ] && check_app_path "$native" && ! pgrep -qx BridgeplayApp &&
+        codesign --verify --strict --deep -R "$app_requirement" "$native" 2>/dev/null; then
+        "$replace_helper" restore "$native" "$target" || return 1
     fi
     clear_swap "$swap"
 }
@@ -199,6 +205,8 @@ finish_toolkit_swap() {
     if [ -e "$target" ] || [ -L "$target" ]; then
         live=$(toolkit_inode "$target") || return 1
         if [ "$live" = "$expected" ]; then return 0; fi
+        # The swap finished and Bridgeplay later imported another toolkit.
+        if [ "$(toolkit_inode "$swap/payload")" != "$expected" ]; then verify_toolkit "$target"; return; fi
     fi
     [ "$(toolkit_inode "$swap/payload")" = "$expected" ] &&
         verify_toolkit "$swap/payload" &&

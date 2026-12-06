@@ -69,6 +69,9 @@ struct NativeInstallerCoreSmoke {
         try testAppCrashes(root: root, hook: hook, release: release35, archive: archive35, key: key)
         try testToolkitCrashes(root: root, hook: hook)
         try testOrphanCopyLock(root: root)
+        try testUnverifiedBackupAside(release: release35, archive: archive35, root: root)
+        try testShellPayloadRecovery(root: root)
+        try testImportedToolkitAfterSwap(root: root)
         print("PASS all native installer core smoke checks")
     }
 
@@ -225,6 +228,72 @@ struct NativeInstallerCoreSmoke {
                         "interrupted post-commit cleanup does not request component setup")
             print("PASS native toolkit crash at \(point) and retry")
         }
+    }
+
+    private static func testUnverifiedBackupAside(release: InstallerRelease, archive: URL, root: URL) throws {
+        let fm = FileManager.default
+        let directory = root.appending(path: "unverified-backup")
+        let target = directory.appending(path: "Bridgeplay.app")
+        let backup = directory.appending(path: ".Bridgeplay.app.previous")
+        try writeSignedApp(at: target, version: "3.4.1", build: "34")
+        try writeSignedApp(at: backup, version: "3.3.0", build: "33")
+        // Only the live app meets the recovery signer, like a release over an older ad hoc backup.
+        let service = InstallerService(destination: target,
+                                       recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay" and info [CFBundleVersion] = "34""#,
+                                       ensureAppIsClosed: {})
+        try service.install(release: release, archive: archive)
+        try require(try installedBuild(at: target) == "35", "update proceeds past an unverified backup")
+        try require(try installedBuild(at: backup) == "34", "verified live app becomes the backup")
+        let kept = try fm.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".Bridgeplay.app.previous-") }
+        try require(kept.count == 1, "unverified backup is kept aside")
+        try require(try installedBuild(at: directory.appending(path: kept[0])) == "33", "kept backup is intact")
+        print("PASS native update keeps an unverified backup aside")
+    }
+
+    private static func testShellPayloadRecovery(root: URL) throws {
+        let fm = FileManager.default
+        let directory = root.appending(path: "shell-payload")
+        let target = directory.appending(path: "Bridgeplay.app")
+        let payload = directory.appending(path: ".Bridgeplay.app.shell-swap-\(geteuid())/payload")
+        let service = InstallerService(destination: target, recoveryRequirement: nil, ensureAppIsClosed: {})
+        try writeSignedApp(at: payload, version: "3.4.1", build: "34")
+        try Data("changed".utf8).write(to: payload.appending(path: "Contents/Resources-extra"))
+        try service.recoverIfNeeded()
+        try require(!fm.fileExists(atPath: target.path), "unverified shell payload is not published")
+        try fm.removeItem(at: payload)
+        try writeSignedApp(at: payload, version: "3.4.1", build: "34")
+        try service.recoverIfNeeded()
+        try require(try installedBuild(at: target) == "34", "verified shell payload is published")
+        print("PASS native recovery publishes a verified app the shell installer staged")
+    }
+
+    private static func testImportedToolkitAfterSwap(root: URL) throws {
+        let fm = FileManager.default
+        let directory = root.appending(path: "toolkit-imported")
+        let placement = placement(in: directory)
+        let support = placement.folders().support
+        let toolkit = support.appending(path: "gptk")
+        let swap = support.appending(path: ".gptk.swap")
+        for folder in [placement.source.appending(path: "cache"), placement.source.appending(path: "config"),
+                       toolkit.appending(path: "external/D3DMetal.framework"), swap.appending(path: "payload"),
+                       placement.applications.appending(path: "Steam.app")] {
+            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
+        }
+        try Data().write(to: placement.source.appending(path: "config/gamecontrollerdb.txt"))
+        // The swap finished, then Bridgeplay imported a toolkit: no inode matches the witness.
+        try Data("old".utf8).write(to: swap.appending(path: "payload/version"))
+        try Data("1".utf8).write(to: swap.appending(path: "incoming-inode"))
+        for file in ["License.rtf", "external/D3DMetal.framework/D3DMetal", "version"] {
+            try Data("imported".utf8).write(to: toolkit.appending(path: file))
+        }
+        let outcome = try InstallerComponents.place(placement, download: { _ in })
+        try require(outcome == .placed, "imported toolkit is reported as placed")
+        try require(try String(contentsOf: toolkit.appending(path: "version"), encoding: .utf8) == "imported",
+                    "imported toolkit stays live")
+        try require(!fm.fileExists(atPath: swap.path), "obsolete toolkit swap is retired")
+        try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
+                    "retry clears pending state")
+        print("PASS native retry keeps a toolkit imported after the swap")
     }
 
     private static func testAppcastValidation() throws {

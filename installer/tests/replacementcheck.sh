@@ -71,7 +71,20 @@ if run_locked "$support/.installer/components.lock" place_components; then exit 
 mv "$here/dylib-held" "$here/gptk/external/libd3dshared.dylib"
 printf 'PASS incomplete toolkit leaves the installed copy intact\n'
 
-rm -r "$support/.gptk.prepare"
+# The swap finished, then Bridgeplay imported a toolkit: no inode matches the witness.
+command mkdir -p "$support/.gptk.swap/payload"
+printf 'old\n' > "$support/.gptk.swap/payload/version"
+printf '1\n' > "$support/.gptk.swap/incoming-inode"
+printf 'imported\n' > "$target/version"
+mv "$here/gptk" "$here/gptk-unused"
+run_locked "$support/.installer/components.lock" place_components
+mv "$here/gptk-unused" "$here/gptk"
+grep -qx imported "$target/version"
+[ ! -e "$support/.gptk.swap" ]
+[ ! -e "$pending" ]
+printf 'PASS shell retry keeps a toolkit imported after the swap\n'
+
+rm -rf "$support/.gptk.prepare"
 command mkdir "$support/.gptk.prepare"
 # shellcheck disable=SC2329 # exported to the fixture shell
 mkdir() {
@@ -126,6 +139,19 @@ if run_locked "$root/applications/.Bridgeplay.app.install.lock" publish_app "$he
 fi
 grep -qx unknown "$target/Contents/user-file"
 printf 'PASS shell preserves a plist-less tree and asks the user to move it aside\n'
+rm -rf "$target"
+
+native="$root/applications/.Bridgeplay.app.native-swap-$(id -u)/payload/Bridgeplay.app"
+mkdir -p "$native/Contents"
+cp "$here/Bridgeplay.app/Contents/Info.plist" "$native/Contents"
+run_locked "$root/applications/.Bridgeplay.app.install.lock" recover_app "$target"
+[ ! -e "$target" ]
+rm -rf "$native"
+cp -R "$here/Bridgeplay.app" "$native"
+run_locked "$root/applications/.Bridgeplay.app.install.lock" recover_app "$target"
+codesign --verify --strict "$target"
+rm -rf "$target" "${native%/payload/*}"
+printf 'PASS shell recovery publishes a verified app the native installer staged\n'
 
 # A copy process dies after creating a partial payload. Retry must still see Steam as absent.
 export steam_requirement="$app_requirement"

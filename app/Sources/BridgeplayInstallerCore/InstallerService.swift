@@ -78,7 +78,8 @@ public struct InstallerService: Sendable {
         let stage = Self.stageURL(in: parent)
         let live = try Self.pathExistsWithoutSymlink(target)
         guard try Self.pathExistsWithoutSymlink(swap) || Self.pathExistsWithoutSymlink(stage) ||
-                  (!live && Self.pathExistsWithoutSymlink(backup)) else { return }
+                  (!live && (Self.pathExistsWithoutSymlink(backup) ||
+                             Self.pathExistsWithoutSymlink(Self.shellPayloadURL(in: parent)))) else { return }
 
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
@@ -121,6 +122,11 @@ public struct InstallerService: Sendable {
             }
             try Self.clearSwap(swap)
         }
+        let shellPayload = Self.shellPayloadURL(in: target.deletingLastPathComponent())
+        if try !Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(shellPayload) {
+            // The shell installer stopped before publishing its copy. Use it only if it verifies.
+            try? restore(shellPayload, to: target)
+        }
     }
 
     /// Verify, stage and install a release archive. The prior app is restored if replacement fails.
@@ -153,7 +159,8 @@ public struct InstallerService: Sendable {
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
         if try !Self.pathExistsWithoutSymlink(target),
-           try Self.pathExistsWithoutSymlink(backup) || Self.pathExistsWithoutSymlink(swap) {
+           try Self.pathExistsWithoutSymlink(backup) || Self.pathExistsWithoutSymlink(swap) ||
+               Self.pathExistsWithoutSymlink(Self.shellPayloadURL(in: parent)) {
             try ensureAppIsClosed()
         }
         try recoverLocked(target: target, backup: backup, swap: swap)
@@ -176,7 +183,7 @@ public struct InstallerService: Sendable {
 
         try ensureAppIsClosed()
         let destinationExists = try Self.pathExistsWithoutSymlink(target)
-        let backupExists = try Self.pathExistsWithoutSymlink(backup)
+        var backupExists = try Self.pathExistsWithoutSymlink(backup)
 
         if destinationExists {
             let current = try Self.readBundle(at: target)
@@ -194,7 +201,11 @@ public struct InstallerService: Sendable {
             guard previous.identifier == Self.bundleIdentifier else {
                 throw InstallerError.invalidInstallation("A different app is occupying the saved recovery location.")
             }
-            try Self.verifyInstalledSignature(at: backup, requirement: recoveryRequirement)
+            if (try? Self.verifyInstalledSignature(at: backup, requirement: recoveryRequirement)) == nil {
+                // Older installers kept any valid build here, ad hoc ones too. Keep it, outside recovery.
+                try Self.renameExclusive(backup, to: parent.appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)"))
+                backupExists = false
+            }
         }
 
         do {
@@ -245,6 +256,10 @@ public struct InstallerService: Sendable {
 
     private static func swapURL(in parent: URL) -> URL {
         parent.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())")
+    }
+
+    private static func shellPayloadURL(in parent: URL) -> URL {
+        parent.appending(path: ".Bridgeplay.app.shell-swap-\(geteuid())/payload")
     }
 
     private static func stageURL(in parent: URL) -> URL {
