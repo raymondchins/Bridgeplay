@@ -13,6 +13,13 @@ struct NativeInstallerCoreSmoke {
             if CommandLine.arguments.count == 2 {
                 unsetenv("DYLD_INSERT_LIBRARIES")
                 try placement(in: URL(fileURLWithPath: CommandLine.arguments[1])).place()
+            } else if CommandLine.arguments.count == 4 {
+                unsetenv("DYLD_INSERT_LIBRARIES")
+                let destination = URL(fileURLWithPath: CommandLine.arguments[1])
+                let archive = URL(fileURLWithPath: CommandLine.arguments[2])
+                let key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(base64Encoded: CommandLine.arguments[3])!)
+                let release = try makeRelease(build: 35, version: "3.5.0", archive: archive, key: key)
+                try InstallerService(destination: destination, ensureAppIsClosed: {}).install(release: release, archive: archive)
             } else {
                 try run()
             }
@@ -26,7 +33,7 @@ struct NativeInstallerCoreSmoke {
         guard CommandLine.arguments.count == 3 else {
             throw SmokeFailure("Pass a temporary work directory and the crash hook.")
         }
-        let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true)
+        let root = URL(fileURLWithPath: CommandLine.arguments[1], isDirectory: true).resolvingSymlinksInPath()
         try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
 
         try testAppcastValidation()
@@ -56,8 +63,53 @@ struct NativeInstallerCoreSmoke {
         try testDanglingSymlink(root: root)
 
         print("PASS isolated fresh install, update detection, user-data preservation, backup recovery, rollback, lock, and destination checks")
-        try testToolkitCrashes(root: root, hook: CommandLine.arguments[2])
+        let hook = CommandLine.arguments[2]
+        try testAppCrashes(root: root, hook: hook, release: release35, archive: archive35, key: key)
+        try testToolkitCrashes(root: root, hook: hook)
         print("PASS all native installer core smoke checks")
+    }
+
+    private static func crash(_ args: [String], hook: String, point: String, target: URL) throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        child.arguments = args
+        child.environment = ProcessInfo.processInfo.environment.merging([
+            "DYLD_INSERT_LIBRARIES": hook,
+            "BRIDGEPLAY_TEST_SWAP_POINT": point,
+            "BRIDGEPLAY_TEST_SWAP_TARGET": target.path,
+        ]) { _, new in new }
+        try child.run()
+        child.waitUntilExit()
+        try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
+                    "child reached \(point) crash checkpoint for \(target.lastPathComponent)")
+    }
+
+    private static func testAppCrashes(root: URL, hook: String, release: InstallerRelease, archive: URL,
+                                       key: Curve25519.Signing.PrivateKey) throws {
+        let fm = FileManager.default
+        for step in ["register", "retire", "backup", "publish"] {
+            for point in ["before", "after"] {
+                let directory = root.appending(path: "app-\(step)-\(point)")
+                let target = directory.appending(path: "Bridgeplay.app")
+                let backup = directory.appending(path: ".Bridgeplay.app.previous")
+                let swap = directory.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())")
+                try writeSignedApp(at: target, version: "3.4.1", build: "34")
+                try writeSignedApp(at: backup, version: "3.3.0", build: "33")
+                let checkpoint = ["register": swap, "retire": swap.appending(path: "previous"),
+                                  "backup": backup, "publish": target][step]!
+                try crash([target.path, archive.path, key.rawRepresentation.base64EncodedString()],
+                          hook: hook, point: point, target: checkpoint)
+                let service = InstallerService(destination: target, ensureAppIsClosed: {})
+                try service.recoverIfNeeded()
+                let committed = step == "publish" && point == "after"
+                try require(try installedBuild(at: target) == (committed ? "35" : "34"), "recovered live build")
+                try require(try installedBuild(at: backup) == (committed ? "34" : "33"), "recovered previous build")
+                try require(!fm.fileExists(atPath: swap.path), "recovery cleared tracked stage")
+                if !committed { try service.install(release: release, archive: archive) }
+                try require(try service.state(for: release).isCurrent, "retry finished app replacement")
+                print("PASS native app crash \(point) \(step) and retry")
+            }
+        }
     }
 
     private static func placement(in root: URL) -> ComponentsPlacement {
@@ -73,7 +125,7 @@ struct NativeInstallerCoreSmoke {
         let fm = FileManager.default
         for point in ["before", "after"] {
             let directory = root.appending(path: "toolkit-\(point)")
-            let placement = placement(in: directory)
+            var placement = placement(in: directory)
             let support = placement.folders().support
             let toolkit = support.appending(path: "gptk")
             let source = placement.source
@@ -87,26 +139,18 @@ struct NativeInstallerCoreSmoke {
             try Data("new".utf8).write(to: source.appending(path: "gptk/version"))
             try Data().write(to: source.appending(path: "config/gamecontrollerdb.txt"))
 
-            let child = Process()
-            child.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
-            child.arguments = [directory.path]
-            child.environment = ProcessInfo.processInfo.environment.merging([
-                "DYLD_INSERT_LIBRARIES": hook,
-                "BRIDGEPLAY_TEST_SWAP_POINT": point,
-                "BRIDGEPLAY_TEST_SWAP_TARGET": toolkit.path,
-            ]) { _, new in new }
-            try child.run()
-            child.waitUntilExit()
-            try require(child.terminationReason == .uncaughtSignal && child.terminationStatus == SIGKILL,
-                        "toolkit child reached crash checkpoint")
+            try crash([directory.path], hook: hook, point: point, target: toolkit)
             let expected = point == "before" ? "old" : "new"
             try require(try String(contentsOf: version, encoding: .utf8) == expected, "toolkit remains complete")
             try require(InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "interrupted components still needed with Steam and toolkit present")
+            if point == "after" { placement.placesToolkit = false }
             try placement.place()
             try require(try String(contentsOf: version, encoding: .utf8) == "new", "toolkit retry finished")
             try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "successful retry clears pending state")
+            try require(!fm.fileExists(atPath: support.appending(path: ".gptk.swap").path),
+                        "retry cleared tracked toolkit stage")
             print("PASS native toolkit crash \(point) publication and retry")
         }
     }

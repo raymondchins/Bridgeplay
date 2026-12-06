@@ -47,8 +47,13 @@ struct ComponentsPlacement {
         let lock = try InstallLock(parent: state, name: "components.lock")
         defer { lock.release() }
         let pending = support.appending(path: Self.pendingPath)
-        if !placesToolkit, fm.fileExists(atPath: pending.path) {
-            throw InstallerError.componentsFailure("The interrupted toolkit installation needs a new toolkit copy.")
+        let wasPending = fm.fileExists(atPath: pending.path)
+        if wasPending, !placesToolkit {
+            var toolkit = stat()
+            guard lstat(support.appending(path: "gptk").path, &toolkit) == 0,
+                  (toolkit.st_mode & S_IFMT) == S_IFDIR else {
+                throw InstallerError.componentsFailure("The interrupted toolkit installation needs a new toolkit copy.")
+            }
         }
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
             status(Self.steamStatus)
@@ -64,30 +69,10 @@ struct ComponentsPlacement {
         }
 
         // Copied beside the old one first, so a failed copy leaves the working toolkit alone.
-        var toolkitStage: URL?
+        let toolkitSwap = support.appending(path: ".gptk.swap")
         if placesToolkit {
             try fail("The Game Porting Toolkit could not be copied.") {
-                let target = support.appending(path: "gptk")
-                let stage = support.appending(path: ".BridgeplayStage.\(UUID().uuidString)")
-                try fm.createDirectory(at: stage, withIntermediateDirectories: false,
-                                       attributes: [.posixPermissions: 0o700])
-                let payload = stage.appending(path: "payload")
-                do {
-                    try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "gptk").path, payload.path])
-                    try Data().write(to: pending, options: .atomic)
-                    var old = stat()
-                    if lstat(target.path, &old) == 0, (old.st_mode & S_IFMT) != S_IFDIR {
-                        throw InstallerError.invalidDestination
-                    }
-                    guard renamex_np(payload.path, target.path, UInt32(RENAME_EXCL)) == 0 ||
-                          (errno == EEXIST && renamex_np(payload.path, target.path, UInt32(RENAME_SWAP)) == 0) else {
-                        throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                    }
-                } catch {
-                    if InstallerService.canDiscardTree(stage) { try? fm.removeItem(at: stage) }
-                    throw error
-                }
-                toolkitStage = stage
+                try replaceToolkit(in: support, swap: toolkitSwap, pending: pending)
             }
         }
         // Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are
@@ -128,9 +113,42 @@ struct ComponentsPlacement {
             }
         }
         resetSetupAssistant()
-        if let toolkitStage {
+        if placesToolkit || wasPending {
+            try InstallerService.clearSwap(toolkitSwap)
             try fm.removeItem(at: pending)
-            if InstallerService.canDiscardTree(toolkitStage) { try? fm.removeItem(at: toolkitStage) }
+        }
+    }
+
+    private func replaceToolkit(in support: URL, swap: URL, pending: URL) throws {
+        let fm = FileManager.default
+        let target = support.appending(path: "gptk")
+        var old = stat()
+        if lstat(target.path, &old) == 0, (old.st_mode & S_IFMT) != S_IFDIR {
+            throw InstallerError.invalidDestination
+        }
+        try InstallerService.clearSwap(swap)
+
+        // A killed ditto may keep writing here. Only a finished copy is registered for recovery.
+        let stage = support.appending(path: ".gptk-preparing-\(UUID().uuidString)")
+        try fm.createDirectory(at: stage, withIntermediateDirectories: false,
+                               attributes: [.posixPermissions: 0o700])
+        defer { try? InstallerService.clearSwap(stage) }
+        let payload = stage.appending(path: "payload")
+        try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "gptk").path, payload.path])
+
+        let isRetry = fm.fileExists(atPath: pending.path)
+        try Data().write(to: pending, options: .atomic)
+        do {
+            try InstallerService.renameExclusive(stage, to: swap)
+            let incoming = swap.appending(path: "payload")
+            if renamex_np(incoming.path, target.path, UInt32(RENAME_EXCL)) != 0 {
+                guard errno == EEXIST, renamex_np(incoming.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
+                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                }
+            }
+        } catch {
+            if !isRetry { try? fm.removeItem(at: pending) }
+            throw error
         }
     }
 

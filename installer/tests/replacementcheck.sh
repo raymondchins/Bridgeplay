@@ -35,12 +35,14 @@ for point in before after; do
     if [ "$point" = after ]; then expected=new; fi
     [ "$(cat "$target/version")" = "$expected" ]
     if [ "$point" = after ]; then
-        grep -qx old "$support"/.BridgeplayStage.*/payload/version
+        grep -qx old "$support/.gptk.swap/payload/version"
+        mv "$here/gptk" "$here/gptk-unused"
     fi
 
     run_locked "$support/.installer/components.lock" place_components
     [ "$(cat "$target/version")" = new ]
     [ ! -e "$pending" ]
+    [ ! -e "$support/.gptk.swap" ]
     printf 'PASS shell toolkit crash %s publication and retry\n' "$point"
 done
 
@@ -62,6 +64,15 @@ for point in before after; do
     fi
     run_locked "$root/applications/.Bridgeplay.app.install.lock" publish_app "$here/Bridgeplay.app" "$target"
     codesign --verify --strict "$target"
+    [ ! -e "$root/applications/.Bridgeplay.app.shell-swap-$(id -u)" ]
     rm -rf "$target"
     printf 'PASS shell app crash %s publication and retry over an incomplete app\n' "$point"
 done
+
+mkdir -p "$target/Contents"
+printf 'unknown\n' > "$target/Contents/user-file"
+if run_locked "$root/applications/.Bridgeplay.app.install.lock" publish_app "$here/Bridgeplay.app" "$target"; then
+    exit 1
+fi
+grep -qx unknown "$target/Contents/user-file"
+printf 'PASS shell preserves a plist-less tree and asks the user to move it aside\n'
