@@ -263,9 +263,12 @@ enum SteamInstaller {
                 do {
                     try replaceWithSignedBundle(app, steamClosed: steamClosed, swapSupported: swapSupported) { candidate in
                         let stagedDylib = SupportPaths.Steam.deployedDylib(inBundle: candidate)
+                        let stagedPlist = SupportPaths.Steam.infoPlist(inBundle: candidate)
+                        // Checked again on the clone: the preflight read can be stale by now.
+                        try assertInsertIsDeployedOrAbsent(at: stagedPlist, dylib: dylib)
                         report(.copyingDylib)
                         try install(payload.dylib, at: stagedDylib)
-                        try setInsert(at: SupportPaths.Steam.infoPlist(inBundle: candidate), to: dylib)
+                        try setInsert(at: stagedPlist, to: dylib)
 
                         report(.signing)
                         let executable = candidate.appending(path: "Contents/MacOS/steam_osx")

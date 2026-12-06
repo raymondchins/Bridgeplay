@@ -375,6 +375,22 @@ struct SteamInstallerTests {
         )
     }
 
+    @Test("An insert another tool adds after preflight is still refused, on the staged copy")
+    func refusesForeignInsertAddedAfterPreflight() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let foreign = "/Applications/Steam.app/Contents/MacOS/somethingelse.dylib"
+
+        #expect(throws: SteamInstaller.ForeignInsert.self) {
+            try install(fixture, stopClient: { _, _ in
+                try SteamInstaller.setInsert(at: fixture.plist, to: URL(filePath: foreign))
+                return false
+            })
+        }
+        #expect(SteamBundle.currentInsert(at: fixture.plist) == foreign, "the foreign insert was replaced")
+    }
+
     @Test("Installing over an existing install is allowed and refreshes it")
     func reinstallIsAllowed() async throws {
         let work = try scratchDirectory("install")
@@ -553,6 +569,76 @@ struct SteamInstallerTests {
         #expect(SteamBundle.currentInsert(at: fixture.plist) == nil, "the signed candidate stayed in place")
         #expect(!FileManager.default.fileExists(atPath: fixture.app.deletingLastPathComponent()
             .appending(path: BundlePublisher.stagingName(for: fixture.app.lastPathComponent)).path))
+    }
+
+    @Test("A permission change made while the copy is signed sends Steam back as it was")
+    func modeChangePreventsPublishing() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let executable = fixture.app.appending(path: "Contents/MacOS/steam_osx")
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { candidate in
+                try Data("new".utf8).write(to: candidate.appending(path: "Contents/Resources/bridgeplay-publish-test"))
+                try FileManager.default.setAttributes([.posixPermissions: 0o700], ofItemAtPath: executable.path)
+            }
+        }
+        let mode = try FileManager.default.attributesOfItem(atPath: executable.path)[.posixPermissions] as? Int
+        #expect(mode == 0o700)
+        #expect(!FileManager.default.fileExists(atPath: fixture.app.appending(path: "Contents/Resources/bridgeplay-publish-test").path))
+    }
+
+    @Test("A Steam that changed and then started is kept beside it, not deleted")
+    func changedSteamIsKeptWhenItCannotGoBack() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let changed = fixture.app.appending(path: "Contents/updated-by-steam")
+        var checks = 0
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { checks += 1; return checks < 3 }) { _ in
+                try Data("update".utf8).write(to: changed)
+            }
+        }
+        let folder = fixture.app.deletingLastPathComponent()
+        let kept = try FileManager.default.contentsOfDirectory(atPath: folder.path).filter { $0.contains("-kept-") }
+        #expect(kept.count == 1)
+        let keptUpdate = folder.appending(path: kept.first ?? "none").appending(path: fixture.app.lastPathComponent)
+            .appending(path: "Contents/updated-by-steam")
+        #expect(try String(contentsOf: keptUpdate, encoding: .utf8) == "update")
+    }
+
+    @Test("A crash after the exchange leaves a staging folder the next run clears or keeps by its journal")
+    func staleStagingFollowsTheJournal() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let folder = fixture.app.deletingLastPathComponent()
+        let staging = folder.appending(path: BundlePublisher.stagingName(for: fixture.app.lastPathComponent))
+        let staged = staging.appending(path: fixture.app.lastPathComponent)
+        struct Journal: Encodable { let original: [String: String]; let candidate: [String: String] }
+
+        // The displaced bundle matches the journal: an ordinary leftover, removed.
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: fixture.app, to: staged)
+        let print = try BundlePublisher.fingerprint(staged)
+        try JSONEncoder().encode(Journal(original: print, candidate: [:])).write(to: staging.appending(path: "journal.json"))
+        try BundlePublisher.removeStaleStaging(of: fixture.app)
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
+
+        // It matches neither: a Steam that changed meanwhile, moved aside and kept.
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: fixture.app, to: staged)
+        try Data("update".utf8).write(to: staged.appending(path: "Contents/updated-by-steam"))
+        try JSONEncoder().encode(Journal(original: print, candidate: [:])).write(to: staging.appending(path: "journal.json"))
+        try BundlePublisher.removeStaleStaging(of: fixture.app)
+        #expect(!FileManager.default.fileExists(atPath: staging.path))
+        #expect(try FileManager.default.contentsOfDirectory(atPath: folder.path).contains { $0.contains("-kept-") })
+    }
+
+    @Test("Each account stages under its own name")
+    func stagingIsPerAccount() {
+        #expect(BundlePublisher.stagingName(for: "Steam.app", uid: 501) != BundlePublisher.stagingName(for: "Steam.app", uid: 502))
     }
 
     @Test("A volume without directory exchange is refused before Steam is copied or signed")
