@@ -127,7 +127,6 @@ enum SteamInstaller {
         let installationLock = holdingInstallationLock
             ? nil : try DeploymentContent.acquireInstallationLock(in: lockFolder, steamFolder: app.deletingLastPathComponent())
         defer { installationLock?.release() }
-        try recoverInterruptedPublication(app, steamClosed: steamClosed)
         try assertBundleIsPresent(app)
         try assertInsertIsDeployedOrAbsent(at: plist, dylib: dylib)
         guard let dylibHashes = try MachOBuild.hashesIgnoringSignature(of: payload.dylib) else {
@@ -245,6 +244,7 @@ enum SteamInstaller {
 
             var backedUp = false
             var failedInputResets: [String]?
+            let pendingReset = support.appending(path: "pending-steam-input-reset.json")
             if patching {
                 report(.settingInsert)
                 backedUp = try backUpPlist(plist, into: backups)
@@ -263,20 +263,28 @@ enum SteamInstaller {
                             try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
                         }
                         _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
+                        if let requirement = designatedRequirement(of: candidate), requirement != priorRequirement {
+                            let reset = PendingInputReset(app: app.standardizedFileURL.path, requirement: requirement)
+                            try atomicReplace(pendingReset, with: JSONEncoder().encode(reset), step: step)
+                        }
                     }
                 } catch is ClientStarted {
                     throw StepFailure(step: step, detail: String(localized: "Close Steam before continuing."))
                 }
+                recordSignature(designatedRequirement(of: app))
+            }
+
+            if let reset = try readPendingInputReset(at: pendingReset),
+               reset.app == app.standardizedFileURL.path {
                 let requirement = designatedRequirement(of: app)
-                recordSignature(requirement)
-                // macOS keys Steam's input access to the designated requirement. Ad hoc that is the
-                // cdhash, which every new dylib changes; signed with the local identity it is the
-                // certificate, so the approval survives updates and is only cleared on a change.
-                if requirement != priorRequirement {
+                if requirement == reset.requirement {
+                    recordSignature(requirement)
                     let failed = resetInputAccess()
                     failedInputResets = failed
-                    // Told now: the reset stays done even if the install throws below.
                     onInputReset(failed)
+                }
+                if requirement != nil {
+                    try FileManager.default.removeItem(at: pendingReset)
                 }
             }
 
@@ -531,6 +539,19 @@ enum SteamInstaller {
             retryable: own?.retryable == true)
     }
 
+    private struct PendingInputReset: Codable {
+        let app: String
+        let requirement: String
+    }
+
+    private static func readPendingInputReset(at file: URL) throws -> PendingInputReset? {
+        do {
+            return try JSONDecoder().decode(PendingInputReset.self, from: Data(contentsOf: file))
+        } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+            return nil
+        }
+    }
+
     static func replaceWithSignedBundle(
         _ app: URL, steamClosed: () -> Bool,
         _ signCandidate: (URL) throws -> Void
@@ -571,65 +592,10 @@ enum SteamInstaller {
         let staged = publishBundle ? candidate : candidate.appending(path: "Contents")
         if renamex_np(staged.path, live.path, UInt32(RENAME_SWAP)) == 0 { return }
         let swapError = errno
-        guard swapError == ENOTSUP || swapError == EINVAL else {
-            throw WriteRefused(path: live.path, errno: swapError)
+        if swapError == ENOTSUP || swapError == EINVAL {
+            throw StepFailure(step: step, detail: String(localized: "Steam is on a volume that cannot safely replace its signed bundle. Move Steam to a volume that supports atomic directory exchange."))
         }
-
-        // The recovery location survives a crash between the two renames.
-        let recovery = signingRecoveryFolder(for: live)
-        let saved = recovery.appending(path: "original")
-        guard steamClosed() else { throw ClientStarted() }
-        try WriteRefused.catching(live) {
-            try files.createDirectory(at: recovery, withIntermediateDirectories: false,
-                                      attributes: [.posixPermissions: 0o700])
-        }
-        var keepOriginal = false
-        defer { if !keepOriginal { try? files.removeItem(at: recovery) } }
-        try Data(live.path.utf8).write(to: recovery.appending(path: "target"))
-        guard steamClosed() else { throw ClientStarted() }
-        try WriteRefused.catching(live) { try files.moveItem(at: live, to: saved) }
-        do {
-            try WriteRefused.catching(live) { try files.moveItem(at: staged, to: live) }
-        } catch {
-            do {
-                try WriteRefused.catching(live) { try files.moveItem(at: saved, to: live) }
-            } catch let revertFailure {
-                keepOriginal = true
-                AppLog.note("install: Steam's original files were kept at \(saved.path)")
-                throw revertFailed(error, revertFailure)
-            }
-            throw error
-        }
-    }
-
-    static func signingRecoveryFolder(for live: URL) -> URL {
-        live.deletingLastPathComponent().appending(path: ".bridgeplay-signing-original-\(live.lastPathComponent)")
-    }
-
-    static func recoverInterruptedPublication(_ app: URL, steamClosed: () -> Bool) throws {
-        let files = FileManager.default
-        let app = app.resolvingSymlinksInPath()
-        for live in [app, app.appending(path: "Contents")] {
-            let recovery = signingRecoveryFolder(for: live)
-            guard let attributes = try? files.attributesOfItem(atPath: recovery.path),
-                  attributes[.type] as? FileAttributeType == .typeDirectory,
-                  (attributes[.ownerAccountID] as? NSNumber)?.uint32Value == getuid(),
-                  (try? String(contentsOf: recovery.appending(path: "target"), encoding: .utf8)) == live.path
-            else { continue }
-            guard steamClosed() else { throw ClientStarted() }
-            let saved = recovery.appending(path: "original")
-            if files.fileExists(atPath: saved.path) {
-                if files.fileExists(atPath: live.path) {
-                    guard sealIsIntact(app) else {
-                        AppLog.note("install: a previous Steam bundle is saved at \(saved.path)")
-                        throw StepFailure(step: step, detail: String(localized: "Steam could not be fully restored. Please run Repair Steam again."))
-                    }
-                } else {
-                    try WriteRefused.catching(live) { try files.moveItem(at: saved, to: live) }
-                }
-            }
-            try files.removeItem(at: recovery)
-        }
+        throw WriteRefused(path: live.path, errno: swapError)
     }
 
     private static func bundleFingerprint(_ app: URL) throws -> [String: String] {

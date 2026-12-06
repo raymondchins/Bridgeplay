@@ -19733,6 +19733,28 @@
         }
       }
     },
+    "Steam is on a volume that cannot safely replace its signed bundle. Move Steam to a volume that supports atomic directory exchange." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam si trova su un volume che non consente di sostituire in sicurezza il bundle firmato. Sposta Steam su un volume che supporta lo scambio atomico delle directory."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam находится на томе, где нельзя безопасно заменить подписанный пакет. Перенесите Steam на том с поддержкой атомарного обмена каталогов."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 所在的宗卷无法安全替换已签名的应用程序包。请将 Steam 移到支持原子目录交换的宗卷。"
+          }
+        }
+      }
+    },
     "Steam is on but the controller still doesn't work?" : {
       "localizations" : {
         "it" : {

@@ -489,20 +489,22 @@ struct SteamInstallerTests {
         #expect(verified.succeeded, "\(verified.stderr)")
     }
 
-    @Test("An interrupted signing publish restores the original on the next run")
-    func interruptedPublishRecovery() async throws {
+    @Test("An account-only install completes a reset interrupted after signing")
+    func pendingInputResetCompletesOnRetry() async throws {
         let work = try scratchDirectory("install")
         defer { try? FileManager.default.removeItem(at: work) }
         let fixture = try await self.fixture(into: work)
-        let recovery = SteamInstaller.signingRecoveryFolder(for: fixture.app)
-        try FileManager.default.createDirectory(at: recovery, withIntermediateDirectories: false)
-        try Data(fixture.app.path.utf8).write(to: recovery.appending(path: "target"))
-        try FileManager.default.moveItem(at: fixture.app, to: recovery.appending(path: "original"))
+        _ = try install(fixture)
+        let requirement = try #require(SteamInstaller.designatedRequirement(of: fixture.app))
+        let pending = fixture.support.appending(path: "pending-steam-input-reset.json")
+        try JSONEncoder().encode(["app": fixture.app.standardizedFileURL.path, "requirement": requirement])
+            .write(to: pending)
+        let calls = Calls()
 
-        try SteamInstaller.recoverInterruptedPublication(fixture.app, steamClosed: { true })
+        _ = try install(fixture, calls: calls)
 
-        #expect(SteamInstaller.sealIsIntact(fixture.app))
-        #expect(!FileManager.default.fileExists(atPath: recovery.path))
+        #expect(calls.inputAccessResets == 1)
+        #expect(!FileManager.default.fileExists(atPath: pending.path))
     }
 
     @Test("Changes to another Steam resource invalidate the staged candidate")

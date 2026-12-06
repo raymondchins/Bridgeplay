@@ -329,7 +329,7 @@ final class SystemStatus {
         }
     }
 
-    func requestInstall(unattended: Bool = false) async {
+    func requestInstall(unattended: Bool = false, leaveClientRunning: Bool = false) async {
         guard canInstall else { return }
         checkingLicense = true
         defer { checkingLicense = false }
@@ -340,7 +340,7 @@ final class SystemStatus {
         ) {
             pendingConfirmation = question
         } else {
-            await installIntoSteam(unattended: unattended)
+            await installIntoSteam(unattended: unattended, leaveClientRunning: leaveClientRunning)
         }
     }
 
@@ -806,7 +806,7 @@ final class SystemStatus {
     // itself finished, so Setup carries on, but it shows as a failure until an install clears it.
     private(set) var sealWarning: String?
 
-    func installIntoSteam(unattended: Bool = false, holdBack: (Error) -> Bool = { _ in false }) async {
+    func installIntoSteam(unattended: Bool = false, leaveClientRunning: Bool = false, holdBack: (Error) -> Bool = { _ in false }) async {
         if let refusal = MigrationLaunch.shared.refusal {
             setFailure(refusal)
             AppLog.note("run refused: install waits for the 3.0 folder move")
@@ -814,12 +814,12 @@ final class SystemStatus {
         }
         sealWarning = nil
         var retry: (@MainActor () async -> Void)?
-        if !unattended { retry = { @MainActor in await self.installIntoSteam() } }
+        if !unattended { retry = { @MainActor in await self.installIntoSteam(leaveClientRunning: leaveClientRunning) } }
         await perform(from: InstallPhase.checkingPayload.label, holdBack: holdBack,
                       retryAfterStoppingLeftovers: retry) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            let stopClient = unattended ? SteamInstaller.leaveTheClient : SteamInstaller.stopTheClient
+            let stopClient = unattended || leaveClientRunning ? SteamInstaller.leaveTheClient : SteamInstaller.stopTheClient
             let result = try await Task.detached(priority: .userInitiated) {
                 // Only an install that changed Steam's signature tried a reset, so only it decides.
                 try SteamInstaller.run(holdingInstallationLock: true, stopClient: stopClient, unattended: unattended,
