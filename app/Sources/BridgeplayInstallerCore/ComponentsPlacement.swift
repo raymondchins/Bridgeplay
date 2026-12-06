@@ -49,12 +49,7 @@ struct ComponentsPlacement {
         defer { lock.release() }
         let pending = support.appending(path: Self.pendingPath)
         let toolkit = support.appending(path: "gptk")
-        let toolkitSwap = support.appending(path: ".gptk.swap")
-        let toolkitStage = support.appending(path: ".gptk.prepare")
-        let toolkitCleanup = support.appending(path: ".gptk.cleanup")
-        try InstallerService.clearSwap(toolkitCleanup)
-        let resumingToolkit = try InstallerService.pathExistsWithoutSymlink(toolkitSwap)
-        if placesToolkit || resumingToolkit { _ = try Self.directoryInode(toolkit) }
+        let txn = TreeReplacement.transaction(for: toolkit)
         try Data().write(to: pending, options: .atomic)
         // Before any copy, so a stop part way still shows the Setup Assistant on the next launch.
         resetSetupAssistant()
@@ -62,21 +57,14 @@ struct ComponentsPlacement {
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
-        status(placesToolkit || resumingToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
-        try InstallerService.clearSwap(toolkitStage)
-        if resumingToolkit {
-            try fail("The interrupted Game Porting Toolkit replacement could not be finished.") {
-                try Self.finishToolkitSwap(toolkitSwap, target: toolkit)
-                // A retry from a newer package still places its own toolkit below.
-                if placesToolkit {
-                    try InstallerService.renameExclusive(toolkitSwap, to: toolkitCleanup)
-                    try InstallerService.clearSwap(toolkitCleanup)
-                }
-            }
-        }
+        status(placesToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
+        // An interrupted replacement finishes, or is dropped when something replaced the toolkit since.
+        let resumed = try fail("The interrupted Game Porting Toolkit replacement could not be finished.") {
+            try TreeReplacement.recover(txn)
+        } == .committed
         if placesToolkit {
             try fail("The Game Porting Toolkit could not be copied.") {
-                try replaceToolkit(stage: toolkitStage, swap: toolkitSwap, target: toolkit, lock: lock)
+                try replaceToolkit(txn: txn, target: toolkit, lock: lock)
             }
         }
 
@@ -130,74 +118,16 @@ struct ComponentsPlacement {
                 try Self.put(shippedMappings, at: mappings, replacing: false)
             }
         }
-        if try InstallerService.pathExistsWithoutSymlink(toolkitSwap) {
-            try InstallerService.renameExclusive(toolkitSwap, to: toolkitCleanup)
-        }
         try fm.removeItem(at: pending)
-        try InstallerService.clearSwap(toolkitCleanup)
-        return placesToolkit || resumingToolkit
+        return placesToolkit || resumed
     }
 
-    private func replaceToolkit(stage: URL, swap: URL, target: URL, lock: InstallLock) throws {
-        let fm = FileManager.default
-        try fm.createDirectory(at: stage, withIntermediateDirectories: false,
-                               attributes: [.posixPermissions: 0o700])
-        defer { try? InstallerService.clearSwap(stage) }
-        let payload = stage.appending(path: "payload")
-        try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "gptk").path, payload.path],
+    private func replaceToolkit(txn: URL, target: URL, lock: InstallLock) throws {
+        try TreeReplacement.begin(txn)
+        defer { _ = try? TreeReplacement.recover(txn) }
+        try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "gptk").path, txn.appending(path: "new").path],
                                     input: lock.workerInput)
-        guard let inode = try Self.directoryInode(payload) else { throw InstallerError.invalidDestination }
-        try Data(String(inode).utf8).write(to: stage.appending(path: "incoming-inode"))
-        try InstallerService.renameExclusive(stage, to: swap)
-        try Self.finishToolkitSwap(swap, target: target)
-    }
-
-    private static func finishToolkitSwap(_ swap: URL, target: URL) throws {
-        let payload = swap.appending(path: "payload")
-        let witness = swap.appending(path: "incoming-inode")
-        guard try directoryInode(swap) != nil,
-              try InstallerService.pathExistsWithoutSymlink(witness),
-              let expected = try UInt64(String(contentsOf: witness, encoding: .utf8).trimmingCharacters(in: .newlines)) else {
-            throw InstallerError.invalidDestination
-        }
-        let live = try directoryInode(target)
-        if live == expected { return }
-        guard try directoryInode(payload) == expected else {
-            // The swap finished and Bridgeplay later imported another toolkit.
-            if live != nil, isPayloadRoot(target) { return }
-            throw InstallerError.invalidDestination
-        }
-        if live == nil { return try InstallerService.renameExclusive(payload, to: target) }
-        if renamex_np(payload.path, target.path, UInt32(RENAME_SWAP)) == 0 { return }
-        guard errno == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
-        // No atomic exchange on this volume. A retry publishes the payload if we stop in between.
-        try InstallerService.renameExclusive(target, to: swap.appending(path: "previous"))
-        try InstallerService.renameExclusive(payload, to: target)
-    }
-
-    /// The check Bridgeplay's own toolkit import makes (WinecxD3DMetal.isPayloadRoot). The licence is optional there.
-    private static func isPayloadRoot(_ url: URL) -> Bool {
-        let fm = FileManager.default
-        var isDirectory: ObjCBool = false
-        guard fm.fileExists(atPath: url.appending(path: "external/libd3dshared.dylib").path),
-              fm.fileExists(atPath: url.appending(path: "external/D3DMetal.framework").path, isDirectory: &isDirectory),
-              isDirectory.boolValue else { return false }
-        return ["d3d10", "d3d11", "d3d12", "dxgi"].allSatisfy { name in
-            guard let handle = try? FileHandle(forReadingFrom: url.appending(path: "wine/x86_64-windows/\(name).dll")) else { return false }
-            defer { try? handle.close() }
-            guard (try? handle.seek(toOffset: 64)) != nil else { return false }
-            return (try? handle.read(upToCount: 17)) == Data("Wine builtin DLL\0".utf8)
-        }
-    }
-
-    private static func directoryInode(_ url: URL) throws -> UInt64? {
-        var info = stat()
-        if lstat(url.path, &info) != 0 {
-            if errno == ENOENT { return nil }
-            throw InstallerError.invalidDestination
-        }
-        guard (info.st_mode & S_IFMT) == S_IFDIR else { throw InstallerError.invalidDestination }
-        return info.st_ino
+        try TreeReplacement.commit(txn, target: target.lastPathComponent)
     }
 
     // Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to

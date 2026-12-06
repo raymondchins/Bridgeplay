@@ -522,10 +522,10 @@ struct InstallerServiceTests {
         let oldInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
         let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {
             let stages = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-                .filter { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
-            guard let stagedApp = stages.first?.appending(path: "payload/Bridgeplay.app") else {
-                throw InstallerError.appValidation("The staged app fixture is missing.")
-            }
+                .filter { $0.lastPathComponent.hasPrefix(".Bridgeplay.app.replace-") }
+            // The gate also runs before staging; only the call after it finds the staged app.
+            guard let stagedApp = stages.first?.appending(path: "new"),
+                  FileManager.default.fileExists(atPath: stagedApp.path) else { return }
             try FileManager.default.removeItem(at: stagedApp)
         })
 

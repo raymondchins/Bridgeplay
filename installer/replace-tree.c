@@ -1,28 +1,292 @@
+// Bridgeplay's tree replacement for Install.command. TreeReplacement.swift is the same
+// protocol for the native installer, so either installer recovers the other's transaction.
+//
+//   replace-tree begin   T                      recover T, then create it (0700) for staging T/new
+//   replace-tree commit  T TARGET KEEP|-        journal, publish T/new at TARGET, discard T
+//   replace-tree recover T                      finish or drop T from its journal alone
+//   replace-tree restore FROM TO                exclusive rename that never replaces TO
+//   replace-tree lock    FILE COMMAND...        hold FILE's lock in COMMAND and its children
+//
+// T, TARGET and KEEP are siblings. TARGET and KEEP are names, not paths. The caller holds the
+// target's lock and verifies T/new before commit. See TreeReplacement.swift for the contract.
 #include <errno.h>
 #include <fcntl.h>
+#include <fts.h>
+#include <inttypes.h>
+#include <libgen.h>
+#include <limits.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
+enum { ABSENT = 0, FOUND = 1 };
+
+struct txn {
+    int parent, dir;
+    char parent_path[PATH_MAX], name[NAME_MAX + 1];
+};
+
+struct journal {
+    char target[NAME_MAX + 1], keep[NAME_MAX + 1];
+    uint64_t new_ino, old_ino;
+};
+
+static int fail(const char *what)
+{
+    fprintf(stderr, "replace-tree: %s: %s\n", what, errno ? strerror(errno) : "refused");
+    return -1;
+}
+
+static int valid_name(const char *name)
+{
+    return name[0] && strchr(name, '/') == NULL && strcmp(name, ".") != 0 && strcmp(name, "..") != 0 &&
+           strlen(name) <= NAME_MAX;
+}
+
+// FOUND with the inode of a real directory, ABSENT, or -1 for a link, a file or an error.
+static int dir_at(int dirfd, const char *name, uint64_t *ino)
+{
+    struct stat info;
+    if (fstatat(dirfd, name, &info, AT_SYMLINK_NOFOLLOW) != 0)
+        return errno == ENOENT ? ABSENT : fail(name);
+    if (!S_ISDIR(info.st_mode)) {
+        errno = 0;
+        return fail(name);
+    }
+    *ino = info.st_ino;
+    return FOUND;
+}
+
+static int open_txn(const char *path, struct txn *t)
+{
+    char copy[PATH_MAX], copy2[PATH_MAX];
+    if (strlen(path) >= sizeof copy) return fail(path);
+    strcpy(copy, path);
+    strcpy(copy2, path);
+    if (!realpath(dirname(copy), t->parent_path)) return fail(path);
+    strcpy(t->name, basename(copy2));
+    if (!valid_name(t->name)) { errno = 0; return fail(path); }
+    t->parent = open(t->parent_path, O_RDONLY | O_DIRECTORY);
+    t->dir = -1;
+    return t->parent < 0 ? fail(t->parent_path) : 0;
+}
+
+// Opens T without following a link. ABSENT, FOUND, or -1 when T is not this user's private folder.
+static int open_dir(struct txn *t)
+{
+    struct stat info;
+    if (fstatat(t->parent, t->name, &info, AT_SYMLINK_NOFOLLOW) != 0)
+        return errno == ENOENT ? ABSENT : fail(t->name);
+    errno = 0;
+    if (!S_ISDIR(info.st_mode) || info.st_uid != geteuid() || (info.st_mode & 077)) return fail(t->name);
+    t->dir = openat(t->parent, t->name, O_RDONLY | O_DIRECTORY | O_NOFOLLOW);
+    return t->dir < 0 ? fail(t->name) : FOUND;
+}
+
+static int sync_rename(int from_dir, const char *from, int to_dir, const char *to, unsigned flags)
+{
+    return renameatx_np(from_dir, from, to_dir, to, flags);
+}
+
+// Puts FROM at TO. Without RENAME_SWAP (HFS+), TO goes to ASIDE first; the journal finishes it.
+static int place(int from_dir, const char *from, int to_dir, const char *to, int aside_dir, const char *aside,
+                 int to_exists)
+{
+    if (!to_exists) return sync_rename(from_dir, from, to_dir, to, RENAME_EXCL);
+    if (sync_rename(from_dir, from, to_dir, to, RENAME_SWAP) == 0) return 0;
+    if (errno != ENOTSUP) return -1;
+    if (sync_rename(to_dir, to, aside_dir, aside, RENAME_EXCL) != 0) return -1;
+    return sync_rename(from_dir, from, to_dir, to, RENAME_EXCL);
+}
+
+static int read_journal(struct txn *t, struct journal *j)
+{
+    int fd = openat(t->dir, "journal", O_RDONLY | O_NOFOLLOW);
+    if (fd < 0) return errno == ENOENT ? ABSENT : fail("journal");
+    char buf[2048];
+    ssize_t n = read(fd, buf, sizeof buf - 1);
+    close(fd);
+    if (n <= 0) { errno = 0; return fail("journal"); }
+    buf[n] = 0;
+    if (sscanf(buf, "bridgeplay-replace 1\ntarget %255[^\n]\nkeep %255[^\n]\nnew %" SCNu64 "\nold %" SCNu64 "\n",
+               j->target, j->keep, &j->new_ino, &j->old_ino) != 4 ||
+        !valid_name(j->target) || (strcmp(j->keep, "-") != 0 && !valid_name(j->keep)) || j->new_ino == 0) {
+        errno = 0;
+        return fail("malformed journal");
+    }
+    return FOUND;
+}
+
+// Everything is this user's and every folder is writable, so it can all be removed.
+static int discardable(const char *path)
+{
+    char *paths[] = {(char *)path, NULL};
+    FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
+    if (!fts) return 0;
+    int ok = 1;
+    for (FTSENT *e; ok && (e = fts_read(fts));) {
+        if (e->fts_info == FTS_DP) continue;
+        if (e->fts_info == FTS_ERR || e->fts_info == FTS_DNR || e->fts_info == FTS_NS) ok = 0;
+        else if (e->fts_statp->st_uid != geteuid()) ok = 0;
+        else if (e->fts_info == FTS_D && access(e->fts_accpath, W_OK) != 0) ok = 0;
+    }
+    fts_close(fts);
+    return ok;
+}
+
+static int remove_tree(const char *path)
+{
+    char *paths[] = {(char *)path, NULL};
+    FTS *fts = fts_open(paths, FTS_PHYSICAL | FTS_NOCHDIR, NULL);
+    if (!fts) return -1;
+    int rc = 0;
+    for (FTSENT *e; (e = fts_read(fts));) {
+        if (e->fts_info == FTS_D) continue;
+        if ((e->fts_info == FTS_DP ? rmdir(e->fts_accpath) : unlink(e->fts_accpath)) != 0) rc = -1;
+    }
+    fts_close(fts);
+    return rc;
+}
+
+// The journal goes first, so a T left half-removed reads as unfinished staging next time.
+static int discard(struct txn *t)
+{
+    if (unlinkat(t->dir, "journal", 0) != 0 && errno != ENOENT) return fail("journal");
+    fsync(t->dir);
+    close(t->dir);
+    t->dir = -1;
+    char path[PATH_MAX];
+    snprintf(path, sizeof path, "%s/%s", t->parent_path, t->name);
+    if (discardable(path) && remove_tree(path) == 0) return 0;
+    // Someone else's files are inside. Keep them under a name nothing reads again.
+    char kept[NAME_MAX + 1];
+    snprintf(kept, sizeof kept, "%.200s.kept-%08x", t->name, arc4random());
+    return sync_rename(t->parent, t->name, t->parent, kept, RENAME_EXCL) == 0 ? 0 : fail("keep aside");
+}
+
+// Best effort: the target already holds the new tree, so a failure here only loses the backup.
+static void keep_old(struct txn *t, const struct journal *j)
+{
+    uint64_t ino = 0, kept = 0;
+    const char *source = NULL;
+    if (strcmp(j->keep, "-") == 0 || j->old_ino == 0) return;
+    int k = dir_at(t->parent, j->keep, &kept);
+    if (k < 0 || (k == FOUND && kept == j->old_ino)) return;
+    if (dir_at(t->dir, "new", &ino) == FOUND && ino == j->old_ino) source = "new";
+    else if (dir_at(t->dir, "old", &ino) == FOUND && ino == j->old_ino) source = "old";
+    if (!source || place(t->dir, source, t->parent, j->keep, t->dir, "older", k == FOUND) != 0)
+        fprintf(stderr, "replace-tree: the previous copy was not kept\n");
+}
+
+// Finishes a journaled transaction and discards T. Prints committed or abandoned.
+static int roll(struct txn *t, const struct journal *j)
+{
+    uint64_t live = 0, staged = 0, aside = 0;
+    int target = dir_at(t->parent, j->target, &live);
+    if (target < 0) return -1;
+    int has_new = dir_at(t->dir, "new", &staged) == FOUND && staged == j->new_ino;
+    int has_old = dir_at(t->dir, "old", &aside) == FOUND && aside == j->old_ino;
+    int committed = 0;
+    if (target == FOUND && live == j->new_ino) {
+        committed = 1;
+    } else if ((target == ABSENT && j->old_ino == 0) || (target == FOUND && live == j->old_ino)) {
+        if (has_new) {
+            if (place(t->dir, "new", t->parent, j->target, t->dir, "old", target == FOUND) != 0)
+                return fail(j->target);
+            committed = 1;
+        }
+    } else if (target == ABSENT) {
+        // Stopped between the two renames of the fallback.
+        if (has_new) {
+            if (sync_rename(t->dir, "new", t->parent, j->target, RENAME_EXCL) != 0) return fail(j->target);
+            committed = 1;
+        } else if (has_old && sync_rename(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0) {
+            return fail(j->target);
+        }
+    }
+    // Otherwise someone replaced the target since: leave it and drop this transaction.
+    if (committed) keep_old(t, j);
+    if (discard(t) != 0) return -1;
+    puts(committed ? "committed" : "abandoned");
+    return 0;
+}
+
+static int recover(struct txn *t)
+{
+    int state = open_dir(t);
+    if (state <= 0) {
+        if (state == ABSENT) puts("none");
+        return state;
+    }
+    struct journal j;
+    state = read_journal(t, &j);
+    if (state < 0) return -1;
+    if (state == ABSENT) {
+        if (discard(t) != 0) return -1;
+        puts("none");
+        return 0;
+    }
+    return roll(t, &j);
+}
+
+static int commit(struct txn *t, const char *target, const char *keep)
+{
+    struct journal j = {0};
+    if (!valid_name(target) || (strcmp(keep, "-") != 0 && !valid_name(keep))) { errno = 0; return fail("name"); }
+    if (open_dir(t) != FOUND) { errno = 0; return fail(t->name); }
+    uint64_t ino = 0;
+    if (dir_at(t->dir, "new", &j.new_ino) != FOUND) { errno = 0; return fail("new"); }
+    int live = dir_at(t->parent, target, &ino);
+    if (live < 0) return -1;
+    j.old_ino = live == FOUND ? ino : 0;
+    if (strcmp(keep, "-") != 0 && dir_at(t->parent, keep, &ino) < 0) return -1;
+    strcpy(j.target, target);
+    strcpy(j.keep, keep);
+
+    char text[1024];
+    int len = snprintf(text, sizeof text, "bridgeplay-replace 1\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
+                       j.target, j.keep, j.new_ino, j.old_ino);
+    unlinkat(t->dir, "journal.tmp", 0);
+    int fd = openat(t->dir, "journal.tmp", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+    if (fd < 0 || write(fd, text, (size_t)len) != len || fsync(fd) != 0) return fail("journal");
+    close(fd);
+    if (sync_rename(t->dir, "journal.tmp", t->dir, "journal", RENAME_EXCL) != 0) return fail("journal");
+    fsync(t->dir);
+    return roll(t, &j);
+}
+
+static int begin(struct txn *t)
+{
+    if (recover(t) != 0) return -1;
+    if (t->dir >= 0) close(t->dir);
+    t->dir = -1;
+    return mkdirat(t->parent, t->name, 0700) == 0 ? 0 : fail(t->name);
+}
+
+static int run_txn(int argc, char **argv)
+{
+    struct txn t;
+    if (open_txn(argv[2], &t) != 0) return 1;
+    int rc;
+    if (strcmp(argv[1], "begin") == 0 && argc == 3) rc = begin(&t);
+    else if (strcmp(argv[1], "recover") == 0 && argc == 3) rc = recover(&t);
+    else if (strcmp(argv[1], "commit") == 0 && argc == 5) rc = commit(&t, argv[3], argv[4]);
+    else return 2;
+    return rc == 0 ? 0 : 1;
+}
+
 int main(int argc, char **argv)
 {
-    if (argc == 4 && (strcmp(argv[1], "publish") == 0 || strcmp(argv[1], "restore") == 0)) {
-        if (renamex_np(argv[2], argv[3], RENAME_EXCL) == 0 ||
-            (errno == EEXIST && strcmp(argv[1], "publish") == 0 && renamex_np(argv[2], argv[3], RENAME_SWAP) == 0))
-            return 0;
-        if (errno == ENOTSUP && strcmp(argv[1], "publish") == 0) {
-            // No atomic exchange on this volume: move the old tree beside the source first.
-            // A retry publishes the source if we stop in between.
-            char previous[4096];
-            const char *slash = strrchr(argv[2], '/');
-            if (slash && snprintf(previous, sizeof previous, "%.*s/previous", (int)(slash - argv[2]), argv[2]) <
-                    (int)sizeof previous &&
-                renamex_np(argv[3], previous, RENAME_EXCL) == 0 && renamex_np(argv[2], argv[3], RENAME_EXCL) == 0)
-                return 0;
-        }
-        perror("publish");
+    if (argc >= 3 && (strcmp(argv[1], "begin") == 0 || strcmp(argv[1], "recover") == 0 ||
+                      strcmp(argv[1], "commit") == 0))
+        return run_txn(argc, argv);
+
+    if (argc == 4 && strcmp(argv[1], "restore") == 0) {
+        if (renamex_np(argv[2], argv[3], RENAME_EXCL) == 0) return 0;
+        perror("restore");
         return 1;
     }
 

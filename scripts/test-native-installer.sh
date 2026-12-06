@@ -14,11 +14,12 @@ xcrun --find swiftc >/dev/null
 xcrun swiftc -swift-version 6 \
     "$repo_root"/app/Sources/BridgeplayInstallerCore/*.swift \
     "$repo_root"/installer/tests/native-installer-core-smoke.swift \
+    "$repo_root"/installer/tests/tree-replacement-smoke.swift \
     -o "$work_dir/native-installer-core-smoke"
 
 xcrun clang -Wall -Wextra -Werror -dynamiclib "$repo_root/installer/tests/kill-swap.c" -o "$work_dir/kill-swap.dylib"
 xcrun clang -Wall -Wextra -Werror "$repo_root/installer/replace-tree.c" -o "$work_dir/replace-tree"
-"$work_dir/native-installer-core-smoke" "$work_dir/fixtures" "$work_dir/kill-swap.dylib"
+BRIDGEPLAY_TEST_REPLACE_TREE="$work_dir/replace-tree" "$work_dir/native-installer-core-smoke" "$work_dir/fixtures" "$work_dir/kill-swap.dylib"
 bash "$repo_root/installer/tests/replacementcheck.sh" "$work_dir" "$repo_root"
 
 python3 - "$repo_root" <<'PY'

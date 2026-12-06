@@ -49,9 +49,8 @@ public struct InstallerComponents: Sendable, Equatable {
         let steam = FileManager.default.fileExists(atPath: applications.appending(path: "Steam.app").path)
         let folder = ComponentsPlacement.libraryFolder("Application Support", home: home)
         let pending = FileManager.default.fileExists(atPath: folder.appending(path: ComponentsPlacement.pendingPath).path)
-        let interrupted = [".gptk.prepare", ".gptk.swap"].contains {
-            FileManager.default.fileExists(atPath: folder.appending(path: $0).path)
-        }
+        let interrupted = FileManager.default.fileExists(
+            atPath: TreeReplacement.transaction(for: folder.appending(path: "gptk")).appending(path: "journal").path)
         return pending || interrupted || !gptk || !steam
     }
 

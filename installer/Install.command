@@ -63,33 +63,28 @@ run_locked() (
     local lock="$1"
     shift
     export replace_helper app_requirement steam_requirement steam_url noninteractive here support caches migrate_later applications
-    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app publish_steam install_steam toolkit_inode verify_payload verify_toolkit finish_toolkit_swap place_components install_components
+    export -f die say merge_mappings txn_for replace check_app_path verify_app recover_app publish_app verify_steam publish_steam install_steam verify_toolkit place_components install_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
-# Stage beside the target. Only a completed publication can put the old tree here.
+# The transaction folder replace-tree journals a replacement in, shared with the native installer.
 # shellcheck disable=SC2329 # called by the lock helper
-stage_tree() {
-    local source="$1" stage="$2"
-    mkdir -m 700 "$stage" || return 1
-    ditto "$source" "$stage/payload"
+txn_for() {
+    printf '%s/.%s.replace-%s' "${1%/*}" "${1##*/}" "$(id -u)"
 }
 
+# replace TARGET SOURCE VERIFY [KEEP]: stages SOURCE beside TARGET, runs VERIFY on the copy, then
+# commits it. A stop at any point finishes or rolls back on the next run (replace-tree recover).
 # shellcheck disable=SC2329 # called by the lock helper
-discard_stage() {
-    local unsafe
-    unsafe=$(find -P "$1" \( ! -uid "$(id -u)" -o \( -type d ! -perm -u=w \) \) -print -quit) || return 1
-    [ -z "$unsafe" ] && rm -rf "$1"
-}
-
-# shellcheck disable=SC2329 # called by the lock helper
-clear_swap() {
-    [ ! -L "$1" ] || return 1
-    [ -e "$1" ] || return 0
-    [ -d "$1" ] || return 1
-    if ! discard_stage "$1"; then
-        "$replace_helper" restore "$1" "$1-$(uuidgen)"
+replace() {
+    local target="$1" source="$2" verify="$3" txn
+    txn=$(txn_for "$target")
+    "$replace_helper" begin "$txn" >/dev/null || return 1
+    if ! ditto "$source" "$txn/new" || ! "$verify" "$txn/new"; then
+        "$replace_helper" recover "$txn" >/dev/null
+        return 1
     fi
+    [ "$("$replace_helper" commit "$txn" "${target##*/}" -)" = committed ]
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
@@ -99,62 +94,45 @@ check_app_path() {
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
+verify_app() {
+    check_app_path "$1" && codesign --verify --strict --deep -R "$app_requirement" "$1" && ! pgrep -qx BridgeplayApp
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
 recover_app() {
     local target="$1" backup="${1%/*}/.Bridgeplay.app.previous"
-    local swap stage native copy
-    swap="${1%/*}/.Bridgeplay.app.shell-swap-$(id -u)"
-    stage="${1%/*}/.Bridgeplay.app.shell-prepare-$(id -u)"
-    [ ! -L "$target" ] && [ ! -L "$swap" ] || return 1
-    clear_swap "$stage" || return 1
-    # Publish the newest verified copy: a staged update from either installer, then the app
-    # this installer moved aside, then the older backup. A copy that fails the check stays.
-    native="${1%/*}/.Bridgeplay.app.native-swap-$(id -u)/payload/Bridgeplay.app"
-    for copy in "$swap/payload" "$native" "$swap/previous" "$backup"; do
-        [ ! -e "$target" ] || break
-        if check_app_path "$copy" && codesign --verify --strict --deep -R "$app_requirement" "$copy" 2>/dev/null; then
-            ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$copy" "$target" || return 1
-        fi
-    done
-    # Nothing verified: put back the app either installer moved aside, which was live before.
-    for copy in "$swap/previous" "${1%/*}/.Bridgeplay.app.native-swap-$(id -u)/replaced"; do
-        if [ ! -e "$target" ] && check_app_path "$copy"; then
-            ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$copy" "$target" || return 1
-        fi
-    done
-    clear_swap "$swap"
+    [ ! -L "$target" ] || return 1
+    if [ -e "$(txn_for "$target")/journal" ] && pgrep -qx BridgeplayApp; then return 1; fi
+    "$replace_helper" recover "$(txn_for "$target")" >/dev/null || return 1
+    # The native installer keeps the previous release here; it covers a missing app.
+    if [ ! -e "$target" ] && verify_app "$backup"; then
+        "$replace_helper" restore "$backup" "$target" || return 1
+    fi
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
 publish_app() {
-    local source="$1" target="$2" stage swap
+    local source="$1" target="$2"
     recover_app "$target" || return 1
-    swap="${target%/*}/.Bridgeplay.app.shell-swap-$(id -u)"
-    stage="${target%/*}/.Bridgeplay.app.shell-prepare-$(id -u)"
     if [ -e "$target" ] && ! check_app_path "$target"; then
         die "Identitas Bridgeplay.app lama tidak bisa diperiksa. Pindahkan app itu dari Applications, lalu coba lagi."
     fi
-    if ! stage_tree "$source" "$stage" ||
-        ! codesign --verify --strict --deep -R "$app_requirement" "$stage/payload" ||
-        pgrep -qx BridgeplayApp; then
-        clear_swap "$stage"
-        return 1
-    fi
-    "$replace_helper" restore "$stage" "$swap" || return 1
-    "$replace_helper" publish "$swap/payload" "$target" || return 1
-    discard_stage "$swap" || true
+    replace "$target" "$source" verify_app
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
+verify_steam() {
+    codesign --verify --strict -R "$steam_requirement" "$1" || return 1
+    xattr -dr com.apple.quarantine "$1" 2>/dev/null || true
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
 publish_steam() {
-    local source="$1" target="$2" stage
-    stage="${target%/*}/.Steam.app.prepare-$(id -u)"
-    clear_swap "$stage" || return 1
+    local source="$1" target="$2"
+    "$replace_helper" recover "$(txn_for "$target")" >/dev/null || return 1
     if [ -d "$target" ] && [ ! -L "$target" ]; then return 0; fi
     if [ -e "$target" ] || [ -L "$target" ]; then return 1; fi
-    stage_tree "$source" "$stage" &&
-        codesign --verify --strict -R "$steam_requirement" "$stage/payload" || return 1
-    xattr -dr com.apple.quarantine "$stage/payload" 2>/dev/null || true
-    "$replace_helper" restore "$stage/payload" "$target" && clear_swap "$stage"
+    replace "$target" "$source" verify_steam
 }
 
 # shellcheck disable=SC2329 # called under the components lock
@@ -182,15 +160,10 @@ install_steam() (
 )
 
 # shellcheck disable=SC2329 # called by the lock helper
-toolkit_inode() {
-    [ ! -L "$1" ] && [ -d "$1" ] && stat -f '%i' "$1"
-}
-
-# shellcheck disable=SC2329 # called by the lock helper
-verify_payload() {
-    local dll
-    # Match WinecxD3DMetal.isPayloadRoot, the check Bridgeplay's own toolkit import makes.
-    [ -e "$1/external/libd3dshared.dylib" ] && [ -d "$1/external/D3DMetal.framework" ] || return 1
+verify_toolkit() {
+    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib" dll
+    [ -s "$1/License.rtf" ] || return 1
+    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ] || return 1
     # Match WinecxD3DMetal.isBuiltin, including the NUL at the end of the marker.
     for dll in "$1/wine/x86_64-windows/"{d3d10,d3d11,d3d12,dxgi}.dll; do
         [ -f "$dll" ] && printf 'Wine builtin DLL\0' | cmp -s - <(dd if="$dll" bs=1 skip=64 count=17 2>/dev/null) || return 1
@@ -198,76 +171,32 @@ verify_payload() {
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
-verify_toolkit() {
-    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib"
-    [ -s "$1/License.rtf" ] || return 1
-    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ] || return 1
-    verify_payload "$1"
-}
-
-# shellcheck disable=SC2329 # called by the lock helper
-finish_toolkit_swap() {
-    local swap="$1" target="$2" expected live
-    [ ! -L "$swap" ] && [ -d "$swap" ] && [ ! -L "$swap/incoming-inode" ] || return 1
-    expected=$(cat "$swap/incoming-inode") || return 1
-    [ -n "$expected" ] || return 1
-    if [ -e "$target" ] || [ -L "$target" ]; then
-        live=$(toolkit_inode "$target") || return 1
-        if [ "$live" = "$expected" ]; then return 0; fi
-        # The swap finished and Bridgeplay later imported another toolkit.
-        if [ "$(toolkit_inode "$swap/payload")" != "$expected" ]; then verify_payload "$target"; return; fi
-    fi
-    [ "$(toolkit_inode "$swap/payload")" = "$expected" ] &&
-        verify_toolkit "$swap/payload" &&
-        "$replace_helper" publish "$swap/payload" "$target"
-}
-
-# shellcheck disable=SC2329 # called by the lock helper
 place_components() {
-    local stage="$support/.gptk.prepare" pending="$support/.installer/components-pending" swap="$support/.gptk.swap"
-    local retired="$support/.gptk.cleanup" steam_stage
-    steam_stage="$applications/.Steam.app.prepare-$(id -u)"
+    local pending="$support/.installer/components-pending"
     say "Menyalin Game Porting Toolkit, DXMT, DXVK dan config..."
     if [ "$migrate_later" -eq 1 ]; then
         say "Data Bridgeplay lama ditemukan di folder notproton. File baru ditaruh di sana dulu; Bridgeplay memindahkannya ke folder bridgeplay saat pertama dibuka (tutup Steam dan game dulu)."
     fi
     mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer" "$caches" \
         || die "Folder Bridgeplay di Library tidak bisa dibuat."
-    if { [ -e "$swap" ] || [ -d "$here/gptk" ]; } &&
-       { [ -e "$support/gptk" ] || [ -L "$support/gptk" ]; }; then
-        toolkit_inode "$support/gptk" >/dev/null || die "Game Porting Toolkit gagal disalin."
-    fi
     if [ -L "$pending" ] || ! touch "$pending"; then
         die "Status pemasangan tidak bisa disimpan."
     fi
     # Show the Setup Assistant again even if an earlier Bridgeplay was dismissed. Before any
     # copy, so a stop part way still shows it on the next launch.
     defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
+    if [ -e "$(txn_for "$applications/Steam.app")" ]; then
+        "$replace_helper" lock "$applications/.Steam.app.install.lock" "$replace_helper" recover \
+            "$(txn_for "$applications/Steam.app")" >/dev/null || die "Salinan sementara Steam tidak bisa dibersihkan."
+    fi
     if [ ! -d "$applications/Steam.app" ]; then
         install_steam || die "Steam gagal dipasang."
-    elif [ -e "$steam_stage" ] || [ -L "$steam_stage" ]; then
-        "$replace_helper" lock "$applications/.Steam.app.install.lock" /bin/bash -u -o pipefail \
-            -c '"$@"' steam-cleanup clear_swap "$steam_stage" || die "Salinan sementara Steam tidak bisa dibersihkan."
     fi
-    clear_swap "$retired" || die "Salinan toolkit lama tidak bisa dibersihkan."
-    clear_swap "$stage" || die "Salinan toolkit dari pemasangan sebelumnya tidak bisa dibersihkan."
-    # Settle an interrupted swap first. A retry from a newer package then places its own toolkit.
-    if { [ -e "$swap" ] || [ -L "$swap" ]; } && [ -d "$here/gptk" ]; then
-        if ! finish_toolkit_swap "$swap" "$support/gptk" ||
-           ! "$replace_helper" restore "$swap" "$retired" || ! clear_swap "$retired"; then
-            die "Game Porting Toolkit gagal disalin."
-        fi
-    fi
-    if [ ! -e "$swap" ] && [ ! -L "$swap" ] && [ -d "$here/gptk" ]; then
-        if ! stage_tree "$here/gptk" "$stage" ||
-           ! verify_toolkit "$stage/payload" ||
-           ! toolkit_inode "$stage/payload" > "$stage/incoming-inode" ||
-           ! "$replace_helper" restore "$stage" "$swap"; then
-            die "Game Porting Toolkit gagal disalin."
-        fi
-    fi
-    if [ -e "$swap" ] || [ -L "$swap" ]; then
-        finish_toolkit_swap "$swap" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
+    # An interrupted replacement finishes, or is dropped when something replaced the toolkit since.
+    "$replace_helper" recover "$(txn_for "$support/gptk")" >/dev/null \
+        || die "Penggantian Game Porting Toolkit yang terputus tidak bisa diselesaikan."
+    if [ -d "$here/gptk" ]; then
+        replace "$support/gptk" "$here/gptk" verify_toolkit || die "Game Porting Toolkit gagal disalin."
     fi
     # Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
     # downloaded again. The WineCX runtime is not in the zip; the app downloads it.
@@ -304,11 +233,7 @@ place_components() {
     else
         merge_mappings "$here/config/gamecontrollerdb.txt" "$support/gamecontrollerdb.txt" || say "gamecontrollerdb.txt tidak bisa diperbarui, dilewati."
     fi
-    if [ -d "$swap" ]; then
-        "$replace_helper" restore "$swap" "$retired" || die "Salinan toolkit lama tidak bisa disimpan."
-    fi
     rm -f "$pending" || die "Status pemasangan tidak bisa dihapus."
-    clear_swap "$retired" || die "Salinan toolkit lama tidak bisa dibersihkan."
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
@@ -316,6 +241,8 @@ install_components() {
     local source="$1" target="$2" pending="$support/.installer/components-pending"
     # Under the components lock, so no other installer clears the marker before setup is done.
     if [ -L "$pending" ] || ! touch "$pending"; then die "Status pemasangan tidak bisa disimpan."; fi
+    # Before the new app appears, so a stop before place_components still shows the Setup Assistant.
+    defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
     if [ -n "$target" ]; then
         "$replace_helper" lock "${target%/*}/.Bridgeplay.app.install.lock" /bin/bash -u -o pipefail \
             -c '"$@"' bridgeplay-replace publish_app "$source" "$target" \

@@ -20,6 +20,8 @@ struct NativeInstallerCoreSmoke {
                 let key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(base64Encoded: CommandLine.arguments[3])!)
                 let release = try makeRelease(build: 35, version: "3.5.0", archive: archive, key: key)
                 try InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {}).install(release: release, archive: archive)
+            } else if CommandLine.arguments.count == 5, CommandLine.arguments[1] == "--tree-commit" {
+                try TreeReplacementSmoke.childCommit(Array(CommandLine.arguments.dropFirst(2)))
             } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--hold-copy-lock" {
                 try holdCopyLock(in: URL(fileURLWithPath: CommandLine.arguments[2]))
             } else {
@@ -69,14 +71,16 @@ struct NativeInstallerCoreSmoke {
         try testAppCrashes(root: root, hook: hook, release: release35, archive: archive35, key: key)
         try testToolkitCrashes(root: root, hook: hook)
         try testOrphanCopyLock(root: root)
-        try testUnverifiedBackupAside(release: release35, archive: archive35, root: root)
+        try testUnverifiedBackupReplaced(release: release35, archive: archive35, root: root)
         try testUnverifiedLiveReplacement(release: release35, archive: archive35, root: root)
-        try testShellPayloadRecovery(root: root)
-        try testTwoRenameRecovery(root: root)
-        try testShellTwoRenameRecovery(root: root)
-        try testImportedToolkitAfterSwap(root: root)
+        try testShellTransactionRecovery(root: root, hook: hook)
+        try testImportedToolkitAfterSwap(root: root, hook: hook)
         try testSetupResetBeforeCopies(root: root)
-        try testNewerPackageAfterInterruptedSwap(root: root)
+        try testNewerPackageAfterInterruptedSwap(root: root, hook: hook)
+        guard let helper = ProcessInfo.processInfo.environment["BRIDGEPLAY_TEST_REPLACE_TREE"] else {
+            throw SmokeFailure("Set BRIDGEPLAY_TEST_REPLACE_TREE to the built replace-tree helper.")
+        }
+        try TreeReplacementSmoke.run(root: root, hook: hook, helper: helper)
         print("PASS all native installer core smoke checks")
     }
 
@@ -94,9 +98,10 @@ struct NativeInstallerCoreSmoke {
 
     private static func testOrphanCopyLock(root: URL) throws {
         let directory = root.appending(path: "orphan-copy")
-        let preparing = directory.appending(path: ".BridgeplayInstaller-\(geteuid())")
+        let preparing = TreeReplacement.transaction(for: directory.appending(path: "Bridgeplay.app"))
         let fm = FileManager.default
-        try fm.createDirectory(at: preparing, withIntermediateDirectories: true)
+        try fm.createDirectory(at: directory, withIntermediateDirectories: true)
+        try fm.createDirectory(at: preparing, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
         let owner = Process()
         owner.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
         owner.arguments = ["--hold-copy-lock", directory.path]
@@ -150,31 +155,42 @@ struct NativeInstallerCoreSmoke {
     private static func testAppCrashes(root: URL, hook: String, release: InstallerRelease, archive: URL,
                                        key: Curve25519.Signing.PrivateKey) throws {
         let fm = FileManager.default
-        for step in ["register", "retire", "backup", "publish"] {
+        for step in ["journal", "publish", "keep"] {
             for point in ["before", "after"] {
                 let directory = root.appending(path: "app-\(step)-\(point)")
                 let target = directory.appending(path: "Bridgeplay.app")
                 let backup = directory.appending(path: ".Bridgeplay.app.previous")
-                let swap = directory.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())")
+                let txn = TreeReplacement.transaction(for: target)
                 try writeSignedApp(at: target, version: "3.4.1", build: "34")
                 try writeSignedApp(at: backup, version: "3.3.0", build: "33")
-                let checkpoint = ["register": swap, "retire": swap.appending(path: "previous"),
-                                  "backup": backup, "publish": target][step]!
+                let checkpoint = ["journal": txn.appending(path: "journal"), "publish": target, "keep": backup][step]!
                 try crash([target.path, archive.path, key.rawRepresentation.base64EncodedString()],
                           hook: hook, point: point, target: checkpoint)
                 let service = InstallerService(destination: target, recoveryRequirement: nil, ensureAppIsClosed: {})
                 try service.recoverIfNeeded()
-                let committed = step == "publish" && point == "after"
-                try require(try installedBuild(at: target) == (committed ? "35" : "34"), "recovered live build")
-                try require(try installedBuild(at: backup) == (committed ? "34" : "33"), "recovered previous build")
-                try require(!fm.fileExists(atPath: swap.path), "recovery cleared tracked stage")
-                let preparing = directory.appending(path: ".BridgeplayInstaller-\(geteuid())")
-                try require(!fm.fileExists(atPath: preparing.path), "recovery cleared abandoned preparation")
-                if !committed { try service.install(release: release, archive: archive) }
+                let journaled = !(step == "journal" && point == "before")
+                try require(try installedBuild(at: target) == (journaled ? "35" : "34"), "recovered live build")
+                try require(try installedBuild(at: backup) == (journaled ? "34" : "33"), "recovered previous build")
+                try require(!fm.fileExists(atPath: txn.path), "recovery cleared the transaction")
+                if !journaled { try service.install(release: release, archive: archive) }
                 try require(try service.state(for: release).isCurrent, "retry finished app replacement")
                 print("PASS native app crash \(point) \(step) and retry")
             }
         }
+    }
+
+    /// Commits T with the C helper and kills it at a checkpoint, as the shell installer would stop.
+    private static func crashHelperCommit(_ txn: URL, target: String, hook: String, point: String, at checkpoint: URL) throws {
+        let child = Process()
+        child.executableURL = URL(fileURLWithPath: ProcessInfo.processInfo.environment["BRIDGEPLAY_TEST_REPLACE_TREE"] ?? "/missing")
+        child.arguments = ["commit", txn.path, target, "-"]
+        child.environment = ProcessInfo.processInfo.environment.merging([
+            "DYLD_INSERT_LIBRARIES": hook, "BRIDGEPLAY_TEST_SWAP_POINT": point, "BRIDGEPLAY_TEST_SWAP_TARGET": checkpoint.path,
+        ]) { _, new in new }
+        child.standardOutput = FileHandle.nullDevice
+        try child.run()
+        child.waitUntilExit()
+        try require(child.terminationReason == .uncaughtSignal, "helper reached the crash checkpoint")
     }
 
     private static func placement(in root: URL) -> ComponentsPlacement {
@@ -188,11 +204,13 @@ struct NativeInstallerCoreSmoke {
 
     private static func testToolkitCrashes(root: URL, hook: String) throws {
         let fm = FileManager.default
-        for point in ["before", "after", "before-mkdir"] {
-            let directory = root.appending(path: "toolkit-\(point)")
+        for (point, step) in [("before", "journal"), ("after", "journal"), ("before", "publish"), ("after", "publish"),
+                              ("before-mkdir", "begin")] {
+            let directory = root.appending(path: "toolkit-\(point)-\(step)")
             let placement = placement(in: directory)
             let support = placement.folders().support
             let toolkit = support.appending(path: "gptk")
+            let txn = TreeReplacement.transaction(for: toolkit)
             let source = placement.source
             for folder in [source.appending(path: "gptk"), source.appending(path: "cache"),
                            source.appending(path: "config"), toolkit,
@@ -204,39 +222,30 @@ struct NativeInstallerCoreSmoke {
             try Data("new".utf8).write(to: source.appending(path: "gptk/version"))
             try Data().write(to: source.appending(path: "config/gamecontrollerdb.txt"))
 
-            let preparing = support.appending(path: ".gptk.prepare")
-            let isCleanupRetry = point == "before-mkdir"
-            if isCleanupRetry { try fm.createDirectory(at: preparing, withIntermediateDirectories: false) }
-            try crash([directory.path], hook: hook, point: point, target: isCleanupRetry ? preparing : toolkit)
-            if isCleanupRetry {
-                try require(!fm.fileExists(atPath: preparing.path), "previous preparation was reclaimed")
-            }
-            let expected = point == "after" ? "new" : "old"
-            try require(try String(contentsOf: version, encoding: .utf8) == expected, "toolkit remains complete")
+            let checkpoint = ["journal": txn.appending(path: "journal"), "publish": toolkit, "begin": txn][step]!
+            try crash([directory.path], hook: hook, point: point, target: checkpoint)
+            let published = point == "after" && step == "publish"
+            try require(try String(contentsOf: version, encoding: .utf8) == (published ? "new" : "old"), "toolkit remains complete")
             try require(InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "interrupted components still needed with Steam and toolkit present")
-            if isCleanupRetry {
-                try placement.place()
-            } else {
+            let journaled = step == "publish" || (step == "journal" && point == "after")
+            if journaled {
+                // The journal alone finishes it, even from a package without a toolkit.
                 try fm.removeItem(at: source.appending(path: "gptk"))
                 let outcome = try InstallerComponents.place(placement, download: { _ in })
                 try require(outcome == .placed, "recovered toolkit is reported as placed")
+            } else {
+                try placement.place()
             }
             try require(try String(contentsOf: version, encoding: .utf8) == "new", "toolkit retry finished")
             try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "successful retry clears pending state")
-            try require(!fm.fileExists(atPath: support.appending(path: ".gptk.swap").path),
-                        "retry cleared tracked toolkit stage")
-            let retired = support.appending(path: ".gptk.cleanup")
-            try fm.createDirectory(at: retired, withIntermediateDirectories: false)
-            try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
-                        "interrupted post-commit cleanup does not request component setup")
-            print("PASS native toolkit crash at \(point) and retry")
+            try require(!fm.fileExists(atPath: txn.path), "retry cleared the toolkit transaction")
+            print("PASS native toolkit crash \(point) \(step) and retry")
         }
     }
 
-    private static func testUnverifiedBackupAside(release: InstallerRelease, archive: URL, root: URL) throws {
-        let fm = FileManager.default
+    private static func testUnverifiedBackupReplaced(release: InstallerRelease, archive: URL, root: URL) throws {
         let directory = root.appending(path: "unverified-backup")
         let target = directory.appending(path: "Bridgeplay.app")
         let backup = directory.appending(path: ".Bridgeplay.app.previous")
@@ -249,10 +258,7 @@ struct NativeInstallerCoreSmoke {
         try service.install(release: release, archive: archive)
         try require(try installedBuild(at: target) == "35", "update proceeds past an unverified backup")
         try require(try installedBuild(at: backup) == "34", "verified live app becomes the backup")
-        let kept = try fm.contentsOfDirectory(atPath: directory.path).filter { $0.hasPrefix(".Bridgeplay.app.previous-") }
-        try require(kept.count == 1, "unverified backup is kept aside")
-        try require(try installedBuild(at: directory.appending(path: kept[0])) == "33", "kept backup is intact")
-        print("PASS native update keeps an unverified backup aside")
+        print("PASS native update replaces an unverified backup with the verified live app")
     }
 
     private static func testUnverifiedLiveReplacement(release: InstallerRelease, archive: URL, root: URL) throws {
@@ -267,75 +273,28 @@ struct NativeInstallerCoreSmoke {
         try service.install(release: release, archive: archive)
         try require(try installedBuild(at: target) == "35", "release replaces an unverified live app")
         try require(!FileManager.default.fileExists(atPath: backup.path), "unverified live app never becomes the backup")
-        try require(!FileManager.default.fileExists(atPath: directory.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())").path),
+        try require(!FileManager.default.fileExists(atPath: TreeReplacement.transaction(for: target).path),
                     "replacement clears the swap")
         print("PASS native release replaces an unverified live app")
     }
 
-    private static func testShellPayloadRecovery(root: URL) throws {
+    private static func testShellTransactionRecovery(root: URL, hook: String) throws {
         let fm = FileManager.default
-        let directory = root.appending(path: "shell-payload")
-        let target = directory.appending(path: "Bridgeplay.app")
-        let payload = directory.appending(path: ".Bridgeplay.app.shell-swap-\(geteuid())/payload")
-        let service = InstallerService(destination: target, recoveryRequirement: nil, ensureAppIsClosed: {})
-        try writeSignedApp(at: payload, version: "3.4.1", build: "34")
-        try Data("changed".utf8).write(to: payload.appending(path: "Contents/Resources-extra"))
-        try service.recoverIfNeeded()
-        try require(!fm.fileExists(atPath: target.path), "unverified shell payload is not published")
-        try fm.removeItem(at: payload)
-        try writeSignedApp(at: payload, version: "3.4.1", build: "34")
-        try service.recoverIfNeeded()
-        try require(try installedBuild(at: target) == "34", "verified shell payload is published")
-        try require(!fm.fileExists(atPath: payload.deletingLastPathComponent().path), "spent shell transaction is cleared")
-        print("PASS native recovery publishes a verified app the shell installer staged")
-    }
-
-    private static func testTwoRenameRecovery(root: URL) throws {
-        let fm = FileManager.default
-        for brokenIncoming in [false, true] {
-            // Without RENAME_SWAP, the unverified live app moved to `replaced` before the new one was published.
-            let directory = root.appending(path: "two-rename-\(brokenIncoming)")
+        for point in ["before", "after"] {
+            // The shell installer journaled its app and stopped at the publish rename.
+            let directory = root.appending(path: "shell-transaction-\(point)")
             let target = directory.appending(path: "Bridgeplay.app")
-            let backup = directory.appending(path: ".Bridgeplay.app.previous")
-            let swap = directory.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())")
-            try writeSignedApp(at: backup, version: "3.3.0", build: "33")
-            try writeSignedApp(at: swap.appending(path: "replaced"), version: "3.4.1", build: "34")
-            let incoming = swap.appending(path: "payload/Bridgeplay.app")
-            try writeSignedApp(at: incoming, version: "3.5.0", build: "35")
-            if brokenIncoming { try Data("changed".utf8).write(to: incoming.appending(path: "Contents/Resources-extra")) }
+            let txn = TreeReplacement.transaction(for: target)
+            try writeSignedApp(at: target, version: "3.4.1", build: "34")
+            try TreeReplacement.begin(txn)
+            try writeSignedApp(at: txn.appending(path: "new"), version: "3.5.0", build: "35")
+            try crashHelperCommit(txn, target: "Bridgeplay.app", hook: hook, point: point, at: target)
             let service = InstallerService(destination: target, recoveryRequirement: nil, ensureAppIsClosed: {})
             try service.recoverIfNeeded()
-            try require(try installedBuild(at: target) == (brokenIncoming ? "34" : "35"), "two-rename recovery live build")
-            try require(try installedBuild(at: backup) == "33", "two-rename recovery keeps the backup")
-            try require(!fm.fileExists(atPath: swap.path), "two-rename recovery clears the swap")
+            try require(try installedBuild(at: target) == "35", "native recovery finishes the shell's transaction")
+            try require(!fm.fileExists(atPath: txn.path), "shared transaction cleared")
         }
-        print("PASS native recovery finishes or undoes a two-rename replacement")
-    }
-
-    private static func testShellTwoRenameRecovery(root: URL) throws {
-        for (brokenIncoming, previousBuild, expected) in [(false, "34", "35"), (true, "34", "34"), (true, "30", "30")] {
-            // The shell helper moved the live app to `previous` without RENAME_SWAP, beside an older ad hoc backup.
-            // Build 30 stands for a local build that fails the signer: it was live, so it still goes back.
-            let directory = root.appending(path: "shell-two-rename-\(brokenIncoming)-\(previousBuild)")
-            let target = directory.appending(path: "Bridgeplay.app")
-            let backup = directory.appending(path: ".Bridgeplay.app.previous")
-            let shellSwap = directory.appending(path: ".Bridgeplay.app.shell-swap-\(geteuid())")
-            try writeSignedApp(at: backup, version: "3.3.0", build: "33")
-            try writeSignedApp(at: shellSwap.appending(path: "previous"), version: "3.4.1", build: previousBuild)
-            let incoming = shellSwap.appending(path: "payload")
-            try writeSignedApp(at: incoming, version: "3.5.0", build: "35")
-            if brokenIncoming { try Data("changed".utf8).write(to: incoming.appending(path: "Contents/Resources-extra")) }
-            // Only release builds 34 and 35 meet the recovery signer; the backup does not.
-            let service = InstallerService(
-                destination: target,
-                recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay" and (info [CFBundleVersion] = "35" or info [CFBundleVersion] = "34")"#,
-                ensureAppIsClosed: {})
-            try service.recoverIfNeeded()
-            try require(try installedBuild(at: target) == expected, "newest verified shell copy, else the previous app, goes live")
-            try require(try installedBuild(at: backup) == "33", "rejected backup stays where it is")
-            try require(!FileManager.default.fileExists(atPath: shellSwap.path), "spent shell transaction is cleared")
-        }
-        print("PASS native recovery prefers the shell's verified copies over an older backup")
+        print("PASS native recovery finishes a transaction the shell installer journaled")
     }
 
     private final class Flag: @unchecked Sendable { var set = false }
@@ -356,67 +315,56 @@ struct NativeInstallerCoreSmoke {
         print("PASS native resets the Setup Assistant before a failed copy")
     }
 
-    private static func testNewerPackageAfterInterruptedSwap(root: URL) throws {
+    /// A placement whose live toolkit says "live" and whose journaled transaction stages "staged".
+    private static func interruptedToolkit(_ directory: URL, hook: String) throws -> (ComponentsPlacement, URL) {
         let fm = FileManager.default
-        var placement = placement(in: root.appending(path: "toolkit-newer-package"))
-        placement.placesToolkit = true
-        let support = placement.folders().support
-        let toolkit = support.appending(path: "gptk")
-        let swap = support.appending(path: ".gptk.swap")
-        for folder in [placement.source.appending(path: "gptk"), placement.source.appending(path: "cache"),
-                       placement.source.appending(path: "config"), toolkit, swap.appending(path: "payload"),
+        var placement = placement(in: directory)
+        placement.placesToolkit = false
+        let toolkit = placement.folders().support.appending(path: "gptk")
+        for folder in [placement.source.appending(path: "cache"), placement.source.appending(path: "config"), toolkit,
                        placement.applications.appending(path: "Steam.app")] {
             try fm.createDirectory(at: folder, withIntermediateDirectories: true)
         }
         try Data().write(to: placement.source.appending(path: "config/gamecontrollerdb.txt"))
-        // An older package staged its toolkit and stopped; this retry carries a newer one.
         try Data("live".utf8).write(to: toolkit.appending(path: "version"))
-        try Data("staged".utf8).write(to: swap.appending(path: "payload/version"))
+        let txn = TreeReplacement.transaction(for: toolkit)
+        try TreeReplacement.begin(txn)
+        try fm.createDirectory(at: txn.appending(path: "new"), withIntermediateDirectories: false)
+        try Data("staged".utf8).write(to: txn.appending(path: "new/version"))
+        try crashHelperCommit(txn, target: "gptk", hook: hook, point: "before", at: toolkit)
+        return (placement, toolkit)
+    }
+
+    private static func testNewerPackageAfterInterruptedSwap(root: URL, hook: String) throws {
+        let fm = FileManager.default
+        var (placement, toolkit) = try interruptedToolkit(root.appending(path: "toolkit-newer-package"), hook: hook)
+        // This retry carries a newer toolkit than the interrupted one.
+        placement.placesToolkit = true
+        try fm.createDirectory(at: placement.source.appending(path: "gptk"), withIntermediateDirectories: true)
         try Data("newer".utf8).write(to: placement.source.appending(path: "gptk/version"))
-        let inode = try fm.attributesOfItem(atPath: swap.appending(path: "payload").path)[.systemFileNumber] as! NSNumber
-        try Data(inode.stringValue.utf8).write(to: swap.appending(path: "incoming-inode"))
         try placement.place()
         try require(try String(contentsOf: toolkit.appending(path: "version"), encoding: .utf8) == "newer",
                     "retry places the current package's toolkit")
-        try require(!fm.fileExists(atPath: swap.path), "retry clears the toolkit swap")
+        try require(!fm.fileExists(atPath: TreeReplacement.transaction(for: toolkit).path), "retry clears the transaction")
         try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
                     "retry clears pending state")
         print("PASS native retry from a newer package places its own toolkit")
     }
 
-    private static func testImportedToolkitAfterSwap(root: URL) throws {
+    private static func testImportedToolkitAfterSwap(root: URL, hook: String) throws {
         let fm = FileManager.default
-        let directory = root.appending(path: "toolkit-imported")
-        let placement = placement(in: directory)
-        let support = placement.folders().support
-        let toolkit = support.appending(path: "gptk")
-        let swap = support.appending(path: ".gptk.swap")
-        for folder in [placement.source.appending(path: "cache"), placement.source.appending(path: "config"),
-                       toolkit.appending(path: "external/D3DMetal.framework"), toolkit.appending(path: "wine/x86_64-windows"),
-                       swap.appending(path: "payload"),
-                       placement.applications.appending(path: "Steam.app")] {
-            try fm.createDirectory(at: folder, withIntermediateDirectories: true)
-        }
-        try Data().write(to: placement.source.appending(path: "config/gamecontrollerdb.txt"))
-        // The swap finished, then Bridgeplay imported a toolkit: no inode matches the witness.
-        try Data("old".utf8).write(to: swap.appending(path: "payload/version"))
-        try Data("1".utf8).write(to: swap.appending(path: "incoming-inode"))
-        // Bridgeplay's import copies the licence only when it can, so the imported copy has none.
-        for file in ["external/libd3dshared.dylib", "version"] {
-            try Data("imported".utf8).write(to: toolkit.appending(path: file))
-        }
-        let forwarder = Data(count: 64) + Data("Wine builtin DLL\0".utf8)
-        for name in ["d3d10", "d3d11", "d3d12", "dxgi"] {
-            try forwarder.write(to: toolkit.appending(path: "wine/x86_64-windows/\(name).dll"))
-        }
-        let outcome = try InstallerComponents.place(placement, download: { _ in })
-        try require(outcome == .placed, "imported toolkit is reported as placed")
+        let (placement, toolkit) = try interruptedToolkit(root.appending(path: "toolkit-imported"), hook: hook)
+        // Bridgeplay imported a toolkit before the retry, so the journaled replacement is superseded.
+        try fm.removeItem(at: toolkit)
+        try fm.createDirectory(at: toolkit, withIntermediateDirectories: false)
+        try Data("imported".utf8).write(to: toolkit.appending(path: "version"))
+        try placement.place()
         try require(try String(contentsOf: toolkit.appending(path: "version"), encoding: .utf8) == "imported",
                     "imported toolkit stays live")
-        try require(!fm.fileExists(atPath: swap.path), "obsolete toolkit swap is retired")
+        try require(!fm.fileExists(atPath: TreeReplacement.transaction(for: toolkit).path), "superseded transaction is dropped")
         try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),
                     "retry clears pending state")
-        print("PASS native retry keeps a toolkit imported after the swap")
+        print("PASS native retry keeps a toolkit imported after the interruption")
     }
 
     private static func testAppcastValidation() throws {
@@ -753,13 +701,10 @@ struct NativeInstallerCoreSmoke {
         let destination = directory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeSignedApp(at: destination, version: "3.4.1", build: "34")
         let originalInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
+        let staged = TreeReplacement.transaction(for: destination).appending(path: "new")
         let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {
-            let stage = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
-                .first { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
-            guard let stagedApp = stage?.appending(path: "payload/Bridgeplay.app") else {
-                throw SmokeFailure("Validated staging directory was not found.")
-            }
-            try FileManager.default.removeItem(at: stagedApp)
+            // Called again once the app is staged: losing it then must leave the installed app alone.
+            if FileManager.default.fileExists(atPath: staged.path) { try FileManager.default.removeItem(at: staged) }
         })
         try expectInstallerError("replacement rollback") {
             try service.install(release: release, archive: archive)
@@ -768,9 +713,9 @@ struct NativeInstallerCoreSmoke {
             return false
         }
         try require(try Data(contentsOf: destination.appending(path: "Contents/Info.plist")) == originalInfo,
-                    "failed replacement restores previous app")
-        try require(!FileManager.default.fileExists(atPath: directory.appending(path: ".Bridgeplay.app.previous").path),
-                    "rollback consumes recovery backup only after restoring it")
+                    "failed replacement leaves the installed app")
+        try require(!FileManager.default.fileExists(atPath: staged.deletingLastPathComponent().path),
+                    "failed replacement drops its staging")
     }
 
     private static func testBackupRecovery(release: InstallerRelease, root: URL) throws {
@@ -785,11 +730,8 @@ struct NativeInstallerCoreSmoke {
         let production = InstallerService(destination: destination, ensureAppIsClosed: {})
         try production.recoverIfNeeded()
         try require(!FileManager.default.fileExists(atPath: destination.path), "ad hoc recovery never publishes")
-        // A legacy ad hoc backup is kept aside, so recovery and a fresh install can go on.
-        let kept = try FileManager.default.contentsOfDirectory(atPath: directory.path)
-            .filter { $0.hasPrefix(".Bridgeplay.app.previous-") }
-        try require(kept.count == 1, "untrusted backup is kept aside")
-        try FileManager.default.moveItem(at: directory.appending(path: kept[0]), to: backup)
+        // A legacy ad hoc backup stays where it is, so a fresh install can go on.
+        try require(try installedBuild(at: backup) == "34", "untrusted backup is left in place")
         let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try service.recoverIfNeeded()
         guard case .updateAvailable(let build, let version, _) = try service.state(for: release) else {
