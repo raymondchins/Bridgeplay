@@ -672,6 +672,7 @@ struct PrefixToolsTests {
     func steamRebuildSelectedTool(keepBackup: Bool) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
+        try FileManager.default.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
         try makeSkippedContentsMatch(prefix)
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
         let runners = dir.appending(path: "runners")
@@ -1687,6 +1688,7 @@ struct PrefixToolsTests {
         let fm = FileManager.default
         defer { try? fm.removeItem(at: dir) }
 
+        try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
         let outside = dir.appending(path: "outside")
         try fm.createDirectory(at: outside, withIntermediateDirectories: true)
         let save = outside.appending(path: "save.dat")
@@ -1712,12 +1714,36 @@ struct PrefixToolsTests {
         #expect(try prefix.pfx.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink == false)
     }
 
+    @Test("Discard keeps a backup when a fresh entry conflicts with a linked save")
+    func discardKeepsConflictingSaveLink() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let outside = dir.appending(path: "outside")
+        try fm.createDirectory(at: outside, withIntermediateDirectories: true)
+        try Data("linked save".utf8).write(to: outside.appending(path: "save.dat"))
+        let path = "drive_c/users/crossover/Documents"
+        let documents = prefix.pfx.appending(path: path)
+        try fm.removeItem(at: documents)
+        try fm.createSymbolicLink(at: documents, withDestinationURL: outside)
+
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false, trash: { _ in
+            Issue.record("A backup with a conflicting save link must stay in Backups")
+        }))
+
+        #expect(PrefixStore.backups(of: prefix).map(\.lastPathComponent) == [backup.lastPathComponent])
+        let saved = backup.appending(path: path + "/save.dat")
+        #expect(try String(contentsOf: saved, encoding: .utf8) == "linked save")
+    }
+
     @Test("An unavailable Trash leaves the entire parked prefix in Backups")
     func discardKeepsPrefixWhenTrashFails() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false, trash: { _ in
+        try FileManager.default.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false, trash: { parked in
+            #expect(FileManager.default.fileExists(atPath: parked.path))
             throw CocoaError(.featureUnsupported)
         }))
 

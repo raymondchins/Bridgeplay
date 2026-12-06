@@ -159,7 +159,7 @@ extension PrefixTools {
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
         progress(.finishing)
         guard parked else { return nil }
-        guard !keepBackup, carry.lost.isEmpty else { return previous }
+        guard !keepBackup, carry.lost.isEmpty, !carry.skippedLink else { return previous }
 
         // Trash moves the parked entry intact, including any symlinks and open files.
         do {
@@ -325,6 +325,7 @@ private final class Carry {
     private let fm = FileManager.default
 
     private(set) var lost: [String] = []
+    private(set) var skippedLink = false
 
     private var carried: Set<String> = []
 
@@ -562,9 +563,16 @@ private final class Carry {
             let values = try? entry.resourceValues(forKeys: [.isSymbolicLinkKey])
             guard values?.isSymbolicLink == true else { continue }
             let landing = fresh.appending(path: entry.lastPathComponent)
-            guard !fm.fileExists(atPath: landing.path(percentEncoded: false)),
-                  let points = try? fm.destinationOfSymbolicLink(atPath: entry.path(percentEncoded: false))
-            else {
+            let path = landing.path(percentEncoded: false)
+            guard let points = try? fm.destinationOfSymbolicLink(atPath: entry.path(percentEncoded: false)) else {
+                skippedLink = true
+                continue
+            }
+            if fm.fileExists(atPath: path) {
+                // Keep the old route recoverable if a fresh entry takes its name.
+                if (try? fm.destinationOfSymbolicLink(atPath: path)) != points {
+                    skippedLink = true
+                }
                 continue
             }
             attempt(entry) {

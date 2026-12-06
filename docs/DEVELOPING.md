@@ -194,8 +194,8 @@ prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm st
 Rebuild first parks the old prefix in Backups. After the fresh prefix is in
 place, an explicit rebuild without a backup moves the parked entry to the
 volume's Trash. The rename leaves the old tree intact, including symlinks and
-files open in another process. If the installed data could not all be carried
-or the Trash move fails, the parked prefix stays in Backups.
+files open in another process. If the installed data could not all be carried, a save link conflicts with the
+fresh prefix, or the Trash move fails, the parked prefix stays in Backups.
 
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;
@@ -225,22 +225,16 @@ macOS. Either way it ends in the `app gate` job.
 |---|---|
 | `scripts/np-test-game.sh`, `np-test-batch.sh` | Launch a game (or a list) with Bridgeplay and record the result under `compat/runs/` |
 | `scripts/np-inventory.py`, `np-seed-games.py`, `np_lookup.py`, `compat-table.py` | Build and query `compat/games.json` and the compatibility table |
-| `scripts/steam-launch-options.py` | Prepend a token to some games' Steam launch options (Steam must be closed) |
+| `scripts/steam-launch-options.py` | Print suggested Steam launch options with a token prepended |
 | `scripts/sync-upstream.sh` | Merge NotProton upstream; on `main` it also bumps the patch version ([RELEASING.md](RELEASING.md#betas)) |
 | `scripts/update-gamecontrollerdb.sh` | Refresh the SDL controller mappings at a pinned commit |
 | `scripts/worktree-seed.sh` | Seed a new worktree's build caches ([BUILD-LOCAL.md](BUILD-LOCAL.md#a-new-worktree)) |
 
-Close Steam before using the launch-options helper. Steam does not share the
-helper's file lock. If it starts during the exchange, the helper reports an
-error and leaves the live file and the recovery copies in place. Steam may
-already have read the complete edit and can write that cached version on
-exit. The helper rereads the live config, checks Steam again, then checks
-the pathname's identity and version before exchange. If the live config
-has changed, it stays in place and the helper
-reports the path to the unpublished edit. A replacement between the live
-check and exchange can still move the competing version to the recovery
-path. The helper reports the conflict and preserves that version and the
-original backup for inspection after Steam closes. The helper verifies the
-live file after its last process and backup checks.
+Run `scripts/steam-launch-options.py <localconfig.vdf> <TOKEN> <appid...>` with
+the token quoted as a single shell argument. The helper reads the saved config
+and prints the app ID and suggested Launch Options value on each line. In
+Steam, open the game's **Properties → General → Launch Options**, check the
+current value for any newer arguments, and paste the suggestion. Steam saves
+the change through its own UI.
 
 The inherited NotProton README is kept in [UPSTREAM.md](UPSTREAM.md).
