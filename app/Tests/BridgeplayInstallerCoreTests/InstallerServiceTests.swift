@@ -16,7 +16,7 @@ struct InstallerServiceTests {
     }
 
     private func service(at destination: URL, gate: @escaping @Sendable () throws -> Void = {}) -> InstallerService {
-        InstallerService(destination: destination, ensureAppIsClosed: gate)
+        InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: gate)
     }
 
     private func writeApp(at url: URL, identifier: String = InstallerService.bundleIdentifier,
@@ -371,11 +371,16 @@ struct InstallerServiceTests {
         try writeSignedApp(at: backup, version: "3.3.0", build: "33")
         let contents = backup.appending(path: "Contents", directoryHint: .isDirectory)
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: contents.path)
+        // The replaced backup cannot be removed, so its transaction folder is kept aside whole.
+        func keptCopies() -> [URL] {
+            let entries = (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? []
+            return entries.filter { $0.lastPathComponent.hasPrefix(".Bridgeplay.app.replace-") && $0.lastPathComponent.contains(".kept-") }
+                .flatMap { kept in ["new", "older"].map { kept.appending(path: $0) } }
+                .filter { FileManager.default.fileExists(atPath: $0.path) }
+        }
         defer {
-            for entry in (try? FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)) ?? [] {
-                if entry.lastPathComponent.hasPrefix(".Bridgeplay.app.previous-") {
-                    try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: entry.appending(path: "Contents").path)
-                }
+            for copy in keptCopies() {
+                try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: copy.appending(path: "Contents").path)
             }
         }
 
@@ -383,8 +388,7 @@ struct InstallerServiceTests {
 
         #expect(try installedBuild(at: destination) == "35")
         #expect(try installedBuild(at: backup) == "34")
-        let retired = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-            .filter { $0.lastPathComponent.hasPrefix(".Bridgeplay.app.previous-") }
+        let retired = keptCopies()
         #expect(retired.count == 1)
         let preserved = try #require(retired.first)
         #expect(try installedBuild(at: preserved) == "33")
@@ -520,12 +524,12 @@ struct InstallerServiceTests {
         let destination = parent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeSignedApp(at: destination, version: "3.4.1", build: "34")
         let oldInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {
             let stages = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
-                .filter { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
-            guard let stagedApp = stages.first?.appending(path: "payload/Bridgeplay.app") else {
-                throw InstallerError.appValidation("The staged app fixture is missing.")
-            }
+                .filter { $0.lastPathComponent.hasPrefix(".Bridgeplay.app.replace-") }
+            // The gate also runs before staging; only the call after it finds the staged app.
+            guard let stagedApp = stages.first?.appending(path: "new"),
+                  FileManager.default.fileExists(atPath: stagedApp.path) else { return }
             try FileManager.default.removeItem(at: stagedApp)
         })
 

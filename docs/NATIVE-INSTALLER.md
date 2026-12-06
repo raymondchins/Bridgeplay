@@ -39,15 +39,17 @@ downgrade. A different application or unsafe destination is not replaced.
 
 The app archive is authenticated with the same public key as the installed app's Sparkle
 updater. The app's identity, build, version and code signature are checked before replacement.
-The installer stages on the destination volume, coordinates through a persistent lock,
-refuses an active Bridgeplay/updater process, and keeps the prior app in the hidden
-`.Bridgeplay.app.previous` sibling for recovery. An interrupted replacement is recovered
-locally before release discovery, including when the network is unavailable. Unexpected
-backup contents are preserved and reported instead of deleted. An older recovery bundle is
-rotated by rename before replacement. Retired copies owned by another account or containing
-read-only directories stay intact as hidden `.Bridgeplay.app.previous-<UUID>` siblings; an
-administrator can remove them from Terminal, or in Finder after showing hidden files with
-Cmd-Shift-Period. They do not block subsequent updates.
+The installer coordinates through a persistent lock and refuses an active Bridgeplay/updater
+process. The app, the Game Porting Toolkit and a first-time Steam copy are each staged beside
+their target in a hidden `.<name>.replace-<uid>` folder and published by one journaled
+replacement, shared by this installer and `Install.command` (`TreeReplacement.swift` and
+`installer/replace-tree.c`): an interrupted replacement finishes or rolls back from that
+journal on the next run, before release discovery and without the network, and is dropped
+when something else replaced the target since. A verified prior app is kept in the hidden
+`.Bridgeplay.app.previous` sibling and restored when the app is missing. A staging folder that
+holds another account's files is kept as `.<name>.replace-<uid>.kept-<id>`; an administrator
+can remove it from Terminal, or in Finder after showing hidden files with Cmd-Shift-Period. It
+does not block subsequent updates.
 
 Prefixes, saves and Steam libraries are never touched. The components step writes `gptk/`,
 `gamefixes-default/`, the cached DXMT/DXVK archives, and `gamecontrollerdb.txt` when there is

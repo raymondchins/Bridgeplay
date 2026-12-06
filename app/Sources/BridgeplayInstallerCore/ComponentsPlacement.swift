@@ -1,4 +1,5 @@
 import CryptoKit
+import Darwin
 import Foundation
 
 /// Puts the unpacked components in place: Steam from Valve when it is missing, then Apple's
@@ -22,6 +23,8 @@ struct ComponentsPlacement {
     var placesToolkit = true
     var log: (String) -> Void = { InstallerLog.write($0) }
 
+    static let pendingPath = ".installer/components-pending"
+
     static let steamStatus = "Installing Steam from Valve"
     static let copyStatus = "Copying the Game Porting Toolkit, DXMT, DXVK and configs"
     static let copyWithoutToolkitStatus = "Copying DXMT, DXVK and configs"
@@ -35,16 +38,43 @@ struct ComponentsPlacement {
         "3764200": "fef67384fb54b17d0f9818273f09548b699186e320eeae933b388f3b0aeda02f",
     ]
 
+    @discardableResult
     func place(status: @escaping @Sendable (String) -> Void = { _ in },
-               download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws {
+               download: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) throws -> Bool {
         let fm = FileManager.default
+        let (support, caches) = folders()
+        let state = support.appending(path: ".installer")
+        try fm.createDirectory(at: state, withIntermediateDirectories: true)
+        let lock = try InstallLock(parent: state, name: "components.lock", wait: true)
+        defer { lock.release() }
+        let pending = support.appending(path: Self.pendingPath)
+        let toolkit = support.appending(path: "gptk")
+        let txn = TreeReplacement.transaction(for: toolkit)
+        try Data().write(to: pending, options: .atomic)
+        // Before any copy, so a stop part way still shows the Setup Assistant on the next launch.
+        resetSetupAssistant()
+        // A first Steam copy Install.command journaled and did not finish.
+        let steamTxn = TreeReplacement.transaction(for: applications.appending(path: "Steam.app"))
+        if try InstallerService.pathExists(steamTxn) {
+            let steamLock = try InstallLock(parent: applications, name: ".Steam.app.install.lock")
+            defer { steamLock.release() }
+            try fail("Steam's interrupted copy could not be finished.") { try TreeReplacement.recover(steamTxn) }
+        }
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
-
         status(placesToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
-        let (support, caches) = folders()
+        // An interrupted replacement finishes, or is dropped when something replaced the toolkit since.
+        let resumed = try fail("The interrupted Game Porting Toolkit replacement could not be finished.") {
+            try TreeReplacement.recover(txn)
+        } == .committed
+        if placesToolkit {
+            try fail("The Game Porting Toolkit could not be copied.") {
+                try replaceToolkit(txn: txn, target: toolkit, lock: lock)
+            }
+        }
+
         for folder in [support.appending(path: "gamefixes"), support.appending(path: "gamefixes-default"),
                        support.appending(path: ".installer"), caches] {
             try fail("Bridgeplay's folders in Library could not be made.") {
@@ -52,23 +82,23 @@ struct ComponentsPlacement {
             }
         }
 
-        // Copied beside the old one first, so a failed copy leaves the working toolkit alone.
-        if placesToolkit {
-            try fail("The Game Porting Toolkit could not be copied.") {
-                try Self.put(source.appending(path: "gptk"), at: support.appending(path: "gptk"))
-            }
-        }
         // Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are
         // not downloaded again. The WineCX runtime is not in the zip; the app downloads it.
         try fail("The engine files could not be copied.") {
-            try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "cache").path, caches.path])
+            try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "cache").path, caches.path],
+                                        input: lock.workerInput)
         }
 
         // Per-game confs and seeds (files a game needs before its first start) are Bridgeplay's shipped defaults. They go to gamefixes-default/,
         // which the app owns and refreshes on every update; the user's gamefixes/ holds only
         // their overrides, and its default.conf is never written here.
         let defaults = source.appending(path: "config/gamefixes-default")
-        let confs = (try? fm.contentsOfDirectory(at: defaults, includingPropertiesForKeys: nil)) ?? []
+        let confs = try fail("The shipped game configs could not be read.") {
+            do { return try fm.contentsOfDirectory(at: defaults, includingPropertiesForKeys: nil) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return []
+            }
+        }
         for conf in confs where ["conf", "seed"].contains(conf.pathExtension) {
             try fail("A game config could not be copied.") {
                 try Self.put(conf, at: support.appending(path: "gamefixes-default/\(conf.lastPathComponent)"))
@@ -95,20 +125,30 @@ struct ComponentsPlacement {
                 try Self.put(shippedMappings, at: mappings, replacing: false)
             }
         }
-        resetSetupAssistant()
+        try fm.removeItem(at: pending)
+        return placesToolkit || resumed
+    }
+
+    private func replaceToolkit(txn: URL, target: URL, lock: InstallLock) throws {
+        try TreeReplacement.begin(txn)
+        defer { _ = try? TreeReplacement.recover(txn) }
+        try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "gptk").path, txn.appending(path: "new").path],
+                                    input: lock.workerInput)
+        try TreeReplacement.commit(txn, target: target.lastPathComponent)
     }
 
     // Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to
     // "bridgeplay" itself on first launch (with a backup); while only the old folders exist,
     // the files go there so that move carries them along.
     func folders() -> (support: URL, caches: URL) {
-        let library = home.appending(path: "Library")
-        func pick(_ parent: String) -> URL {
-            let current = library.appending(path: "\(parent)/bridgeplay"), legacy = library.appending(path: "\(parent)/notproton")
-            let fm = FileManager.default
-            return !fm.fileExists(atPath: current.path) && fm.fileExists(atPath: legacy.path) ? legacy : current
-        }
-        return (pick("Application Support"), pick("Caches"))
+        (Self.libraryFolder("Application Support", home: home), Self.libraryFolder("Caches", home: home))
+    }
+
+    static func libraryFolder(_ name: String, home: URL) -> URL {
+        let parent = home.appending(path: "Library/\(name)")
+        let current = parent.appending(path: "bridgeplay"), legacy = parent.appending(path: "notproton")
+        let fm = FileManager.default
+        return !fm.fileExists(atPath: current.path) && fm.fileExists(atPath: legacy.path) ? legacy : current
     }
 
     // Copies to a name unique to this run beside the target, then swaps it in atomically, so the
@@ -127,8 +167,8 @@ struct ComponentsPlacement {
 
     static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
 
-    private func fail(_ message: String, _ body: () throws -> Void) throws {
-        do { try body() } catch {
+    private func fail<T>(_ message: String, _ body: () throws -> T) throws -> T {
+        do { return try body() } catch {
             log("\(message) \(error)")
             throw InstallerError.componentsFailure(message)
         }
