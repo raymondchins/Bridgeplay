@@ -63,7 +63,7 @@ run_locked() (
     local lock="$1"
     shift
     export replace_helper app_requirement steam_requirement steam_url noninteractive here support caches migrate_later applications
-    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app publish_steam install_steam toolkit_inode finish_toolkit_swap place_components
+    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app publish_steam install_steam toolkit_inode verify_toolkit finish_toolkit_swap place_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
@@ -180,6 +180,17 @@ toolkit_inode() {
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
+verify_toolkit() {
+    local framework="$1/external/D3DMetal.framework/D3DMetal" shared="$1/external/libd3dshared.dylib" dll
+    [ -s "$1/License.rtf" ] || return 1
+    [ -f "$framework" ] && [ -s "$framework" ] && [ -f "$shared" ] && [ -s "$shared" ] || return 1
+    # Match WinecxD3DMetal.isBuiltin, including the NUL at the end of the marker.
+    for dll in "$1/wine/x86_64-windows/"{d3d10,d3d11,d3d12,dxgi}.dll; do
+        [ -f "$dll" ] && printf 'Wine builtin DLL\0' | cmp -s - <(dd if="$dll" bs=1 skip=64 count=17 2>/dev/null) || return 1
+    done
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
 finish_toolkit_swap() {
     local swap="$1" target="$2" expected live
     [ ! -L "$swap" ] && [ -d "$swap" ] && [ ! -L "$swap/incoming-inode" ] || return 1
@@ -190,6 +201,7 @@ finish_toolkit_swap() {
         if [ "$live" = "$expected" ]; then return 0; fi
     fi
     [ "$(toolkit_inode "$swap/payload")" = "$expected" ] &&
+        verify_toolkit "$swap/payload" &&
         "$replace_helper" publish "$swap/payload" "$target"
 }
 
@@ -221,6 +233,7 @@ place_components() {
     clear_swap "$stage" || die "Salinan toolkit dari pemasangan sebelumnya tidak bisa dibersihkan."
     if [ ! -e "$swap" ] && [ ! -L "$swap" ] && [ -d "$here/gptk" ]; then
         if ! stage_tree "$here/gptk" "$stage" ||
+           ! verify_toolkit "$stage/payload" ||
            ! toolkit_inode "$stage/payload" > "$stage/incoming-inode" ||
            ! "$replace_helper" restore "$stage" "$swap"; then
             die "Game Porting Toolkit gagal disalin."

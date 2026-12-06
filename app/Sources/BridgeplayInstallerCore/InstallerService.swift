@@ -25,6 +25,8 @@ public struct InstallerService: Sendable {
     public static let applicationName = "Bridgeplay.app"
 
     public let destination: URL
+    static let releaseSigningRequirement = #"=identifier "com.bridgeplay.Bridgeplay" and (anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "AF38EA29BA" or certificate leaf = H"63cd686b8e4c1123ef885e90e1127fefd5bd42b1")"#
+    private let recoveryRequirement: String?
     private let ensureAppIsClosed: @Sendable () throws -> Void
 
     public init(destination: URL = URL(fileURLWithPath: "/Applications/Bridgeplay.app", isDirectory: true)) {
@@ -33,9 +35,11 @@ public struct InstallerService: Sendable {
 
     init(
         destination: URL,
+        recoveryRequirement: String? = InstallerService.releaseSigningRequirement,
         ensureAppIsClosed: @escaping @Sendable () throws -> Void
     ) {
         self.destination = destination
+        self.recoveryRequirement = recoveryRequirement
         self.ensureAppIsClosed = ensureAppIsClosed
     }
 
@@ -79,43 +83,43 @@ public struct InstallerService: Sendable {
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
         if try !Self.pathExistsWithoutSymlink(target) { try ensureAppIsClosed() }
-        try Self.recoverLocked(target: target, backup: backup, swap: swap)
+        try recoverLocked(target: target, backup: backup, swap: swap)
         try Self.clearSwap(stage)
     }
 
-    private static func recoverLocked(target: URL, backup: URL, swap: URL) throws {
-        let hasSwap = try pathExistsWithoutSymlink(swap)
+    private func recoverLocked(target: URL, backup: URL, swap: URL) throws {
+        let hasSwap = try Self.pathExistsWithoutSymlink(swap)
         let retired = swap.appending(path: "previous")
-        let hadBackup = try pathExistsWithoutSymlink(backup)
-        let hadLive = try pathExistsWithoutSymlink(target)
+        let hadBackup = try Self.pathExistsWithoutSymlink(backup)
+        let hadLive = try Self.pathExistsWithoutSymlink(target)
 
         func restore(_ source: URL, to destination: URL) throws {
-            let previous = try readBundle(at: source)
-            guard previous.identifier == bundleIdentifier else {
+            let previous = try Self.readBundle(at: source)
+            guard previous.identifier == Self.bundleIdentifier else {
                 throw InstallerError.invalidInstallation("The saved recovery app has a different bundle identifier.")
             }
-            try verifyInstalledSignature(at: source)
-            do { try renameExclusive(source, to: destination) }
+            try Self.verifyInstalledSignature(at: source, requirement: recoveryRequirement)
+            do { try Self.renameExclusive(source, to: destination) }
             catch { throw InstallerError.replacementFailure("The saved copy could not be restored. \(error.localizedDescription)") }
         }
 
         if !hadLive, hadBackup { try restore(backup, to: target) }
-        if hasSwap, try pathExistsWithoutSymlink(retired) {
+        if hasSwap, try Self.pathExistsWithoutSymlink(retired) {
             if !hadLive || !hadBackup {
                 try restore(retired, to: hadLive || hadBackup ? backup : target)
-            } else if !canDiscardTree(retired) {
+            } else if !Self.canDiscardTree(retired) {
                 // Keep a protected older backup intact, outside the recovered transaction.
                 let preserved = backup.deletingLastPathComponent()
                     .appending(path: ".Bridgeplay.app.previous-\(UUID().uuidString)")
-                try renameExclusive(retired, to: preserved)
+                try Self.renameExclusive(retired, to: preserved)
             }
         }
         if hasSwap {
-            let incoming = swap.appending(path: "payload/\(applicationName)")
-            if try !pathExistsWithoutSymlink(target), try pathExistsWithoutSymlink(incoming) {
+            let incoming = swap.appending(path: "payload/\(Self.applicationName)")
+            if try !Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(incoming) {
                 try restore(incoming, to: target)
             }
-            try clearSwap(swap)
+            try Self.clearSwap(swap)
         }
     }
 
@@ -152,7 +156,7 @@ public struct InstallerService: Sendable {
            try Self.pathExistsWithoutSymlink(backup) || Self.pathExistsWithoutSymlink(swap) {
             try ensureAppIsClosed()
         }
-        try Self.recoverLocked(target: target, backup: backup, swap: swap)
+        try recoverLocked(target: target, backup: backup, swap: swap)
         try Self.clearSwap(stage)
 
         do {
@@ -190,14 +194,14 @@ public struct InstallerService: Sendable {
             guard previous.identifier == Self.bundleIdentifier else {
                 throw InstallerError.invalidInstallation("A different app is occupying the saved recovery location.")
             }
-            try Self.verifyInstalledSignature(at: backup)
+            try Self.verifyInstalledSignature(at: backup, requirement: recoveryRequirement)
         }
 
         do {
             // Extraction has exited. Retry can now reclaim this stage while holding the lock.
             try Self.renameExclusive(stage, to: swap)
             let incoming = swap.appending(path: "payload/\(Self.applicationName)")
-            if destinationExists, (try? Self.verifyInstalledSignature(at: target)) == nil {
+            if destinationExists, (try? Self.verifyInstalledSignature(at: target, requirement: recoveryRequirement)) == nil {
                 // An unverified app cannot be the only rollback copy during a two-step rename.
                 guard renamex_np(incoming.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
                     throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
@@ -209,12 +213,12 @@ public struct InstallerService: Sendable {
             }
         } catch {
             let failure = error.localizedDescription
-            do { try Self.recoverLocked(target: target, backup: backup, swap: swap) }
+            do { try recoverLocked(target: target, backup: backup, swap: swap) }
             catch { throw InstallerError.replacementFailure("\(failure) \(error.localizedDescription)") }
             throw InstallerError.replacementFailure(failure)
         }
 
-        try Self.recoverLocked(target: target, backup: backup, swap: swap)
+        try recoverLocked(target: target, backup: backup, swap: swap)
         // Keep one verified previous app for recovery if the next launch fails.
         return destination
     }
@@ -328,8 +332,10 @@ public struct InstallerService: Sendable {
         try verifyInstalledSignature(at: url)
     }
 
-    private static func verifyInstalledSignature(at url: URL) throws {
-        try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", url.path], failure: InstallerError.appValidation("Its code signature is invalid."))
+    private static func verifyInstalledSignature(at url: URL, requirement: String? = nil) throws {
+        var arguments = ["--verify", "--strict", "--deep"]
+        if let requirement { arguments += ["-R", requirement] }
+        try run("/usr/bin/codesign", arguments + [url.path], failure: InstallerError.appValidation("Its code signature is invalid."))
     }
 
     static func pathExistsWithoutSymlink(_ url: URL) throws -> Bool {

@@ -90,7 +90,12 @@ struct ComponentsPlacement {
         // which the app owns and refreshes on every update; the user's gamefixes/ holds only
         // their overrides, and its default.conf is never written here.
         let defaults = source.appending(path: "config/gamefixes-default")
-        let confs = (try? fm.contentsOfDirectory(at: defaults, includingPropertiesForKeys: nil)) ?? []
+        let confs = try fail("The shipped game configs could not be read.") {
+            do { return try fm.contentsOfDirectory(at: defaults, includingPropertiesForKeys: nil) }
+            catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
+                return []
+            }
+        }
         for conf in confs where ["conf", "seed"].contains(conf.pathExtension) {
             try fail("A game config could not be copied.") {
                 try Self.put(conf, at: support.appending(path: "gamefixes-default/\(conf.lastPathComponent)"))
@@ -197,8 +202,8 @@ struct ComponentsPlacement {
 
     static func hex(_ digest: SHA256.Digest) -> String { digest.map { String(format: "%02x", $0) }.joined() }
 
-    private func fail(_ message: String, _ body: () throws -> Void) throws {
-        do { try body() } catch {
+    private func fail<T>(_ message: String, _ body: () throws -> T) throws -> T {
+        do { return try body() } catch {
             log("\(message) \(error)")
             throw InstallerError.componentsFailure(message)
         }

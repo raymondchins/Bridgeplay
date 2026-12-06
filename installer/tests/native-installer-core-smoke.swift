@@ -19,7 +19,7 @@ struct NativeInstallerCoreSmoke {
                 let archive = URL(fileURLWithPath: CommandLine.arguments[2])
                 let key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(base64Encoded: CommandLine.arguments[3])!)
                 let release = try makeRelease(build: 35, version: "3.5.0", archive: archive, key: key)
-                try InstallerService(destination: destination, ensureAppIsClosed: {}).install(release: release, archive: archive)
+                try InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {}).install(release: release, archive: archive)
             } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--hold-copy-lock" {
                 try holdCopyLock(in: URL(fileURLWithPath: CommandLine.arguments[2]))
             } else {
@@ -103,7 +103,7 @@ struct NativeInstallerCoreSmoke {
         kill(owner.processIdentifier, SIGKILL)
         owner.waitUntilExit()
 
-        let service = InstallerService(destination: directory.appending(path: "Bridgeplay.app"), ensureAppIsClosed: {})
+        let service = InstallerService(destination: directory.appending(path: "Bridgeplay.app"), recoveryRequirement: nil, ensureAppIsClosed: {})
         try expectInstallerError("orphaned copy still holds lock") {
             try service.recoverIfNeeded()
         } matches: {
@@ -154,7 +154,7 @@ struct NativeInstallerCoreSmoke {
                                   "backup": backup, "publish": target][step]!
                 try crash([target.path, archive.path, key.rawRepresentation.base64EncodedString()],
                           hook: hook, point: point, target: checkpoint)
-                let service = InstallerService(destination: target, ensureAppIsClosed: {})
+                let service = InstallerService(destination: target, recoveryRequirement: nil, ensureAppIsClosed: {})
                 try service.recoverIfNeeded()
                 let committed = step == "publish" && point == "after"
                 try require(try installedBuild(at: target) == (committed ? "35" : "34"), "recovered live build")
@@ -365,7 +365,7 @@ struct NativeInstallerCoreSmoke {
         let directory = root.appending(path: "install-flow", directoryHint: .isDirectory)
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let destination = directory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try require(try service.state(for: release) == .notInstalled, "new-install detection")
 
         let save = directory.appending(path: "saves/slot.sav")
@@ -398,7 +398,7 @@ struct NativeInstallerCoreSmoke {
         try FileManager.default.createDirectory(at: updateDirectory, withIntermediateDirectories: true)
         let updateDestination = updateDirectory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeSignedApp(at: updateDestination, version: "3.4.1", build: "34")
-        let updateService = InstallerService(destination: updateDestination, ensureAppIsClosed: {})
+        let updateService = InstallerService(destination: updateDestination, recoveryRequirement: nil, ensureAppIsClosed: {})
         guard case .updateAvailable(let currentBuild, let currentVersion, _) = try updateService.state(for: release) else {
             throw SmokeFailure("Existing Bridgeplay did not report an available update.")
         }
@@ -428,7 +428,7 @@ struct NativeInstallerCoreSmoke {
         try FileManager.default.createDirectory(at: unrelatedDirectory, withIntermediateDirectories: true)
         let unrelated = unrelatedDirectory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeApp(at: unrelated, identifier: "com.example.other", version: "1.0", build: "1")
-        let unrelatedService = InstallerService(destination: unrelated, ensureAppIsClosed: {})
+        let unrelatedService = InstallerService(destination: unrelated, recoveryRequirement: nil, ensureAppIsClosed: {})
         try expectInstallerError("unrelated app") {
             _ = try unrelatedService.state(for: release)
         } matches: {
@@ -448,7 +448,7 @@ struct NativeInstallerCoreSmoke {
         bytes[bytes.startIndex] ^= 0x1
         try bytes.write(to: tampered)
 
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try expectInstallerError("tampered archive replacement") {
             try service.install(release: release, archive: tampered)
         } matches: {
@@ -473,7 +473,7 @@ struct NativeInstallerCoreSmoke {
             close(fd)
         }
         try require(flock(fd, LOCK_EX | LOCK_NB) == 0, "fixture obtains install lock")
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try expectInstallerError("concurrent installer lock") {
             try service.install(release: release, archive: archive)
         } matches: {
@@ -498,7 +498,7 @@ struct NativeInstallerCoreSmoke {
         }
         try require(flock(readonlyFD, LOCK_EX | LOCK_NB) == 0, "another macOS account can hold an exclusive read-only lock")
         let readonlyInfo = try Data(contentsOf: readonlyDestination.appending(path: "Contents/Info.plist"))
-        let readonlyService = InstallerService(destination: readonlyDestination, ensureAppIsClosed: {})
+        let readonlyService = InstallerService(destination: readonlyDestination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try expectInstallerError("read-only persistent lock") {
             try readonlyService.install(release: release, archive: archive)
         } matches: {
@@ -524,7 +524,7 @@ struct NativeInstallerCoreSmoke {
         try FileManager.default.setAttributes([.posixPermissions: 0o555], ofItemAtPath: directory.path)
         defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: directory.path) }
 
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try expectInstallerError("read-only install parent") {
             try service.install(release: release, archive: archive)
         } matches: {
@@ -542,7 +542,7 @@ struct NativeInstallerCoreSmoke {
         let destination = directory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeApp(at: destination, version: "3.4.1", build: "34")
         let originalInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {
             throw InstallerError.appIsRunning
         })
         try expectInstallerError("running app process gate") {
@@ -561,7 +561,7 @@ struct NativeInstallerCoreSmoke {
         let destination = directory.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeSignedApp(at: destination, version: "3.4.1", build: "34")
         let originalInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {
             let stage = try FileManager.default.contentsOfDirectory(at: directory, includingPropertiesForKeys: nil)
                 .first { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
             guard let stagedApp = stage?.appending(path: "payload/Bridgeplay.app") else {
@@ -590,7 +590,15 @@ struct NativeInstallerCoreSmoke {
         let save = directory.appending(path: "saves/slot.sav")
         try FileManager.default.createDirectory(at: save.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("survive backup recovery".utf8).write(to: save)
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
+        let production = InstallerService(destination: destination, ensureAppIsClosed: {})
+        try expectInstallerError("untrusted recovery signer") {
+            try production.recoverIfNeeded()
+        } matches: {
+            if case .appValidation = $0 { return true }
+            return false
+        }
+        try require(!FileManager.default.fileExists(atPath: destination.path), "ad hoc recovery never publishes")
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try service.recoverIfNeeded()
         guard case .updateAvailable(let build, let version, _) = try service.state(for: release) else {
             throw SmokeFailure("Recovery must restore the previous app without installing the offered release.")
@@ -615,7 +623,7 @@ struct NativeInstallerCoreSmoke {
             archiveLength: 1,
             signature: Data(repeating: 0, count: 64)
         )
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {})
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {})
         try expectInstallerError("dangling destination symlink") {
             _ = try service.state(for: release)
         } matches: {

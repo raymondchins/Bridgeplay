@@ -13,12 +13,27 @@ defaults() { :; }
 pgrep() { return 1; }
 export -f defaults pgrep
 
+# Inject only into the arm64 fixture helper, never into system commands such as mkdir.
+crash_replace() {
+    if [ "${3:-}" = "$BRIDGEPLAY_TEST_SWAP_TARGET" ]; then
+        DYLD_INSERT_LIBRARIES="$root/kill-swap.dylib" "$root/replace-tree" "$@"
+    else
+        "$root/replace-tree" "$@"
+    fi
+}
+
 here="$root/zip"
 support="$root/home/Library/Application Support/bridgeplay"
 export caches="$root/home/Library/Caches/bridgeplay"
 export applications="$root/home/Applications"
 command mkdir -p "$applications/Steam.app"
 command mkdir -p "$here/gptk" "$here/cache" "$here/config" "$support/.installer"
+command mkdir -p "$here/gptk/external/D3DMetal.framework" "$here/gptk/wine/x86_64-windows"
+printf 'fixture\n' | tee "$here/gptk/License.rtf" "$here/gptk/external/D3DMetal.framework/D3DMetal" \
+    > "$here/gptk/external/libd3dshared.dylib"
+for dll in d3d10 d3d11 d3d12 dxgi; do
+    { printf '%064d' 0; printf 'Wine builtin DLL\0'; } > "$here/gptk/wine/x86_64-windows/$dll.dll"
+done
 printf 'new\n' > "$here/gptk/version"
 printf 'mapping\n' > "$here/config/gamecontrollerdb.txt"
 pending="$support/.installer/components-pending"
@@ -28,7 +43,7 @@ for point in before after; do
     mkdir -p "$target"
     printf 'old\n' > "$target/version"
     if (BRIDGEPLAY_TEST_SWAP_POINT="$point" BRIDGEPLAY_TEST_SWAP_TARGET="$target" \
-        DYLD_INSERT_LIBRARIES="$root/kill-swap.dylib" place_components); then
+        replace_helper=crash_replace place_components); then
         exit 1
     fi
     [ -d "$support/.gptk.swap" ]
@@ -49,6 +64,14 @@ for point in before after; do
     printf 'PASS shell toolkit crash %s publication and retry\n' "$point"
 done
 
+mv "$here/gptk/external/libd3dshared.dylib" "$here/dylib-held"
+if run_locked "$support/.installer/components.lock" place_components; then exit 1; fi
+[ "$(cat "$target/version")" = new ]
+[ ! -e "$support/.gptk.swap" ]
+mv "$here/dylib-held" "$here/gptk/external/libd3dshared.dylib"
+printf 'PASS incomplete toolkit leaves the installed copy intact\n'
+
+rm -r "$support/.gptk.prepare"
 command mkdir "$support/.gptk.prepare"
 # shellcheck disable=SC2329 # exported to the fixture shell
 mkdir() {
@@ -81,7 +104,7 @@ for point in before after; do
     # The old bundle has recognizable identity but its executable is missing.
     cp "$here/Bridgeplay.app/Contents/Info.plist" "$target/Contents"
     if BRIDGEPLAY_TEST_SWAP_POINT="$point" BRIDGEPLAY_TEST_SWAP_TARGET="$target" \
-        DYLD_INSERT_LIBRARIES="$root/kill-swap.dylib" publish_app "$here/Bridgeplay.app" "$target"; then
+        replace_helper=crash_replace publish_app "$here/Bridgeplay.app" "$target"; then
         exit 1
     fi
     if [ "$point" = before ]; then
@@ -131,7 +154,7 @@ here="$root/zip"
 rm -r "$applications/Steam.app"
 install_steam() { publish_steam "$steam_source" "$applications/Steam.app"; }
 if (BRIDGEPLAY_TEST_SWAP_POINT=after BRIDGEPLAY_TEST_SWAP_TARGET="$applications/Steam.app" \
-    DYLD_INSERT_LIBRARIES="$root/kill-swap.dylib" place_components); then
+    replace_helper=crash_replace place_components); then
     exit 1
 fi
 codesign --verify --strict "$applications/Steam.app"

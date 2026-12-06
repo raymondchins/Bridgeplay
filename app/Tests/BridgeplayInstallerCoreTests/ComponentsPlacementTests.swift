@@ -191,6 +191,19 @@ struct ComponentsPlacementTests {
         #expect(text(installed) == "the user's own toolkit")
     }
 
+    @Test("An unreadable shipped config directory keeps component setup pending")
+    func configReadFailureStaysPending() throws {
+        let f = try fixture()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: f.root) }
+        let configs = f.source.appending(path: "config/gamefixes-default")
+        try fm.removeItem(at: configs)
+        try Data().write(to: configs)
+
+        #expect(throws: InstallerError.self) { try placement(f, Calls()).place() }
+        #expect(InstallerComponents.needed(home: f.home, applications: f.applications))
+    }
+
     @Test("An older GPTK is replaced whole, and the user's mappings and edited confs stay (missing mappings are appended)")
     func update() throws {
         let f = try fixture()

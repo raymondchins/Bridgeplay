@@ -16,7 +16,7 @@ struct InstallerServiceTests {
     }
 
     private func service(at destination: URL, gate: @escaping @Sendable () throws -> Void = {}) -> InstallerService {
-        InstallerService(destination: destination, ensureAppIsClosed: gate)
+        InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: gate)
     }
 
     private func writeApp(at url: URL, identifier: String = InstallerService.bundleIdentifier,
@@ -520,7 +520,7 @@ struct InstallerServiceTests {
         let destination = parent.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeSignedApp(at: destination, version: "3.4.1", build: "34")
         let oldInfo = try Data(contentsOf: destination.appending(path: "Contents/Info.plist"))
-        let service = InstallerService(destination: destination, ensureAppIsClosed: {
+        let service = InstallerService(destination: destination, recoveryRequirement: nil, ensureAppIsClosed: {
             let stages = try FileManager.default.contentsOfDirectory(at: parent, includingPropertiesForKeys: nil)
                 .filter { $0.lastPathComponent.hasPrefix(".BridgeplayInstaller-") }
             guard let stagedApp = stages.first?.appending(path: "payload/Bridgeplay.app") else {
