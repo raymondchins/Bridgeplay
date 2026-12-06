@@ -307,6 +307,7 @@ static int bench_wanted(void); // bench.m
 #include "cursor.m"
 #include "sidebar.m"
 #include "bench.m"
+#include "residency.m"
 
 static void encoder_mark(id encoder, NSUInteger format, id<MTLCommandBuffer> buffer)
 {
@@ -801,6 +802,7 @@ static void ensure_device_hooks(id device)
 	                    (IMP)hook_new_queue_count, (IMP *)&next_new_queue_count);
 	hooked += interpose(device_class, "newMTL4CommandQueue", (IMP)hook_new_mtl4_queue,
 	                    (IMP *)&next_new_mtl4_queue);
+	residency_guard_install(device);
 
 	shim_log("overlay_shim ensure_device_hooks: %s hooks=%d\n", class_getName(device_class),
 	        hooked);
