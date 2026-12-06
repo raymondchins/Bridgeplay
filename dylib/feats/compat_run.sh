@@ -2486,9 +2486,11 @@ hwgl_shim_prepare() {
     if [ "$old_dir" = "$dir" ]; then
       [ -e "$record" ] || record=$old_record
     elif [ "$in_use" = 0 ]; then
+      # shellcheck disable=SC2030 # the subshell keeps the old record from replacing this one
       (record=$old_record rel=$old_rel; hwgl_shim_unstage "$old_dir") || true
     fi
   done
+  # shellcheck disable=SC2031 # record is this folder's, set before the loop
   [ -n "$record" ] && [ -r "$dir" ] && hwgl_record_load || return 1
   if [ "$in_use" = 1 ]; then
     [ -z "$rec_move" ] || return 1
