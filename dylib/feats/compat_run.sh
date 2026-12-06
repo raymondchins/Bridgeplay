@@ -1826,6 +1826,7 @@ hwgl_shim_other_name() {
 #   move FROM TO    rename(2) with RENAME_EXCL (renameatx_np): exit 3 if TO exists in any form,
 #                   4 if the volume cannot (exFAT, FAT)
 #   copy FROM TO    creates TO with O_EXCL|O_NOFOLLOW, mode 0644, and copies FROM into it
+#   prefix FROM TO  exit 0 if FROM is a regular file whose bytes begin TO (a copy cut short)
 #   replace FROM TO plain rename(2), for Bridgeplay's own record
 hwgl_fs() {
   /usr/bin/perl -e '
@@ -1851,6 +1852,20 @@ hwgl_fs() {
         (syswrite($out, $buf) // -1) == $n or exit 1;
       }
       close($out) or exit 1;
+      exit 0;
+    }
+    if ($op eq "prefix") {
+      lstat($from);
+      -f _ or exit 1;
+      sysopen(my $part, $from, O_RDONLY | O_NOFOLLOW) or exit 1;
+      sysopen(my $whole, $to, O_RDONLY) or exit 1;
+      while (1) {
+        my $n = sysread($part, my $a, 65536);
+        defined $n or exit 1;
+        last if $n == 0;
+        my $m = sysread($whole, my $b, $n);
+        defined $m && $m == $n && $a eq $b or exit 1;
+      }
       exit 0;
     }
     exit(rename($from, $to) ? 0 : 1) if $op eq "replace";
@@ -1928,6 +1943,7 @@ hwgl_swap() {
   hwgl_swap_paths "$1" "$2" "$3" || return 1
   [ -z "$rec_move" ] && [ "$(hwgl_fs kind "$swap_x")" = none ] && [ "$(hwgl_fs kind "$swap_from")" = file ] || return 1
   [ "$3" = none ] || [ "$(hwgl_fs kind "$swap_to")" = none ] || return 1
+  [ "$3" != dll ] || ! hwgl_shim_other_name "$1" >/dev/null || return 1
   rec_move="$2 $3 $4"
   if ! hwgl_record_save; then
     rec_move=""
@@ -1957,6 +1973,14 @@ hwgl_swap_back() {
   return 1
 }
 
+# The swap name holds a file the move never took: the journal goes, the file stays, and the
+# folder is left alone while it is there.
+hwgl_swap_foreign() {
+  graphics_log "hwgl-shim: ${swap_x##*/} in $1 is not Bridgeplay's, left alone"
+  rec_move=""
+  hwgl_record_save || true
+}
+
 # Finishes or undoes the move in the record's journal, using only the journal and what is at
 # the three paths, so it can run any number of times. Without a journal the swap name must be
 # free. Fails, leaving everything as it is, while a file can go neither forward nor back.
@@ -1984,15 +2008,27 @@ hwgl_recover() {
   else
     is=0
     [ "$x_kind" = file ] && hwgl_is "$swap_x" "$4" || is=$?
-    if [ "$is" != 0 ]; then
-      # Not the file the move meant (a copy cut short, or one changed before it was taken).
+    if [ "$is" != 0 ] && [ "$2" = engine ]; then
+      # A copy cut short is a prefix of the shim and goes; anything else was never Bridgeplay's.
+      if [ "$is" != 1 ] || ! hwgl_fs prefix "$swap_x" "$swap_from"; then
+        hwgl_swap_foreign "$1"
+        return 1
+      fi
+      rm -f "$swap_x" 2>> "$log" || return 1
+    elif [ "$is" != 0 ]; then
+      if [ "$is" = 1 ] && hwgl_is "$swap_from" "$4"; then
+        # The file is still where the move started, so the swap name was never its.
+        hwgl_swap_foreign "$1"
+        return 1
+      fi
+      # The file taken changed before it was taken: it goes back.
       [ "$is" = 1 ] && hwgl_swap_back "$1" "$2" || return 1
     elif [ "$3" = none ]; then
       rm -f "$swap_x" 2>> "$log" || return 1
       swap_done=1
     else
       hwgl_swap_at placing
-      if hwgl_fs move "$swap_x" "$swap_to"; then
+      if { [ "$3" != dll ] || ! hwgl_shim_other_name "$1" >/dev/null; } && hwgl_fs move "$swap_x" "$swap_to"; then
         swap_done=1
       else
         hwgl_swap_back "$1" "$2" || return 1
@@ -2158,8 +2194,9 @@ hwgl_shim_prepare() {
   fi
   if ! hwgl_swap "$dir" engine dll "$hwgl_sum"; then
     graphics_log "hwgl-shim: could not stage opengl32.dll into $dir"
-    if [ -n "$original_sum" ] && [ -z "$rec_move" ]; then
-      hwgl_swap "$dir" backup dll "$original_sum" || true
+    # The player's DLL, set aside now or by a launch that stopped, goes back.
+    if [ -n "$rec_backup" ] && [ -z "$rec_move" ]; then
+      hwgl_swap "$dir" backup dll "$rec_backup" || true
     fi
     return 1
   fi

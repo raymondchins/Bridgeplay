@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_other_name hwgl_fs hwgl_is hwgl_record_load hwgl_record_save hwgl_swap_at hwgl_swap_path hwgl_swap_paths hwgl_swap hwgl_swap_back hwgl_recover hwgl_shim_exact hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_other_name hwgl_fs hwgl_is hwgl_record_load hwgl_record_save hwgl_swap_at hwgl_swap_path hwgl_swap_paths hwgl_swap hwgl_swap_back hwgl_swap_foreign hwgl_recover hwgl_shim_exact hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -1570,6 +1570,49 @@ printf 'D\nshim %s\n' "$sha" > "$swap_dir/game/R"
 swap_sh "hwgl_swap_at() { [ \"\$1\" != journaled ] || printf 'MZ a mod\n' > \"\$sd/opengl32.dll\"; }; hwgl_swap \"\$sd\" dll none $sha" && got=moved || got=refused
 is "a file changed before the shim is taken is put back, not removed" "refused|MZ_a_mod - - shim SUM;" "$got|$(swap_state)"
 
+# The swap name taken by something else after the journal is written: never touched.
+for move in "engine dll" "dll backup"; do
+	for killed in no yes; do
+		swap_case
+		cp "$swap_dir/player.dll" "$sd/opengl32.dll"
+		sha=$(sum_of "$swap_dir/player.dll")
+		[ "$move" = "dll backup" ] || sha=$(sum_of "$swap_dir/engine/opengl32.dll")
+		then_kill=""
+		[ "$killed" = no ] || then_kill='; kill -9 $$'
+		[ "$move" = "dll backup" ] || rm "$sd/opengl32.dll"
+		swap_sh "hwgl_swap_at() { [ \"\$1\" != journaled ] || { printf 'not ours\n' > \"\$sd/opengl32.dll.bridgeplay-swap\" $then_kill; }; }; hwgl_swap \"\$sd\" $move $sha" > /dev/null 2>&1 || true
+		swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+		want="- - not_ours no-record"
+		[ "$move" = "engine dll" ] || want="MZ_the_player - not_ours no-record"
+		is "a file put at the swap name during $move (killed: $killed) is kept, and the journal goes" "refused|$want" "$got|$(swap_state)"
+	done
+done
+# Another spelling of opengl32.dll that appears while a move into it is interrupted.
+other='hwgl_shim_other_name() { printf "OpenGL32.DLL\n"; }'
+swap_case
+cp "$swap_dir/engine/opengl32.dll" "$sd/opengl32.dll.bridgeplay-swap"
+printf 'D\nmove engine dll %s\n' "$(sum_of "$swap_dir/engine/opengl32.dll")" > "$swap_dir/game/R"
+swap_sh "$other; hwgl_recover \"\$sd\"" && got=recovered || got=refused
+is "an interrupted stage is not finished beside another spelling" "recovered|- - - no-record" "$got|$(swap_state)"
+swap_case
+cp "$swap_dir/player.dll" "$sd/opengl32.dll.bridgeplay-swap"
+printf 'D\nbackup %s\nmove backup dll %s\n' "$(sum_of "$swap_dir/player.dll")" "$(sum_of "$swap_dir/player.dll")" > "$swap_dir/game/R"
+swap_sh "$other; hwgl_recover \"\$sd\"" && got=recovered || got=refused
+is "an interrupted restore goes back to the backup beside another spelling" "recovered|- MZ_the_player - backup SUM;" "$got|$(swap_state)"
+# A stage that fails puts back the player's DLL a killed launch had already set aside.
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+(functions="$functions
+hwgl_swap_at() { case \"\$rec_move\" in \"dll backup \"*) [ \"\$1\" != placed ] || perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$ ;; esac; }" \
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe") > /dev/null 2>&1 || true
+real_fs=$(printf '%s\n' "$functions" | sed -n '/^hwgl_fs() {$/,/^}$/p' | sed '1s/^hwgl_fs/real_hwgl_fs/')
+(functions="$functions
+$real_fs
+hwgl_fs() { if [ \"\$1\" = copy ]; then return 1; fi; real_hwgl_fs \"\$@\"; }" \
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe")
+is "a failed stage after a killed one puts the player's DLL back" "a wrapper of its own||no|no" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(beside_dll)|$(there "$(hwgl_record)")|$(hwgl_overridden)"
 # The swap name and the journal.
 swap_case
 printf 'a file of the player\n' > "$sd/opengl32.dll.bridgeplay-swap"
