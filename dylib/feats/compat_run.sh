@@ -1371,6 +1371,8 @@ stage_system_dxgi() (
   owned=0
   if noted_dxgi_copy "$dll" || { [ -f "$stock" ] && [ ! -L "$stock" ] && cmp -s "$stock" "$dll"; }; then
     owned=1
+  elif [ -f "$dll" ]; then
+    rm -f "$receipt" || return 1
   fi
 
   if [ "$backend" != dxmt ] && [ -f "$saved" ]; then
@@ -1379,7 +1381,7 @@ stage_system_dxgi() (
     # original and the staged DLL have the same bytes.
     rm -f "$dll" "$receipt" && mv -f "$saved" "$dll" || return 1
     graphics_log "restored the original system32/dxgi.dll"
-    [ -z "$1" ] || return 2
+    [ -z "$1" ] || cmp -s "$1" "$dll" || return 2
     return 0
   fi
   if [ -z "$1" ]; then
@@ -1390,9 +1392,12 @@ stage_system_dxgi() (
   fi
 
   if [ -f "$dll" ] && [ "$owned" = 0 ]; then
-    [ "$backend" = dxmt ] || return 2
+    if [ "$backend" != dxmt ]; then
+      cmp -s "$1" "$dll" && return 0
+      return 2
+    fi
     [ ! -e "$saved" ] || return 1
-    rm -f "$receipt" && mv -n "$dll" "$saved" && [ ! -e "$dll" ] || return 1
+    mv -n "$dll" "$saved" && [ ! -e "$dll" ] || return 1
     graphics_log "saved the original system32/dxgi.dll as $saved"
   fi
 

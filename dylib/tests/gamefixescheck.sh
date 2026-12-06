@@ -2362,6 +2362,10 @@ is "switching back directly after interruption restores the exact original" "yes
 
 dxvk_dll="$case_dir/engine/lib/notproton-backends/dxvk/x86_64-windows/dxgi.dll"
 cp "$dxvk_dll" "$dll"
+launch waitforexitandrun "$exe" CX_GRAPHICS_BACKEND=dxvk
+is "DXVK keeps its native override when the unreceipted DLL matches the selected package" \
+	"d3d10core,d3d11,dxgi=n,b;d3d10,d3d12=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
+is "matching DXVK does not claim a preexisting DLL" "yes" "$([ ! -e "$dll.bridgeplay-staged" ] && echo yes)"
 launch waitforexitandrun "$exe"
 is "a manually installed DXVK DLL is backed up even when it matches a shipped DLL" "yes" \
 	"$(cmp -s "$dxvk_dll" "$saved" && echo yes)"
@@ -2408,6 +2412,10 @@ cp "$case_dir/old-dxmt.dll" "$dll"
 launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
 is "after an update a manually reinstalled old DXMT DLL stays in place" "yes" \
 	"$(cmp -s "$case_dir/old-dxmt.dll" "$dll" && [ ! -e "$saved" ] && echo yes)"
+cp "$dxmt_dll" "$dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+is "after observing a custom DLL the launcher forgets the previous ownership receipt" "yes" \
+	"$(cmp -s "$dxmt_dll" "$dll" && [ ! -e "$dll.bridgeplay-staged" ] && echo yes)"
 
 cp "$original" "$dll"
 printf 'older backup\n' > "$saved"
