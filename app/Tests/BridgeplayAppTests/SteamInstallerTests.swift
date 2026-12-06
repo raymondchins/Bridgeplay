@@ -1224,6 +1224,27 @@ struct SteamInstallerTests {
         #expect(try DeploymentContent.readBuild(at: DeploymentContent.record(beside: fixture.deployedVersion)) == nil)
     }
 
+    // #5928: an install that failed after copying its dylib left the old record's hashes, so the
+    // next build refused Steam's dylib as another app's ("does not match this account's build record").
+    @Test("A failed install keeps the old version but records the hashes of the dylib it copied")
+    func failedInstallTracksCopiedDylib() async throws {
+        let work = try scratchDirectory("install-failure-hashes")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        try FileManager.default.createDirectory(at: fixture.support, withIntermediateDirectories: true)
+        let record = DeploymentContent.record(beside: fixture.deployedVersion)
+        let old = DeploymentContent.Build(version: "1.2.9", builtAt: 1, dylibHashes: ["stale"])
+        try JSONEncoder().encode(old).write(to: record)
+        try Data("blocked".utf8).write(to: fixture.support.appending(path: "signatures"))
+
+        #expect(throws: (any Error).self) { try install(fixture) }
+
+        #expect(FileManager.default.fileExists(atPath: fixture.deployedDylib.path))
+        let recorded = try #require(try DeploymentContent.readBuild(at: record))
+        #expect(recorded.version == old.version && recorded.builtAt == old.builtAt)
+        #expect(recorded.dylibHashes == (try MachOBuild.hashesIgnoringSignature(of: fixture.payload.dylib)))
+    }
+
     @Test("Installing another Steam preserves the disconnected installation")
     func tracksBothInstallations() async throws {
         let work = try scratchDirectory("install-two-bundles")
