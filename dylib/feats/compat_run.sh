@@ -1351,6 +1351,65 @@ restore_stock_dll() {
   return 0
 }
 
+# The prefix lock covers both renames. A launch killed after saving the original
+# can either finish staging DXMT or put the original back on the next launch.
+stage_system_dxgi() (
+  [ -n "$WINEPREFIX" ] && [ ! -L "$WINEPREFIX" ] || return 1
+  CDPATH='' cd -P "$WINEPREFIX" || return 1
+  for part in drive_c windows system32; do
+    [ ! -L "$part" ] && CDPATH='' cd -P "$part" || return 1
+  done
+  dll=dxgi.dll
+  saved=$dll.bridgeplay-orig
+  receipt=$dll.bridgeplay-staged
+  for file in "$dll" "$saved" "$receipt"; do
+    [ ! -L "$file" ] && { [ ! -e "$file" ] || [ -f "$file" ]; } || return 1
+  done
+
+  owned=0
+  if [ -f "$dll" ]; then
+    if noted_dxgi_copy "$dll"; then
+      owned=1
+    else
+      for file in "$backend_root/wine-stock/x86_64-windows/dxgi.dll" \
+        "$backend_root/dxmt/x86_64-windows/dxgi.dll" "$backend_root/dxvk/x86_64-windows/dxgi.dll" \
+        "$CX_ROOT/lib/wine/x86_64-windows/dxgi.dll"; do
+        if [ -f "$file" ] && [ ! -L "$file" ] && cmp -s "$file" "$dll"; then
+          owned=1
+          break
+        fi
+      done
+    fi
+  fi
+
+  if [ "$backend" != dxmt ] || [ -z "$1" ]; then
+    if [ -f "$saved" ]; then
+      [ ! -e "$dll" ] || [ "$owned" = 1 ] || return 1
+      mv -f "$saved" "$dll" && rm -f "$receipt" || return 1
+      graphics_log "restored the original system32/dxgi.dll"
+    elif [ -n "$1" ]; then
+      [ ! -e "$dll" ] || [ "$owned" = 1 ] || return 1
+      stage_backend_file "$1" "$dll" || return 1
+    elif [ "$backend" != dxmt-builtin ]; then
+      restore_stock_dll x86_64-windows dxgi "$dll" || return 1
+    fi
+    return 0
+  fi
+
+  if [ -f "$dll" ] && [ "$owned" = 0 ]; then
+    [ ! -e "$saved" ] || return 1
+    rm -f "$receipt" && mv -n "$dll" "$saved" && [ ! -e "$dll" ] || return 1
+    graphics_log "saved the original system32/dxgi.dll as $saved"
+  fi
+
+  # Record the old and new contents before replacing anything, including across
+  # engine updates, so recovery can recognize either copy after interruption.
+  sum=$(/usr/bin/shasum -a 256 < "$1") || return 1
+  old=""
+  if [ -f "$dll" ]; then old=$(/usr/bin/shasum -a 256 < "$dll") || return 1; fi
+  write_dll_note "$receipt" "${sum%% *}" ${old:+"${old%% *}"} && stage_backend_file "$1" "$dll"
+)
+
 # Copies the chosen backend's DLLs into the prefix and sets them native, and sets every
 # other DLL a backend could have left there builtin.
 # Every file the staging below reads or writes, and what it chose.
@@ -1362,12 +1421,28 @@ backend_inputs() {
       "$WINEPREFIX/drive_c/windows/syswow64/$name.dll" "$CX_ROOT/lib/wine/x86_64-windows/$name.dll" \
       "$CX_ROOT/lib/wine/i386-windows/$name.dll" 2>/dev/null || echo "$name -"
   done
+  stat -f '%N %d:%i:%z:%Fm:%Fc' "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.bridgeplay-orig" \
+    "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.bridgeplay-staged" 2>/dev/null || true
   [ ! -d "$backend_root" ] || find "$backend_root" \( -type f -o -type l \) -exec stat -f '%N %d:%i:%z:%Fm:%Fc' {} + 2>/dev/null | LC_ALL=C sort
 }
 
 activate_backend() {
   backend_overrides=""
-  [ "$backend" != dxmt-builtin ] || return 0
+  if [ -n "$WINEPREFIX" ] && { [ -L "$WINEPREFIX" ] || [ -L "$WINEPREFIX/drive_c" ] \
+    || [ -L "$WINEPREFIX/drive_c/windows" ] || [ -L "$WINEPREFIX/drive_c/windows/system32" ]; }; then
+    graphics_log "graphics DLL staging skipped: a prefix directory is a symlink"
+    case "$backend" in dxmt|dxvk)
+      if d3dmetal_engine; then backend=d3dmetal; else backend=wined3d; fi
+      backend_from="$backend_from, fell back because a prefix directory is a symlink"
+    esac
+    return 0
+  fi
+  if [ "$backend" = dxmt-builtin ]; then
+    if [ -n "$WINEPREFIX" ] && [ -e "$WINEPREFIX/drive_c/windows/system32/dxgi.dll.bridgeplay-orig" ]; then
+      stage_system_dxgi "" || graphics_log "could not restore the original system32/dxgi.dll"
+    fi
+    return 0
+  fi
   managed=$(managed_dlls)
   shipped=""
   case "$backend" in
@@ -1398,13 +1473,23 @@ activate_backend() {
     [ "$backend_stamped" = 0 ] || break
     arch=${pair%%:*}
     dir="$WINEPREFIX/drive_c/windows/${pair##*:}"
-    [ -n "$WINEPREFIX" ] && [ -d "$dir" ] || continue
+    [ -n "$WINEPREFIX" ] && [ ! -L "$dir" ] && [ -d "$dir" ] || continue
     ships=""
     case "$backend" in
       dxmt|dxvk) ships=$(backend_dlls "$backend_root/$backend/$arch" | tr '\n' ' ') ;;
     esac
     [ "$arch" != x86_64-windows ] || ships="$ships $d3d12_stub"
     for name in $managed; do
+      if [ "$arch:$name" = x86_64-windows:dxgi ]; then
+        dxgi_src=""
+        case " $ships " in *" dxgi "*) dxgi_src="$backend_root/$backend/$arch/dxgi.dll" ;; esac
+        if ! stage_system_dxgi "$dxgi_src"; then
+          graphics_log "could not safely update system32/dxgi.dll, original and backup left in place"
+          backend_warned=1
+          [ -z "$dxgi_src" ] || staging_failed=1
+        fi
+        continue
+      fi
       case " $ships " in
         *" $name "*)
           src="$backend_root/$backend/$arch/$name.dll"
@@ -1525,7 +1610,7 @@ rockstar_put_back() {
 # DXVK's dxgi carries no such prefix and a player may copy the same release there by hand, so
 # a dxgi.dll is ours only when its sha256 is one a launch noted beside it before staging. That
 # also holds after an engine update changed dxgx.dll and on an engine without it.
-rockstar_dxgi_copy() {
+noted_dxgi_copy() {
   [ -f "$1" ] && [ ! -L "$1" ] && [ -f "$1.bridgeplay-staged" ] && [ ! -L "$1.bridgeplay-staged" ] || return 1
   sum=$(/usr/bin/shasum -a 256 "$1" 2>/dev/null | cut -d ' ' -f 1)
   [ -n "$sum" ] && grep -qxF -- "$sum" "$1.bridgeplay-staged"
@@ -1534,7 +1619,7 @@ rockstar_dxgi_copy() {
 # Writes the sha256s after $1 to the note $1, one per line. Written aside and renamed over, so
 # a link another user puts at the note's name is replaced, never written through, and a note
 # another user wrote is still updated. A folder at that name fails it.
-rockstar_note() {
+write_dll_note() {
   note=$1
   shift
   if rm -f "$note.$$" && (umask 022; set -C; printf '%s\n' "$@" > "$note.$$") \
@@ -1593,7 +1678,7 @@ rockstar_shim_folders() {
       || [ -e "$win64/version.dll.bridgeplay-orig" ] || [ -L "$win64/version.dll.bridgeplay-orig" ] \
       || rockstar_shim_copy "$shim/version.dll" "$win64/version.dll" \
       || [ -e "$win64/dxgi.dll.bridgeplay-orig" ] || [ -L "$win64/dxgi.dll.bridgeplay-orig" ] \
-      || rockstar_dxgi_copy "$win64/dxgi.dll"; then
+      || noted_dxgi_copy "$win64/dxgi.dll"; then
       rc=1
       if rockstar_shim_lock_fd 7 "$lock"; then rc=0; /usr/bin/lockf -s -t 30 7 || rc=$?; fi
       if [ "$rc" = 0 ]; then
@@ -1629,7 +1714,7 @@ rockstar_shim_folders() {
         saved="$dir/$name.bridgeplay-orig"
         is_shim=0
         if [ "$name" = dxgi.dll ]; then
-          ! rockstar_dxgi_copy "$target" || is_shim=1
+          ! noted_dxgi_copy "$target" || is_shim=1
           # The note names a copy that is no longer there.
           [ "$is_shim" = 1 ] || rm -f "$target.bridgeplay-staged" 2>/dev/null || true
         else
@@ -1666,7 +1751,7 @@ rockstar_shim_folders() {
           if [ "$name" = dxgi.dll ]; then
             sum=$(/usr/bin/shasum -a 256 "$src" 2>/dev/null | cut -d ' ' -f 1)
             [ "$is_shim" = 0 ] || old=$(/usr/bin/shasum -a 256 "$target" 2>/dev/null | cut -d ' ' -f 1)
-            if [ -z "$sum" ] || ! rockstar_note "$target.bridgeplay-staged" "$sum" ${old:+"$old"} 2>> "$log"; then
+            if [ -z "$sum" ] || ! write_dll_note "$target.bridgeplay-staged" "$sum" ${old:+"$old"} 2>> "$log"; then
               graphics_log "rockstar-shim: could not note the dxgi.dll to stage in $dir, left as it was"
               [ "$moved" = 0 ] || rockstar_put_back "$saved" "$target" || true
               continue
@@ -1679,7 +1764,7 @@ rockstar_shim_folders() {
             # Other macOS users' launches read it too.
             chmod a+r "$target" 2>/dev/null || true
             # The copy it replaced is gone.
-            [ -z "$old" ] || rockstar_note "$target.bridgeplay-staged" "$sum" 2>> "$log" || true
+            [ -z "$old" ] || write_dll_note "$target.bridgeplay-staged" "$sum" 2>> "$log" || true
           fi
           continue
         fi
@@ -1759,7 +1844,7 @@ stage_rockstar_shim() {
   [ -z "${STEAM_COMPAT_INSTALL_PATH:-}" ] || win64="$STEAM_COMPAT_INSTALL_PATH/Gameface/Binaries/Win64"
   [ "$folders" = 3 ] || rockstar_shim_copy "$shim/version.dll" "${STEAM_COMPAT_INSTALL_PATH:-}/version.dll" \
     || { [ -n "$win64" ] && rockstar_shim_copy "$shim/version.dll" "$win64/version.dll"; } \
-    || { [ -n "$win64" ] && rockstar_dxgi_copy "$win64/dxgi.dll"; } || exec 5>&-
+    || { [ -n "$win64" ] && noted_dxgi_copy "$win64/dxgi.dll"; } || exec 5>&-
   gamefix_dlloverrides="${gamefix_dlloverrides:+$gamefix_dlloverrides;}version=n,b"
   # dxgx.dll is DXVK's dxgi under a name the backend's dxgi=b does not cover.
   if [ "$backend" = dxvk ] && [ -f "$shim/dxgx.dll" ]; then

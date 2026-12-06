@@ -7,9 +7,9 @@ SRC="${1:-$(dirname "$0")/../feats/compat_run.sh}"
 functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
-	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
-	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
+	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll stage_system_dxgi \
+	activate_backend record_backend rockstar_shim_copy rockstar_put_back noted_dxgi_copy write_dll_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
 $body"
@@ -107,7 +107,7 @@ launch() {
 	shift 2
 	env -i PATH="$PATH" HOME="$HOME" "$@" \
 		functions="$functions" bridge_line="$bridge_line" public_names="$public_names" \
-		app_id=4242 verb="$verb" log="$case_dir/log" \
+		app_id="${fixture_app_id:-4242}" verb="$verb" log="$case_dir/log" \
 		np_support="$case_dir/support" CX_ROOT="$case_dir/engine" \
 		STEAM_COMPAT_DATA_PATH="$case_dir/data" WINEPREFIX="$case_dir/data/pfx" \
 		sh -ec '
@@ -447,6 +447,70 @@ user_conf ''
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "back on d3dmetal, dxvk's d3d11 goes back to Wine's copy" "stock x86_64-windows d3d11" "$(sys system32 d3d11)"
 is "and nothing of Apple's is copied into the prefix" "0" "$(grep -rl '^apple ' "$case_dir/data/pfx" | wc -l | tr -d ' ')"
+(
+	fails=0
+	echo "== system32 dxgi backup and recovery"
+	new_case
+	full_engine
+	engine d3dmetal-linked
+	exe="$case_dir/game/game.exe"
+	pe_fixture "$exe" 64 string
+	dll="$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
+	saved="$dll.bridgeplay-orig"
+	original="$case_dir/custom.dll"
+	printf 'custom\000dxgi\377\n' > "$original"
+	cp "$original" "$dll"
+	cp "$(dirname "$SRC")/../../gamefixes/1665460.conf" "$case_dir/support/gamefixes-default/1665460.conf"
+	fixture_app_id=1665460
+	launch waitforexitandrun "$exe"
+	is "eFootball's shipped gamefix selects DXMT" "dxmt" "$(got backend)"
+	has "eFootball got DXMT from the shipped conf" "backend=dxmt (BACKEND in the default conf)" "$case_dir/log"
+	is "DXMT staged dxgi.dll and saved the custom DLL byte for byte" "yes" \
+		"$(cmp -s "$original" "$saved" && cmp -s "$dll" "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll" && echo yes)"
+	printf 'updated DXMT dxgi\n' > "$case_dir/engine/lib/notproton-backends/dxmt/x86_64-windows/dxgi.dll"
+	launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+	is "eFootball's explicit D3DMetal choice wins" "d3dmetal" "$(got backend)"
+	is "switching back after an engine update restores the exact original" "yes" \
+		"$(cmp -s "$original" "$dll" && [ ! -e "$saved" ] && echo yes)"
+
+	# The state after an interrupted rename and before DXMT stages its DLL.
+	mv "$dll" "$saved"
+	launch waitforexitandrun "$exe"
+	is "retry after interruption stages DXMT without changing the backup" "dxmt/yes" \
+		"$(got backend)/$(cmp -s "$original" "$saved" && echo yes)"
+	launch waitforexitandrun "$exe" CX_GRAPHICS_BACKEND=dxvk
+	is "DXVK restores the original too" "dxvk/yes" \
+		"$(got backend)/$(cmp -s "$original" "$dll" && [ ! -e "$saved" ] && echo yes)"
+	mv "$dll" "$saved"
+	launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=d3dmetal
+	is "switching back directly after interruption restores the exact original" "yes" \
+		"$(cmp -s "$original" "$dll" && [ ! -e "$saved" ] && echo yes)"
+
+	printf 'older backup\n' > "$saved"
+	launch waitforexitandrun "$exe"
+	is "a conflict leaves both custom files alone and falls back" "d3dmetal/yes/older backup" \
+		"$(got backend)/$(cmp -s "$original" "$dll" && echo yes)/$(cat "$saved")"
+	rm -f "$saved"
+	ln -s "$original" "$saved"
+	launch waitforexitandrun "$exe"
+	is "a backup symlink is left alone" "d3dmetal/yes" \
+		"$(got backend)/$([ -L "$saved" ] && cmp -s "$original" "$dll" && echo yes)"
+	rm -f "$saved" "$dll"
+	ln -s "$original" "$dll"
+	launch waitforexitandrun "$exe"
+	is "a DLL symlink is left alone" "d3dmetal/yes" \
+		"$(got backend)/$([ -L "$dll" ] && [ ! -e "$saved" ] && echo yes)"
+	rm -f "$dll"
+	rmdir "${dll%/*}" 2>/dev/null || mv "${dll%/*}" "$case_dir/old-system32"
+	mkdir "$case_dir/outside"
+	cp "$original" "$case_dir/outside/dxgi.dll"
+	ln -s "$case_dir/outside" "${dll%/*}"
+	launch waitforexitandrun "$exe"
+	is "a linked system32 cannot redirect the dxgi backup or staging" "d3dmetal/yes" \
+		"$(got backend)/$(cmp -s "$original" "$case_dir/outside/dxgi.dll" && \
+			[ "$(ls "$case_dir/outside")" = dxgi.dll ] && echo yes)"
+	[ "$fails" = 0 ]
+) || fails=$((fails + 1))
 user_conf 'NVAPI=1'
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "a conf NVAPI=1 turns Apple's nvapi64 and nvngx (DLSS) on" "d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=b;$trio" "$(got WINEDLLOVERRIDES)"
