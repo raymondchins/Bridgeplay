@@ -46,15 +46,15 @@ void np_input_monitor_run(const char *path, const np_input_monitor_ops_t *ops) {
         access = ops->check(kIOHIDRequestTypeListenEvent);
         last = np_input_monitor_publish(path, access, last, 0);
     }
-    while (access != kIOHIDAccessTypeGranted) {
-        ops->wait();
+    while (ops->wait()) {
         access = ops->check(kIOHIDRequestTypeListenEvent);
         last = np_input_monitor_publish(path, access, last, 0);
     }
 }
 
-static void poll_wait(void) {
+static bool poll_wait(void) {
     sleep(NP_INPUT_MONITOR_POLL_S);
+    return true;
 }
 
 static void *monitor_thread(void *arg) {

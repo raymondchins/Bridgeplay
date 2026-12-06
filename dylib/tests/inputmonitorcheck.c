@@ -36,9 +36,11 @@ static void read_file(char *out, size_t cap) {
     out[n] = 0;
     fclose(f);
 }
-static void fake_wait(void) {
+static bool fake_wait(void) {
+    if (checks >= script_len) return false;
     if (waits < 16) read_file(seen[waits], sizeof seen[0]);
     waits++;
+    return true;
 }
 
 static const np_input_monitor_ops_t ops = { fake_check, fake_request, fake_wait };
@@ -75,7 +77,7 @@ int main(void) {
     run((IOHIDAccessType[]){ kIOHIDAccessTypeGranted }, 1);
     read_file(buf, sizeof buf);
     CHECK("file says granted", !strcmp(buf, "granted\n"));
-    CHECK("no request, no polling", requests == 0 && waits == 0 && checks == 1);
+    CHECK("no request, single check", requests == 0 && waits == 0 && checks == 1);
 
     puts("granted again: the file is rewritten on every Steam start");
     struct stat before, after;
@@ -85,12 +87,12 @@ int main(void) {
     stat(path, &after);
     CHECK("mtime refreshed", after.st_mtime > before.st_mtime);
 
-    puts("undecided: asks once, then polls until granted");
+    puts("undecided: asks once, then polls for changes");
     run((IOHIDAccessType[]){ kIOHIDAccessTypeUnknown, kIOHIDAccessTypeUnknown,
                              kIOHIDAccessTypeDenied, kIOHIDAccessTypeDenied,
                              kIOHIDAccessTypeGranted }, 5);
     CHECK("asked macOS once", requests == 1);
-    CHECK("polled until granted", waits == 3 && checks == 5);
+    CHECK("polled through the grant", waits == 3 && checks == 5);
     CHECK("unknown while waiting on the prompt", !strcmp(seen[0], "unknown\n"));
     CHECK("denied after the user said no", !strcmp(seen[1], "denied\n") && !strcmp(seen[2], "denied\n"));
     read_file(buf, sizeof buf);
@@ -99,6 +101,11 @@ int main(void) {
     puts("denied at start: no prompt, polls");
     run((IOHIDAccessType[]){ kIOHIDAccessTypeDenied, kIOHIDAccessTypeGranted }, 2);
     CHECK("no request when denied", requests == 0 && waits == 1);
+
+    puts("granted at start: detects revocation");
+    run((IOHIDAccessType[]){ kIOHIDAccessTypeGranted, kIOHIDAccessTypeDenied }, 2);
+    read_file(buf, sizeof buf);
+    CHECK("revoked access reported without prompting", !strcmp(buf, "denied\n") && requests == 0);
 
     puts("publish only writes on a change");
     unlink(path);
@@ -117,10 +124,10 @@ int main(void) {
     fclose(np_log_file);
     np_log_file = NULL;
     char *log = (char *)np_read_whole_file(logpath, &(size_t){0});
-    // Runs above: granted, granted, unknown>denied>granted, denied>granted, publish granted.
+    // Runs above: granted, granted, unknown>denied>granted, denied>granted, granted>denied, publish granted.
     CHECK("one log line per change", log
-          && log_lines(log, "input monitoring: granted") == 5
-          && log_lines(log, "input monitoring: denied") == 2
+          && log_lines(log, "input monitoring: granted") == 6
+          && log_lines(log, "input monitoring: denied") == 3
           && log_lines(log, "input monitoring: unknown") == 1);
     free(log);
 

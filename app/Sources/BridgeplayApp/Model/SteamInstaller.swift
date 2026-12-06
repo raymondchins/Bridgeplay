@@ -106,6 +106,7 @@ enum SteamInstaller {
             _ = try RunnerPatcher.install(build: build, root: root, bridge: bridge)
         },
         stopClient: ClientStopper = stopTheClient,
+        unattended: Bool = false,
         steamClosed: () -> Bool = steamStaysClosed,
         register: BundleRegistrar = { SteamBundle.register($0) },
         resetInputAccess: () -> [String] = resetInputAccess,
@@ -172,78 +173,86 @@ enum SteamInstaller {
         for build in builds {
             try verifyRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners))
         }
-        try modifications.mark(app)
         var sealWarning: String?
         let identity = signingIdentity()
         let patching = try needsPatching(plist: plist, dylib: dylib, shipping: payload.dylib, app: app,
-                                         identity: identity, onBrokenSeal: { sealWarning = $0 })
-        // An unattended run that can't use the identity stops before Steam is quit or changed.
-        if patching { try LocalSigning.unlocked(identity) { _ in } }
-        let replacingFiles = try files.contains {
-            try $0.needsClientStopped && !$0.matches() && FileManager.default.fileExists(atPath: $0.destination.path(percentEncoded: false))
-        }
-        let pinned = try DeploymentContent.pinnedFiles(bridge: bridge, runners: runners)
-        let existingAccount = previousBuild != nil || SteamBundle.deployedVersion(at: deployedVersion) != nil
-            || pinned.contains { FileManager.default.fileExists(atPath: $0.destination.path(percentEncoded: false)) }
-        let replacingPinned = existingAccount && pinned.contains { Digest.sha256IfPresent($0.destination) != $0.hash }
+                                         identity: unattended ? nil : identity, onBrokenSeal: { sealWarning = $0 })
+        let prompts = LocalSigning.promptsAllowed()
+        let allowAdHoc = prompts && !unattended
+        if unattended { LocalSigning.allowPrompts(false) }
+        defer { if unattended { LocalSigning.allowPrompts(prompts) } }
 
-        var stopped = false
-        if patching || replacingFiles || replacingPinned {
-            stopped = try stopClient(app) { report(.stoppingClient) }
-        }
-        try refuseRunningRunners()
-        _ = try CompatToolList.sync(runners: runners, bridge: bridge,
-                                   file: support.appending(path: "tools"), compatTools: compatTools)
+        if patching, identity == nil, !allowAdHoc { throw LocalSigning.unattendedRefusal() }
+        return try LocalSigning.unlocked(patching ? identity : nil) { identity in
+            if patching, !allowAdHoc, let identity {
+                try preflightSigning(identity, using: payload.dylib)
+            }
+            try modifications.mark(app)
+            let replacingFiles = try files.contains {
+                try $0.needsClientStopped && !$0.matches() && FileManager.default.fileExists(atPath: $0.destination.path(percentEncoded: false))
+            }
+            let pinned = try DeploymentContent.pinnedFiles(bridge: bridge, runners: runners)
+            let existingAccount = previousBuild != nil || SteamBundle.deployedVersion(at: deployedVersion) != nil
+                || pinned.contains { FileManager.default.fileExists(atPath: $0.destination.path(percentEncoded: false)) }
+            let replacingPinned = existingAccount && pinned.contains { Digest.sha256IfPresent($0.destination) != $0.hash }
 
-        report(.stagingBridge)
-        _ = try BridgePayload.stage(located: bridgeLocated, bridge: bridge)
-        for build in builds {
-            try patchRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners), bridge)
-        }
+            var stopped = false
+            if patching || replacingFiles || replacingPinned {
+                stopped = try stopClient(app) { report(.stoppingClient) }
+            }
+            try refuseRunningRunners()
+            _ = try CompatToolList.sync(runners: runners, bridge: bridge,
+                                       file: support.appending(path: "tools"), compatTools: compatTools)
 
-        if patching {
-            report(.copyingDylib)
-            try install(payload.dylib, at: dylib)
-        }
+            report(.stagingBridge)
+            _ = try BridgePayload.stage(located: bridgeLocated, bridge: bridge)
+            for build in builds {
+                try patchRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners), bridge)
+            }
 
-        report(.installingSignatures)
-        report(.installingOverlayShim)
-        for file in files where file.destination != dylib {
-            try installIfChanged(file)
-        }
-        pruneGamefixes(keeping: payload.gamefixes.map(\.lastPathComponent),
-                       in: deployedVersion.deletingLastPathComponent().appending(path: "gamefixes-default"))
-        seedControllerMappings(from: payload.dylib.deletingLastPathComponent(), in: support)
-        // The shipped defaults now sit in gamefixes-default/, so the user's file keeps only their own.
-        do {
-            try GameDefaults.splitShipped(in: support)
-        } catch {
-            AppLog.note("game defaults: could not split the shipped defaults out: \(error.localizedDescription)")
-        }
-        // The CJK fonts come from their own download, so they aren't in the payload.
-        try removeStaleFonts(in: fonts, keeping: payload.fonts + CJKFonts.files.keys + CJKFonts.licences)
+            if patching {
+                report(.copyingDylib)
+                try install(payload.dylib, at: dylib)
+            }
 
-        var backedUp = false
-        var failedInputResets: [String]?
-        if patching {
-            report(.settingInsert)
-            backedUp = try backUpPlist(plist, into: backups)
+            report(.installingSignatures)
+            report(.installingOverlayShim)
+            for file in files where file.destination != dylib {
+                try installIfChanged(file)
+            }
+            pruneGamefixes(keeping: payload.gamefixes.map(\.lastPathComponent),
+                           in: deployedVersion.deletingLastPathComponent().appending(path: "gamefixes-default"))
+            seedControllerMappings(from: payload.dylib.deletingLastPathComponent(), in: support)
+            // The shipped defaults now sit in gamefixes-default/, so the user's file keeps only their own.
+            do {
+                try GameDefaults.splitShipped(in: support)
+            } catch {
+                AppLog.note("game defaults: could not split the shipped defaults out: \(error.localizedDescription)")
+            }
+            // The CJK fonts come from their own download, so they aren't in the payload.
+            try removeStaleFonts(in: fonts, keeping: payload.fonts + CJKFonts.files.keys + CJKFonts.licences)
 
-            let priorPlist = try? Data(contentsOf: plist)
-            let priorRequirement = designatedRequirement(of: app)
-            // Unlocked before the plist changes: a run that can't use the identity unattended
-            // stops here, with Steam untouched, rather than sign it ad hoc.
-            try LocalSigning.unlocked(identity) { identity in
+            var backedUp = false
+            var failedInputResets: [String]?
+            if patching {
+                report(.settingInsert)
+                backedUp = try backUpPlist(plist, into: backups)
+
+                let priorPlist = try? Data(contentsOf: plist)
+                let priorRequirement = designatedRequirement(of: app)
                 do {
                     try setInsert(at: plist, to: dylib)
 
                     report(.signing)
-                    try sign(dylib, identity: identity, steamClosed: steamClosed)
-                    try sign(app.appending(path: "Contents/MacOS/steam_osx"), identity: identity, steamClosed: steamClosed)
-                    try sign(app, identity: identity, steamClosed: steamClosed)
+                    try sign(dylib, identity: identity, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
+                    try sign(app.appending(path: "Contents/MacOS/steam_osx"), identity: identity,
+                             allowAdHoc: allowAdHoc, steamClosed: steamClosed)
+                    try sign(app, identity: identity, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
                 } catch {
                     do {
-                        try revertPlist(priorPlist, at: plist, app: app, steamClosed: steamClosed)
+                        try revertPlist(priorPlist, at: plist, app: app, steamClosed: steamClosed) {
+                            try sign($0, identity: identity, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
+                        }
                     } catch let revertFailure {
                         AppLog.note("install: putting the plist back failed: \(revertFailure.localizedDescription)")
                         throw revertFailed(error, revertFailure)
@@ -251,54 +260,54 @@ enum SteamInstaller {
                     recordSignature(designatedRequirement(of: app))
                     throw error
                 }
+                let requirement = designatedRequirement(of: app)
+                recordSignature(requirement)
+                // macOS keys Steam's input access to the designated requirement. Ad hoc that is the
+                // cdhash, which every new dylib changes; signed with the local identity it is the
+                // certificate, so the approval survives updates and is only cleared on a change.
+                if requirement != priorRequirement {
+                    let failed = resetInputAccess()
+                    failedInputResets = failed
+                    // Told now: the reset stays done even if the install throws below.
+                    onInputReset(failed)
+                }
             }
-            let requirement = designatedRequirement(of: app)
-            recordSignature(requirement)
-            // macOS keys Steam's input access to the designated requirement. Ad hoc that is the
-            // cdhash, which every new dylib changes; signed with the local identity it is the
-            // certificate, so the approval survives updates and is only cleared on a change.
-            if requirement != priorRequirement {
-                let failed = resetInputAccess()
-                failedInputResets = failed
-                // Told now: the reset stays done even if the install throws below.
-                onInputReset(failed)
+
+            report(.registering)
+            register(app)
+
+            let landed = SteamBundle.currentInsert(at: plist)
+            guard landed == dylib.path(percentEncoded: false) else {
+                AppLog.note("install: bundle declares \(landed ?? "no insert")")
+                throw StepFailure(
+                    step: step,
+                    detail: String(localized: "Steam is set up to inject a different dylib. Please repair Steam before installing Bridgeplay.")
+                )
             }
-        }
 
-        report(.registering)
-        register(app)
+            let remaining = try files.filter { try !$0.matches() }.map(\.name)
+            guard remaining.isEmpty else {
+                throw StepFailure(step: step, detail: String(localized: "These files did not update: \(remaining.joined(separator: ", "))."))
+            }
 
-        let landed = SteamBundle.currentInsert(at: plist)
-        guard landed == dylib.path(percentEncoded: false) else {
-            AppLog.note("install: bundle declares \(landed ?? "no insert")")
-            throw StepFailure(
-                step: step,
-                detail: String(localized: "Steam is set up to inject a different dylib. Please repair Steam before installing Bridgeplay.")
+            if let executable = Bundle.main.executableURL {
+                do {
+                    try RebuildPrefixCommand.recordExecutable(executable, in: support)
+                } catch {
+                    AppLog.note("install: could not record the rebuild app: \(error.localizedDescription)")
+                }
+            }
+            report(.finished)
+            return InstallOutcome(
+                stoppedClient: stopped,
+                version: version,
+                build: build,
+                signatureDatabases: payload.signatures.count,
+                backedUpPlist: backedUp,
+                failedInputResets: failedInputResets,
+                sealWarning: sealWarning
             )
         }
-
-        let remaining = try files.filter { try !$0.matches() }.map(\.name)
-        guard remaining.isEmpty else {
-            throw StepFailure(step: step, detail: String(localized: "These files did not update: \(remaining.joined(separator: ", "))."))
-        }
-
-        if let executable = Bundle.main.executableURL {
-            do {
-                try RebuildPrefixCommand.recordExecutable(executable, in: support)
-            } catch {
-                AppLog.note("install: could not record the rebuild app: \(error.localizedDescription)")
-            }
-        }
-        report(.finished)
-        return InstallOutcome(
-            stoppedClient: stopped,
-            version: version,
-            build: build,
-            signatureDatabases: payload.signatures.count,
-            backedUpPlist: backedUp,
-            failedInputResets: failedInputResets,
-            sealWarning: sealWarning
-        )
     }
 
     static func finish(
@@ -396,7 +405,7 @@ enum SteamInstaller {
             if sealIsIntact(app) {
                 // Signed ad hoc by an earlier run while the identity exists: signed again with it,
                 // so the next updates keep Steam's controller permission.
-                if let identity, let current = requirement(app), !LocalSigning.steamSigned(by: identity, requirement: current),
+                if identity != nil, requirement(app)?.hasPrefix("designated => cdhash ") == true,
                    (try? checkWritable(app)) != nil {
                     AppLog.note("install: Steam carries this dylib but not Bridgeplay's certificate, signing it again")
                     return true
@@ -591,9 +600,26 @@ enum SteamInstaller {
         LocalSigning.existing()
     }
 
-    static func sign(_ url: URL, identity: LocalSigning.Identity?, step: String = step,
+    private static func preflightSigning(_ identity: LocalSigning.Identity, using dylib: URL) throws {
+        let work = FileManager.default.temporaryDirectory.appending(path: "bridgeplay-sign-test-\(UUID())")
+        try FileManager.default.createDirectory(at: work, withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o700])
+        defer { try? FileManager.default.removeItem(at: work) }
+        let copy = work.appending(path: dylib.lastPathComponent)
+        try FileManager.default.copyItem(at: dylib, to: copy)
+        do {
+            try sign(copy, identity: identity, allowAdHoc: false)
+        } catch {
+            AppLog.note("install: unattended signing preflight failed: \(error.localizedDescription)")
+            throw LocalSigning.unattendedRefusal()
+        }
+    }
+
+    static func sign(_ url: URL, identity: LocalSigning.Identity?, step: String = step, allowAdHoc: Bool = true,
                      steamClosed: () -> Bool = steamStaysClosed) throws {
-        try sign(url, identity: identity?.hash ?? "-", keychain: identity?.keychain, step: step, steamClosed: steamClosed)
+        guard identity != nil || allowAdHoc else { throw LocalSigning.unattendedRefusal() }
+        try sign(url, identity: identity?.hash ?? "-", keychain: identity?.keychain,
+                 step: step, allowAdHoc: allowAdHoc, steamClosed: steamClosed)
     }
 
     typealias Codesign = ([String]) throws -> CommandResult
@@ -608,7 +634,7 @@ enum SteamInstaller {
     }
 
     static func sign(
-        _ url: URL, identity: String, keychain: URL? = nil, step: String = step,
+        _ url: URL, identity: String, keychain: URL? = nil, step: String = step, allowAdHoc: Bool = true,
         codesign: Codesign = { try Shell.run("/usr/bin/codesign", $0) },
         pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
         steamClosed: () -> Bool = steamStaysClosed
@@ -623,7 +649,7 @@ enum SteamInstaller {
                 result = try codesign(["-f", "-s", identity] + lookup + [path])
             }
             // A keychain that refuses the identity must not leave Steam unsigned.
-            if !result.succeeded, identity != "-" {
+            if !result.succeeded, identity != "-", allowAdHoc {
                 result = try codesign(["-f", "-s", "-", path])
             }
             return result
@@ -694,10 +720,12 @@ enum SteamInstaller {
     }
 
     static func failedInputAccessResets() -> [String] {
-        inputAccessServices.filter { service in
+        let failed = inputAccessServices.filter { service in
             let result = try? Shell.run("/usr/bin/tccutil", ["reset", service, "com.valvesoftware.steam"])
             return result?.succeeded != true
         }
+        if !failed.contains("ListenEvent") { ControllerSetup.clearAccess() }
+        return failed
     }
 
 }

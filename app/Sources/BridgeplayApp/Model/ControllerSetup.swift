@@ -32,6 +32,10 @@ enum ControllerSetup {
         return parseAccess(contents)
     }
 
+    static func clearAccess(folder: URL = SteamHealthStore.supportFolder()) {
+        try? FileManager.default.removeItem(at: folder.appending(path: accessFile))
+    }
+
     static func readAccess(folder: URL = SteamHealthStore.supportFolder(), steamStarted: Date? = steamStart()) -> SteamAccess {
         let file = folder.appending(path: accessFile)
         let written = (try? file.resourceValues(forKeys: [.contentModificationDateKey]))?.contentModificationDate
@@ -63,6 +67,10 @@ enum ControllerSetup {
         let connection: Connection
         // A USB XInput pad: no HID interface, so macOS has no driver for it.
         let usbXInput: Bool
+        var usbXInputReleaseSupported = false
+        var usbXInputReleaseEnabled = false
+
+        var usable: Bool { !usbXInput || usbXInputReleaseEnabled }
 
         var ids: String { String(format: "%04x:%04x", vendor, product) }
     }
@@ -90,8 +98,13 @@ enum ControllerSetup {
     // Monitoring itself and macOS never asks for it.
     static func connectedPads() -> [Pad] {
         var pads: [Pad] = []
+        let releaseMarker = SteamHealthStore.supportFolder().appending(path: "release-xinput-usb")
+        let releaseEnabled = FileManager.default.fileExists(atPath: releaseMarker.path)
         forEachService("IOHIDDevice") { service in
-            guard isGamepad(usagePage: int(service, "PrimaryUsagePage"), usage: int(service, "PrimaryUsage")) else { return }
+            let pairs = property(service, "DeviceUsagePairs") as? [[String: Int]] ?? []
+            guard isGamepad(usagePage: int(service, "PrimaryUsagePage"), usage: int(service, "PrimaryUsage"))
+                || pairs.contains(where: { isGamepad(usagePage: $0["DeviceUsagePage"], usage: $0["DeviceUsage"]) })
+            else { return }
             pads.append(Pad(id: entryID(service), name: string(service, "Product"),
                             vendor: int(service, "VendorID") ?? 0, product: int(service, "ProductID") ?? 0,
                             connection: connection(transport: string(service, "Transport")), usbXInput: false))
@@ -105,9 +118,11 @@ enum ControllerSetup {
             let id = device != 0 ? entryID(device) : entryID(service)
             guard !pads.contains(where: { $0.id == id }) else { return }
             let source = device != 0 ? device : service
+            let releaseSupported = int(service, "bInterfaceSubClass") == 0x5D
             pads.append(Pad(id: id, name: string(source, "USB Product Name") ?? string(source, "kUSBProductString"),
                             vendor: int(source, "idVendor") ?? 0, product: int(source, "idProduct") ?? 0,
-                            connection: .usb, usbXInput: true))
+                            connection: .usb, usbXInput: true, usbXInputReleaseSupported: releaseSupported,
+                            usbXInputReleaseEnabled: releaseSupported && releaseEnabled))
         }
         return pads
     }
@@ -146,10 +161,9 @@ enum ControllerSetup {
         static func < (lhs: Step, rhs: Step) -> Bool { lhs.rawValue < rhs.rawValue }
     }
 
-    // The first step not done yet. A pad only seen as USB XInput doesn't count as connected,
-    // since nothing on macOS can read it over USB.
+    // The first step still to do.
     static func step(pads: [Pad], gameControllers: Int, access: SteamAccess, tested: Bool) -> Step {
-        guard gameControllers > 0 || pads.contains(where: { !$0.usbXInput }) else { return .connect }
+        guard gameControllers > 0 || pads.contains(where: \.usable) else { return .connect }
         guard access == .granted else { return .allow }
         return tested ? .ready : .test
     }

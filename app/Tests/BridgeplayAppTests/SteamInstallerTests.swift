@@ -760,6 +760,19 @@ struct SteamInstallerTests {
         )
     }
 
+    @Test("An unattended codesign failure does not retry ad hoc")
+    func unattendedSigningNeverFallsBack() {
+        var signers: [String] = []
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.sign(URL(filePath: "/tmp/x.dylib"), identity: "certificate", allowAdHoc: false,
+                                    codesign: { args in
+                signers.append(args[2])
+                return Self.codesignResult("User interaction is not allowed.")
+            })
+        }
+        #expect(signers == ["certificate"])
+    }
+
     @Test("An ad hoc install is recorded, and signed again once an identity exists")
     func adHocInstallIsRecordedAndResigned() async throws {
         let work = try scratchDirectory("install")
@@ -778,6 +791,7 @@ struct SteamInstallerTests {
         }
         #expect(try patching(#"designated => cdhash H"0123""#))
         #expect(try !patching(#"designated => certificate leaf = H"ad4bee45ad9a599f6e4107fac1363a83a52be06e""#))
+        #expect(try !patching(#"designated => certificate leaf = H"fedcba9876543210""#))
         // codesign could not say: left as it is.
         #expect(try !patching(nil))
     }

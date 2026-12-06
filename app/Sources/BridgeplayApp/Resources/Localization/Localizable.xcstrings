@@ -6368,6 +6368,28 @@
         }
       }
     },
+    "Controller input detected." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Input del controller rilevato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обнаружен ввод с контроллера."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已检测到手柄输入。"
+          }
+        }
+      }
+    },
     "Controller layer" : {
       "localizations" : {
         "it" : {
@@ -22299,6 +22321,28 @@
         }
       }
     },
+    "This controller may need a different connection mode." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo controller potrebbe richiedere un’altra modalità di connessione."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для этого контроллера может потребоваться другой режим подключения."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手柄可能需要使用其他连接模式。"
+          }
+        }
+      }
+    },
     "This Mac runs the beta Bridgeplay %@. Bridgeplay never goes back to an older version: it stays on this build and moves to the next stable release that includes it." : {
       "localizations" : {
         "it" : {
@@ -22405,28 +22449,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此版本的 Bridgeplay 未包含任何组件。"
-          }
-        }
-      }
-    },
-    "This controller can't be used over USB." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Questo controller non si può usare via USB."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Этот контроллер нельзя использовать по USB."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此手柄无法通过 USB 使用。"
           }
         }
       }
@@ -22587,6 +22609,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此库无法存放游戏容器"
+          }
+        }
+      }
+    },
+    "This pad uses Xbox USB mode. Try Bluetooth if it doesn't work. Bridgeplay also supports an optional USB driver for this mode." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo controller usa la modalità USB Xbox. Se non funziona, prova il Bluetooth. Bridgeplay supporta anche un driver USB opzionale per questa modalità."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этот контроллер использует режим Xbox USB. Если он не работает, попробуйте Bluetooth. Bridgeplay также поддерживает дополнительный USB-драйвер для этого режима."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手柄使用 Xbox USB 模式。如果无法使用，请尝试蓝牙。Bridgeplay 也支持此模式的可选 USB 驱动程序。"
           }
         }
       }

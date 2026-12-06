@@ -822,7 +822,7 @@ final class SystemStatus {
             let stopClient = unattended ? SteamInstaller.leaveTheClient : SteamInstaller.stopTheClient
             let result = try await Task.detached(priority: .userInitiated) {
                 // Only an install that changed Steam's signature tried a reset, so only it decides.
-                try SteamInstaller.run(holdingInstallationLock: true, stopClient: stopClient,
+                try SteamInstaller.run(holdingInstallationLock: true, stopClient: stopClient, unattended: unattended,
                                        onInputReset: { failed in
                                            Task { @MainActor in self.controllerResetFailures = failed }
                                        },

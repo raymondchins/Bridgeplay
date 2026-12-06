@@ -51,26 +51,29 @@ enum LocalSigning {
     // The private keychain's password, kept in the login keychain.
     struct Secrets: Sendable {
         var save: @Sendable (String) throws -> Void
-        var load: @Sendable () -> String?
+        var load: @Sendable () throws -> String?
         var delete: @Sendable () -> Void
 
         static let service = "com.bridgeplay.local-signing"
 
-        private static var query: [String: Any] {
+        private static let legacyAccount = "keychain"
+        private static let currentAccount = "keychain-team"
+
+        private static func query(_ account: String) -> [String: Any] {
             [kSecClass as String: kSecClassGenericPassword,
              kSecAttrService as String: service,
-             kSecAttrAccount as String: "keychain"]
+             kSecAttrAccount as String: account]
         }
 
-        private static func add(_ password: String) -> OSStatus {
-            var item = query
+        private static func add(_ password: String, account: String) -> OSStatus {
+            var item = query(account)
             item[kSecAttrLabel as String] = "Bridgeplay signing keychain"
             item[kSecValueData as String] = Data(password.utf8)
             return SecItemAdd(item as CFDictionary, nil)
         }
 
-        private static func read() -> (OSStatus, String?) {
-            var read = query
+        private static func read(_ account: String) -> (OSStatus, String?) {
+            var read = query(account)
             read[kSecReturnData as String] = true
             read[kSecMatchLimit as String] = kSecMatchLimitOne
             var result: CFTypeRef?
@@ -78,52 +81,53 @@ enum LocalSigning {
             return (status, (result as? Data).flatMap { String(data: $0, encoding: .utf8) })
         }
 
+        private static func savingFailure(_ status: OSStatus) -> StepFailure {
+            AppLog.note("signing: saving the keychain password failed (\(status))")
+            return StepFailure(step: step, detail: String(localized: "macOS did not add the certificate to your keychain."))
+        }
+
         static let live = Secrets(
             save: { password in
-                SecItemDelete(query as CFDictionary)
-                let status = add(password)
-                guard status == errSecSuccess else {
-                    AppLog.note("signing: saving the keychain password failed: \(status)")
-                    throw StepFailure(step: step, detail: String(localized: "macOS did not add the certificate to your keychain."))
+                let account = ownTeamID() == nil ? legacyAccount : currentAccount
+                let status = add(password, account: account)
+                if status == errSecDuplicateItem {
+                    let attributes = [kSecValueData as String: Data(password.utf8)]
+                    let updated = SecItemUpdate(query(account) as CFDictionary, attributes as CFDictionary)
+                    guard updated == errSecSuccess else { throw savingFailure(updated) }
+                } else if status != errSecSuccess {
+                    throw savingFailure(status)
                 }
             },
             load: {
-                // The item's ACL and partition list name the build that saved it. A password saved
-                // by an ad hoc or locally built Bridgeplay (every install trusted before 0.7.55) is
-                // refused to every later build without a prompt: errSecAuthFailed with prompts off,
-                // which left the command line and the background check signing Steam ad hoc.
-                // So a quiet read first; if only a prompt can read it, the app (prompts on) asks
-                // once and saves it again, bound to this team-signed build and its updates.
                 let interactive = promptsAllowed()
                 allowPrompts(false)
-                var (status, password) = read()
+                let (currentStatus, current) = read(currentAccount)
+                let (legacyStatus, legacy) = current == nil ? read(legacyAccount) : (errSecSuccess, nil)
                 allowPrompts(interactive)
-                if status == errSecAuthFailed, interactive, ownTeamID() != nil {
-                    (status, password) = read()
-                    if status == errSecSuccess, let password { rebind(password) }
-                }
-                guard status == errSecSuccess, let password else {
-                    if status != errSecItemNotFound { AppLog.note("signing: reading the keychain password failed (\(status))") }
-                    return nil
-                }
-                return password
-            },
-            delete: { SecItemDelete(query as CFDictionary) }
-        )
+                if let current { return current }
+                if let legacy { return legacy }
+                guard interactive else { return nil }
 
-        // Saved again by this build so its ACL names this build. The old item goes first (an
-        // add over it fails as a duplicate); a delete macOS refuses leaves it as it was.
-        private static func rebind(_ password: String) {
-            let removed = SecItemDelete(query as CFDictionary)
-            guard removed == errSecSuccess else {
-                AppLog.note("signing: could not replace the keychain password saved by another build (\(removed))")
-                return
+                if currentStatus == errSecAuthFailed {
+                    let (_, password) = read(currentAccount)
+                    if let password { return password }
+                }
+                if legacyStatus == errSecAuthFailed {
+                    let (_, password) = read(legacyAccount)
+                    if let password, ownTeamID() != nil, currentStatus == errSecItemNotFound {
+                        // Keep the old item available to older builds if the new write fails.
+                        let added = add(password, account: currentAccount)
+                        guard added == errSecSuccess else { throw savingFailure(added) }
+                    }
+                    return password
+                }
+                return nil
+            },
+            delete: {
+                SecItemDelete(query(currentAccount) as CFDictionary)
+                SecItemDelete(query(legacyAccount) as CFDictionary)
             }
-            let added = add(password)
-            AppLog.note(added == errSecSuccess
-                ? "signing: saved the keychain password again for this build"
-                : "signing: saving the keychain password again failed (\(added))")
-        }
+        )
     }
 
     // The Team ID this process is signed with; nil for an ad hoc or local build, whose
@@ -330,7 +334,7 @@ enum LocalSigning {
             return try body(identity)
         }
         var keychain: SecKeychain?
-        guard SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain, let password = secrets.load() else {
+        guard SecKeychainOpen(path, &keychain) == errSecSuccess, let keychain, let password = try secrets.load() else {
             AppLog.note("signing: Bridgeplay's keychain or its password is missing")
             return try withoutIdentity(promptsAllowed: interactive, body)
         }

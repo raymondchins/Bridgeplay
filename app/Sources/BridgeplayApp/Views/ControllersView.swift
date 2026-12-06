@@ -5,6 +5,8 @@ import BridgeplayUI
 // Connect -> Allow -> Test, the one place a player sets up a controller (ControllerSetup).
 struct ControllersView: View {
     @Environment(SystemStatus.self) private var status
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var resetResult: StatusRow?
     @State private var monitor = ControllerMonitor()
 
     private var step: ControllerSetup.Step {
@@ -33,7 +35,7 @@ struct ControllersView: View {
         .navigationTitle("Controllers")
         // Polls only while the page is open
         .task { await monitor.run() }
-        .animation(.easeOut(duration: 0.2), value: step)
+        .animation(reduceMotion ? nil : .easeOut(duration: 0.2), value: step)
     }
 
     private var header: some View {
@@ -66,11 +68,11 @@ struct ControllersView: View {
 
     @ViewBuilder
     private var connectStep: some View {
-        let usable = monitor.pads.filter { !$0.usbXInput }
+        let usable = monitor.pads.filter(\.usable)
         let value = monitor.pads.isEmpty && monitor.controllers.isEmpty
             ? String(localized: "Connect a controller by USB or Bluetooth.")
             : usable.isEmpty && monitor.controllers.isEmpty
-                ? String(localized: "This controller can't be used over USB.")
+                ? String(localized: "This controller may need a different connection mode.")
                 : String(localized: "macOS sees your controller.")
         row(1, .connect, StatusRow(title: String(localized: "Connect"), value: value))
         if !monitor.pads.isEmpty || !monitor.controllers.isEmpty {
@@ -83,9 +85,7 @@ struct ControllersView: View {
                 } else {
                     ForEach(monitor.pads) { pad in
                         padLine(name: pad.name, connection: label(pad.connection), ids: pad.ids,
-                                warning: pad.usbXInput
-                                    ? String(localized: "This pad uses Xbox's USB mode, which macOS has no driver for, so games can't read it over USB. Connect it by Bluetooth instead.")
-                                    : nil)
+                                warning: connectionWarning(pad))
                     }
                 }
             }
@@ -93,6 +93,14 @@ struct ControllersView: View {
             .padding(.trailing, 16)
             .padding(.bottom, 13)
         }
+    }
+
+    private func connectionWarning(_ pad: ControllerSetup.Pad) -> String? {
+        guard !pad.usable else { return nil }
+        if pad.usbXInputReleaseSupported {
+            return String(localized: "This pad uses Xbox USB mode. Try Bluetooth if it doesn't work. Bridgeplay also supports an optional USB driver for this mode.")
+        }
+        return String(localized: "This pad uses Xbox's USB mode, which macOS has no driver for, so games can't read it over USB. Connect it by Bluetooth instead.")
     }
 
     private func label(_ connection: ControllerSetup.Pad.Connection) -> String? {
@@ -173,7 +181,7 @@ struct ControllersView: View {
                 value: String(localized: "In Input Monitoring, turn Steam off and on again, then restart Steam."),
                 tone: .warning,
                 action: StatusAction(label: String(localized: "Try Again"), isEnabled: status.isIdle) {
-                    Task { await status.resetControllerPermission() }
+                    Task { await resetPermission() }
                 }))
         } else if monitor.access != .granted {
             SetupHairline()
@@ -182,8 +190,22 @@ struct ControllersView: View {
                 value: String(localized: "Reset Steam's permission so macOS asks again."),
                 tone: .neutral,
                 action: StatusAction(label: String(localized: "Reset"), isEnabled: status.isIdle) {
-                    Task { await status.resetControllerPermission() }
+                    Task { await resetPermission() }
                 }))
+        }
+        if let resetResult {
+            SetupHairline()
+            WizardRow(row: resetResult)
+        }
+    }
+
+    private func resetPermission() async {
+        resetResult = nil
+        await status.resetControllerPermission()
+        if let failure = status.failure {
+            resetResult = StatusRow(title: String(localized: "Failed"), value: failure, tone: .bad)
+        } else if let outcome = status.outcome {
+            resetResult = StatusRow(title: String(localized: "Done"), value: outcome, tone: .ok)
         }
     }
 
@@ -197,9 +219,11 @@ struct ControllersView: View {
     private var testStep: some View {
         let value = monitor.input == nil
             ? String(localized: "Connect a controller to try its buttons here.")
-            : monitor.tested
+            : step == .ready
                 ? String(localized: "Ready. Press Play in Steam.")
-                : String(localized: "Press any button or move a stick.")
+                : monitor.tested
+                    ? String(localized: "Controller input detected.")
+                    : String(localized: "Press any button or move a stick.")
         row(3, .test, StatusRow(title: String(localized: "Test"), value: value, trailing: monitor.activeName))
         if let input = monitor.input {
             PadVisualizer(input: input)
@@ -220,6 +244,7 @@ final class ControllerMonitor {
     var tested = false
     var input: PadInput?
     var activeName: String?
+    private weak var activeController: GCController?
 
     func run() async {
         #if DEBUG
@@ -247,25 +272,32 @@ final class ControllerMonitor {
     }
 
     private func refreshControllers() {
+        controllers.forEach { $0.extendedGamepad?.valueChangedHandler = nil }
         controllers = GCController.controllers().filter { $0.extendedGamepad != nil }
         for controller in controllers {
             controller.extendedGamepad?.valueChangedHandler = { [weak self, weak controller] gamepad, _ in
                 MainActor.assumeIsolated {
-                    guard let self else { return }
+                    guard let self, let controller, controllers.contains(where: { $0 === controller }) else { return }
                     let input = PadInput(gamepad)
+                    if activeController !== controller {
+                        guard input.isActive else { return }
+                        selectController(controller)
+                    }
                     self.input = input
-                    self.activeName = controller?.vendorName
                     if input.isActive { self.tested = true }
                 }
             }
         }
-        if let first = controllers.first?.extendedGamepad {
-            input = PadInput(first)
-            activeName = controllers.first?.vendorName
-        } else {
-            input = nil
-            activeName = nil
+        if activeController == nil || !controllers.contains(where: { $0 === activeController }) {
+            selectController(controllers.first)
         }
+    }
+
+    private func selectController(_ controller: GCController?) {
+        activeController = controller
+        activeName = controller?.vendorName
+        input = controller?.extendedGamepad.map(PadInput.init)
+        tested = false
     }
 }
 
