@@ -122,7 +122,7 @@ extension PrefixTools {
         progress(.copying)
         let carry = Carry(from: prefix.pfx, to: fresh, wineUser: wineUser)
         carry.userData()
-        carry.strayFolders()
+        carry.strayFolders(checkSkipped: !keepBackup)
 
         if let first = carry.lost.first {
             AppLog.note("rebuild \(prefix.appID) refused, did not carry: \(carry.lost.joined(separator: ", "))")
@@ -139,6 +139,7 @@ extension PrefixTools {
         if !rerun.isEmpty {
             AppLog.note("rebuild \(prefix.appID) Steam will rerun: \(rerun.joined(separator: ", "))")
         }
+        if !keepBackup { carry.checkSkippedRootEntries() }
         if !carry.lost.isEmpty {
             AppLog.note("rebuild \(prefix.appID) kept backup, did not carry: \(carry.lost.joined(separator: ", "))")
         }
@@ -344,6 +345,7 @@ private final class Carry {
         // Stock Wine's profile goes after steamuser's, so Steam Cloud's copy stays the live one.
         let real = realEntries(in: source)
         let folders = real.filter(directoryExists)
+        if folders.count != real.count { hasUncarriedData = true }
         let profiles = folders.filter { !isWineUser($0) } + folders.filter(isWineUser)
         for profile in profiles {
             merge(profile, into: landing(forProfile: profile, under: destination))
@@ -358,7 +360,7 @@ private final class Carry {
         attempt(registry) { try fm.copyItem(at: registry, to: landing) }
     }
 
-    func strayFolders() {
+    func strayFolders(checkSkipped: Bool) {
         let source = old.appending(path: "drive_c")
         let destination = fresh.appending(path: "drive_c")
         guard directoryExists(source) else { return }
@@ -371,13 +373,43 @@ private final class Carry {
         for name in names {
             let stray = source.appending(path: name)
             let landing = destination.appending(path: name)
-            if template.contains(name) { continue }
+            if template.contains(name) {
+                if checkSkipped, name != "users", !Self.installed.contains(name) {
+                    checkSkippedEntry(stray, against: landing)
+                }
+                continue
+            }
             // A template folder under another case, on a volume that folds them.
             if fm.fileExists(atPath: landing.path(percentEncoded: false)) {
                 park(stray, beside: landing)
                 continue
             }
             attempt(stray) { try fm.copyItem(at: stray, to: landing) }
+        }
+    }
+
+    func checkSkippedRootEntries() {
+        guard directoryExists(old) else { return }
+        for name in ["drive_c", "drive_c/users", "user.reg"] {
+            if (try? fm.destinationOfSymbolicLink(atPath: old.appending(path: name).path(percentEncoded: false))) != nil {
+                hasUncarriedData = true
+                return
+            }
+        }
+        guard let names = try? fm.contentsOfDirectory(atPath: old.path(percentEncoded: false)) else {
+            hasUncarriedData = true
+            return
+        }
+        for name in names where name != "drive_c" && name != "user.reg" {
+            checkSkippedEntry(old.appending(path: name), against: fresh.appending(path: name))
+        }
+    }
+
+    private func checkSkippedEntry(_ source: URL, against target: URL) {
+        if !hasUncarriedData, !fm.contentsEqual(
+            atPath: source.path(percentEncoded: false), andPath: target.path(percentEncoded: false)
+        ) {
+            hasUncarriedData = true
         }
     }
 

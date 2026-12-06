@@ -861,9 +861,11 @@ struct PrefixToolsTests {
         return try #require(PrefixStore.all(libraries: [library]).first)
     }
 
-    private func makeSkippedContentsMatch(_ prefix: WinePrefix) throws {
+    private func makeSkippedContentsMatch(_ prefix: WinePrefix, removeDocuments: Bool = true) throws {
         let fm = FileManager.default
-        try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
+        if removeDocuments {
+            try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
+        }
         try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/windows/vcruntime.dll"))
         try Data("fresh".utf8).write(to: prefix.pfx.appending(path: "drive_c/windows/system32/ntdll.dll"))
         try Data((Self.wholeSystemRegistry + "\n").utf8).write(to: prefix.pfx.appending(path: "system.reg"))
@@ -1687,7 +1689,7 @@ struct PrefixToolsTests {
         let fm = FileManager.default
         defer { try? fm.removeItem(at: dir) }
 
-        try fm.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
+        try makeSkippedContentsMatch(prefix)
         let outside = dir.appending(path: "outside")
         try fm.createDirectory(at: outside, withIntermediateDirectories: true)
         let save = outside.appending(path: "save.dat")
@@ -1718,6 +1720,7 @@ struct PrefixToolsTests {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         let fm = FileManager.default
         defer { try? fm.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix, removeDocuments: false)
         let outside = dir.appending(path: "outside")
         try fm.createDirectory(at: outside, withIntermediateDirectories: true)
         try Data("linked save".utf8).write(to: outside.appending(path: "save.dat"))
@@ -1740,6 +1743,7 @@ struct PrefixToolsTests {
         let (dir, _, prefix) = try usedPrefixAndRunner()
         let fm = FileManager.default
         defer { try? fm.removeItem(at: dir) }
+        try makeSkippedContentsMatch(prefix, removeDocuments: false)
         let path = "drive_c/users/crossover/Documents"
         let missing = dir.appending(path: "missing")
         if sameTarget {
@@ -1765,7 +1769,7 @@ struct PrefixToolsTests {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
 
-        try FileManager.default.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
+        try makeSkippedContentsMatch(prefix)
         let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false, trash: { parked in
             #expect(FileManager.default.fileExists(atPath: parked.path))
             throw CocoaError(.featureUnsupported)
@@ -1826,7 +1830,9 @@ struct PrefixToolsTests {
         try makeSkippedContentsMatch(prefix)
         try Data("save".utf8).write(to: prefix.pfx.appending(path: path))
 
-        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner))
+        let backup = try #require(try PrefixTools.recreate(prefix, runner: runner, keepBackup: false, trash: { _ in
+            Issue.record("A backup with an unclassified save must stay in Backups")
+        }))
         #expect(try String(contentsOf: backup.appending(path: path), encoding: .utf8) == "save")
         #expect(!FileManager.default.fileExists(atPath: prefix.pfx.appending(path: path).path(percentEncoded: false)))
     }

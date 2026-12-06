@@ -194,8 +194,8 @@ prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm st
 Rebuild first parks the old prefix in Backups. After the fresh prefix is in
 place, an explicit rebuild without a backup moves the parked entry to the
 volume's Trash. The rename leaves the old tree intact, including symlinks and
-files open in another process. If the installed data could not all be carried, a save link conflicts with the
-fresh prefix, or the Trash move fails, the parked prefix stays in Backups.
+files open in another process. If an entry could not be carried, skipped contents differ from the replacement,
+or the Trash move fails, the parked prefix stays in Backups.
 
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;
