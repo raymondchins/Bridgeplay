@@ -1691,6 +1691,23 @@ hwgl_swap_at() { case \"\$rec_move\" in \"$move \"*) [ \"\$1\" != $step ] || per
 	done
 done
 
+# Killed mid-copy of the shim, then maybe switched to an engine without it: the next launch
+# drops the cut-short copy and puts the player's DLL back.
+for next in same missing different; do
+	hwgl_case
+	printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+	user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+	(functions="$functions
+hwgl_swap_at() { case \"\$rec_move\" in \"engine dll \"*) [ \"\$1\" != taken ] || { perl -e 'truncate \$ARGV[0], 4' \"\$swap_x\"; perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$; } ;; esac; }" \
+		hwgl_launch waitforexitandrun "$case_dir/game/game.exe") > /dev/null 2>&1 || true
+	if [ "$next" = missing ]; then rm -rf "$case_dir/engine/lib/notproton-backends/hwgl-shim"
+	elif [ "$next" = different ]; then printf 'MZ a newer build, hwgl: loaded\n' > "$hwgl_src"; fi
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "a copy cut short, then an engine with the shim $next: the player's DLL is back" "a wrapper of its own||no" \
+		"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(beside_dll)|$(there "$(hwgl_record)")"
+done
+
 hwgl_case
 printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'

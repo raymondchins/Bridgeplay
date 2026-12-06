@@ -2361,7 +2361,9 @@ hwgl_recover() {
     [ "$x_kind" = file ] && hwgl_is "$swap_x" "$4" || is=$?
     if [ "$is" != 0 ] && [ "$2" = engine ]; then
       # A copy cut short is a prefix of the shim and goes; anything else was never Bridgeplay's.
-      if [ "$is" != 1 ] || ! hwgl_fs prefix "$swap_x" "$swap_from"; then
+      # On an engine without that shim (switched after a killed launch) only the journal can
+      # tell: it was written while the swap name was free, and the copy creates it exclusively.
+      if [ "$is" != 1 ] || { hwgl_is "$swap_from" "$4" && ! hwgl_fs prefix "$swap_x" "$swap_from"; }; then
         hwgl_swap_foreign "$1"
         return 1
       fi
