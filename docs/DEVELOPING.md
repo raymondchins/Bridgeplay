@@ -8,7 +8,7 @@ and where new code goes: [ARCHITECTURE.md](ARCHITECTURE.md). How to send a chang
 
 | You want to | You need |
 |---|---|
-| Lint the shell scripts and the run script | Any OS with shellcheck 0.11.0: `make scriptcheck runcheck` |
+| Lint the shell scripts and the run script | Any OS with shellcheck 0.12.0: `make scriptcheck runcheck` |
 | Build the app, the dylib and the Wine bridge; run the C and Swift tests | An Apple Silicon Mac, macOS 26 or later, Xcode 27 and Homebrew. Packages and caches: [BUILD-LOCAL.md](BUILD-LOCAL.md) |
 | Try a change in Steam, run games | The above, plus Steam and Apple's Game Porting Toolkit (the app's Setup Assistant gets both) |
 | Package the native installer locally | The Mac above: `make native-installer` builds an ad hoc `out/Bridgeplay-Setup.zip`, with no Wine, GPTK or keys |
