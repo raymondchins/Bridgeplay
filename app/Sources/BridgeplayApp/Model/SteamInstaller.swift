@@ -283,7 +283,7 @@ enum SteamInstaller {
                 recordSignature(requirement)
                 // A deployed account upgrading from before the journal may hold an old grant.
                 let changed = account.observed.map { $0 != requirement } ?? existingAccount
-                let pending = account.pending[requirement] ?? (changed ? Set(inputAccessServices) : [])
+                let pending = changed ? Set(inputAccessServices) : (account.pending[requirement] ?? [])
                 if !pending.isEmpty {
                     account.observed = requirement
                     account.pending[requirement] = pending

@@ -518,6 +518,24 @@ struct SteamInstallerTests {
         #expect(calls.inputAccessResets == 2)
     }
 
+    @Test("A signing requirement change supersedes an earlier partial reset")
+    func changedRequirementRetriesEveryInputService() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        _ = try install(fixture)
+        let requirement = try #require(SteamInstaller.designatedRequirement(of: fixture.app))
+        let app = fixture.app.resolvingSymlinksInPath().path
+        struct SigningState: Encodable { let observed: String; let pending: [String: Set<String>] }
+        let previous = SigningState(observed: "another account's requirement", pending: [requirement: ["Accessibility"]])
+        let state = fixture.support.appending(path: "steam-input-signing-state.json")
+        try JSONEncoder().encode([app: previous]).write(to: state)
+
+        let outcome = try install(fixture, refusedResets: SteamInstaller.inputAccessServices)
+
+        #expect(outcome.failedInputResets == SteamInstaller.inputAccessServices)
+    }
+
     @Test("Changes to another Steam resource invalidate the staged candidate")
     func otherChangesPreventPublishing() async throws {
         let work = try scratchDirectory("install")
