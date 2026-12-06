@@ -1834,15 +1834,24 @@ hwgl_shim_other_name() {
 }
 
 # Move $1 to $2 only if nothing (in any spelling) is at $2, so a DLL a mod installer just
-# wrote there is never replaced. A hard link fails atomically; mv -n covers volumes without them.
+# wrote there is never replaced. The rename to a private name takes whatever file is at $1
+# right then; the hard link fails atomically, and mv -n covers volumes without hard links.
 hwgl_shim_place() {
-  if ln "$1" "$2" 2>/dev/null; then
-    rm -f "$1" 2>> "$log" || true
+  moving="$2.bridgeplay-move.$$"
+  rm -f "$moving" 2>/dev/null || true
+  mv "$1" "$moving" 2>> "$log" || return 1
+  if ln "$moving" "$2" 2>/dev/null; then
+    rm -f "$moving" 2>> "$log" || true
     return 0
   fi
-  [ ! -e "$2" ] && [ ! -L "$2" ] || return 1
-  mv -n "$1" "$2" 2>> "$log" || return 1
-  [ ! -e "$1" ] && [ ! -L "$1" ]
+  if [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n "$moving" "$2" 2>> "$log" \
+    && [ ! -e "$moving" ] && [ ! -L "$moving" ]; then
+    return 0
+  fi
+  if ! mv -n "$moving" "$1" 2>> "$log" || [ -e "$moving" ] || [ -L "$moving" ]; then
+    graphics_log "hwgl-shim: could not put $1 back, kept as $moving"
+  fi
+  return 1
 }
 
 # Move the recorded copy at $1 aside to $3 and check it there, putting back anything else.
@@ -1975,8 +1984,11 @@ hwgl_shim_prepare() {
   if [ "$move_original" = 1 ]; then
     original_sum=$(/usr/bin/shasum -a 256 < "$target") || return 1
   fi
+  prior_hashes=""
+  if [ -f "$record" ]; then prior_hashes=$(sed -e '1d' -e '/^backup /d' "$record") || return 1; fi
   # Record recovery information before moving the original or staging the replacement.
-  if ! hwgl_shim_write_record 1; then
+  if ! hwgl_shim_write_record "$prior_hashes
+$hwgl_sum"; then
     graphics_log "hwgl-shim: could not record the copy in $dir, left alone"
     return 1
   fi
@@ -1985,12 +1997,28 @@ hwgl_shim_prepare() {
     old="$target.bridgeplay-old.$$"
     if ! hwgl_shim_take "$target" "$record" "$old"; then
       graphics_log "hwgl-shim: could not replace the older shim in $dir, left alone"
+      hwgl_shim_unrecord
       return 1
     fi
   fi
-  if [ "$move_original" = 1 ] && ! hwgl_shim_place "$target" "$saved"; then
-    graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
-    return 1
+  if [ "$move_original" = 1 ]; then
+    if ! hwgl_shim_place "$target" "$saved"; then
+      graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
+      hwgl_shim_unrecord
+      return 1
+    fi
+    # The file moved may have changed after it was hashed: record the one set aside.
+    moved_sum=$(/usr/bin/shasum -a 256 < "$saved") || moved_sum=""
+    if [ "$moved_sum" != "$original_sum" ]; then
+      original_sum=$moved_sum
+      if [ -z "$original_sum" ] || ! hwgl_shim_write_record "$prior_hashes
+$hwgl_sum"; then
+        graphics_log "hwgl-shim: could not record the opengl32.dll set aside in $dir"
+        hwgl_shim_place "$saved" "$target" || true
+        hwgl_shim_unrecord
+        return 1
+      fi
+    fi
   fi
   new="$target.bridgeplay-new.$$"
   rm -f "$new" 2>/dev/null || true
@@ -2000,25 +2028,36 @@ hwgl_shim_prepare() {
     graphics_log "hwgl-shim: could not stage opengl32.dll into $dir"
     [ "$move_original" = 0 ] || hwgl_shim_place "$saved" "$target" || true
     [ -z "$old" ] || hwgl_shim_place "$old" "$target" || true
+    hwgl_shim_unrecord
     return 1
   fi
   [ -z "$old" ] || rm -f "$old" 2>> "$log" || true
   graphics_log "hwgl-shim: staged opengl32.dll into $dir"
   # Only the copy now in place may be removed later.
-  hwgl_shim_write_record 0 || true
+  hwgl_shim_write_record "$hwgl_sum" || true
 }
 
-# Writes the record for $rel; with $1 = 1 it keeps the hashes of copies staged before.
+# Writes the record for $rel: the backup's hash if there is one, then the hashes in $1.
 hwgl_shim_write_record() {
   record_tmp=$(mktemp "$record.XXXXXXXX") || return 1
-  if { { printf '%s\n' "$rel" && { [ "$1" = 0 ] || [ ! -f "$record" ] || sed -e '1d' -e '/^backup /d' "$record"; } \
-        && { [ -z "$original_sum" ] || printf 'backup %s\n' "$original_sum"; } \
-        && printf '%s\n' "$hwgl_sum"; } > "$record_tmp" && chmod a+r "$record_tmp" \
+  if { { printf '%s\n' "$rel" && { [ -z "$original_sum" ] || printf 'backup %s\n' "$original_sum"; } \
+        && printf '%s\n' "$1" | sed '/^$/d'; } > "$record_tmp" && chmod a+r "$record_tmp" \
       && mv -f "$record_tmp" "$record"; } 2>> "$log"; then
     return 0
   fi
   rm -f "$record_tmp" 2>/dev/null || true
   return 1
+}
+
+# A failed stage takes its copy's hash back out of the record, so a file someone else puts
+# there is never taken for Bridgeplay's.
+hwgl_shim_unrecord() {
+  if [ "$move_original" = 1 ] && [ ! -e "$saved" ] && [ ! -L "$saved" ]; then original_sum=""; fi
+  if [ -z "$prior_hashes" ] && [ -z "$original_sum" ]; then
+    rm -f "$record" 2>> "$log" || true
+  elif ! hwgl_shim_write_record "$prior_hashes"; then
+    graphics_log "hwgl-shim: could not update the record in $dir"
+  fi
 }
 
 stage_hwgl_shim() {

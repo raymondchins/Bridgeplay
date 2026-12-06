@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_copy hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_backup_matches hwgl_shim_other_name hwgl_shim_place hwgl_shim_take hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare hwgl_shim_write_record stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_copy hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_backup_matches hwgl_shim_other_name hwgl_shim_place hwgl_shim_take hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare hwgl_shim_write_record hwgl_shim_unrecord stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -1461,6 +1461,53 @@ hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 functions=$functions_saved
 is "restoring never replaces a DLL written meanwhile, and keeps the backup" "MZ a mod|a wrapper of its own|yes" \
 	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)|$(there "$(hwgl_record)")"
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+user_conf 'HWGL_SHIM=0'
+functions="$functions
+$real_place
+hwgl_shim_place() { case \"\$2\" in *.bridgeplay-old.*) printf 'MZ a mod' > \"\$1\" ;; esac; real_hwgl_shim_place \"\$@\"; }"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+functions=$functions_saved
+is "removing the shim checks the file it took and puts a new one back" "MZ a mod|" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(beside_dll)"
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+user_conf 'HWGL_SHIM=0'
+# A mod installer renames its DLL into place right after the shim is moved or linked elsewhere.
+functions="$functions
+mod_after() { case \"\$1\" in */opengl32.dll) printf 'MZ a mod' > \"\$1.w\" && command mv \"\$1.w\" \"\$1\" ;; esac; }
+ln() { command ln \"\$@\" || return; mod_after \"\$1\"; }
+mv() { command mv \"\$@\" || return; mod_after \"\$1\"; }"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+functions=$functions_saved
+is "and never deletes a DLL renamed into place meanwhile" "MZ a mod" "$(cat "$exe_dir/opengl32.dll" 2>/dev/null)"
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+functions="$functions
+$real_place
+hwgl_shim_place() { case \"\$1\" in *.bridgeplay-new.*) cat \"\$hwgl_src\" > \"\$2\" ;; esac; real_hwgl_shim_place \"\$@\"; }"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+functions=$functions_saved
+is "a failed stage leaves no record of its copy" "no" "$(there "$(hwgl_record)")"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "so a copy the player put there is kept" "yes" "$(staged)"
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+functions="$functions
+$real_place
+hwgl_shim_place() { case \"\$2\" in *.bridgeplay-orig) printf 'a newer wrapper\\n' > \"\$1\" ;; esac; real_hwgl_shim_place \"\$@\"; }"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+functions=$functions_saved
+is "an opengl32.dll changed before it is set aside is staged over" "yes" "$(staged)"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "and the file set aside is the one put back" "a newer wrapper|no" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
 
 hwgl_case
 printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
