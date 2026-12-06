@@ -561,7 +561,7 @@ private final class Fixture {
 
     static func emptyPrefixes() -> PrefixesModel {
         PrefixesModel(libraries: { [] }, installedTools: { [] },
-                      rebuild: { _, _, _ in nil }, makeBackup: { _ in URL(filePath: "/nonexistent") },
+                      rebuild: { _, _ in nil }, makeBackup: { _ in URL(filePath: "/nonexistent") },
                       trash: { _ in throw CocoaError(.featureUnsupported) }, caches: nil)
     }
 
@@ -578,7 +578,7 @@ private final class Fixture {
         let tools = [InstalledTool(tool: CompatTool(name: "winecx-11.17", flavor: .rosetta, display: "Bridgeplay (WineCX 11.17)"), build: "winecx-11.17")]
         let cacheRoot = root.appending(path: "caches")
         prefixes = PrefixesModel(libraries: { libs }, installedTools: { tools },
-                                 rebuild: { _, _, _ in nil }, makeBackup: { _ in URL(filePath: "/nonexistent") },
+                                 rebuild: { _, _ in nil }, makeBackup: { _ in URL(filePath: "/nonexistent") },
                                  trash: { _ in throw CocoaError(.featureUnsupported) }, caches: cacheRoot)
         let user = root.appending(path: "userdata")
         games = GamesModel(libraries: { libs }, userdata: user, iconCache: root.appending(path: "librarycache"))

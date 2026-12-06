@@ -2917,7 +2917,8 @@ run_rebuild() {
 }
 
 # $1 is the title, $2 the message. With $3, that button skips the rebuild and the launch goes on.
-# With $4 set to keep-backup, Rebuild Prefix also keeps a backup.
+# With $4 set to keep-backup, the message already says the old prefix is kept.
+# The old prefix always stays in Backups; only the player moves it to the Trash.
 rebuild_prefix() {
   # Install-script helpers must never prompt or rebuild behind the player's back.
   [ "$verb" != run ] || { [ -n "$3" ] && return 0; exit 1; }
@@ -2933,34 +2934,30 @@ rebuild_prefix() {
   [ -f "$icon" ] || icon=""
   alert_language
   # The dialog answers in English whatever its language, so the choices below stay as they are.
-  choice=$(osascript - "$(alert_text "$1")" "$(alert_text "$2")" "$(alert_text "${3:-Cancel}")" "$icon" "${4:-}" \
-    "$(alert_text "Rebuild Prefix")" "$(alert_text "Backup & Rebuild Prefix")" <<'APPLESCRIPT'
+  rebuild_message=$(alert_text "$2")
+  if [ "${4:-}" != keep-backup ]; then
+    rebuild_message="$rebuild_message
+
+$(alert_text "The old prefix stays in Backups until you move it to the Trash.")"
+  fi
+  choice=$(osascript - "$(alert_text "$1")" "$rebuild_message" "$(alert_text "${3:-Cancel}")" "$icon" \
+    "$(alert_text "Rebuild Prefix")" <<'APPLESCRIPT'
 on run argv
-  set rebuildLabel to item 6 of argv
-  set backupLabel to item 7 of argv
-  set choices to {item 3 of argv, rebuildLabel, backupLabel}
-  set preferred to backupLabel
-  if item 5 of argv is "keep-backup" then
-    set choices to {item 3 of argv, rebuildLabel}
-    set preferred to rebuildLabel
-  end if
+  set rebuildLabel to item 5 of argv
+  set choices to {item 3 of argv, rebuildLabel}
+  set preferred to rebuildLabel
   if item 4 of argv is "" then
     set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons choices default button preferred cancel button (item 3 of argv) with icon caution
   else
     set answer to display dialog (item 2 of argv) with title (item 1 of argv) buttons choices default button preferred cancel button (item 3 of argv) with icon ((POSIX file (item 4 of argv)) as alias)
   end if
-  if button returned of answer is backupLabel then return "Backup & Rebuild Prefix"
   if button returned of answer is rebuildLabel then return "Rebuild Prefix"
   return button returned of answer
 end run
 APPLESCRIPT
   ) || choice=""
   case "$choice" in
-    'Backup & Rebuild Prefix') backup=keep-backup ;;
-    'Rebuild Prefix')
-      backup=discard-backup
-      [ "$4" != keep-backup ] || backup=keep-backup
-      ;;
+    'Rebuild Prefix') ;;
     *)
       [ -n "$3" ] || exit 1
       prepare_prefix_directory || exit 1
@@ -2972,7 +2969,7 @@ APPLESCRIPT
     show_alert "Couldn't find the Bridgeplay app" "Move Bridgeplay to Applications, open it and click Install."
     exit 1
   fi
-  if ! run_rebuild "$executable" "$backup"; then
+  if ! run_rebuild "$executable" keep-backup; then
     # This dialog says it failed, so the page should not say it again later. A refusal
     # because another rebuild runs left that rebuild's progress, which stays.
     rebuild_status="$STEAM_COMPAT_DATA_PATH/notproton-rebuild"
@@ -5328,13 +5325,6 @@ if [ -d "$bridge_src" ] && [ -n "$WINEPREFIX" ]; then
     stamp_key "$(bridge_inputs)"
     stamp_put bridge
   fi
-  for f in "$prefix_steam"/*.dll "$prefix_steam"/*.so "$prefix_steam"/*.exe; do
-    [ -f "$f" ] || continue
-    case " $bridge_files " in
-      *" ${f##*/} "*) ;;
-      *) rm -f "$f" && echo "=== pruned stale ${f##*/} ===" >> "$log" 2>&1 ;;
-    esac
-  done
   verify_runner
   if ! install_lsteamclient_trigger; then
     show_alert "Couldn't copy Steam files" "See this prefix's bridgeplay-run.log."

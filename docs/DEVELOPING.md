@@ -191,6 +191,12 @@ the backend DLLs, the PE import scan and the launcher bundle
 `launch stamps: every step runs in full (<why>)`, after any other outcome, a failed helper, a
 prefix rebuild, or with `BRIDGEPLAY_FULL_LAUNCH=1`, which also turns the warm start off.
 
+A rebuild parks the old prefix in Backups and never deletes it, whatever was carried: a
+game may still write to it, and it can hold files the carry does not know about. The player
+removes it with Move to Trash in Backups, a rename into the volume's Trash that moves
+symlinks as links and leaves their targets alone. A `pfx` that is itself a symlink is parked
+as the link.
+
 The game's icon downloads in the background on the first launch, so that launch's bundle uses
 the fallback art. `make warmcheck` covers both with a stubbed Wine;
 `sh dylib/tests/warmcheck.sh dylib/feats/compat_run.sh --bench <old script>` prints the boots
@@ -219,9 +225,20 @@ macOS. Either way it ends in the `app gate` job.
 |---|---|
 | `scripts/np-test-game.sh`, `np-test-batch.sh` | Launch a game (or a list) with Bridgeplay and record the result under `compat/runs/` |
 | `scripts/np-inventory.py`, `np-seed-games.py`, `np_lookup.py`, `compat-table.py` | Build and query `compat/games.json` and the compatibility table |
-| `scripts/steam-launch-options.py` | Prepend a token to some games' Steam launch options (Steam must be closed) |
+| `scripts/steam-launch-options.py` | Prepend a token to some games' Steam launch options while Steam is closed |
 | `scripts/sync-upstream.sh` | Merge NotProton upstream; on `main` it also bumps the patch version ([RELEASING.md](RELEASING.md#betas)) |
 | `scripts/update-gamecontrollerdb.sh` | Refresh the SDL controller mappings at a pinned commit |
 | `scripts/worktree-seed.sh` | Seed a new worktree's build caches ([BUILD-LOCAL.md](BUILD-LOCAL.md#a-new-worktree)) |
+
+Steam loads `localconfig.vdf` at start, keeps it in memory and writes it back every few
+minutes and on quit, without taking any lock, so an edit made while Steam runs is lost.
+`scripts/steam-launch-options.py <localconfig.vdf> <TOKEN> <appid...>` records the request
+beside the config, writes only while the config owner's `steam_osx` is not running, and
+replaces the file with a rename from the same folder, keeping a
+`localconfig.vdf.bridgeplay-<time>.bak` copy. If Steam is running, or starts during the
+rename and may have loaded the old file, it exits with status 3 and keeps the request; the
+next run for that config, or `--resume <localconfig.vdf>`, re-reads the file and applies it
+again if Steam dropped it. `--wait` waits for Steam to quit and does that itself.
+`--print` only reads the config and prints each app's suggested value.
 
 The inherited NotProton README is kept in [UPSTREAM.md](UPSTREAM.md).
