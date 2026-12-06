@@ -1805,6 +1805,22 @@ hwgl_shim_folder() {
   case "$hwgl_real/" in "$1/"*) printf '%s\n' "$hwgl_real" ;; *) return 1 ;; esac
 }
 
+# A recorded physical directory can change case, but must not be redirected by a symlink.
+hwgl_shim_recorded_folder() {
+  record_path="$1${2:+/$2}"
+  while [ "$record_path" != "$1" ]; do
+    [ ! -L "$record_path" ] || return 1
+    record_path=${record_path%/*}
+  done
+  hwgl_shim_folder "$1" "$2"
+}
+
+hwgl_shim_backup_matches() {
+  [ -f "$1" ] && [ ! -L "$1" ] && [ -n "$2" ] || return 1
+  backup_sum=$(/usr/bin/shasum -a 256 < "$1") || return 1
+  [ "$backup_sum" = "$2" ]
+}
+
 # Find an alternate spelling so staging or restoration cannot shadow a user's DLL.
 hwgl_shim_other_name() {
   for other in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
@@ -1830,6 +1846,12 @@ hwgl_shim_unstage() {
     fi
   done
   [ -e "$1/opengl32.dll.bridgeplay-orig" ] || [ -L "$1/opengl32.dll.bridgeplay-orig" ] || return 0
+  original_sum=$(sed -n 's/^backup //p' "$2") || return 1
+  [ -n "$original_sum" ] || return 0
+  if ! hwgl_shim_backup_matches "$1/opengl32.dll.bridgeplay-orig" "$original_sum"; then
+    graphics_log "hwgl-shim: could not verify the backup in $1, left alone"
+    return 1
+  fi
   if [ -e "$1/opengl32.dll" ] || [ -L "$1/opengl32.dll" ] || hwgl_shim_other_name "$1" >/dev/null; then
     graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
     return 1
@@ -1872,18 +1894,17 @@ hwgl_shim_prepare() {
   fi
   in_use=0
   if hwgl_shim_in_use; then in_use=1; fi
-  if [ "$in_use" = 0 ]; then
-    for old_record in "$hwgl_root"/.bridgeplay-hwgl-shim.*.record; do
-      [ "$old_record" != "$record" ] && [ -f "$old_record" ] && [ ! -L "$old_record" ] || continue
-      old_rel=$(sed -n 1p "$old_record") || continue
-      [ -z "$old_rel" ] || [ -z "$(gamefix_reason HWGL_SHIM_DIR "$old_rel")" ] || continue
-      if old_dir=$(hwgl_shim_folder "$hwgl_root" "$old_rel") \
-        && [ "$old_dir" = "$hwgl_root${old_rel:+/$old_rel}" ] \
-        && hwgl_shim_unstage "$old_dir" "$old_record"; then
-        rm -f "$old_record" 2>> "$log" || true
-      fi
-    done
-  fi
+  for old_record in "$hwgl_root"/.bridgeplay-hwgl-shim.*.record; do
+    [ "$old_record" != "$record" ] && [ -f "$old_record" ] && [ ! -L "$old_record" ] || continue
+    old_rel=$(sed -n 1p "$old_record") || continue
+    [ -z "$old_rel" ] || [ -z "$(gamefix_reason HWGL_SHIM_DIR "$old_rel")" ] || continue
+    old_dir=$(hwgl_shim_recorded_folder "$hwgl_root" "$old_rel") || continue
+    if [ "$old_dir" = "$dir" ]; then
+      [ -e "$record" ] || record=$old_record
+    elif [ "$in_use" = 0 ] && hwgl_shim_unstage "$old_dir" "$old_record"; then
+      rm -f "$old_record" 2>> "$log" || true
+    fi
+  done
   [ -n "$record" ] && [ -r "$dir" ] || return 1
   target="$dir/opengl32.dll"
   saved="$target.bridgeplay-orig"
@@ -1893,9 +1914,13 @@ hwgl_shim_prepare() {
   fi
   [ ! -L "$record" ] && [ ! -L "$target" ] || return 1
   [ ! -e "$target" ] || [ -f "$target" ] || return 1
-  if [ ! -f "$record" ] && { [ -e "$saved" ] || [ -L "$saved" ]; }; then
-    graphics_log "hwgl-shim: $dir has an untracked opengl32.dll.bridgeplay-orig, left alone"
-    return 1
+  original_sum=""
+  if [ -e "$saved" ] || [ -L "$saved" ]; then
+    if [ -f "$record" ]; then original_sum=$(sed -n 's/^backup //p' "$record") || return 1; fi
+    if ! hwgl_shim_backup_matches "$saved" "$original_sum"; then
+      graphics_log "hwgl-shim: $dir has an unverified opengl32.dll.bridgeplay-orig, left alone"
+      return 1
+    fi
   fi
   move_original=0
   copy_status=0
@@ -1923,10 +1948,14 @@ hwgl_shim_prepare() {
   fi
   [ ! -e "$record" ] || [ -f "$record" ] || return 1
   hwgl_sum=$(/usr/bin/shasum -a 256 < "$hwgl_src") || return 1
+  if [ "$move_original" = 1 ]; then
+    original_sum=$(/usr/bin/shasum -a 256 < "$target") || return 1
+  fi
   record_tmp=$(mktemp "$record.XXXXXXXX") || return 1
   trap 'rm -f "$record_tmp"' EXIT
   # Record recovery information before moving the original or staging the replacement.
-  if ! { { printf '%s\n' "$rel" && { [ ! -f "$record" ] || sed 1d "$record"; } \
+  if ! { { printf '%s\n' "$rel" && { [ ! -f "$record" ] || sed -e '1d' -e '/^backup /d' "$record"; } \
+        && { [ -z "$original_sum" ] || printf 'backup %s\n' "$original_sum"; } \
         && printf '%s\n' "$hwgl_sum"; } > "$record_tmp" && chmod a+r "$record_tmp" \
       && mv -f "$record_tmp" "$record"; } 2>> "$log"; then
     graphics_log "hwgl-shim: could not record the copy in $dir, left alone"

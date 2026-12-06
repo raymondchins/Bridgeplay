@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_copy hwgl_shim_folder hwgl_shim_other_name hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_copy hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_backup_matches hwgl_shim_other_name hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -1609,6 +1609,30 @@ if [ ! -r "$exe_dir/opengl32.dll" ]; then
 	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 	is "staging leaves an unreadable player DLL in place" "yes|no|no" \
 		"$(there "$exe_dir/opengl32.dll")|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")|$(hwgl_overridden)"
+fi
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+printf 'player backup\n' > "$exe_dir/opengl32.dll.bridgeplay-orig"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "cleanup leaves a backup it did not create at its original path" "no|player backup" \
+	"$(there "$exe_dir/opengl32.dll")|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig")"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+recorded_exe_dir="$exe_dir"
+mv "$exe_dir" "$exe_dir.renaming"
+exe_dir="${exe_dir%/*}/release"
+mv "$recorded_exe_dir.renaming" "$exe_dir"
+if [ -d "$recorded_exe_dir" ]; then
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "a case-only folder rename still restores the original DLL" "original DLL|no" \
+		"$(cat "$exe_dir/opengl32.dll")|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
 fi
 
 echo "== ROCKSTAR_SHIM stages rockstar-shim/ next to Social Club and the game"
