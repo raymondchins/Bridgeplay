@@ -104,7 +104,14 @@ public struct InstallerService: Sendable {
             catch { throw InstallerError.replacementFailure("The saved copy could not be restored. \(error.localizedDescription)") }
         }
 
-        if !hadLive, hadBackup { try restore(backup, to: target) }
+        let incoming = swap.appending(path: "payload/\(Self.applicationName)")
+        let replaced = swap.appending(path: "replaced")
+        if !hadLive, hasSwap, try Self.pathExistsWithoutSymlink(replaced), try Self.pathExistsWithoutSymlink(incoming) {
+            // Two-rename replacement of an unverified app stopped in between: finish it, or put the old app back.
+            do { try restore(incoming, to: target) } catch { try Self.renameExclusive(replaced, to: target) }
+        } else if !hadLive, hadBackup {
+            try restore(backup, to: target)
+        }
         if hasSwap, try Self.pathExistsWithoutSymlink(retired) {
             if !hadLive || !hadBackup {
                 try restore(retired, to: hadLive || hadBackup ? backup : target)
@@ -116,7 +123,6 @@ public struct InstallerService: Sendable {
             }
         }
         if hasSwap {
-            let incoming = swap.appending(path: "payload/\(Self.applicationName)")
             if try !Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(incoming) {
                 try restore(incoming, to: target)
             }
@@ -214,8 +220,11 @@ public struct InstallerService: Sendable {
             let incoming = swap.appending(path: "payload/\(Self.applicationName)")
             if destinationExists, (try? Self.verifyInstalledSignature(at: target, requirement: recoveryRequirement)) == nil {
                 // An unverified app cannot be the only rollback copy during a two-step rename.
-                guard renamex_np(incoming.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+                if renamex_np(incoming.path, target.path, UInt32(RENAME_SWAP)) != 0 {
+                    guard errno == ENOTSUP else { throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO) }
+                    // No atomic exchange on this volume (HFS+). Recovery finishes from `replaced`.
+                    try Self.renameExclusive(target, to: swap.appending(path: "replaced"))
+                    try Self.renameExclusive(incoming, to: target)
                 }
             } else {
                 if backupExists { try Self.renameExclusive(backup, to: swap.appending(path: "previous")) }

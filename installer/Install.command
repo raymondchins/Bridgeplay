@@ -101,25 +101,20 @@ check_app_path() {
 # shellcheck disable=SC2329 # called by the lock helper
 recover_app() {
     local target="$1" backup="${1%/*}/.Bridgeplay.app.previous"
-    local swap stage native
+    local swap stage native copy
     swap="${1%/*}/.Bridgeplay.app.shell-swap-$(id -u)"
     stage="${1%/*}/.Bridgeplay.app.shell-prepare-$(id -u)"
     [ ! -L "$target" ] && [ ! -L "$swap" ] || return 1
     clear_swap "$stage" || return 1
-    if [ ! -e "$target" ]; then
-        if [ ! -e "$backup" ] && [ ! -L "$backup" ]; then backup="$swap/payload"; fi
-        if [ -e "$backup" ] || [ -L "$backup" ]; then
-            check_app_path "$backup" && ! pgrep -qx BridgeplayApp &&
-                codesign --verify --strict --deep -R "$app_requirement" "$backup" &&
-                "$replace_helper" restore "$backup" "$target" || return 1
-        fi
-    fi
-    # The native installer stopped before publishing its copy. Use it only if it verifies.
+    # Publish the first verified copy: the backup, this installer's payload, or the native
+    # installer's. A copy that fails the check stays where it is.
     native="${1%/*}/.Bridgeplay.app.native-swap-$(id -u)/payload/Bridgeplay.app"
-    if [ ! -e "$target" ] && check_app_path "$native" && ! pgrep -qx BridgeplayApp &&
-        codesign --verify --strict --deep -R "$app_requirement" "$native" 2>/dev/null; then
-        "$replace_helper" restore "$native" "$target" || return 1
-    fi
+    for copy in "$backup" "$swap/payload" "$native"; do
+        [ ! -e "$target" ] || break
+        if check_app_path "$copy" && codesign --verify --strict --deep -R "$app_requirement" "$copy" 2>/dev/null; then
+            ! pgrep -qx BridgeplayApp && "$replace_helper" restore "$copy" "$target" || return 1
+        fi
+    done
     clear_swap "$swap"
 }
 
@@ -348,6 +343,10 @@ if [ "$install_app" = 1 ]; then
         sleep 1
         waited=$((waited + 1))
     done
+    # Mark setup pending before the new app appears, so a stop before place_components shows.
+    pending="$support/.installer/components-pending"
+    mkdir -p "$support/.installer" || die "Folder Bridgeplay di Library tidak bisa dibuat."
+    if [ -L "$pending" ] || ! touch "$pending"; then die "Status pemasangan tidak bisa disimpan."; fi
     run_locked /Applications/.Bridgeplay.app.install.lock publish_app "$app_src" /Applications/Bridgeplay.app \
         || die "Bridgeplay gagal disalin ke Applications."
     xattr -dr com.apple.quarantine /Applications/Bridgeplay.app 2>/dev/null || true

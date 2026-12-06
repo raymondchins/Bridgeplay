@@ -70,7 +70,9 @@ struct NativeInstallerCoreSmoke {
         try testToolkitCrashes(root: root, hook: hook)
         try testOrphanCopyLock(root: root)
         try testUnverifiedBackupAside(release: release35, archive: archive35, root: root)
+        try testUnverifiedLiveReplacement(release: release35, archive: archive35, root: root)
         try testShellPayloadRecovery(root: root)
+        try testTwoRenameRecovery(root: root)
         try testImportedToolkitAfterSwap(root: root)
         print("PASS all native installer core smoke checks")
     }
@@ -250,6 +252,23 @@ struct NativeInstallerCoreSmoke {
         print("PASS native update keeps an unverified backup aside")
     }
 
+    private static func testUnverifiedLiveReplacement(release: InstallerRelease, archive: URL, root: URL) throws {
+        let directory = root.appending(path: "unverified-live")
+        let target = directory.appending(path: "Bridgeplay.app")
+        let backup = directory.appending(path: ".Bridgeplay.app.previous")
+        try writeSignedApp(at: target, version: "3.4.1", build: "34")
+        // Only the incoming release meets the recovery signer, like a release over a local build.
+        let service = InstallerService(destination: target,
+                                       recoveryRequirement: #"=identifier "com.bridgeplay.Bridgeplay" and info [CFBundleVersion] = "35""#,
+                                       ensureAppIsClosed: {})
+        try service.install(release: release, archive: archive)
+        try require(try installedBuild(at: target) == "35", "release replaces an unverified live app")
+        try require(!FileManager.default.fileExists(atPath: backup.path), "unverified live app never becomes the backup")
+        try require(!FileManager.default.fileExists(atPath: directory.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())").path),
+                    "replacement clears the swap")
+        print("PASS native release replaces an unverified live app")
+    }
+
     private static func testShellPayloadRecovery(root: URL) throws {
         let fm = FileManager.default
         let directory = root.appending(path: "shell-payload")
@@ -265,6 +284,28 @@ struct NativeInstallerCoreSmoke {
         try service.recoverIfNeeded()
         try require(try installedBuild(at: target) == "34", "verified shell payload is published")
         print("PASS native recovery publishes a verified app the shell installer staged")
+    }
+
+    private static func testTwoRenameRecovery(root: URL) throws {
+        let fm = FileManager.default
+        for brokenIncoming in [false, true] {
+            // Without RENAME_SWAP, the unverified live app moved to `replaced` before the new one was published.
+            let directory = root.appending(path: "two-rename-\(brokenIncoming)")
+            let target = directory.appending(path: "Bridgeplay.app")
+            let backup = directory.appending(path: ".Bridgeplay.app.previous")
+            let swap = directory.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())")
+            try writeSignedApp(at: backup, version: "3.3.0", build: "33")
+            try writeSignedApp(at: swap.appending(path: "replaced"), version: "3.4.1", build: "34")
+            let incoming = swap.appending(path: "payload/Bridgeplay.app")
+            try writeSignedApp(at: incoming, version: "3.5.0", build: "35")
+            if brokenIncoming { try Data("changed".utf8).write(to: incoming.appending(path: "Contents/Resources-extra")) }
+            let service = InstallerService(destination: target, recoveryRequirement: nil, ensureAppIsClosed: {})
+            try service.recoverIfNeeded()
+            try require(try installedBuild(at: target) == (brokenIncoming ? "34" : "35"), "two-rename recovery live build")
+            try require(try installedBuild(at: backup) == "33", "two-rename recovery keeps the backup")
+            try require(!fm.fileExists(atPath: swap.path), "two-rename recovery clears the swap")
+        }
+        print("PASS native recovery finishes or undoes a two-rename replacement")
     }
 
     private static func testImportedToolkitAfterSwap(root: URL) throws {

@@ -153,6 +153,20 @@ codesign --verify --strict "$target"
 rm -rf "$target" "${native%/payload/*}"
 printf 'PASS shell recovery publishes a verified app the native installer staged\n'
 
+# The helper moved the live app aside without RENAME_SWAP, beside an unverified old backup.
+backup="$root/applications/.Bridgeplay.app.previous"
+swap="$root/applications/.Bridgeplay.app.shell-swap-$(id -u)"
+mkdir -p "$backup/Contents" "$swap"
+cp "$here/Bridgeplay.app/Contents/Info.plist" "$backup/Contents"
+cp -R "$here/Bridgeplay.app" "$swap/payload"
+cp -R "$here/Bridgeplay.app" "$swap/previous"
+run_locked "$root/applications/.Bridgeplay.app.install.lock" recover_app "$target"
+codesign --verify --strict "$target"
+[ -f "$backup/Contents/Info.plist" ]
+[ ! -e "$swap" ]
+rm -rf "$target" "$backup"
+printf 'PASS shell recovery skips an unverified backup for its verified payload\n'
+
 # A copy process dies after creating a partial payload. Retry must still see Steam as absent.
 export steam_requirement="$app_requirement"
 steam="$root/applications/Steam.app"
