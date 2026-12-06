@@ -1439,8 +1439,11 @@ backend_inputs() {
 activate_backend() {
   backend_overrides=""
   skip_backend_staging=0
+  # A linked compatdata/<appid> counts too, so its pfx is never written through the link.
+  compat_dir=${STEAM_COMPAT_DATA_PATH%/}
   if [ -n "$WINEPREFIX" ] && { [ -L "$WINEPREFIX" ] || [ -L "$WINEPREFIX/drive_c" ] \
-    || [ -L "$WINEPREFIX/drive_c/windows" ] || [ -L "$WINEPREFIX/drive_c/windows/system32" ]; }; then
+    || [ -L "$WINEPREFIX/drive_c/windows" ] || [ -L "$WINEPREFIX/drive_c/windows/system32" ] \
+    || { [ -n "$compat_dir" ] && [ "${WINEPREFIX%/}" = "$compat_dir/pfx" ] && [ -L "$compat_dir" ]; }; }; then
     graphics_log "graphics DLL staging skipped: a prefix directory is a symlink"
     skip_backend_staging=1
     case "$backend" in dxmt|dxvk)

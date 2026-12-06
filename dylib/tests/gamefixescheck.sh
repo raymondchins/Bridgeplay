@@ -2494,6 +2494,23 @@ mkdir "$wow"
 launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk FIXTURE_BACKEND_STAMP=1
 is "DXVK stages i386 DLLs after syswow64 returns" "backend dxvk/i386-windows/d3d11.dll" "$(sys syswow64 d3d11)"
 
+# A per-game compatdata folder linked elsewhere: nothing is written through the link.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+mv "$case_dir/data" "$case_dir/moved"
+ln -s "$case_dir/moved" "$case_dir/data"
+moved_dll="$case_dir/moved/pfx/drive_c/windows/system32/dxgi.dll"
+printf 'player DLL\n' > "$moved_dll"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+is "a linked compatdata folder falls back from DXMT" "d3dmetal" "$(got backend)"
+is "a linked compatdata folder keeps the custom DLL and makes no backup" "player DLL/yes" \
+	"$(cat "$moved_dll")/$([ ! -e "$moved_dll.bridgeplay-orig" ] && [ ! -e "$moved_dll.bridgeplay-staged" ] && echo yes)"
+is "a linked compatdata folder still uses the fallback's builtin DLL overrides" \
+	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
+is "a linked compatdata folder gets the fallback's engine setting" "d3dmetal" "$(got CX_GRAPHICS_BACKEND)"
+
 if [ "$fails" -eq 0 ]; then
 	echo "==> gamefixescheck: all assertions hold"
 else
