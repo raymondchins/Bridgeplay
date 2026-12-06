@@ -202,10 +202,6 @@ enum SteamInstaller {
                 stopped = try stopClient(app) { report(.stoppingClient) }
             }
             try refuseRunningRunners()
-            if patching {
-                guard steamClosed() else { throw ClientStarted() }
-                try assertBundleIsWritable(app)
-            }
             _ = try CompatToolList.sync(runners: runners, bridge: bridge,
                                        file: support.appending(path: "tools"), compatTools: compatTools)
 
@@ -239,26 +235,18 @@ enum SteamInstaller {
                 backedUp = try backUpPlist(plist, into: backups)
 
                 let priorRequirement = designatedRequirement(of: app)
-                let contents = app.appending(path: "Contents")
-                let executable = contents.appending(path: "MacOS/steam_osx")
-                let mainExecutable = Bundle(url: app)?.executableURL ?? executable
-                var signedPaths = [plist, dylib, executable, contents.appending(path: "_CodeSignature"),
-                                   contents.appending(path: "CodeResources")]
-                if mainExecutable.standardizedFileURL != executable.standardizedFileURL {
-                    signedPaths.append(mainExecutable)
-                }
-                try withSigningRollback(signedPaths, steamClosed: steamClosed, backupRoot: backups) {
-                    guard steamClosed() else { throw ClientStarted() }
+                try replaceWithSignedBundle(app, steamClosed: steamClosed) { candidate in
+                    let stagedDylib = SupportPaths.Steam.deployedDylib(inBundle: candidate)
                     report(.copyingDylib)
-                    try install(payload.dylib, at: dylib)
-                    guard steamClosed() else { throw ClientStarted() }
-                    try setInsert(at: plist, to: dylib)
+                    try install(payload.dylib, at: stagedDylib)
+                    try setInsert(at: SupportPaths.Steam.infoPlist(inBundle: candidate), to: dylib)
 
                     report(.signing)
-                    for target in [dylib, executable, app] {
-                        try sign(target, identity: identity, allowAdHoc: allowAdHoc,
-                                 detritusPaths: signedPaths, steamClosed: steamClosed)
+                    let executable = candidate.appending(path: "Contents/MacOS/steam_osx")
+                    for target in [stagedDylib, executable, candidate] {
+                        try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
                     }
+                    _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
                 }
                 let requirement = designatedRequirement(of: app)
                 recordSignature(requirement)
@@ -475,27 +463,13 @@ enum SteamInstaller {
 
     static func checkBundlePermissions(_ app: URL) throws {
         let directory = app.appending(path: "Contents/MacOS").path
-        guard access(directory, W_OK) == 0 else {
-            throw WriteRefused(path: directory, errno: errno)
+        guard access(directory, W_OK) != 0 else { return }
+        let code = errno
+        if code == EACCES || code == EPERM {
+            throw WriteRefused(path: directory, errno: code)
         }
-    }
-
-    static func assertBundleIsWritable(_ app: URL) throws {
-        let directory = app.appending(path: "Contents/MacOS")
-        let probe = directory.appending(path: ".bridgeplay-write-probe-\(UUID().uuidString)")
-        do {
-            try Data().write(to: probe, options: .withoutOverwriting)
-            defer { try? FileManager.default.removeItem(at: probe) }
-            try FileManager.default.removeItem(at: probe)
-        } catch let error as NSError where error.code == NSFileWriteNoPermissionError {
-            throw WriteRefused(path: directory.path(percentEncoded: false), errno: WriteRefused.posixCode(of: error))
-        } catch {
-            throw StepFailure(
-                step: step,
-                detail: String(localized: "\(directory.path(percentEncoded: false)) could not be written. ")
-                    + error.localizedDescription
-            )
-        }
+        throw StepFailure(step: step, detail: String(localized: "\(directory) could not be written. ")
+                          + String(cString: strerror(code)))
     }
 
     static func install(_ source: URL, at destination: URL) throws {
@@ -538,82 +512,64 @@ enum SteamInstaller {
             retryable: own?.retryable == true)
     }
 
-    static func withSigningRollback(
-        _ paths: [URL], steamClosed: () -> Bool,
-        backupRoot: URL,
-        _ patch: () throws -> Void
+    static func replaceWithSignedBundle(
+        _ app: URL, steamClosed: () -> Bool,
+        _ signCandidate: (URL) throws -> Void
     ) throws {
         let files = FileManager.default
-        let work = backupRoot.appending(path: "steam-signing-\(UUID())")
-        try files.createDirectory(at: work, withIntermediateDirectories: true,
-                                  attributes: [.posixPermissions: 0o700])
-        var keepBackup = false
-        defer { if !keepBackup { try? files.removeItem(at: work) } }
-
-        let originals = try paths.enumerated().map { index, url -> (url: URL, saved: URL?, directory: Bool) in
-            let saved = work.appending(path: String(index))
-            let metadata: [FileAttributeKey: Any]
-            do {
-                metadata = try files.attributesOfItem(atPath: url.path)
-            } catch let error as CocoaError where error.code == .fileReadNoSuchFile || error.code == .fileNoSuchFile {
-                return (url, nil, false)
-            }
-            try files.copyItem(at: url, to: saved)
-            return (url, saved, metadata[.type] as? FileAttributeType == .typeDirectory)
-        }
-        try JSONEncoder().encode(paths.map(\.path)).write(to: work.appending(path: "paths.json"))
+        let app = app.resolvingSymlinksInPath()
+        let folder = app.deletingLastPathComponent()
+        let work = folder.appending(path: ".bridgeplay-signing-\(UUID())")
+        let candidate = work.appending(path: app.lastPathComponent)
+        let signedFiles = ["Contents/Info.plist", "Contents/MacOS/steam_osx", "Contents/_CodeSignature/CodeResources",
+                           "Contents/MacOS/\(SupportPaths.dylibName)"]
+        let checkFiles = signedFiles.map { app.appending(path: $0) }
         guard steamClosed() else { throw ClientStarted() }
+        let original = checkFiles.map(Digest.sha256IfPresent)
+        try WriteRefused.catching(folder) {
+            try files.createDirectory(at: work, withIntermediateDirectories: false,
+                                      attributes: [.posixPermissions: 0o700])
+        }
+        var keepOriginal = false
+        defer { if !keepOriginal { try? files.removeItem(at: work) } }
+        try files.copyItem(at: app, to: candidate)
+        let signedPaths = signedFiles + ["Contents/MacOS", "Contents/_CodeSignature", "Contents/CodeResources"]
+        let candidatePaths = signedPaths.map { candidate.appending(path: $0) }
+            + [Bundle(url: candidate)?.executableURL].compactMap { $0 }
+        guard candidatePaths.allSatisfy({ $0.resolvingSymlinksInPath().path.hasPrefix(candidate.path + "/") }) else {
+            throw StepFailure(step: step, detail: String(localized: "Steam contains a signing path outside its application bundle. Repair or reinstall Steam before trying again."))
+        }
+        try signCandidate(candidate)
+        guard steamClosed(), checkFiles.map(Digest.sha256IfPresent) == original else { throw ClientStarted() }
+
+        if renamex_np(candidate.path, app.path, UInt32(RENAME_SWAP)) == 0 { return }
+        let swapError = errno
+        guard swapError == ENOTSUP || swapError == EINVAL else {
+            throw WriteRefused(path: app.path, errno: swapError)
+        }
+
+        // Volumes without swap support still publish a complete signed bundle by renaming.
+        let saved = work.appending(path: "original")
+        guard steamClosed() else { throw ClientStarted() }
+        try WriteRefused.catching(app) { try files.moveItem(at: app, to: saved) }
         do {
-            try patch()
+            try WriteRefused.catching(app) { try files.moveItem(at: candidate, to: app) }
         } catch {
             do {
-                try restoreSigningFiles(steamClosed: steamClosed) {
-                    for (url, saved, directory) in originals {
-                        try WriteRefused.catching(url) {
-                            if !directory, let saved {
-                                try atomicReplace(url, from: saved, step: step)
-                            } else {
-                                do { try files.removeItem(at: url) }
-                                catch let error as CocoaError where error.code == .fileNoSuchFile {}
-                                if let saved { try files.copyItem(at: saved, to: url) }
-                            }
-                        }
-                    }
-                }
+                try WriteRefused.catching(app) { try files.moveItem(at: saved, to: app) }
             } catch let revertFailure {
-                keepBackup = true
-                AppLog.note("install: restoring Steam's original signature failed: \(revertFailure.localizedDescription)")
-                AppLog.note("install: Steam's original files were kept in \(work.path)")
+                keepOriginal = true
+                AppLog.note("install: Steam's original bundle was kept at \(saved.path)")
                 throw revertFailed(error, revertFailure)
             }
             throw error
         }
     }
 
-    // Steam's updater can briefly hold the files that made signing fail (#1931).
-    static func restoreSigningFiles(
-        attempts: Int = 3,
-        pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
-        steamClosed: () -> Bool,
-        restore: () throws -> Void
-    ) throws {
-        guard steamClosed() else { throw ClientStarted() }
-        for attempt in 1... {
-            do {
-                try restore()
-                return
-            } catch where attempt < attempts {
-                AppLog.note("install: restoring Steam files failed (try \(attempt)): \(error.localizedDescription)")
-                pause(retryPause * Double(attempt))
-                guard steamClosed() else { throw error }
-            }
-        }
-    }
-
     static let retryPause: TimeInterval = 2
 
     // A retry waits a moment, and Steam may have opened since; its bundle is then left alone.
-    // Checked again before putting the plist back.
+    // Also checked before publishing the signed copy.
     static func steamStaysClosed() -> Bool {
         guard SteamBundle.isRunning else { return true }
         AppLog.note("install: Steam opened, not trying again")
@@ -666,10 +622,10 @@ enum SteamInstaller {
     }
 
     static func sign(_ url: URL, identity: LocalSigning.Identity?, step: String = step, allowAdHoc: Bool = true,
-                     detritusPaths: [URL]? = nil, steamClosed: () -> Bool = steamStaysClosed) throws {
+                     steamClosed: () -> Bool = steamStaysClosed) throws {
         guard identity != nil || allowAdHoc else { throw LocalSigning.unattendedRefusal() }
         try sign(url, identity: identity?.hash ?? "-", keychain: identity?.keychain,
-                 step: step, allowAdHoc: allowAdHoc, detritusPaths: detritusPaths,
+                 step: step, allowAdHoc: allowAdHoc,
                  codesign: { try Shell.run("/usr/bin/codesign", $0, timeout: allowAdHoc ? nil : .seconds(30)) },
                  steamClosed: steamClosed)
     }
@@ -687,26 +643,20 @@ enum SteamInstaller {
 
     static func sign(
         _ url: URL, identity: String, keychain: URL? = nil, step: String = step, allowAdHoc: Bool = true,
-        detritusPaths: [URL]? = nil, codesign: Codesign = { try Shell.run("/usr/bin/codesign", $0) },
+        codesign: Codesign = { try Shell.run("/usr/bin/codesign", $0) },
         pause: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
         steamClosed: () -> Bool = steamStaysClosed
     ) throws {
         let path = url.path(percentEncoded: false)
         let lookup = keychain.map { ["--keychain", $0.path(percentEncoded: false)] } ?? []
-        func signWith(_ signer: String, lookup: [String]) throws -> CommandResult {
-            guard steamClosed() else { throw ClientStarted() }
-            return try codesign(["-f", "-s", signer] + lookup + [path])
-        }
         func attempt() throws -> CommandResult {
-            var result = try signWith(identity, lookup: lookup)
+            var result = try codesign(["-f", "-s", identity] + lookup + [path])
             if !result.succeeded, result.stderr.contains("detritus not allowed") {
-                guard steamClosed() else { throw ClientStarted() }
-                // When patching, touch only metadata covered by the signing rollback.
-                (detritusPaths ?? [enclosingBundle(of: url)]).forEach { clearFinderData(in: $0) }
-                result = try signWith(identity, lookup: lookup)
+                clearFinderData(in: enclosingBundle(of: url))
+                result = try codesign(["-f", "-s", identity] + lookup + [path])
             }
             if !result.succeeded, identity != "-", allowAdHoc {
-                result = try signWith("-", lookup: [])
+                result = try codesign(["-f", "-s", "-", path])
             }
             return result
         }

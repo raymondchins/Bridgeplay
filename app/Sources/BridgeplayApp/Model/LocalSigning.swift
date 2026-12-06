@@ -93,6 +93,11 @@ enum LocalSigning {
         static let live = Secrets(
             save: { password in
                 let account = ownTeamID() == nil ? legacyAccount : currentAccount
+                if account == legacyAccount {
+                    // Fresh keychain creation must not leave a stale team password ahead of this one.
+                    let removed = SecItemDelete(query(currentAccount) as CFDictionary)
+                    guard removed == errSecSuccess || removed == errSecItemNotFound else { throw savingFailure(removed) }
+                }
                 let status = add(password, account: account)
                 if status == errSecDuplicateItem {
                     let attributes = [kSecValueData as String: Data(password.utf8)]

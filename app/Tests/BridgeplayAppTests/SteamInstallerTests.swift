@@ -421,84 +421,56 @@ struct SteamInstallerTests {
         #expect(!FileManager.default.fileExists(atPath: fixture.deployedVersion.path))
     }
 
-    @Test("A failed patch restores Steam's original signed files")
-    func signingRollbackRestoresFiles() throws {
+    @Test("Failed signing leaves the original Steam bundle intact")
+    func signingFailureLeavesSteamUntouched() async throws {
+        struct SigningFailed: Error {}
         let work = try scratchDirectory("install")
         defer { try? FileManager.default.removeItem(at: work) }
-        let plist = work.appending(path: "Info.plist")
-        let executable = work.appending(path: "steam_osx")
-        let dylib = work.appending(path: "notproton.dylib")
-        let signature = work.appending(path: "_CodeSignature")
-        let resources = signature.appending(path: "CodeResources")
-        let old = Data("old".utf8)
-        let new = Data("new".utf8)
-        try FileManager.default.createDirectory(at: signature, withIntermediateDirectories: false)
-        for url in [plist, executable, resources] { try old.write(to: url) }
-        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: plist.path)
-
-        struct PatchFailed: Error {}
-        #expect(throws: PatchFailed.self) {
-            try SteamInstaller.withSigningRollback([plist, executable, dylib, signature], steamClosed: { true },
-                                                    backupRoot: work) {
-                for url in [plist, executable, resources, dylib] { try new.write(to: url, options: .atomic) }
-                throw PatchFailed()
+        let fixture = try await self.fixture(into: work)
+        let original = try Data(contentsOf: fixture.plist)
+        #expect(throws: SigningFailed.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { candidate in
+                try Data("changed".utf8).write(to: SupportPaths.Steam.infoPlist(inBundle: candidate))
+                throw SigningFailed()
             }
         }
-        for url in [plist, executable, resources] {
-            #expect(try Data(contentsOf: url) == old)
-        }
-        #expect(!FileManager.default.fileExists(atPath: dylib.path))
-        #expect(try FileManager.default.attributesOfItem(atPath: plist.path)[.posixPermissions] as? Int == 0o444)
+        #expect(try Data(contentsOf: fixture.plist) == original)
+        #expect(SteamInstaller.sealIsIntact(fixture.app))
     }
 
-    @Test("A failed rollback retains the signed files for recovery")
-    func signingRollbackRetainsBackup() throws {
+    @Test("Steam opening while the candidate is signed prevents publishing")
+    func clientRestartPreventsPublishing() async throws {
         let work = try scratchDirectory("install")
         defer { try? FileManager.default.removeItem(at: work) }
-        let executable = work.appending(path: "steam_osx")
-        let old = Data("old".utf8)
-        try old.write(to: executable)
+        let fixture = try await self.fixture(into: work)
+        let original = try Data(contentsOf: fixture.plist)
         var closed = true
+        #expect(throws: SteamInstaller.ClientStarted.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { closed }) { candidate in
+                try Data("changed".utf8).write(to: SupportPaths.Steam.infoPlist(inBundle: candidate))
+                closed = false
+            }
+        }
+        #expect(try Data(contentsOf: fixture.plist) == original)
+        #expect(SteamInstaller.sealIsIntact(fixture.app))
+    }
+
+    @Test("Signing a staged copy refuses an executable directory outside the bundle")
+    func signingDoesNotFollowExternalLinks() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let executableDirectory = fixture.app.appending(path: "Contents/MacOS")
+        let outside = work.appending(path: "outside")
+        try FileManager.default.moveItem(at: executableDirectory, to: outside)
+        try FileManager.default.createSymbolicLink(at: executableDirectory, withDestinationURL: outside)
 
         #expect(throws: StepFailure.self) {
-            try SteamInstaller.withSigningRollback([executable], steamClosed: { closed }, backupRoot: work) {
-                closed = false
-                throw SteamInstaller.ClientStarted()
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { _ in
+                Issue.record("staged signing followed the external link")
             }
         }
-        let retained = try #require(FileManager.default.contentsOfDirectory(at: work, includingPropertiesForKeys: nil)
-            .first { $0.lastPathComponent.hasPrefix("steam-signing-") })
-        #expect(try Data(contentsOf: retained.appending(path: "0")) == old)
-    }
-
-    @Test("A Steam rollback retries and surfaces persistent failures")
-    func revertRetries() throws {
-        struct RestoreFailed: Error {}
-        var tries = 0
-        var pauses: [TimeInterval] = []
-        try SteamInstaller.restoreSigningFiles(pause: { pauses.append($0) }, steamClosed: { true }) {
-            tries += 1
-            if tries == 1 { throw RestoreFailed() }
-        }
-        #expect(tries == 2)
-        #expect(pauses.count == 1)
-
-        tries = 0
-        #expect(throws: RestoreFailed.self) {
-            try SteamInstaller.restoreSigningFiles(pause: { _ in }, steamClosed: { true }) {
-                tries += 1
-                throw RestoreFailed()
-            }
-        }
-        #expect(tries == 3)
-
-        tries = 0
-        #expect(throws: SteamInstaller.ClientStarted.self) {
-            try SteamInstaller.restoreSigningFiles(pause: { _ in }, steamClosed: { false }) {
-                tries += 1
-            }
-        }
-        #expect(tries == 0)
+        #expect(try FileManager.default.destinationOfSymbolicLink(atPath: executableDirectory.path) == outside.path)
     }
 
     @Test("A revert that also failed names the install step once")
@@ -582,16 +554,6 @@ struct SteamInstallerTests {
         #expect(failure.retryable)
     }
 
-    @Test("Codesign does not start if Steam has reopened")
-    func signingChecksBeforeFirstAttempt() {
-        #expect(throws: SteamInstaller.ClientStarted.self) {
-            try SteamInstaller.sign(URL(filePath: "/tmp/x.dylib"), identity: "-", codesign: { _ in
-                Issue.record("signed Steam while it was running")
-                return Self.codesignResult("")
-            }, steamClosed: { false })
-        }
-    }
-
     @Test("A real codesign failure is reported at once and not marked as passing")
     func signingDoesNotRetryRealFailures() throws {
         var calls = 0
@@ -656,8 +618,8 @@ struct SteamInstallerTests {
         return app
     }
 
-    @Test("A bundle that refuses the probe is reported as a refused write")
-    func probeRefusalIsARefusal() throws {
+    @Test("A read-only bundle is reported as a refused write")
+    func permissionsRefusalIsARefusal() throws {
         let app = try bundle(writable: false)
         let inside = app.appending(path: "Contents/MacOS").path(percentEncoded: false)
         defer {
@@ -666,7 +628,7 @@ struct SteamInstallerTests {
         }
 
         let refusal = try #require(throws: WriteRefused.self) {
-            try SteamInstaller.assertBundleIsWritable(app)
+            try SteamInstaller.checkBundlePermissions(app)
         }
 
         #expect(refusal.path == inside)
@@ -674,13 +636,13 @@ struct SteamInstallerTests {
 
     // The probe used to call every failure a refused write, so anything that stopped it sent
     // the user to grant a permission that had nothing to do with it.
-    @Test("A probe that fails for another reason keeps that reason")
-    func probeFailureKeepsItsOwnReason() throws {
+    @Test("A permission check that fails for another reason keeps that reason")
+    func permissionsFailureKeepsItsOwnReason() throws {
         let app = try scratchDirectory("install").appending(path: "Steam.app")
         defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
 
         let failure = try #require(throws: StepFailure.self) {
-            try SteamInstaller.assertBundleIsWritable(app)
+            try SteamInstaller.checkBundlePermissions(app)
         }
 
         #expect(failure.detail.contains("could not be written"))
@@ -690,12 +652,12 @@ struct SteamInstallerTests {
         )
     }
 
-    @Test("A bundle that takes the probe is left exactly as it was")
-    func probeLeavesNothingBehind() throws {
+    @Test("Checking permissions leaves the bundle as it was")
+    func permissionsCheckLeavesNothingBehind() throws {
         let app = try bundle(writable: true)
         defer { try? FileManager.default.removeItem(at: app.deletingLastPathComponent()) }
 
-        try SteamInstaller.assertBundleIsWritable(app)
+        try SteamInstaller.checkBundlePermissions(app)
 
         let left = try FileManager.default.contentsOfDirectory(
             atPath: app.appending(path: "Contents/MacOS").path(percentEncoded: false)

@@ -19513,6 +19513,28 @@
         }
       }
     },
+    "Steam contains a signing path outside its application bundle. Repair or reinstall Steam before trying again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam contiene un percorso di firma esterno al bundle dell’app. Ripara o reinstalla Steam prima di riprovare."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В Steam обнаружен путь для подписи за пределами пакета приложения. Восстановите или переустановите Steam и повторите попытку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 中有一个签名路径位于应用程序包之外。请修复或重新安装 Steam，然后重试。"
+          }
+        }
+      }
+    },
     "Steam could not be fully restored. Please run Repair Steam again." : {
       "localizations" : {
         "it" : {
@@ -22343,28 +22365,6 @@
         }
       }
     },
-    "This controller may need a different connection mode." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Questo controller potrebbe richiedere un’altra modalità di connessione."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Для этого контроллера может потребоваться другой режим подключения."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "此手柄可能需要使用其他连接模式。"
-          }
-        }
-      }
-    },
     "This Mac runs the beta Bridgeplay %@. Bridgeplay never goes back to an older version: it stays on this build and moves to the next stable release that includes it." : {
       "localizations" : {
         "it" : {
@@ -22471,6 +22471,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此版本的 Bridgeplay 未包含任何组件。"
+          }
+        }
+      }
+    },
+    "This controller may need a different connection mode." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo controller potrebbe richiedere un’altra modalità di connessione."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для этого контроллера может потребоваться другой режим подключения."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手柄可能需要使用其他连接模式。"
           }
         }
       }
