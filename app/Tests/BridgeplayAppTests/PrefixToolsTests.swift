@@ -672,7 +672,6 @@ struct PrefixToolsTests {
     func steamRebuildSelectedTool(keepBackup: Bool) throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         defer { try? FileManager.default.removeItem(at: dir) }
-        try FileManager.default.removeItem(at: prefix.pfx.appending(path: "drive_c/users/crossover/Documents"))
         try makeSkippedContentsMatch(prefix)
         let tool = InstalledTool(tool: CompatTool(name: "chosen", flavor: .rosetta, display: "Chosen"), build: "chosen-build")
         let runners = dir.appending(path: "runners")
@@ -1736,6 +1735,31 @@ struct PrefixToolsTests {
         #expect(try String(contentsOf: saved, encoding: .utf8) == "linked save")
     }
 
+    @Test("A dangling template link does not block rebuild", arguments: [false, true])
+    func rebuildAcceptsDanglingTemplateLink(sameTarget: Bool) throws {
+        let (dir, _, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let path = "drive_c/users/crossover/Documents"
+        let missing = dir.appending(path: "missing")
+        if sameTarget {
+            try fm.removeItem(at: prefix.pfx.appending(path: path))
+            try fm.createSymbolicLink(at: prefix.pfx.appending(path: path), withDestinationURL: missing)
+        }
+        let runner = try fakeRunner(in: dir, home: dir.appending(path: "home"), extra: """
+            rm "$WINEPREFIX/\(path)/home"
+            rmdir "$WINEPREFIX/\(path)"
+            ln -s "\(missing.path(percentEncoded: false))" "$WINEPREFIX/\(path)"
+            """)
+        let trash = dir.appending(path: "trashed-prefix")
+        let backup = try PrefixTools.recreate(prefix, runner: runner, keepBackup: false, trash: {
+            try FileManager.default.moveItem(at: $0, to: trash)
+        })
+
+        #expect((backup == nil) == sameTarget)
+        #expect(try fm.destinationOfSymbolicLink(atPath: prefix.pfx.appending(path: path).path) == missing.path)
+    }
+
     @Test("An unavailable Trash leaves the entire parked prefix in Backups")
     func discardKeepsPrefixWhenTrashFails() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
@@ -2014,7 +2038,9 @@ struct PrefixToolsTests {
             ln -s "\(home.path(percentEncoded: false))" "$WINEPREFIX/drive_c/Program Files"
             """)
 
-        let backup = try PrefixTools.recreate(prefix, runner: runner)
+        let backup = try PrefixTools.recreate(prefix, runner: runner, keepBackup: false, trash: { _ in
+            Issue.record("A backup with uncarried installed files must stay in Backups")
+        })
         let save = "redist/thing.dll"
         #expect(!FileManager.default.fileExists(atPath: home.appending(path: save).path(percentEncoded: false)))
         let kept = try #require(backup).appending(path: "drive_c/Program Files/\(save)")

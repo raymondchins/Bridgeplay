@@ -159,7 +159,7 @@ extension PrefixTools {
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
         progress(.finishing)
         guard parked else { return nil }
-        guard !keepBackup, carry.lost.isEmpty, !carry.skippedLink else { return previous }
+        guard !keepBackup, carry.lost.isEmpty, !carry.hasUncarriedData else { return previous }
 
         // Trash moves the parked entry intact, including any symlinks and open files.
         do {
@@ -325,7 +325,7 @@ private final class Carry {
     private let fm = FileManager.default
 
     private(set) var lost: [String] = []
-    private(set) var skippedLink = false
+    private(set) var hasUncarriedData = false
 
     private var carried: Set<String> = []
 
@@ -386,9 +386,19 @@ private final class Carry {
         for name in Self.installed {
             let source = old.appending(path: "drive_c/\(name)")
             let values = try? source.resourceValues(forKeys: [.isSymbolicLinkKey])
-            guard values?.isSymbolicLink != true, directoryExists(source) else { continue }
+            if values?.isSymbolicLink == true {
+                hasUncarriedData = true
+                continue
+            }
+            guard directoryExists(source) else {
+                if fm.fileExists(atPath: source.path(percentEncoded: false)) { hasUncarriedData = true }
+                continue
+            }
             let landing = fresh.appending(path: "drive_c/\(name)")
-            guard !escapes(landing) else { continue }
+            guard !escapes(landing) else {
+                hasUncarriedData = true
+                continue
+            }
             fill(landing, from: source)
         }
     }
@@ -565,13 +575,14 @@ private final class Carry {
             let landing = fresh.appending(path: entry.lastPathComponent)
             let path = landing.path(percentEncoded: false)
             guard let points = try? fm.destinationOfSymbolicLink(atPath: entry.path(percentEncoded: false)) else {
-                skippedLink = true
+                hasUncarriedData = true
                 continue
             }
-            if fm.fileExists(atPath: path) {
+            let existingLink = try? fm.destinationOfSymbolicLink(atPath: path)
+            if existingLink != nil || fm.fileExists(atPath: path) {
                 // Keep the old route recoverable if a fresh entry takes its name.
-                if (try? fm.destinationOfSymbolicLink(atPath: path)) != points {
-                    skippedLink = true
+                if existingLink != points {
+                    hasUncarriedData = true
                 }
                 continue
             }
