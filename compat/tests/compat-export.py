@@ -337,6 +337,10 @@ class Pieces(unittest.TestCase):
         self.assertEqual(ce.run_facts(log)["gamefix"], {"HWGL_SHIM": "1", "HWGL_SHIM_DIR": "HomeworldRM/Bin/Release"})
         self.assertEqual(ce.run_facts("gamefix: HWGL_SHIM_DIR=Game RM/bin from the user conf\n")["gamefix"],
                          {"HWGL_SHIM_DIR": "Game RM/bin"})
+        longest = "/".join(["a" * 204] * 5)
+        self.assertEqual(ce.run_facts(f"gamefix: HWGL_SHIM_DIR={longest} from the user conf\n")["gamefix"],
+                         {"HWGL_SHIM_DIR": longest})
+        self.assertEqual(ce.run_facts(f"gamefix: HWGL_SHIM_DIR={longest}a from the user conf\n")["gamefix"], {})
         for bad in ["/Users/me/game", "../outside", "a/../../b", ".", "a/./b", "a//b", "a/", "a:b", "a=b"]:
             self.assertEqual(ce.run_facts(f"gamefix: HWGL_SHIM_DIR={bad} from the user conf\n")["gamefix"], {}, bad)
 

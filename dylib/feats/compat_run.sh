@@ -1933,7 +1933,7 @@ stage_hwgl_shim() {
       graphics_log "hwgl-shim: not in this engine, HWGL_SHIM=1 does nothing"
     fi
   fi
-  if [ -z "$gamefix_hwgl_shim" ]; then
+  if [ "$hwgl_wanted" = 0 ]; then
     set -- "$hwgl_game"/.bridgeplay-hwgl-shim.*.record
     [ -e "$1" ] || [ -L "$1" ] || return 0
   fi

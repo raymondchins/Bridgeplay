@@ -287,7 +287,7 @@ def run_facts(run_log):
         if (key in GAMEFIX_KEYS or key.startswith(GAMEFIX_PREFIXES)) and re.fullmatch(r"[A-Za-z0-9_.,=;:+-]{1,64}", value):
             fixes[key] = value
     # A folder inside the game folder, which may have spaces: the run script took only these.
-    for m in re.finditer(r"^gamefix: HWGL_SHIM_DIR=([A-Za-z0-9 _+.,()/-]{1,64}) from the [\w -]{1,24} conf$",
+    for m in re.finditer(r"^gamefix: HWGL_SHIM_DIR=([A-Za-z0-9 _+.,()/-]{1,1024}) from the [\w -]{1,24} conf$",
                          segment, re.M):
         if all(part not in {"", ".", ".."} for part in m.group(1).split("/")):
             fixes["HWGL_SHIM_DIR"] = m.group(1)

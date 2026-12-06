@@ -298,7 +298,7 @@ enum FreeEngineWinecx {
         hwgl: [
             WinecxBundledFile(resource: "opengl32-hwgl-shim", ext: "dll",
                               path: "lib/notproton-backends/hwgl-shim/i386-windows/opengl32.dll",
-                              sha256: "72c43a7332c57ba7f803b37a9f39b681b5be346d314c81eec01e23fabb5b7b0b"),
+                              sha256: "72093f31699c267b80c2bacc740fff87d7b47121ce85d24df045329312e1eba6"),
         ],
         // d3d12.dll: d3d12-stub/build.sh.
         dxmt: [
@@ -491,8 +491,8 @@ enum FreeEngineWinecx {
                               sha256: "19bcf66cf4aebec20b1ebd9f18752351301e941a5447f30120ae8525bc572c87"),
         ],
         rockstar: v1117.rockstar,
-        dxmt: v1117.dxmt,
         hwgl: [],
+        dxmt: v1117.dxmt,
         int2e: v1117.int2e,
         runner: RunnerBuild(
             bundleVersion: "winecx-11.23",

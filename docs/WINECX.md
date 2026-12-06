@@ -662,7 +662,7 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `d3dx9_36-winecx-11.17-i386.dll` | `d3dx9-patch/` | `5eec69a49afa6debbc8e5020bab5f44e2d0c2897e393be40c33d9cbd766dd893` | `FreeEngineWinecx.v1117.d3dx` |
 | `version-rockstar-shim.dll` | `rockstar-shim/` | `deedb5d799330a3e274fe5cc7f569536280a2420543ef12145fcaa8fcbb7f6d4` | `FreeEngineWinecx.v1117.rockstar` |
 | `dxgi-dxvk-macos-1.10.3.dll` | DXVK-macOS v1.10.3-20230507 `x64/dxgi.dll`, unmodified | `e74f5c985fe98f38f1a096258ef35d62e03a64df7096837965c7383e3cfe153d` | `FreeEngineWinecx.v1117.rockstar` |
-| `opengl32-hwgl-shim.dll` | `hwgl-shim/` | `72c43a7332c57ba7f803b37a9f39b681b5be346d314c81eec01e23fabb5b7b0b` | `FreeEngineWinecx.v1117.hwgl` |
+| `opengl32-hwgl-shim.dll` | `hwgl-shim/` | `72093f31699c267b80c2bacc740fff87d7b47121ce85d24df045329312e1eba6` | `FreeEngineWinecx.v1117.hwgl` |
 | `version-int2e-shim.dll` | `int2e-shim/` | `8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be` | `FreeEngineWinecx.v1117.int2e` |
 | `d3d12-stub.dll` | `d3d12-stub/` | `d802d04ae9fb18a3dda90984bb11def0bda89b4d929b6297fe026b6cf883d1db` | `FreeEngineWinecx.v1117.dxmt` |
 | `winemac-winecx-11.17.so` | `winemac-patch/winecx-11.17-d3dmetal-retina.patch` | `aa192f846ad15d56de200fc92752eaf2d455700846ae2cf1ccc7b27b535f1c00` | `FreeEngineWinecx.v1117.macDriver` |
