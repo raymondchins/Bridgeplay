@@ -20,6 +20,8 @@ struct NativeInstallerCoreSmoke {
                 let key = try Curve25519.Signing.PrivateKey(rawRepresentation: Data(base64Encoded: CommandLine.arguments[3])!)
                 let release = try makeRelease(build: 35, version: "3.5.0", archive: archive, key: key)
                 try InstallerService(destination: destination, ensureAppIsClosed: {}).install(release: release, archive: archive)
+            } else if CommandLine.arguments.count == 3, CommandLine.arguments[1] == "--hold-copy-lock" {
+                try holdCopyLock(in: URL(fileURLWithPath: CommandLine.arguments[2]))
             } else {
                 try run()
             }
@@ -66,7 +68,60 @@ struct NativeInstallerCoreSmoke {
         let hook = CommandLine.arguments[2]
         try testAppCrashes(root: root, hook: hook, release: release35, archive: archive35, key: key)
         try testToolkitCrashes(root: root, hook: hook)
+        try testOrphanCopyLock(root: root)
         print("PASS all native installer core smoke checks")
+    }
+
+    private static func holdCopyLock(in directory: URL) throws {
+        let lock = try InstallLock(parent: directory)
+        defer { lock.release() }
+        _ = try InstallerComponents.run("/bin/sh", ["-c", """
+            touch "$1/started"
+            for i in $(jot 500); do
+                [ ! -e "$1/release" ] || exit 0
+                sleep 0.02
+            done
+            """, "copy-worker", directory.path], input: lock.workerInput)
+    }
+
+    private static func testOrphanCopyLock(root: URL) throws {
+        let directory = root.appending(path: "orphan-copy")
+        let preparing = directory.appending(path: ".BridgeplayInstaller-\(geteuid())")
+        let fm = FileManager.default
+        try fm.createDirectory(at: preparing, withIntermediateDirectories: true)
+        let owner = Process()
+        owner.executableURL = URL(fileURLWithPath: CommandLine.arguments[0])
+        owner.arguments = ["--hold-copy-lock", directory.path]
+        try owner.run()
+        let release = directory.appending(path: "release")
+        defer { try? Data().write(to: release) }
+        for _ in 0..<500 {
+            if fm.fileExists(atPath: directory.appending(path: "started").path) { break }
+            usleep(10_000)
+        }
+        try require(fm.fileExists(atPath: directory.appending(path: "started").path), "copy worker started")
+        kill(owner.processIdentifier, SIGKILL)
+        owner.waitUntilExit()
+
+        let service = InstallerService(destination: directory.appending(path: "Bridgeplay.app"), ensureAppIsClosed: {})
+        try expectInstallerError("orphaned copy still holds lock") {
+            try service.recoverIfNeeded()
+        } matches: {
+            if case .installLocked = $0 { return true }
+            return false
+        }
+        try require(fm.fileExists(atPath: preparing.path), "active preparation was preserved")
+        try Data().write(to: release)
+        for _ in 0..<500 {
+            do {
+                try service.recoverIfNeeded()
+                break
+            } catch InstallerError.installLocked {
+                usleep(10_000)
+            }
+        }
+        try require(!fm.fileExists(atPath: preparing.path), "worker exit let recovery reclaim preparation")
+        print("PASS orphaned copy retains the lock until it exits")
     }
 
     private static func crash(_ args: [String], hook: String, point: String, target: URL) throws {
@@ -105,6 +160,8 @@ struct NativeInstallerCoreSmoke {
                 try require(try installedBuild(at: target) == (committed ? "35" : "34"), "recovered live build")
                 try require(try installedBuild(at: backup) == (committed ? "34" : "33"), "recovered previous build")
                 try require(!fm.fileExists(atPath: swap.path), "recovery cleared tracked stage")
+                let preparing = directory.appending(path: ".BridgeplayInstaller-\(geteuid())")
+                try require(!fm.fileExists(atPath: preparing.path), "recovery cleared abandoned preparation")
                 if !committed { try service.install(release: release, archive: archive) }
                 try require(try service.state(for: release).isCurrent, "retry finished app replacement")
                 print("PASS native app crash \(point) \(step) and retry")
@@ -144,7 +201,7 @@ struct NativeInstallerCoreSmoke {
             try require(try String(contentsOf: version, encoding: .utf8) == expected, "toolkit remains complete")
             try require(InstallerComponents.needed(home: placement.home, applications: placement.applications),
                         "interrupted components still needed with Steam and toolkit present")
-            if point == "after" { placement.placesToolkit = false }
+            placement.placesToolkit = false
             try placement.place()
             try require(try String(contentsOf: version, encoding: .utf8) == "new", "toolkit retry finished")
             try require(!InstallerComponents.needed(home: placement.home, applications: placement.applications),

@@ -62,15 +62,15 @@ run_locked() (
     local lock="$1"
     shift
     export replace_helper app_requirement noninteractive here support caches migrate_later
-    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app place_components
+    export -f die say merge_mappings stage_tree discard_stage clear_swap check_app_path recover_app publish_app toolkit_inode finish_toolkit_swap place_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
 # Stage beside the target. Only a completed publication can put the old tree here.
 # shellcheck disable=SC2329 # called by the lock helper
 stage_tree() {
-    local source="$1" target="$2"
-    stage=$(mktemp -d "${target%/*}/.BridgeplayStage.XXXXXX") || return 1
+    local source="$1" stage="$2"
+    mkdir -m 700 "$stage" || return 1
     ditto "$source" "$stage/payload"
 }
 
@@ -100,9 +100,11 @@ check_app_path() {
 # shellcheck disable=SC2329 # called by the lock helper
 recover_app() {
     local target="$1" backup="${1%/*}/.Bridgeplay.app.previous"
-    local swap
+    local swap stage
     swap="${1%/*}/.Bridgeplay.app.shell-swap-$(id -u)"
+    stage="${1%/*}/.Bridgeplay.app.shell-prepare-$(id -u)"
     [ ! -L "$target" ] && [ ! -L "$swap" ] || return 1
+    clear_swap "$stage" || return 1
     if [ ! -e "$target" ]; then
         if [ ! -e "$backup" ] && [ ! -L "$backup" ]; then backup="$swap/payload"; fi
         if [ -e "$backup" ] || [ -L "$backup" ]; then
@@ -116,17 +118,17 @@ recover_app() {
 
 # shellcheck disable=SC2329 # called by the lock helper
 publish_app() {
-    local source="$1" target="$2" stage=''
+    local source="$1" target="$2" stage swap
     recover_app "$target" || return 1
-    local swap
     swap="${target%/*}/.Bridgeplay.app.shell-swap-$(id -u)"
+    stage="${target%/*}/.Bridgeplay.app.shell-prepare-$(id -u)"
     if [ -e "$target" ] && ! check_app_path "$target"; then
         die "Identitas Bridgeplay.app lama tidak bisa diperiksa. Pindahkan app itu dari Applications, lalu coba lagi."
     fi
-    if ! stage_tree "$source" "$target" ||
+    if ! stage_tree "$source" "$stage" ||
         ! codesign --verify --strict --deep -R "$app_requirement" "$stage/payload" ||
         pgrep -qx BridgeplayApp; then
-        [ -z "$stage" ] || discard_stage "$stage"
+        clear_swap "$stage"
         return 1
     fi
     "$replace_helper" restore "$stage" "$swap" || return 1
@@ -134,66 +136,50 @@ publish_app() {
     discard_stage "$swap" || true
 }
 
-# Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
-steam_url="https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg"
-valve_team="MXGJJ98X76"
-steam_identifier="com.valvesoftware.steam"
-# A grep -q pipe can SIGPIPE codesign under pipefail; let codesign check the trust chain,
-# Valve's Team ID and Steam's bundle identifier as one requirement.
-steam_requirement="=anchor apple generic and certificate leaf[subject.OU] = \"$valve_team\" and identifier \"$steam_identifier\""
-steam_tmp=""
-steam_mnt=""
-# The installer carries no app, so it never goes stale: it installs the Latest release.
-app_url="https://github.com/raymondchins/Bridgeplay/releases/latest/download/Bridgeplay.zip"
-# Release builds are signed with the maintainer's Developer ID (Team AF38EA29BA); releases
-# before it carry the self-signed "Bridgeplay Release" leaf. An ad-hoc or other-signed zip fails.
-app_requirement='=identifier "com.bridgeplay.Bridgeplay" and (anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "AF38EA29BA" or certificate leaf = H"63cd686b8e4c1123ef885e90e1127fefd5bd42b1")'
-app_tmp=""
-# shellcheck disable=SC2329 # runs from the EXIT trap
-cleanup() {
-    if [ -n "$steam_mnt" ]; then hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1; fi
-    if [ -n "$steam_tmp" ]; then rm -rf "$steam_tmp"; fi
-    if [ -n "$app_tmp" ]; then rm -rf "$app_tmp"; fi
-    return 0
+# shellcheck disable=SC2329 # called by the lock helper
+toolkit_inode() {
+    [ ! -L "$1" ] && [ -d "$1" ] && stat -f '%i' "$1"
 }
-trap cleanup EXIT
+
+# shellcheck disable=SC2329 # called by the lock helper
+finish_toolkit_swap() {
+    local swap="$1" target="$2" expected live
+    [ ! -L "$swap" ] && [ -d "$swap" ] && [ ! -L "$swap/incoming-inode" ] || return 1
+    expected=$(cat "$swap/incoming-inode") || return 1
+    [ -n "$expected" ] || return 1
+    if [ -e "$target" ] || [ -L "$target" ]; then
+        live=$(toolkit_inode "$target") || return 1
+        if [ "$live" = "$expected" ]; then return 0; fi
+    fi
+    [ "$(toolkit_inode "$swap/payload")" = "$expected" ] &&
+        "$replace_helper" publish "$swap/payload" "$target"
+}
 
 # shellcheck disable=SC2329 # called by the lock helper
 place_components() {
-    local stage='' pending="$support/.installer/components-pending" swap="$support/.gptk.swap"
+    local stage="$support/.gptk.prepare" pending="$support/.installer/components-pending" swap="$support/.gptk.swap"
     say "Menyalin Game Porting Toolkit, DXMT, DXVK dan config..."
     if [ "$migrate_later" -eq 1 ]; then
         say "Data Bridgeplay lama ditemukan di folder notproton. File baru ditaruh di sana dulu; Bridgeplay memindahkannya ke folder bridgeplay saat pertama dibuka (tutup Steam dan game dulu)."
     fi
     mkdir -p "$support/gamefixes" "$support/gamefixes-default" "$support/.installer" "$caches" \
         || die "Folder Bridgeplay di Library tidak bisa dibuat."
-    if [ -e "$pending" ] && [ ! -d "$here/gptk" ] &&
-       { [ -L "$support/gptk" ] || [ ! -d "$support/gptk" ]; }; then
-        die "Pemasangan Game Porting Toolkit yang terputus membutuhkan salinan toolkit baru."
+    clear_swap "$stage" || die "Salinan toolkit dari pemasangan sebelumnya tidak bisa dibersihkan."
+    if [ ! -e "$swap" ] && [ ! -L "$swap" ] && [ -d "$here/gptk" ]; then
+        if [ -e "$support/gptk" ] || [ -L "$support/gptk" ]; then
+            toolkit_inode "$support/gptk" >/dev/null || die "Game Porting Toolkit gagal disalin."
+        fi
+        if ! stage_tree "$here/gptk" "$stage" ||
+           ! toolkit_inode "$stage/payload" > "$stage/incoming-inode" ||
+           ! "$replace_helper" restore "$stage" "$swap"; then
+            die "Game Porting Toolkit gagal disalin."
+        fi
     fi
-    # A zip made with --no-gptk has no toolkit; the one already on this Mac stays.
-    if [ -d "$here/gptk" ]; then
-        if [ -L "$support/gptk" ] || { [ -e "$support/gptk" ] && [ ! -d "$support/gptk" ]; }; then
-            die "Game Porting Toolkit gagal disalin."
-        fi
-        clear_swap "$swap" || die "Salinan toolkit dari pemasangan sebelumnya tidak bisa dibersihkan."
-        stage_tree "$here/gptk" "$support/gptk" || {
-            [ -z "$stage" ] || discard_stage "$stage"
-            die "Game Porting Toolkit gagal disalin."
-        }
-        local is_retry=0
-        if [ -e "$pending" ]; then is_retry=1; fi
-        if [ -L "$pending" ] || ! touch "$pending"; then
-            die "Status pemasangan tidak bisa disimpan."
-        fi
-        local result=0
-        "$replace_helper" restore "$stage" "$swap" &&
-            "$replace_helper" publish "$swap/payload" "$support/gptk" || result=$?
-        if [ "$result" -ne 0 ]; then
-            # An ordinary rename error leaves the live tree alone. A killed helper may have swapped it.
-            if [ "$result" -eq 1 ] && [ "$is_retry" -eq 0 ]; then rm -f "$pending"; fi
-            die "Game Porting Toolkit gagal disalin."
-        fi
+    if [ -e "$swap" ] || [ -L "$swap" ]; then
+        finish_toolkit_swap "$swap" "$support/gptk" || die "Game Porting Toolkit gagal disalin."
+    fi
+    if [ -L "$pending" ] || ! touch "$pending"; then
+        die "Status pemasangan tidak bisa disimpan."
     fi
     # Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are not
     # downloaded again. The WineCX runtime is not in the zip; the app downloads it.
@@ -232,11 +218,36 @@ place_components() {
     fi
     # Show the Setup Assistant again even if an earlier Bridgeplay was dismissed.
     defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
-    if [ -e "$pending" ]; then
-        clear_swap "$swap" || die "Salinan toolkit lama tidak bisa dibersihkan."
-        rm -f "$pending" || die "Status pemasangan tidak bisa dihapus."
+    if [ -d "$swap" ]; then
+        "$replace_helper" restore "$swap" "$stage" || die "Salinan toolkit lama tidak bisa disimpan."
     fi
+    rm -f "$pending" || die "Status pemasangan tidak bisa dihapus."
+    clear_swap "$stage" || die "Salinan toolkit lama tidak bisa dibersihkan."
 }
+
+# Valve's official macOS Steam installer, and the Team ID Valve signs Steam.app with.
+steam_url="https://cdn.cloudflare.steamstatic.com/client/installer/steam.dmg"
+valve_team="MXGJJ98X76"
+steam_identifier="com.valvesoftware.steam"
+# A grep -q pipe can SIGPIPE codesign under pipefail; let codesign check the trust chain,
+# Valve's Team ID and Steam's bundle identifier as one requirement.
+steam_requirement="=anchor apple generic and certificate leaf[subject.OU] = \"$valve_team\" and identifier \"$steam_identifier\""
+steam_tmp=""
+steam_mnt=""
+# The installer carries no app, so it never goes stale: it installs the Latest release.
+app_url="https://github.com/raymondchins/Bridgeplay/releases/latest/download/Bridgeplay.zip"
+# Release builds are signed with the maintainer's Developer ID (Team AF38EA29BA); releases
+# before it carry the self-signed "Bridgeplay Release" leaf. An ad-hoc or other-signed zip fails.
+app_requirement='=identifier "com.bridgeplay.Bridgeplay" and (anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = "AF38EA29BA" or certificate leaf = H"63cd686b8e4c1123ef885e90e1127fefd5bd42b1")'
+app_tmp=""
+# shellcheck disable=SC2329 # runs from the EXIT trap
+cleanup() {
+    if [ -n "$steam_mnt" ]; then hdiutil detach -quiet "$steam_mnt" >/dev/null 2>&1; fi
+    if [ -n "$steam_tmp" ]; then rm -rf "$steam_tmp"; fi
+    if [ -n "$app_tmp" ]; then rm -rf "$app_tmp"; fi
+    return 0
+}
+trap cleanup EXIT
 
 [ "$(sysctl -n hw.optional.arm64 2>/dev/null)" = "1" ] || die "Mac ini bukan Apple Silicon (M1/M2/M3/...). Bridgeplay tidak jalan di Mac Intel."
 major="$(sw_vers -productVersion | cut -d. -f1)"

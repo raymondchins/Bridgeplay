@@ -47,20 +47,26 @@ struct ComponentsPlacement {
         let lock = try InstallLock(parent: state, name: "components.lock")
         defer { lock.release() }
         let pending = support.appending(path: Self.pendingPath)
-        let wasPending = fm.fileExists(atPath: pending.path)
-        if wasPending, !placesToolkit {
-            var toolkit = stat()
-            guard lstat(support.appending(path: "gptk").path, &toolkit) == 0,
-                  (toolkit.st_mode & S_IFMT) == S_IFDIR else {
-                throw InstallerError.componentsFailure("The interrupted toolkit installation needs a new toolkit copy.")
-            }
-        }
+        let toolkit = support.appending(path: "gptk")
+        let toolkitSwap = support.appending(path: ".gptk.swap")
+        let toolkitStage = support.appending(path: ".gptk.prepare")
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
+            try Data().write(to: pending, options: .atomic)
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
-
         status(placesToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
+        try InstallerService.clearSwap(toolkitStage)
+        if try InstallerService.pathExistsWithoutSymlink(toolkitSwap) {
+            try fail("The interrupted Game Porting Toolkit replacement could not be finished.") {
+                try Self.finishToolkitSwap(toolkitSwap, target: toolkit)
+            }
+        } else if placesToolkit {
+            try fail("The Game Porting Toolkit could not be copied.") {
+                try replaceToolkit(stage: toolkitStage, swap: toolkitSwap, target: toolkit, lock: lock)
+            }
+        }
+
         for folder in [support.appending(path: "gamefixes"), support.appending(path: "gamefixes-default"),
                        support.appending(path: ".installer"), caches] {
             try fail("Bridgeplay's folders in Library could not be made.") {
@@ -68,17 +74,12 @@ struct ComponentsPlacement {
             }
         }
 
-        // Copied beside the old one first, so a failed copy leaves the working toolkit alone.
-        let toolkitSwap = support.appending(path: ".gptk.swap")
-        if placesToolkit {
-            try fail("The Game Porting Toolkit could not be copied.") {
-                try replaceToolkit(in: support, swap: toolkitSwap, pending: pending)
-            }
-        }
+        try Data().write(to: pending, options: .atomic)
         // Bridgeplay reuses any cached file whose hash matches its pin, so DXMT and DXVK are
         // not downloaded again. The WineCX runtime is not in the zip; the app downloads it.
         try fail("The engine files could not be copied.") {
-            try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "cache").path, caches.path])
+            try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "cache").path, caches.path],
+                                        input: lock.workerInput)
         }
 
         // Per-game confs and seeds (files a game needs before its first start) are Bridgeplay's shipped defaults. They go to gamefixes-default/,
@@ -113,43 +114,53 @@ struct ComponentsPlacement {
             }
         }
         resetSetupAssistant()
-        if placesToolkit || wasPending {
-            try InstallerService.clearSwap(toolkitSwap)
-            try fm.removeItem(at: pending)
+        if try InstallerService.pathExistsWithoutSymlink(toolkitSwap) {
+            try InstallerService.renameExclusive(toolkitSwap, to: toolkitStage)
         }
+        try fm.removeItem(at: pending)
+        try InstallerService.clearSwap(toolkitStage)
     }
 
-    private func replaceToolkit(in support: URL, swap: URL, pending: URL) throws {
+    private func replaceToolkit(stage: URL, swap: URL, target: URL, lock: InstallLock) throws {
         let fm = FileManager.default
-        let target = support.appending(path: "gptk")
-        var old = stat()
-        if lstat(target.path, &old) == 0, (old.st_mode & S_IFMT) != S_IFDIR {
-            throw InstallerError.invalidDestination
-        }
-        try InstallerService.clearSwap(swap)
-
-        // A killed ditto may keep writing here. Only a finished copy is registered for recovery.
-        let stage = support.appending(path: ".gptk-preparing-\(UUID().uuidString)")
+        _ = try Self.directoryInode(target)
         try fm.createDirectory(at: stage, withIntermediateDirectories: false,
                                attributes: [.posixPermissions: 0o700])
         defer { try? InstallerService.clearSwap(stage) }
         let payload = stage.appending(path: "payload")
-        try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "gptk").path, payload.path])
+        try InstallerComponents.run("/usr/bin/ditto", [source.appending(path: "gptk").path, payload.path],
+                                    input: lock.workerInput)
+        guard let inode = try Self.directoryInode(payload) else { throw InstallerError.invalidDestination }
+        try Data(String(inode).utf8).write(to: stage.appending(path: "incoming-inode"))
+        try InstallerService.renameExclusive(stage, to: swap)
+        try Self.finishToolkitSwap(swap, target: target)
+    }
 
-        let isRetry = fm.fileExists(atPath: pending.path)
-        try Data().write(to: pending, options: .atomic)
-        do {
-            try InstallerService.renameExclusive(stage, to: swap)
-            let incoming = swap.appending(path: "payload")
-            if renamex_np(incoming.path, target.path, UInt32(RENAME_EXCL)) != 0 {
-                guard errno == EEXIST, renamex_np(incoming.path, target.path, UInt32(RENAME_SWAP)) == 0 else {
-                    throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
-                }
-            }
-        } catch {
-            if !isRetry { try? fm.removeItem(at: pending) }
-            throw error
+    private static func finishToolkitSwap(_ swap: URL, target: URL) throws {
+        let payload = swap.appending(path: "payload")
+        let witness = swap.appending(path: "incoming-inode")
+        guard try directoryInode(swap) != nil,
+              try InstallerService.pathExistsWithoutSymlink(witness),
+              let expected = try UInt64(String(contentsOf: witness, encoding: .utf8).trimmingCharacters(in: .newlines)) else {
+            throw InstallerError.invalidDestination
         }
+        let live = try directoryInode(target)
+        if live == expected { return }
+        guard try directoryInode(payload) == expected else { throw InstallerError.invalidDestination }
+        let flags = live == nil ? RENAME_EXCL : RENAME_SWAP
+        guard renamex_np(payload.path, target.path, UInt32(flags)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
+    }
+
+    private static func directoryInode(_ url: URL) throws -> UInt64? {
+        var info = stat()
+        if lstat(url.path, &info) != 0 {
+            if errno == ENOENT { return nil }
+            throw InstallerError.invalidDestination
+        }
+        guard (info.st_mode & S_IFMT) == S_IFDIR else { throw InstallerError.invalidDestination }
+        return info.st_ino
     }
 
     // Bridgeplay before 3.0.0 kept its files under "notproton". The app moves them to

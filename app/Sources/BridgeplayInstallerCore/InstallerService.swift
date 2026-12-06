@@ -71,14 +71,16 @@ public struct InstallerService: Sendable {
         let parent = target.deletingLastPathComponent()
         let backup = Self.backupURL(in: parent)
         let swap = Self.swapURL(in: parent)
+        let stage = Self.stageURL(in: parent)
         let live = try Self.pathExistsWithoutSymlink(target)
-        guard try Self.pathExistsWithoutSymlink(swap) ||
+        guard try Self.pathExistsWithoutSymlink(swap) || Self.pathExistsWithoutSymlink(stage) ||
                   (!live && Self.pathExistsWithoutSymlink(backup)) else { return }
 
         let lock = try InstallLock(parent: parent)
         defer { lock.release() }
         if try !Self.pathExistsWithoutSymlink(target) { try ensureAppIsClosed() }
         try Self.recoverLocked(target: target, backup: backup, swap: swap)
+        try Self.clearSwap(stage)
     }
 
     private static func recoverLocked(target: URL, backup: URL, swap: URL) throws {
@@ -126,12 +128,11 @@ public struct InstallerService: Sendable {
             throw InstallerError.invalidDestination
         }
         try release.verifyArchive(at: archive)
-        try recoverIfNeeded()
 
         let fileManager = FileManager.default
         let target = transactionDestination
         let parent = target.deletingLastPathComponent()
-        let stage = parent.appending(path: ".BridgeplayInstaller-\(UUID().uuidString)", directoryHint: .isDirectory)
+        let stage = Self.stageURL(in: parent)
         let payload = stage.appending(path: "payload", directoryHint: .isDirectory)
         let stagedApp = payload.appending(path: Self.applicationName, directoryHint: .isDirectory)
         let backup = Self.backupURL(in: parent)
@@ -139,6 +140,21 @@ public struct InstallerService: Sendable {
 
         do {
             try fileManager.createDirectory(at: parent, withIntermediateDirectories: true)
+        } catch {
+            throw InstallerError.writeFailure(error.localizedDescription)
+        }
+        guard fileManager.isWritableFile(atPath: parent.path) else {
+            throw InstallerError.writeFailure("The Applications folder is not writable.")
+        }
+        let lock = try InstallLock(parent: parent)
+        defer { lock.release() }
+        if try !Self.pathExistsWithoutSymlink(target), try Self.pathExistsWithoutSymlink(backup) {
+            try ensureAppIsClosed()
+        }
+        try Self.recoverLocked(target: target, backup: backup, swap: swap)
+        try Self.clearSwap(stage)
+
+        do {
             try fileManager.createDirectory(at: stage, withIntermediateDirectories: false,
                                             attributes: [.posixPermissions: 0o700])
             try fileManager.createDirectory(at: payload, withIntermediateDirectories: false)
@@ -147,17 +163,13 @@ public struct InstallerService: Sendable {
         }
 
         defer { if Self.canDiscardTree(stage) { try? fileManager.removeItem(at: stage) } }
-        try Self.extract(archive, into: payload)
+        try Self.run("/usr/bin/ditto", ["-x", "-k", archive.path, payload.path], input: lock.workerInput,
+                     failure: InstallerError.appValidation("The app archive could not be extracted."))
         let entries = try fileManager.contentsOfDirectory(atPath: payload.path)
         guard entries == [Self.applicationName] else { throw InstallerError.appValidation("The archive does not contain a single Bridgeplay app.") }
         try Self.validateBundle(at: stagedApp, expectedBuild: release.build, expectedVersion: release.shortVersion)
 
-        // Coordinate concurrent installers and the installed app immediately before mutation.
-        let lock = try InstallLock(parent: parent)
-        defer { lock.release() }
         try ensureAppIsClosed()
-
-        try Self.recoverLocked(target: target, backup: backup, swap: swap)
         let destinationExists = try Self.pathExistsWithoutSymlink(target)
         let backupExists = try Self.pathExistsWithoutSymlink(backup)
 
@@ -214,6 +226,10 @@ public struct InstallerService: Sendable {
 
     static func clearSwap(_ url: URL) throws {
         guard try pathExistsWithoutSymlink(url) else { return }
+        var info = stat()
+        guard lstat(url.path, &info) == 0, (info.st_mode & S_IFMT) == S_IFDIR else {
+            throw InstallerError.invalidDestination
+        }
         if canDiscardTree(url) {
             try FileManager.default.removeItem(at: url)
         } else {
@@ -224,6 +240,10 @@ public struct InstallerService: Sendable {
 
     private static func swapURL(in parent: URL) -> URL {
         parent.appending(path: ".Bridgeplay.app.native-swap-\(geteuid())")
+    }
+
+    private static func stageURL(in parent: URL) -> URL {
+        parent.appending(path: ".BridgeplayInstaller-\(geteuid())")
     }
 
     static func canDiscardTree(_ url: URL) -> Bool {
@@ -311,7 +331,7 @@ public struct InstallerService: Sendable {
         try run("/usr/bin/codesign", ["--verify", "--strict", "--deep", url.path], failure: InstallerError.appValidation("Its code signature is invalid."))
     }
 
-    private static func pathExistsWithoutSymlink(_ url: URL) throws -> Bool {
+    static func pathExistsWithoutSymlink(_ url: URL) throws -> Bool {
         var status = stat()
         if lstat(url.path, &status) != 0 {
             if errno == ENOENT { return false }
@@ -325,10 +345,6 @@ public struct InstallerService: Sendable {
 
     private static func backupURL(in parent: URL) -> URL {
         parent.appending(path: ".Bridgeplay.app.previous", directoryHint: .isDirectory)
-    }
-
-    private static func extract(_ archive: URL, into directory: URL) throws {
-        try run("/usr/bin/ditto", ["-x", "-k", archive.path, directory.path], failure: InstallerError.appValidation("The app archive could not be extracted."))
     }
 
     private static func requireAppIsClosed() throws {
@@ -390,10 +406,12 @@ public struct InstallerService: Sendable {
         return arguments.count == argc ? arguments : nil
     }
 
-    private static func run(_ executable: String, _ arguments: [String], failure: InstallerError) throws {
+    private static func run(_ executable: String, _ arguments: [String], input: FileHandle = .nullDevice,
+                            failure: InstallerError) throws {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
         process.arguments = arguments
+        process.standardInput = input
         process.standardOutput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         do { try process.run() }
@@ -490,6 +508,9 @@ final class InstallLock {
         }
         descriptor = fd
     }
+
+    // ditto reads named files. It inherits the lock as stdin until it exits, even if we die.
+    var workerInput: FileHandle { FileHandle(fileDescriptor: descriptor, closeOnDealloc: false) }
 
     func release() {
         flock(descriptor, LOCK_UN)

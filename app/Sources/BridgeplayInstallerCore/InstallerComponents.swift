@@ -49,7 +49,10 @@ public struct InstallerComponents: Sendable, Equatable {
         let steam = FileManager.default.fileExists(atPath: applications.appending(path: "Steam.app").path)
         let folder = ComponentsPlacement.libraryFolder("Application Support", home: home)
         let pending = FileManager.default.fileExists(atPath: folder.appending(path: ComponentsPlacement.pendingPath).path)
-        return pending || !gptk || !steam
+        let interrupted = [".gptk.prepare", ".gptk.swap"].contains {
+            FileManager.default.fileExists(atPath: folder.appending(path: $0).path)
+        }
+        return pending || interrupted || !gptk || !steam
     }
 
     /// The signature published beside the archive. For testing an unpublished build, the
@@ -212,7 +215,7 @@ public struct InstallerComponents: Sendable, Equatable {
     }
 
     @discardableResult
-    static func run(_ executable: String, _ arguments: [String],
+    static func run(_ executable: String, _ arguments: [String], input: FileHandle = .nullDevice,
                     line: @escaping @Sendable (String) -> Void = { _ in }) throws -> String {
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
@@ -220,7 +223,7 @@ public struct InstallerComponents: Sendable, Equatable {
         let pipe = Pipe()
         process.standardOutput = pipe
         process.standardError = pipe
-        process.standardInput = FileHandle.nullDevice
+        process.standardInput = input
         try process.run()
         var all = ""
         var pending = ""

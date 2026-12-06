@@ -8,7 +8,7 @@ export noninteractive=1
 export migrate_later=0
 export app_requirement='=identifier "com.bridgeplay.Bridgeplay"'
 # Use the installer functions with explicit fixture paths. Never run its top-level entry.
-eval "$(sed -n '/^merge_mappings() {/,/^# Valve/{ /^# Valve/!p; }; /^place_components() {/,/^}/p' "$repo/installer/Install.command")"
+eval "$(sed -n '/^merge_mappings() {/,/^# Valve/{ /^# Valve/!p; }' "$repo/installer/Install.command")"
 defaults() { :; }
 pgrep() { return 1; }
 export -f defaults pgrep
@@ -30,21 +30,32 @@ for point in before after; do
         place_components); then
         exit 1
     fi
-    [ -f "$pending" ]
+    [ -d "$support/.gptk.swap" ]
     expected=old
     if [ "$point" = after ]; then expected=new; fi
     [ "$(cat "$target/version")" = "$expected" ]
     if [ "$point" = after ]; then
         grep -qx old "$support/.gptk.swap/payload/version"
-        mv "$here/gptk" "$here/gptk-unused"
+
     fi
 
+    mv "$here/gptk" "$here/gptk-unused"
     run_locked "$support/.installer/components.lock" place_components
+    mv "$here/gptk-unused" "$here/gptk"
     [ "$(cat "$target/version")" = new ]
     [ ! -e "$pending" ]
     [ ! -e "$support/.gptk.swap" ]
     printf 'PASS shell toolkit crash %s publication and retry\n' "$point"
 done
+
+mv "$here/gptk" "$here/gptk-unused"
+mv "$here/cache" "$here/cache-unused"
+if run_locked "$support/.installer/components.lock" place_components; then exit 1; fi
+[ -f "$pending" ]
+mv "$here/cache-unused" "$here/cache"
+run_locked "$support/.installer/components.lock" place_components
+[ ! -e "$pending" ]
+printf 'PASS shell engine-copy failure with no bundled toolkit stays pending until retry\n'
 
 here="$root/fixtures/source-35"
 mkdir "$root/applications"
