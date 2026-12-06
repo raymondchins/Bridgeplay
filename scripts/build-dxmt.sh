@@ -276,7 +276,7 @@ for f in $files; do
 done
 deps="$(otool -L "$TREE/x86_64-unix/winemetal.so")"
 for so in winemac.so ntdll.so; do
-    printf '%s\n' "$deps" | grep -q "@rpath/$so " || die "winemetal.so does not link @rpath/$so"
+    grep -q "@rpath/$so " <<<"$deps" || die "winemetal.so does not link @rpath/$so"
 done
 [ "$(lipo -archs "$TREE/x86_64-unix/winemetal.so")" = "x86_64" ] || die "winemetal.so is not x86_64"
 minos="$(otool -l "$TREE/x86_64-unix/winemetal.so" | awk '$1 == "minos" { print $2; exit }')"
