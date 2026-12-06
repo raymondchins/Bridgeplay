@@ -1113,6 +1113,8 @@ final class SystemStatus {
 
     func resetControllerPermission() async {
         await perform(from: String(localized: "Resetting Steam's controller permission")) { _ in
+            let lock = try DeploymentContent.acquireInstallationLock()
+            defer { lock.release() }
             let failed = SteamInstaller.failedInputAccessResets()
             controllerResetFailures = failed
             guard failed.isEmpty else {
@@ -1121,6 +1123,7 @@ final class SystemStatus {
                     detail: String(localized: "macOS did not reset \(failed.joined(separator: ", ")) for Steam.")
                 )
             }
+            try SteamInstaller.acknowledgeInputReset()
             return SteamBundle.isRunning
                 ? String(localized: "Controller permission reset. Restart Steam so macOS asks again.")
                 : String(localized: "Controller permission reset. macOS asks again when Steam starts.")

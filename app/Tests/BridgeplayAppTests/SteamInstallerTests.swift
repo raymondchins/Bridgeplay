@@ -511,6 +511,11 @@ struct SteamInstallerTests {
         let finished = try JSONDecoder().decode([String: SigningState].self, from: Data(contentsOf: state))
         #expect(calls.inputAccessResets == 2)
         #expect(finished[app]?.pending == ["unpublished candidate"])
+
+        try JSONEncoder().encode(waiting).write(to: state)
+        try SteamInstaller.acknowledgeInputReset(app: fixture.app, support: fixture.support)
+        #expect(try install(fixture, calls: calls).failedInputResets == nil)
+        #expect(calls.inputAccessResets == 2)
     }
 
     @Test("Changes to another Steam resource invalidate the staged candidate")

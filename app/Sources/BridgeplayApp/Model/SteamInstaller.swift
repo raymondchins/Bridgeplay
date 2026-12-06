@@ -244,7 +244,7 @@ enum SteamInstaller {
 
             var backedUp = false
             var failedInputResets: [String]?
-            let signingStateFile = support.appending(path: "steam-input-signing-state.json")
+            let signingStateFile = inputSigningStateFile(in: support)
             let signingKey = app.resolvingSymlinksInPath().path
             var signingState = try readInputSigningState(at: signingStateFile)
             var account = signingState[signingKey] ?? InputSigningState()
@@ -551,6 +551,25 @@ enum SteamInstaller {
     private struct InputSigningState: Codable, Equatable {
         var observed: String?
         var pending: Set<String> = []
+    }
+
+    private static func inputSigningStateFile(in support: URL) -> URL {
+        support.appending(path: "steam-input-signing-state.json")
+    }
+
+    // The caller holds the installation lock while performing and recording the manual reset.
+    static func acknowledgeInputReset(app: URL = SupportPaths.Steam.app, support: URL = SupportPaths.support) throws {
+        guard let requirement = designatedRequirement(of: app) else { return }
+        let key = app.resolvingSymlinksInPath().path
+        let file = inputSigningStateFile(in: support)
+        var signingState = try readInputSigningState(at: file)
+        guard var account = signingState[key] else { return }
+        account.observed = requirement
+        account.pending.remove(requirement)
+        if signingState[key] != account {
+            signingState[key] = account
+            try atomicReplace(file, with: JSONEncoder().encode(signingState), step: step)
+        }
     }
 
     private static func readInputSigningState(at file: URL) throws -> [String: InputSigningState] {
