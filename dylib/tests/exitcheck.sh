@@ -10,7 +10,7 @@ extract() { sed -n "/^$1() {\$/,/^}\$/p" "$SRC"; }
 functions=""
 for name in kernel_anticheat_name exit_anticheat exit_meaning exit_signal wine_crash_pattern exit_crash_lines \
 	exit_summary exit_outcome np_now_ms np_seconds mark first_window_ms first_frame_ms launch_times \
-	write_last_launch report_early_exit abandon_seed steam_facts; do
+	write_last_launch hwgl_shim_release report_early_exit abandon_seed steam_facts; do
 	body=$(extract "$name")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -322,17 +322,17 @@ echo "== order =="
 at() { grep -n -- "$1" "$SRC" | head -1 | cut -d: -f1; }
 summary_at=$(at '^exit_summary "$status"')
 record_at=$(at '^write_last_launch "${outcome')
-clear_at=$(at '^trap - EXIT$')
+handoff_at=$(at '^trap hwgl_shim_release EXIT$')
 start_at=$(at '^launch_step start$')
 if [ -n "$summary_at" ] && [ -n "$record_at" ] && [ "$summary_at" -lt "$record_at" ]; then
 	ok "the record is written after the exit summary"
 else
 	bad "the record is written after the exit summary" "exit_summary before write_last_launch" "$summary_at, $record_at"
 fi
-if [ -n "$clear_at" ] && [ -n "$start_at" ] && [ "$clear_at" -lt "$start_at" ] && [ $((start_at - clear_at)) -lt 6 ]; then
+if [ -n "$handoff_at" ] && [ -n "$start_at" ] && [ "$handoff_at" -lt "$start_at" ] && [ $((start_at - handoff_at)) -lt 6 ]; then
 	ok "a game launch keeps the abort report until the game starts"
 else
-	bad "a game launch keeps the abort report until the game starts" "trap - EXIT just before launch_step start" "$clear_at, $start_at"
+	bad "a game launch keeps the abort report until the game starts" "the HWGL cleanup trap just before launch_step start" "$handoff_at, $start_at"
 fi
 for code in anticheat_blocked rosetta_missing engine_missing engine_unsupported; do
 	if grep -q "np_outcome=$code" "$SRC"; then ok "$code is set before its exit"; else bad "$code is set before its exit" "np_outcome=$code" "none"; fi
