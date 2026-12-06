@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	prefix_enter prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_ours swap_recover \
+	prefix_enter prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_owned swap_take swap_recover \
 	swap_install swap_restore swap_pending stage_system_dxgi stage_prefix_folder \
 	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
@@ -2536,6 +2536,19 @@ else
 	echo "  skip  chflags uchg is unavailable here"
 fi
 
+# A link at the lock's name: the lock is never taken through it, and DXGI is left alone.
+new_case
+full_engine
+engine d3dmetal-linked
+exe="$case_dir/game/game.exe"
+dll="$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
+printf 'player DLL\n' > "$dll"
+printf 'victim\n' > "$case_dir/victim"
+ln -s "$case_dir/victim" "$dll.bridgeplay-lock"
+launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
+is "a linked lock leaves dxgi.dll and the link's target alone and falls back" "d3dmetal/player DLL/victim/no" \
+	"$(got backend)/$(cat "$dll")/$(cat "$case_dir/victim")/$([ -e "$dll.bridgeplay-orig" ] && echo yes || echo no)"
+
 # A library on another volume: steamapps/compatdata links there, the game's own folder and
 # prefix are regular. DXMT still runs, and the user's DLL is saved and restored inside the
 # resolved prefix.
@@ -2594,7 +2607,7 @@ dxmt_sum=$(/usr/bin/shasum -a 256 < "$sw/dxmt.dll" | cut -d ' ' -f 1)
 sw_reset() {
 	rm -rf "$sw/sys"
 	mkdir "$sw/sys"
-	printf 'player dxgi\n' > "$sw/sys/dxgi.dll"
+	printf '%s\n' "${1:-player dxgi}" > "$sw/sys/dxgi.dll"
 }
 sw_crash() {
 	# shellcheck disable=SC2031 # $functions as the rockstar subshell found it
@@ -2674,9 +2687,66 @@ while :; do
 done
 is "a restore with no kill succeeds" "0/$undone" "$rc/$(sw_state)"
 
+# A player's own copy of the very DXMT build: a kill before it was set aside must never make
+# it ours.
+k=1
+while :; do
+	sw_reset "dxmt dxgi"
+	rc=0; sw_crash $k "$install" || rc=$?
+	[ "$rc" = 137 ] || break
+	sw_run "$recover" || true
+	got_state=$(sw_state)
+	case "$got_state" in
+		"dxmt dxgi|-|-|-|0"|"dxmt dxgi|dxmt dxgi|$dxmt_sum,|-|0") is "a matching player copy killed at step $k is never taken as ours" yes yes ;;
+		*) is "a matching player copy killed at step $k is never taken as ours" "before or after" "$got_state" ;;
+	esac
+	sw_run "$install" || true
+	sw_run "$restore" || true
+	is "and it comes back from its backup" "dxmt dxgi|-|-|-|0" "$(sw_state)"
+	k=$((k + 1))
+done
+sw_reset "dxmt dxgi"
+printf 'install\nsaved=1\nnew=%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+sw_run "$recover"
+is "an install journal with no backup yet leaves a matching player copy the player's" "dxmt dxgi|-|-|-|0" "$(sw_state)"
+
+# Over a copy of ours (Wine's own bytes): it is taken away only after it was renamed aside
+# and checked, and a kill at any point leaves ours, nothing, or the new copy.
+k=1
+while :; do
+	sw_reset "stock dxgi"
+	rc=0; sw_crash $k "$install" || rc=$?
+	[ "$rc" = 137 ] || break
+	sw_run "$recover" || true
+	got_state=$(sw_state)
+	case "$got_state" in
+		"stock dxgi|-|"*"|-|0"|"-|-|"*"|-|0"|"dxmt dxgi|-|$dxmt_sum,|-|0") is "replacing our copy killed at step $k leaves ours, none or the new" yes yes ;;
+		*) is "replacing our copy killed at step $k leaves ours, none or the new" "one of those" "$got_state" ;;
+	esac
+	sw_run "$install" || true
+	is "and the install then finishes, with no backup" "dxmt dxgi|-|$dxmt_sum,|-|0" "$(sw_state)"
+	k=$((k + 1))
+done
+
+# A file set aside when a launch stopped: one the journal lists goes, any other comes back.
+sw_reset
+sw_run "$install"
+command mv "$sw/sys/dxgi.dll" "$sw/sys/.dxgi.dll.bridgeplay-old"
+printf 'restore\nsaved=1\nnew=-\n%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+sw_run "$recover"
+is "a listed copy left aside is removed and the restore finishes" "$undone" "$(sw_state)"
+sw_reset
+sw_run "$install"
+command rm "$sw/sys/dxgi.dll"
+printf 'mod dxgi\n' > "$sw/sys/.dxgi.dll.bridgeplay-old"
+printf 'restore\nsaved=1\nnew=-\n%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
+rc=0; sw_run "$recover" || rc=$?
+is "an unlisted file left aside comes back, and the backup stays" "1/mod dxgi/player dxgi" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")"
+
 # A link at any name the helpers use: nothing is written through it or beside it.
 for name in dxgi.dll dxgi.dll.bridgeplay-orig dxgi.dll.bridgeplay-staged dxgi.dll.bridgeplay-journal \
-	.dxgi.dll.bridgeplay-new .dxgi.dll.bridgeplay-staged.bridgeplay-new .dxgi.dll.bridgeplay-journal.bridgeplay-new; do
+	.dxgi.dll.bridgeplay-old .dxgi.dll.bridgeplay-new .dxgi.dll.bridgeplay-staged.bridgeplay-new .dxgi.dll.bridgeplay-journal.bridgeplay-new; do
 	sw_reset
 	printf 'victim\n' > "$sw/victim"
 	rm -f "$sw/sys/$name"
