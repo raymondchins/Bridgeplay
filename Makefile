@@ -25,7 +25,7 @@ CFLAGS   := -arch $(ARCH) -mmacosx-version-min=$(MIN_VER) $(AVAIL) \
 LDFLAGS  := -arch $(ARCH) -mmacosx-version-min=$(MIN_VER) \
             -dynamiclib -install_name @rpath/notproton.dylib
 
-FRAMEWORKS := -framework CoreFoundation -framework CoreGraphics
+FRAMEWORKS := -framework CoreFoundation -framework CoreGraphics -framework IOKit
 
 DOBBY_DIR  := build/dobby
 DOBBY_LIBS := $(DOBBY_DIR)/libdobby.a \
@@ -71,6 +71,7 @@ SRCS := \
 	dylib/feats/nativeplatform.c \
 	dylib/feats/displayrate.c \
 	dylib/feats/input_access.c \
+	dylib/feats/input_monitor.c \
 	dylib/feats/breaker.c \
 	dylib/feats/pauselist.c \
 	vendor/cJSON.c \
@@ -98,7 +99,7 @@ DEPS := $(OBJS:.o=.d)
         tests-list overlay-shim overlay-shim-install overlay-shim-tests \
         overlay-shim-bench iconmaker icon \
         appinfo helpers-install ntdll-resolve detourcheck bridge runcheck compatcheck \
-        compatsvc-check prefixstate-check breakercheck clientgatecheck pauselistcheck shortcutcheck scriptcheck envcheck buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck \
+        compatsvc-check prefixstate-check breakercheck clientgatecheck pauselistcheck inputmonitorcheck shortcutcheck scriptcheck envcheck buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck \
         gamefixescheck hwglcachecheck modloadercheck launchercheck padcheck mappingscheck launch-shell activatecheck stamp-check versioncheck ledgercheck stablecheck betacheck cicheck g1check compat-reported-check compat-export-check steamcanarycheck FORCE
 
 APP_PAYLOAD := app/Sources/BridgeplayApp/Resources/payload
@@ -260,6 +261,10 @@ padcheck:
 mappingscheck:
 	@sh installer/tests/mappingscheck.sh installer/Install.command
 
+# winemac-patch/sdl2-iokit-unsigned-axes.patch's helpers, compiled from the patch itself
+sdlaxescheck:
+	@sh winemac-patch/tests/sdl2-unsigned-axes.sh winemac-patch/sdl2-iokit-unsigned-axes.patch
+
 launchercheck:
 	@if [ ! -f dylib/tests/launchercheck.sh ]; then $(call SKIP,launchercheck,dylib/tests/launchercheck.sh); exit 0; fi; \
 	sh dylib/tests/launchercheck.sh dylib/feats/compat_run.sh
@@ -363,6 +368,14 @@ pauselistcheck:
 	  vendor/ed25519/sign.c vendor/ed25519/keypair.c && \
 	$(PAUSELISTCHECK) && \
 	python3 -I scripts/tests/pause-list.py $(PAUSELISTCHECK)
+
+# The Input Monitoring status file Steam keeps for the app, with the IOHID calls faked.
+inputmonitorcheck:
+	@if [ ! -f dylib/tests/inputmonitorcheck.c ]; then $(call SKIP,inputmonitorcheck,dylib/tests/inputmonitorcheck.c); exit 0; fi; \
+	mkdir -p $(OUT_DIR) && \
+	$(TEST_CC) -O1 -framework IOKit -o $(OUT_DIR)/inputmonitorcheck dylib/tests/inputmonitorcheck.c \
+	  dylib/util/log.c dylib/util/file.c && \
+	$(OUT_DIR)/inputmonitorcheck
 
 quicksettings-check:
 	@if [ ! -f dylib/tests/quicksettings-check.c ]; then $(call SKIP,quicksettings-check,dylib/tests/quicksettings-check.c); exit 0; fi; \
@@ -1133,9 +1146,9 @@ steamcanarycheck:
 # overlay-shim-tests is left out: it needs a Metal GPU and real frame timing.
 CI_CHECKS := mincheck l10ncheck \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
-	activatecheck breakercheck clientgatecheck pauselistcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
+	activatecheck breakercheck clientgatecheck pauselistcheck inputmonitorcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck \
-	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests hwglcheck \
+	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests hwglcheck \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a

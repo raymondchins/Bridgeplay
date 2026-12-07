@@ -42,11 +42,13 @@ extension SystemStatus {
         guard !plan.isEmpty else { return }
 
         // pgrep and ps can take seconds, so neither runs on the main actor.
-        let busy = await Task.detached(priority: .utility) {
-            SteamBundle.isRunning || RunnerInstaller.runningBuild() != nil
+        let (steamOpen, runner) = await Task.detached(priority: .utility) {
+            (SteamBundle.isRunning, RunnerInstaller.activity())
         }.value
-        if snapshot.steamRunning || busy {
-            AppLog.note("update: \(plan) waiting for Steam and games to close")
+        if snapshot.steamRunning || steamOpen || runner != nil {
+            // What keeps it waiting, so a report shows whether a game or a leftover held it (#5664).
+            let what = runner.map { " (build \($0.builds): \($0.names.isEmpty ? "run script" : $0.names)\($0.isLeftover ? ", leftover" : ""))" } ?? ""
+            AppLog.note("update: \(plan) waiting for Steam and games to close\(what)")
             return
         }
 
@@ -54,7 +56,7 @@ extension SystemStatus {
         for step in plan {
             guard canInstall else { return }
             switch step {
-            case .steamPatch: await requestInstall(unattended: true)
+            case .steamPatch: await requestInstall(leaveClientRunning: true)
             case .winecx: await installWinecxEngine()
             case .winehq: await installFreeEngine()
             }

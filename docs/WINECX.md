@@ -196,9 +196,10 @@ SDL's bus then presents the pad as a gamepad (`is_gamepad 1`), the device XInput
 dyld resolves the leaf name through the caller's `LC_RPATH`s, and `winebus.so` carries
 `@loader_path/../../` (the CI adds it to every unix module), so the library sits in `lib/`.
 That `libSDL2-2.0.0.dylib` is SDL 2.32.10 (zlib license, `NOTICE`) with
-`winemac-patch/sdl2-iokit-gamepad-collection.patch` and
+`winemac-patch/sdl2-iokit-gamepad-collection.patch`,
 `winemac-patch/sdl2-iousb-xinput.patch` (USB XInput `0xFF/0x5D/0x01` pads via IOKit
-`IOUSBLib`), signed ad hoc: a SwiftPM release build
+`IOUSBLib`) and `winemac-patch/sdl2-iokit-unsigned-axes.patch` (16-bit axes declared
+0..65535 that IOKit reports as -1..0, from SDL 313dd44), signed ad hoc: a SwiftPM release build
 runs `strip` on every unsigned Mach-O resource, which would change its bytes and break the
 pin. To rebuild it, first set `bridgeplay_repo` to the absolute path of your Bridgeplay
 checkout. From the extracted SDL 2.32.10 source root, run:
@@ -206,13 +207,15 @@ checkout. From the extracted SDL 2.32.10 source root, run:
 ```sh
 patch -p1 < "$bridgeplay_repo/winemac-patch/sdl2-iokit-gamepad-collection.patch"
 patch -p1 < "$bridgeplay_repo/winemac-patch/sdl2-iousb-xinput.patch"
+patch -p1 < "$bridgeplay_repo/winemac-patch/sdl2-iokit-unsigned-axes.patch"
 cmake -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_OSX_ARCHITECTURES=x86_64 -DCMAKE_OSX_DEPLOYMENT_TARGET=11.0 -DSDL_STATIC=OFF -DSDL_TEST=OFF
 cmake --build build
 codesign -fs - build/libSDL2-2.0.0.dylib
 ```
 
 The result exports the same 837 symbols and links the same
-frameworks as the 2.32.8 build it replaced. The PE half `winebus.sys` is unchanged: it starts the SDL bus
+frameworks as the 2.32.8 build it replaced; the unsigned-axes patch adds only the
+`IOHIDElementGetReportSize` import. The PE half `winebus.sys` is unchanged: it starts the SDL bus
 either way, and only the unix half lacked it.
 
 Because Steam's `libSDL3` on macOS opens USB XInput interfaces (`0xFF/0x5D/0x01`) exclusively
@@ -693,7 +696,7 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `winebus-winecx-11.23.sys` | `winebus-patch/` | `5c7aab46da14c0a74cd3a64ef1d820e4288399ee41df2ed1268af0bf1872d5ce` | `FreeEngineWinecx.v1123.gamepad` |
 | `winemac-winecx-11.15.so` | `winemac-patch/winecx-d3dmetal-retina.patch` | `76d8f93839386f37e8badf0c82bb31b5ead22ac580f17896f9d2a729af0fc147` | `FreeEngineWinecx.v1115.macDriver` |
 | `winebus-winecx-11.15.so` | Controllers (SDL2 build) | `1bc53184f5d026ab84a26cf6ef721348fc3b028c019ff969e69eb6cf9b9d1af9` | `FreeEngineWinecx.v1115.gamepad` |
-| `libSDL2-2.0.0.dylib` | SDL 2.32.10, `winemac-patch/sdl2-iokit-gamepad-collection.patch`, `winemac-patch/sdl2-iousb-xinput.patch` | `80473a9522672afd69b8b68ce2305120b930084787c08a051b02809a2a0291d2` | `FreeEngineWinecx` `sdl` (every release) |
+| `libSDL2-2.0.0.dylib` | SDL 2.32.10, `winemac-patch/sdl2-iokit-gamepad-collection.patch`, `winemac-patch/sdl2-iousb-xinput.patch`, `winemac-patch/sdl2-iokit-unsigned-axes.patch` | `1455cb2f1f478950e41cb7a39e63cabe48292241f88d97e882cc66935d0385d3` | `FreeEngineWinecx` `sdl` (every release) |
 | `cabextract` | cabextract 1.12, `scripts/build-cabextract.sh` | `8c8f3b80ce8998b952df3638abcacd44161793646376fa549d9f33ab8aeea171` | `PrefixTools.cabextractSHA256`, `SignedPin` (Winetricks PATH, not laid into engines) |
 | `winemac-winehq-11.15.so` | `winemac-patch/dxmt_export.c` | `d95fe40b6321ba8a34933a6b394af6d75547220a7168896c357af3a32377b08f` | `FreeEngine` `macDriver` |
 | `detour2-41069.bin` | `ntdll-patch/build.sh` (41069) | `660ea7c935620e620a45a46e552c0a3de9292e031bf93ef676968154d45e78d5` | `NtdllPatcher.byBuild` |

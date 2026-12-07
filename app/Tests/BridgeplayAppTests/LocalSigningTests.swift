@@ -76,7 +76,7 @@ struct LocalSigningTests {
         var value: String? { lock.withLock { stored } }
         var secrets: LocalSigning.Secrets {
             LocalSigning.Secrets(save: { value in self.lock.withLock { self.stored = value } },
-                                 load: { self.lock.withLock { self.stored } },
+                                 load: { unlock in self.lock.withLock { self.stored }.map(unlock) ?? false },
                                  delete: { self.lock.withLock { self.stored = nil } })
         }
     }
@@ -118,22 +118,47 @@ struct LocalSigningTests {
         #expect(try FileManager.default.contentsOfDirectory(atPath: temporary.path(percentEncoded: false)).isEmpty)
     }
 
-    @Test("A keychain without its password signs ad hoc instead of meeting codesign locked")
+    @Test("In the app, a keychain without its password signs ad hoc instead of meeting codesign locked")
     func missingPasswordFallsBack() throws {
         let identity = LocalSigning.Identity(hash: "E9B6B93497770DB40F9E30E511810EC68B9D4D93",
                                              keychain: URL(filePath: "/nonexistent/k.keychain-db"))
-        let nothing = LocalSigning.Secrets(save: { _ in }, load: { nil }, delete: {})
-        #expect(LocalSigning.unlocked(identity, secrets: nothing) { $0 } == nil)
+        let nothing = LocalSigning.Secrets(save: { _ in }, load: { _ in false }, delete: {})
+        #expect(try LocalSigning.unlocked(identity, secrets: nothing, promptsAllowed: { true }) { $0 } == nil)
         let login = LocalSigning.Identity(hash: identity.hash, keychain: nil)
-        #expect(LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { true }) { $0 } == login)
+        #expect(try LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { true }) { $0 } == login)
     }
 
-    @Test("With prompts off, a login keychain identity signs ad hoc rather than let codesign ask")
-    func unattendedSkipsLoginIdentity() {
-        let login = LocalSigning.Identity(hash: "E9B6B93497770DB40F9E30E511810EC68B9D4D93", keychain: nil)
-        let nothing = LocalSigning.Secrets(save: { _ in }, load: { nil }, delete: {})
-        #expect(LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { false }) { $0 } == nil)
-        #expect(LocalSigning.unlocked(nil, secrets: nothing, promptsAllowed: { true }) { $0 } == nil)
+    // The command line and the background check run with prompts off. Ad hoc there gave Steam a
+    // new requirement and silently cost the controller permission (app.log: -25293, 0.7.68-0.7.72).
+    @Test("With prompts off, an identity that can't be used stops the run instead of signing ad hoc")
+    func unattendedRefusesAdHoc() throws {
+        let hash = "E9B6B93497770DB40F9E30E511810EC68B9D4D93"
+        let nothing = LocalSigning.Secrets(save: { _ in }, load: { _ in false }, delete: {})
+        let missing = LocalSigning.Identity(hash: hash, keychain: URL(filePath: "/nonexistent/k.keychain-db"))
+        var ran = false
+        #expect(throws: StepFailure.self) {
+            try LocalSigning.unlocked(missing, secrets: nothing, promptsAllowed: { false }) { _ in ran = true }
+        }
+        #expect(!ran)
+        let login = LocalSigning.Identity(hash: hash, keychain: nil)
+        #expect(throws: StepFailure.self) {
+            try LocalSigning.unlocked(login, secrets: nothing, promptsAllowed: { false }) { _ in ran = true }
+        }
+        #expect(!ran)
+    }
+
+    @Test("The ad hoc flag follows Steam's requirement and survives in the defaults")
+    func adHocFlag() {
+        let defaults = scratchDefaults()
+        #expect(!LocalSigning.steamSignedAdHoc(defaults: defaults))
+        LocalSigning.recordSteamSignature(#"designated => cdhash H"0123456789abcdef0123456789abcdef01234567""#, defaults: defaults)
+        #expect(LocalSigning.steamSignedAdHoc(defaults: defaults))
+        // codesign failing says nothing, so the flag stays.
+        LocalSigning.recordSteamSignature(nil, defaults: defaults)
+        #expect(LocalSigning.steamSignedAdHoc(defaults: defaults))
+        LocalSigning.recordSteamSignature(#"designated => identifier "com.valvesoftware.steam" and certificate leaf = H"ad4bee45ad9a599f6e4107fac1363a83a52be06e""#,
+                                          defaults: defaults)
+        #expect(!LocalSigning.steamSignedAdHoc(defaults: defaults))
     }
 
     @Test("An older install's identity in the login keychain is kept")
@@ -175,6 +200,51 @@ struct LocalSigningTests {
             return CommandResult(status: 0, stdout: listing, stderr: "")
         }
         #expect(untouched.commands.count == 1)
+    }
+
+    private struct Item { var status: OSStatus; var password: String? }
+
+    private func load(current: Item, legacy: Item, interactive: Bool, rebind: OSStatus = errSecSuccess,
+                      opens: String = "pw") -> (unlocked: Bool, prompted: [LocalSigning.Secrets.Account], rebound: Int) {
+        var prompted: [LocalSigning.Secrets.Account] = []
+        var rebound = 0
+        let unlocked = LocalSigning.Secrets.loadPassword(
+            interactive: interactive, team: true,
+            read: { account, prompt in
+                let item = account == .current ? current : legacy
+                if prompt { prompted.append(account); return (errSecSuccess, item.password) }
+                return item.status == errSecSuccess ? (item.status, item.password) : (item.status, nil)
+            },
+            rebind: { _ in rebound += 1; return rebind },
+            unlock: { $0 == opens })
+        return (unlocked, prompted, rebound)
+    }
+
+    @Test("A team item whose ACL refuses the update doesn't fail an unlock the legacy password did")
+    func staleTeamItemAclIsNotFatal() {
+        let result = load(current: Item(status: errSecInteractionNotAllowed, password: "old"),
+                          legacy: Item(status: errSecSuccess, password: "pw"),
+                          interactive: true, rebind: errSecAuthFailed)
+        #expect(result.unlocked)
+        #expect(result.rebound == 1)
+        #expect(result.prompted.isEmpty)
+    }
+
+    @Test("An unattended run never asks for an item that needs approval and reports it can't unlock")
+    func unattendedNeverPrompts() {
+        let result = load(current: Item(status: errSecInteractionNotAllowed, password: "pw"),
+                          legacy: Item(status: errSecItemNotFound, password: nil), interactive: false)
+        #expect(!result.unlocked)
+        #expect(result.prompted.isEmpty)
+        #expect(result.rebound == 0)
+    }
+
+    @Test("An open Bridgeplay asks once for an item whose ACL wants approval")
+    func interactiveAsksForApproval() {
+        let result = load(current: Item(status: errSecInteractionNotAllowed, password: "pw"),
+                          legacy: Item(status: errSecItemNotFound, password: nil), interactive: true)
+        #expect(result.unlocked)
+        #expect(result.prompted == [.current])
     }
 
     @Test("A refused import is reported and leaves no key, keychain or password behind")
@@ -227,7 +297,7 @@ struct LocalSigningTests {
 
     // A password saved by another program (here `security`, the only app its ACL names) is
     // what a test build meets: with prompts on, macOS asks and the read waits for an answer.
-    // With prompts off it must fail at once, so an unattended install signs ad hoc instead.
+    // With prompts off it must fail at once, so an unattended install refuses before patching.
     @Test("With prompts off, a password another program saved is refused at once",
           .enabled(if: ProcessInfo.processInfo.environment["NOTPROTON_KEYCHAIN_TEST"] != nil))
     func refusedWithoutPrompt() throws {

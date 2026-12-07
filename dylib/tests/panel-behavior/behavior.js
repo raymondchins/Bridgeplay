@@ -19,9 +19,9 @@ for (const form of Object.keys(FORMS)) {
        'a shortcut renders the panel before a tool name reaches the page');
 
   let r = nodes('');
-  t.ok(toggles(r).length === 9 && sections(r).length === 7, 'automatic shows nine toggles in seven sections');
-  t.ok(r.filter(x => x.type === 'Dropdown').length === 5 && r.filter(x => x.type === 'Slider').length === 1,
-       'five dropdowns and the limit slider');
+  t.ok(toggles(r).length === 7 && sections(r).length === 7, 'automatic shows seven toggles in seven sections');
+  t.ok(r.filter(x => x.type === 'Dropdown').length === 6 && r.filter(x => x.type === 'Slider').length === 1,
+       'six dropdowns and the limit slider');
   t.ok(!('label' in r.find(x => x.type === 'Dropdown').props), 'the backend dropdown carries no label column');
 
   r = nodes('CX_GRAPHICS_BACKEND=dxmt');
@@ -79,7 +79,7 @@ for (const form of Object.keys(FORMS)) {
   const root = P({ details: details('') });
   t.ok(root.props.className === 'MSCXPanel', 'the panel root carries its own class');
   const classes = nodes('').filter(x => x.type === 'Toggle').map(x => x.props.className);
-  t.ok(classes.length === 9 && classes.every(c => c === 'MSCXRow'), 'every checkbox carries the row class');
+  t.ok(classes.length === 7 && classes.every(c => c === 'MSCXRow'), 'every checkbox carries the row class');
 
   // Performance Overlay: Bridgeplay's own levels and the Metal HUD in one menu, off by default.
   const po = o => overlay(nodes(o));
@@ -249,19 +249,56 @@ for (const form of Object.keys(FORMS)) {
   written.length = 0;
   def('WINEDEBUG=-all BRIDGEPLAY_PERF_OVERLAY=summary').props.onClick();
   t.ok(last().trim() === 'WINEDEBUG=-all %command%', `Use Bridgeplay defaults drops the overlay (${last()})`);
-  const raw = o => nodes(o).find(x => x.props.label === 'Direct input');
-  t.ok(sections(nodes('')).includes('Controllers') && raw('').props.checked === false,
-       'controller hiding is on unless the game says otherwise');
-  written.length = 0;
-  nodes('').find(x => x.props.label === 'Disable hidraw').props.onChange(true);
-  t.ok(last().trim() === 'BRIDGEPLAY_DISABLE_HIDRAW=1 %command%', `hidraw (${last()})`);
-  written.length = 0;
-  raw('').props.onChange(true);
-  t.ok(last().trim() === 'BRIDGEPLAY_RAW_CONTROLLERS=1 %command%', `the controller row writes its flag (${last()})`);
-  t.ok(raw('BRIDGEPLAY_RAW_CONTROLLERS=1').props.checked === true, 'the controller row reads its flag');
-  written.length = 0;
-  raw('BRIDGEPLAY_RAW_CONTROLLERS=1 WINEMSYNC=1').props.onChange(false);
-  t.ok(last().trim() === 'WINEMSYNC=1 %command%', `turning the controller row off removes its flag (${last()})`);
+  // Controller mode: one dropdown over the raw controllers and hidraw settings.
+  const cmd = o => nodes(o).find(x => x.type === 'Dropdown' && x.props.label === 'Controller mode');
+  const cm = o => cmd(o).props.selectedOption;
+  t.ok(sections(nodes('')).includes('Controller') && !sections(nodes('')).includes('Controllers'),
+       'one Controller section, no Controllers group');
+  t.ok(!toggles(nodes('')).some(l => l === 'Direct input' || l === 'Disable hidraw'), 'the two checkboxes are gone');
+  t.ok(JSON.stringify(cmd('').props.rgOptions.map(o => [o.data, o.label])) ===
+       '[["","Automatic (recommended)"],["steam","Use Steam Input remapping"],["twice","Fix a pad that shows up twice"]]',
+       'three choices');
+  // Saved settings read as the matching choice.
+  for (const [o, want, what] of [
+    ['', '', 'nothing set (the run script\'s default)'],
+    ['BRIDGEPLAY_RAW_CONTROLLERS=1', '', 'raw on'],
+    ['BRIDGEPLAY_RAW_CONTROLLERS=', '', 'raw empty, which the run script reads as on'],
+    ['BRIDGEPLAY_RAW_CONTROLLERS=0', 'steam', 'raw off'],
+    ['NOTPROTON_RAW_CONTROLLERS=0', 'steam', 'raw off in its pre-3.0 spelling'],
+    ['BRIDGEPLAY_DISABLE_HIDRAW=1', 'twice', 'hidraw disabled'],
+    ['BRIDGEPLAY_RAW_CONTROLLERS=1 NOTPROTON_DISABLE_HIDRAW=1', 'twice', 'raw on and hidraw disabled pre-3.0'],
+    ['BRIDGEPLAY_RAW_CONTROLLERS=0 BRIDGEPLAY_DISABLE_HIDRAW=1', 'steam', 'raw off with hidraw disabled'],
+    ['BRIDGEPLAY_DISABLE_HIDRAW=0', '', 'hidraw 0'],
+  ]) t.ok(cm(o) === want, `${what} reads as ${want || 'Automatic'} (${cm(o)})`);
+  // Picks write only the settings they change.
+  for (const [o, pick, want, what] of [
+    ['', 'steam', 'BRIDGEPLAY_RAW_CONTROLLERS=0 %command%', 'Steam Input writes raw 0'],
+    ['', 'twice', 'BRIDGEPLAY_DISABLE_HIDRAW=1 %command%', 'twice writes hidraw 1'],
+    ['BRIDGEPLAY_RAW_CONTROLLERS=0 WINEMSYNC=1', '', 'WINEMSYNC=1 %command%', 'Automatic from Steam Input drops raw 0'],
+    ['BRIDGEPLAY_DISABLE_HIDRAW=1 WINEMSYNC=1', '', 'WINEMSYNC=1 %command%', 'Automatic from twice drops hidraw'],
+    ['BRIDGEPLAY_DISABLE_HIDRAW=1', 'steam', 'BRIDGEPLAY_RAW_CONTROLLERS=0 BRIDGEPLAY_DISABLE_HIDRAW=1 %command%',
+     'Steam Input keeps a saved hidraw'],
+    ['BRIDGEPLAY_RAW_CONTROLLERS=0 BRIDGEPLAY_DISABLE_HIDRAW=1', 'twice', 'BRIDGEPLAY_DISABLE_HIDRAW=1 %command%',
+     'twice from Steam Input with hidraw saved turns raw back on only'],
+    ['BRIDGEPLAY_RAW_CONTROLLERS=0 BRIDGEPLAY_DISABLE_HIDRAW=1', '', '',
+     'Automatic from Steam Input with hidraw saved drops both'],
+    ['NOTPROTON_RAW_CONTROLLERS=0', '', '', 'Automatic drops the pre-3.0 raw 0'],
+  ]) {
+    written.length = 0;
+    cmd(o).props.onChange({ data: pick });
+    t.ok(last().trim() === want, `${what} (${JSON.stringify(last())})`);
+  }
+  for (const o of ['', 'BRIDGEPLAY_RAW_CONTROLLERS=0 BRIDGEPLAY_DISABLE_HIDRAW=1', 'BRIDGEPLAY_DISABLE_HIDRAW=1']) {
+    written.length = 0;
+    cmd(o).props.onChange({ data: cm(o) });
+    t.ok(written.length === 0, `picking the shown choice writes nothing (${o || 'nothing set'})`);
+  }
+  const remapHidraw = o => nodes(o).find(x => x.props.label === 'Disable hidraw while remapping');
+  t.ok(!remapHidraw(''), 'the remapping hidraw override is hidden in Automatic');
+  t.ok(remapHidraw('BRIDGEPLAY_RAW_CONTROLLERS=0 NOTPROTON_DISABLE_HIDRAW=1').props.checked,
+       'the remapping override displays the legacy hidraw setting');
+  remapHidraw('BRIDGEPLAY_RAW_CONTROLLERS=0 NOTPROTON_DISABLE_HIDRAW=1').props.onChange(false);
+  t.ok(last().trim() === 'BRIDGEPLAY_RAW_CONTROLLERS=0 %command%', 'disabling the override keeps remapping');
   // Settings that come from the gamefix confs or the engine show as they will apply.
   globalThis.MSCXFx = {
     g: { MTL_HUD_ENABLED: '1', BRIDGEPLAY_RETINA: '1' },
@@ -274,7 +311,7 @@ for (const form of Object.keys(FORMS)) {
   t.ok(row('', 'Metal HUD').props.checked === true, 'a global conf value reads as on');
   t.ok(row('', 'High Resolution').props.checked === false, 'the per-app conf beats the global conf');
   t.ok(row('', 'MSync').props.checked === true, 'the engine default reads as on');
-  t.ok(row('', 'Direct input').props.checked === true, 'the run script default reads as on');
+  t.ok(cm('') === '', 'the run script default reads as Automatic');
   t.ok(row('MTL_HUD_ENABLED=0', 'Metal HUD').props.checked === false, 'the launch options beat the confs');
   written.length = 0;
   row('', 'Metal HUD').props.onChange(false);
@@ -286,8 +323,13 @@ for (const form of Object.keys(FORMS)) {
   row('', 'High Resolution').props.onChange(true);
   t.ok(last().trim() === 'BRIDGEPLAY_RETINA=1 %command%', `turning on what a conf turns off writes 1 (${last()})`);
   written.length = 0;
-  row('', 'Direct input').props.onChange(false);
+  cmd('').props.onChange({ data: 'steam' });
   t.ok(last().trim() === 'BRIDGEPLAY_RAW_CONTROLLERS=0 %command%', `opting out of raw controllers writes 0 (${last()})`);
+  globalThis.MSCXFx.d = { BRIDGEPLAY_RAW_CONTROLLERS: '0' };
+  t.ok(cm('') === 'steam', 'a default of raw 0 reads as Steam Input');
+  written.length = 0;
+  cmd('').props.onChange({ data: '' });
+  t.ok(last().trim() === 'BRIDGEPLAY_RAW_CONTROLLERS=1 %command%', `Automatic over a raw 0 default writes 1 (${last()})`);
   delete globalThis.MSCXFx;
 
   // Frame generation: a mode for every backend, and the rest of its rows only once it is on.
@@ -534,13 +576,14 @@ for (const form of Object.keys(FORMS)) {
 
   // Launch options written before 3.0: NOTPROTON_<X> and ~/.notproton/np-native still read,
   // NOTPROTON_<X> winning as in the run script, and a write moves the line to the new names.
-  t.ok(raw('NOTPROTON_RAW_CONTROLLERS=1').props.checked === true, 'a NOTPROTON_ flag still reads');
-  t.ok(raw('NOTPROTON_RAW_CONTROLLERS=1 BRIDGEPLAY_RAW_CONTROLLERS=0').props.checked === true,
+  t.ok(cm('NOTPROTON_RAW_CONTROLLERS=0') === 'steam', 'a NOTPROTON_ flag still reads');
+  t.ok(cm('NOTPROTON_RAW_CONTROLLERS=1 BRIDGEPLAY_RAW_CONTROLLERS=0') === '',
        'NOTPROTON_ wins over BRIDGEPLAY_ when a line has both');
   t.ok(fgrow('NOTPROTON_FRAMEGEN=3', 'Mode').props.selectedOption === '3', 'a NOTPROTON_ value still reads');
   written.length = 0;
-  raw('NOTPROTON_RAW_CONTROLLERS=1 WINEMSYNC=1').props.onChange(false);
-  t.ok(last().trim() === 'WINEMSYNC=1 %command%', `turning a NOTPROTON_ flag off removes it (${last()})`);
+  cmd('NOTPROTON_RAW_CONTROLLERS=1 WINEMSYNC=1').props.onChange({ data: 'steam' });
+  t.ok(last().trim() === 'BRIDGEPLAY_RAW_CONTROLLERS=0 WINEMSYNC=1 %command%',
+       `a pick replaces the NOTPROTON_ spelling (${last()})`);
   written.length = 0;
   nodes('NOTPROTON_RETINA=0 WINEMSYNC=1').find(x => x.props.label === 'High Resolution').props.onChange(true);
   t.ok(last().trim() === 'BRIDGEPLAY_RETINA=1 WINEMSYNC=1 %command%', `a write replaces the NOTPROTON_ name (${last()})`);
