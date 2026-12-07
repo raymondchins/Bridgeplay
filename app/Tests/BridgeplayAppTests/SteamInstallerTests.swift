@@ -789,6 +789,31 @@ struct SteamInstallerTests {
         #expect(recorded.first??.contains("cdhash") == true)
     }
 
+    @Test("A publish that fails with the signed copy left live records that copy's dylib")
+    func failedPublishWithCandidateLiveTracksItsDylib() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        try FileManager.default.createDirectory(at: fixture.support, withIntermediateDirectories: true)
+        let record = DeploymentContent.record(beside: fixture.deployedVersion)
+        let old = DeploymentContent.Build(version: "1.2.9", builtAt: 1, dylibHashes: ["stale"])
+        try JSONEncoder().encode(old).write(to: record)
+        var signed = false, checks = 0
+        #expect(throws: (any Error).self) {
+            // Steam changes right before the exchange and starts right after it: the signed copy stays.
+            _ = try install(fixture, steamClosed: {
+                guard signed else { return true }
+                checks += 1
+                if checks == 1 { try? Data("update".utf8).write(to: fixture.app.appending(path: "Contents/updated-by-steam")) }
+                return checks == 1
+            }, recordSignature: { _ in signed = true })
+        }
+        #expect(FileManager.default.fileExists(atPath: fixture.deployedDylib.path))
+        let recorded = try #require(try DeploymentContent.readBuild(at: record))
+        #expect(recorded.version == old.version)
+        #expect(recorded.dylibHashes == (try MachOBuild.hashesIgnoringSignature(of: fixture.payload.dylib)))
+    }
+
     @Test("A publish that fails records the signature Steam kept, not the staged one")
     func failedPublishCorrectsRecordedSignature() async throws {
         let work = try scratchDirectory("install")

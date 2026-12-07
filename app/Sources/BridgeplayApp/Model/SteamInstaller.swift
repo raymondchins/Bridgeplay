@@ -289,6 +289,12 @@ enum SteamInstaller {
                 } catch {
                     // The staged signature was recorded ahead of the exchange; Steam kept its own.
                     recordSignature(designatedRequirement(of: app))
+                    // A publish can also fail after the exchange with the signed copy left live:
+                    // its dylib is ours now, so the record names it (#5928).
+                    if var previousBuild, (try? MachOBuild.hashesIgnoringSignature(of: dylib)) == dylibHashes {
+                        previousBuild.dylibHashes = dylibHashes
+                        try? atomicReplace(record, with: JSONEncoder().encode(previousBuild), step: step)
+                    }
                     if error is ClientStarted {
                         throw StepFailure(step: step, detail: String(localized: "Close Steam before continuing."))
                     }
