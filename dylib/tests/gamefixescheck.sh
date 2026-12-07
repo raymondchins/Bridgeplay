@@ -10,7 +10,7 @@ for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
 	prefix_enter prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_owned swap_take swap_recover \
 	swap_install swap_restore swap_pending stage_system_dxgi stage_prefix_folder \
-	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_other_name hwgl_fs hwgl_is hwgl_record_load hwgl_record_save hwgl_swap_at hwgl_swap_path hwgl_swap_paths hwgl_swap hwgl_swap_back hwgl_swap_foreign hwgl_recover hwgl_shim_exact hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -115,7 +115,7 @@ launch() {
 		sh -ec '
 			eval "$public_names"
 			eval "$functions"
-			gamefix_keys="" gamefix_backend="" gamefix_dlloverrides="" gamefix_msync="" gamefix_nvapi="" gamefix_dlss_fg="" gamefix_args="" gamefix_rockstar_shim="" gamefix_anticheat="" gamefix_int2e_shim=""
+			gamefix_keys="" gamefix_backend="" gamefix_dlloverrides="" gamefix_msync="" gamefix_nvapi="" gamefix_dlss_fg="" gamefix_args="" gamefix_rockstar_shim="" gamefix_hwgl_shim="" gamefix_hwgl_dir="" gamefix_anticheat="" gamefix_int2e_shim=""
 			backend_root="$CX_ROOT/lib/notproton-backends"
 			load_gamefixes || true
 			consume_sidebar_quick_settings || true
@@ -134,6 +134,12 @@ launch() {
 			activate_backend || true
 			record_backend || true
 			stage_rockstar_shim || true
+			trap hwgl_shim_release EXIT
+			stage_hwgl_shim || true
+			if [ -n "${hwgl_hold:-}" ]; then
+				touch "$hwgl_hold"
+				while [ -e "$hwgl_hold" ]; do sleep 0.1; done
+			fi
 			stage_int2e_shim || true
 			graphics_log "backend=$backend ($backend_from)"
 			compose_dll_overrides
@@ -1330,7 +1336,603 @@ is "the run script never uses command exec" "0" \
 	"$(grep -v '^[[:space:]]*#' "$SRC" | grep -c 'command exec' || true)"
 # The game, its env -i start and caffeinate outlive staging; holding fd 5 they would keep the
 # ROCKSTAR_SHIM in-use mark after the run script ends.
-is "the game's launch does not inherit the in-use mark" "3" "$(grep -c '>> "$log" 2>&1 5>&- &$' "$SRC" || true)"
+is "the game's launch does not inherit the in-use mark" "3" "$(grep -c '>> "$log" 2>&1 5>&- 6>&- &$' "$SRC" || true)"
+
+echo "== HWGL_SHIM stages hwgl-shim/ beside the game exe"
+hwgl_case() {
+	new_case
+	full_engine
+	engine hwgl-shim/i386-windows/opengl32.dll
+	hwgl_src="$case_dir/engine/lib/notproton-backends/hwgl-shim/i386-windows/opengl32.dll"
+	printf 'MZ this build hwgl: loaded\n' > "$hwgl_src"
+	exe_dir="$case_dir/game/Game RM/bin/Release"
+	mkdir -p "$exe_dir"
+}
+hwgl_launch() {
+	launch "$@" STEAM_COMPAT_INSTALL_PATH="$case_dir/game"
+}
+staged() { cmp -s "$hwgl_src" "$exe_dir/opengl32.dll" && echo yes || echo no; }
+there() { [ -e "$1" ] && echo yes || echo no; }
+hwgl_record() { set -- "$case_dir/game"/.bridgeplay-hwgl-shim.*.record; printf '%s\n' "$1"; }
+beside_dll() { for f in "$exe_dir"/*; do [ ! -e "$f" ] || [ "${f##*/}" = opengl32.dll ] || printf '%s ' "${f##*/}"; done; }
+hwgl_overridden() { case "$(got WINEDLLOVERRIDES)" in *'opengl32=n,b'*) echo yes ;; *) echo no ;; esac; }
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "opengl32.dll is staged in HWGL_SHIM_DIR" "yes" "$(staged)"
+is "and not in the game folder's root" "no" "$(there "$case_dir/game/opengl32.dll")"
+is "opengl32=n,b is added to the overrides" "yes" "$(hwgl_overridden)"
+is "no backup is made when the game had no opengl32.dll" "no" "$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
+is "system32 gets no opengl32.dll" "missing" "$(sys system32 opengl32)"
+user_conf 'HWGL_SHIM=0' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "with the key off the staged copy is removed" "no" "$(there "$exe_dir/opengl32.dll")"
+is "and opengl32 is not overridden" "no" "$(hwgl_overridden)"
+
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "an existing opengl32.dll is kept as .bridgeplay-orig" "a wrapper of its own" \
+	"$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)"
+is "and the shim takes its place" "yes" "$(staged)"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a second launch keeps the backup" "a wrapper of its own" "$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)"
+hwgl_launch run "$case_dir/game/game.exe"
+is "a helper leaves the staged copy" "yes" "$(staged)"
+user_conf 'HWGL_SHIM=0' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "with the key off the existing opengl32.dll is put back" "a wrapper of its own" "$(cat "$exe_dir/opengl32.dll")"
+is "and the backup is gone" "no" "$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
+
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+rm -rf "$case_dir/engine/lib/notproton-backends/hwgl-shim"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "on an engine without the shim the existing opengl32.dll is back" "a wrapper of its own" "$(cat "$exe_dir/opengl32.dll")"
+has "an engine without hwgl-shim says so" "hwgl-shim: not in this engine" "$case_dir/log"
+
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+printf 'an older backup\n' > "$exe_dir/opengl32.dll.bridgeplay-orig"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a file and a backup are both left alone" "a wrapper of its own|an older backup" \
+	"$(cat "$exe_dir/opengl32.dll")|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig")"
+is "and the user's file is not forced native" "no" "$(hwgl_overridden)"
+
+hwgl_case
+user_conf 'HWGL_SHIM=1'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "without HWGL_SHIM_DIR it goes in the game folder" "yes" "$(there "$case_dir/game/opengl32.dll")"
+
+hwgl_case
+mkdir -p "$case_dir/outside"
+ln -s "$case_dir/outside" "$case_dir/game/out"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=out'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a link out of the game folder gets nothing" "no" "$(there "$case_dir/outside/opengl32.dll")"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=../outside'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+has "a folder with .. is rejected" "rejected HWGL_SHIM_DIR: not a relative folder" "$case_dir/log"
+
+hwgl_case
+printf 'MZ my own build, hwgl: loaded\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a player's own hwgl build is kept as .bridgeplay-orig" "MZ my own build, hwgl: loaded" \
+	"$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)"
+is "and the shim takes its place" "yes" "$(staged)"
+user_conf 'HWGL_SHIM=0' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "with the key off the player's build is put back" "MZ my own build, hwgl: loaded" "$(cat "$exe_dir/opengl32.dll" 2>/dev/null)"
+is "and the record is gone" "no" "$(there "$(hwgl_record)")"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a launch with the key off never removes the player's build" "MZ my own build, hwgl: loaded" "$(cat "$exe_dir/opengl32.dll" 2>/dev/null)"
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+printf 'MZ a newer build, hwgl: loaded\n' > "$hwgl_src"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a copy from an older shim is replaced" "yes" "$(staged)"
+is "and not kept as a backup" "no" "$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
+is "and no older copy is left beside it" "" "$(beside_dll)"
+printf 'MZ this build hwgl: loaded\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a player's copy of the older shim is kept once a newer one was staged" "MZ this build hwgl: loaded" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)"
+
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+ln "$exe_dir/opengl32.dll" "$exe_dir/opengl32.dll.bridgeplay-orig"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a player's own link at the backup name, with no record, is left alone" "a wrapper of its own|a wrapper of its own|no" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig" 2>/dev/null)|$(hwgl_overridden)"
+hwgl_case
+printf 'mine\n' > "$exe_dir/opengl32.dll.bridgeplay-new.12345"
+printf 'mine too\n' > "$exe_dir/opengl32.dll.bridgeplay-old.12345"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a player's files with names like Bridgeplay's are never touched" "mine|mine too|no" \
+	"$(cat "$exe_dir/opengl32.dll.bridgeplay-new.12345" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll.bridgeplay-old.12345" 2>/dev/null)|$(there "$exe_dir/opengl32.dll")"
+
+echo "== hwgl_swap moves one file at a time, journaled, and recovers from the journal alone"
+# A folder D, its record R and the engine's shim; swap_sh runs shell with the helper loaded.
+swap_case() {
+	swap_dir=$(mktemp -d "$work/swap.XXXXXX")
+	mkdir -p "$swap_dir/game/D" "$swap_dir/engine"
+	sd="$swap_dir/game/D"
+	printf 'MZ the shim\n' > "$swap_dir/engine/opengl32.dll"
+	printf 'MZ the player\n' > "$swap_dir/player.dll"
+	printf 'MZ the older shim\n' > "$swap_dir/older.dll"
+	: > "$swap_dir/log"
+}
+sum_of() { s=$(/usr/bin/shasum -a 256 < "$1"); printf '%s\n' "${s%% *}"; }
+swap_sh() {
+	env -i PATH="$PATH" functions="$functions" log="$swap_dir/log" record="$swap_dir/game/R" rel=D \
+		hwgl_src="$swap_dir/engine/opengl32.dll" sd="$sd" crash="${crash:-}" sh -c '
+		eval "$functions"
+		# Stops the run like a killed launch: nothing after the step runs.
+		hwgl_swap_at() { [ "$1" != "$crash" ] || kill -9 $$; }
+		hwgl_record_load || exit 9
+		'"$1"
+}
+# What the folder holds: the DLL, the backup, the swap name, and the record's lines.
+swap_state() {
+	for f in opengl32.dll opengl32.dll.bridgeplay-orig opengl32.dll.bridgeplay-swap; do
+		if [ -L "$sd/$f" ]; then printf 'link:%s ' "$(readlink "$sd/$f")"
+		elif [ -d "$sd/$f" ]; then printf 'folder '
+		elif [ -f "$sd/$f" ]; then printf '%s ' "$(head -c 40 "$sd/$f" | tr ' ' _)"
+		else printf -- '- '; fi
+	done
+	if [ -f "$swap_dir/game/R" ]; then sed -e 1d "$swap_dir/game/R" | sed 's/ [0-9a-f]\{64\}$/ SUM/' | tr '\n' ';'; else printf 'no-record'; fi
+}
+# Each move, killed at each step, then recovered by a fresh run.
+for move in dll-backup engine-dll dll-none backup-dll; do
+	for step in none journaled taken placing placed; do
+		swap_case
+		case "$move" in
+			dll-backup) cp "$swap_dir/player.dll" "$sd/opengl32.dll"; sha=$(sum_of "$swap_dir/player.dll")
+				from_state="MZ_the_player - - no-record"; to_state="- MZ_the_player - backup SUM;" ;;
+			engine-dll) sha=$(sum_of "$swap_dir/engine/opengl32.dll")
+				from_state="- - - no-record"; to_state="MZ_the_shim - - shim SUM;" ;;
+			dll-none) cp "$swap_dir/older.dll" "$sd/opengl32.dll"; sha=$(sum_of "$swap_dir/older.dll")
+				printf 'D\nshim %s\n' "$sha" > "$swap_dir/game/R"
+				from_state="MZ_the_older_shim - - shim SUM;"; to_state="- - - no-record" ;;
+			backup-dll) cp "$swap_dir/player.dll" "$sd/opengl32.dll.bridgeplay-orig"; sha=$(sum_of "$swap_dir/player.dll")
+				printf 'D\nbackup %s\n' "$sha" > "$swap_dir/game/R"
+				from_state="- MZ_the_player - backup SUM;"; to_state="MZ_the_player - - no-record" ;;
+		esac
+		crash=$step
+		swap_sh "hwgl_swap \"\$sd\" ${move%-*} ${move#*-} $sha" > /dev/null 2>&1 || true
+		crash=""
+		swap_sh 'hwgl_recover "$sd"' || true
+		# Killed before the file was taken, the move never happened; after, it is finished.
+		want=$to_state
+		[ "$step" != journaled ] || want=$from_state
+		is "$move killed at $step: recovered to one whole state" "$want" "$(swap_state)"
+		swap_sh 'hwgl_recover "$sd"' || true
+		is "$move killed at $step: recovering again changes nothing" "$want" "$(swap_state)"
+	done
+done
+
+swap_case
+cp "$swap_dir/player.dll" "$sd/opengl32.dll"
+sha=$(sum_of "$swap_dir/player.dll")
+for at in opengl32.dll.bridgeplay-swap opengl32.dll.bridgeplay-orig; do
+	for kind in file folder link dangling; do
+		case "$kind" in
+			file) printf 'not ours\n' > "$sd/$at" ;;
+			folder) mkdir "$sd/$at" ;;
+			link) ln -s "$swap_dir/player.dll" "$sd/$at" ;;
+			dangling) ln -s "$swap_dir/nowhere" "$sd/$at" ;;
+		esac
+		before=$(swap_state)
+		swap_sh "hwgl_swap \"\$sd\" dll backup $sha" && got=moved || got=refused
+		is "a $kind at $at refuses the move and changes nothing" "refused|$before" "$got|$(swap_state)"
+		rm -rf "${sd:?}/${at:?}"
+	done
+done
+is "and the file a link points to is untouched" "MZ the player" "$(cat "$swap_dir/player.dll")"
+
+swap_case
+ln -s "$swap_dir/player.dll" "$sd/opengl32.dll"
+sha=$(sum_of "$swap_dir/player.dll")
+swap_sh "hwgl_swap \"\$sd\" dll backup $sha" && got=moved || got=refused
+is "a link at opengl32.dll is never taken" "refused|link:$swap_dir/player.dll - - no-record" "$got|$(swap_state)"
+
+# Something put in the way mid-move is never replaced or written through.
+for kind in file folder link dangling; do
+	swap_case
+	cp "$swap_dir/player.dll" "$sd/opengl32.dll.bridgeplay-orig"
+	sha=$(sum_of "$swap_dir/player.dll")
+	printf 'D\nbackup %s\n' "$sha" > "$swap_dir/game/R"
+	mkdir "$swap_dir/elsewhere"
+	case "$kind" in
+		file) make='printf "MZ a mod\n" > "$sd/opengl32.dll"' ;;
+		folder) make='mkdir "$sd/opengl32.dll"' ;;
+		link) make="ln -s '$swap_dir/elsewhere' \"\$sd/opengl32.dll\"" ;;
+		dangling) make='ln -s nowhere "$sd/opengl32.dll"' ;;
+	esac
+	swap_sh "hwgl_swap_at() { [ \"\$1\" != placing ] || $make; }; hwgl_swap \"\$sd\" backup dll $sha" && got=moved || got=refused
+	is "a $kind put at opengl32.dll before the restore lands is kept, and the backup with it" "refused|MZ the player|backup SUM;" \
+		"$got|$(cat "$sd/opengl32.dll.bridgeplay-orig")|$(sed -e 1d -e 's/ [0-9a-f]\{64\}$/ SUM;/' "$swap_dir/game/R")"
+	is "and nothing lands inside it ($kind)" "" "$(find "$swap_dir/elsewhere" "$sd/opengl32.dll/" -mindepth 1 2>/dev/null)"
+done
+swap_case
+cp "$swap_dir/older.dll" "$sd/opengl32.dll"
+sha=$(sum_of "$swap_dir/older.dll")
+printf 'D\nshim %s\n' "$sha" > "$swap_dir/game/R"
+swap_sh "hwgl_swap_at() { [ \"\$1\" != journaled ] || { rm \"\$sd/opengl32.dll\"; ln -s '$swap_dir/player.dll' \"\$sd/opengl32.dll\"; }; }; hwgl_swap \"\$sd\" dll none $sha" && got=moved || got=refused
+is "a link swapped in before the shim is taken goes back as it was" "refused|link:$swap_dir/player.dll - - shim SUM;|MZ the player" \
+	"$got|$(swap_state)|$(cat "$swap_dir/player.dll")"
+swap_case
+cp "$swap_dir/older.dll" "$sd/opengl32.dll"
+sha=$(sum_of "$swap_dir/older.dll")
+printf 'D\nshim %s\n' "$sha" > "$swap_dir/game/R"
+swap_sh "hwgl_swap_at() { [ \"\$1\" != journaled ] || printf 'MZ a mod\n' > \"\$sd/opengl32.dll\"; }; hwgl_swap \"\$sd\" dll none $sha" && got=moved || got=refused
+is "a file changed before the shim is taken is put back, not removed" "refused|MZ_a_mod - - shim SUM;" "$got|$(swap_state)"
+
+# The swap name taken by something else after the journal is written: never touched.
+for move in "engine dll" "dll backup"; do
+	for killed in no yes; do
+		swap_case
+		cp "$swap_dir/player.dll" "$sd/opengl32.dll"
+		sha=$(sum_of "$swap_dir/player.dll")
+		[ "$move" = "dll backup" ] || sha=$(sum_of "$swap_dir/engine/opengl32.dll")
+		then_kill=""
+		[ "$killed" = no ] || then_kill='; kill -9 $$'
+		[ "$move" = "dll backup" ] || rm "$sd/opengl32.dll"
+		swap_sh "hwgl_swap_at() { [ \"\$1\" != journaled ] || { printf 'not ours\n' > \"\$sd/opengl32.dll.bridgeplay-swap\" $then_kill; }; }; hwgl_swap \"\$sd\" $move $sha" > /dev/null 2>&1 || true
+		swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+		want="- - not_ours no-record"
+		[ "$move" = "engine dll" ] || want="MZ_the_player - not_ours no-record"
+		is "a file put at the swap name during $move (killed: $killed) is kept, and the journal goes" "refused|$want" "$got|$(swap_state)"
+	done
+done
+# Another spelling of opengl32.dll that appears while a move into it is interrupted.
+other='hwgl_shim_other_name() { printf "OpenGL32.DLL\n"; }'
+swap_case
+cp "$swap_dir/engine/opengl32.dll" "$sd/opengl32.dll.bridgeplay-swap"
+printf 'D\nmove engine dll %s\n' "$(sum_of "$swap_dir/engine/opengl32.dll")" > "$swap_dir/game/R"
+swap_sh "$other; hwgl_recover \"\$sd\"" && got=recovered || got=refused
+is "an interrupted stage is not finished beside another spelling" "recovered|- - - no-record" "$got|$(swap_state)"
+swap_case
+cp "$swap_dir/player.dll" "$sd/opengl32.dll.bridgeplay-swap"
+printf 'D\nbackup %s\nmove backup dll %s\n' "$(sum_of "$swap_dir/player.dll")" "$(sum_of "$swap_dir/player.dll")" > "$swap_dir/game/R"
+swap_sh "$other; hwgl_recover \"\$sd\"" && got=recovered || got=refused
+is "an interrupted restore goes back to the backup beside another spelling" "recovered|- MZ_the_player - backup SUM;" "$got|$(swap_state)"
+# A stage that fails puts back the player's DLL a killed launch had already set aside.
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+(functions="$functions
+hwgl_swap_at() { case \"\$rec_move\" in \"dll backup \"*) [ \"\$1\" != placed ] || perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$ ;; esac; }" \
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe") > /dev/null 2>&1 || true
+real_fs=$(printf '%s\n' "$functions" | sed -n '/^hwgl_fs() {$/,/^}$/p' | sed '1s/^hwgl_fs/real_hwgl_fs/')
+(functions="$functions
+$real_fs
+hwgl_fs() { if [ \"\$1\" = copy ]; then return 1; fi; real_hwgl_fs \"\$@\"; }" \
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe")
+is "a failed stage after a killed one puts the player's DLL back" "a wrapper of its own||no|no" \
+	"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(beside_dll)|$(there "$(hwgl_record)")|$(hwgl_overridden)"
+# The swap name and the journal.
+swap_case
+printf 'a file of the player\n' > "$sd/opengl32.dll.bridgeplay-swap"
+swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+is "an occupied swap name with no journal is never touched" "refused|- - a_file_of_the_player no-record" "$got|$(swap_state)"
+swap_case
+cp "$swap_dir/player.dll" "$sd/opengl32.dll"
+printf 'D\nmove dll backup %s\n' "$(sum_of "$swap_dir/player.dll")" > "$swap_dir/game/R"
+swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+is "a stale journal whose move never started is dropped" "recovered|MZ_the_player - - no-record" "$got|$(swap_state)"
+swap_case
+cp "$swap_dir/player.dll" "$sd/opengl32.dll.bridgeplay-orig"
+printf 'D\nmove dll backup %s\n' "$(sum_of "$swap_dir/player.dll")" > "$swap_dir/game/R"
+swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+is "a journal whose move finished is recorded" "recovered|- MZ_the_player - backup SUM;" "$got|$(swap_state)"
+swap_case
+printf 'D\nmove dll somewhere\n' > "$swap_dir/game/R"
+swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+is "a journal that does not parse is left for a person" "refused|- - - move dll somewhere;" "$got|$(swap_state)"
+# Stuck: the file can go neither forward nor back, so everything stays until it can.
+swap_case
+cp "$swap_dir/player.dll" "$sd/opengl32.dll.bridgeplay-swap"
+printf 'MZ a mod\n' > "$sd/opengl32.dll"
+printf 'MZ another\n' > "$sd/opengl32.dll.bridgeplay-orig"
+printf 'D\nmove dll backup %s\n' "$(sum_of "$swap_dir/player.dll")" > "$swap_dir/game/R"
+swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+is "a move that can go neither way keeps the file and the journal" "refused|MZ_a_mod MZ_another MZ_the_player move dll backup SUM;" "$got|$(swap_state)"
+rm "$sd/opengl32.dll"
+swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+is "and puts it back once the way is clear" "recovered|MZ_the_player MZ_another - no-record" "$got|$(swap_state)"
+# A copy cut short.
+swap_case
+printf 'MZ th' > "$sd/opengl32.dll.bridgeplay-swap"
+printf 'D\nmove engine dll %s\n' "$(sum_of "$swap_dir/engine/opengl32.dll")" > "$swap_dir/game/R"
+swap_sh 'hwgl_recover "$sd"' && got=recovered || got=refused
+is "a copy of the shim cut short is dropped" "recovered|- - - no-record" "$got|$(swap_state)"
+# A volume that cannot rename without replacing (exFAT, FAT).
+swap_case
+cp "$swap_dir/player.dll" "$sd/opengl32.dll"
+sha=$(sum_of "$swap_dir/player.dll")
+real_fs=$(printf '%s\n' "$functions" | sed -n '/^hwgl_fs() {$/,/^}$/p' | sed '1s/^hwgl_fs/real_hwgl_fs/')
+swap_sh "$real_fs
+hwgl_fs() { if [ \"\$1\" = move ]; then return 4; fi; real_hwgl_fs \"\$@\"; }
+hwgl_swap \"\$sd\" dll backup $sha" && got=moved || got=refused
+is "a volume without exclusive renames is left alone" "refused|MZ_the_player - - no-record" "$got|$(swap_state)"
+has "and says so" "cannot move files without replacing them" "$swap_dir/log"
+
+# Through a launch: killed at each step of each move, the next launch leaves the player's DLL whole.
+for move in "dll backup" "engine dll" "dll none" "backup dll"; do
+	for step in journaled taken placing placed; do
+		hwgl_case
+		printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+		user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+		case "$move" in "dll none"|"backup dll")
+			hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+			user_conf 'HWGL_SHIM=0' ;;
+		esac
+		(functions="$functions
+hwgl_swap_at() { case \"\$rec_move\" in \"$move \"*) [ \"\$1\" != $step ] || perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$ ;; esac; }" \
+			hwgl_launch waitforexitandrun "$case_dir/game/game.exe") > /dev/null 2>&1 || true
+		user_conf 'HWGL_SHIM=0'
+		hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+		is "a launch killed at $step of $move: the next one puts the player's DLL back" "a wrapper of its own||no" \
+			"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(beside_dll)|$(there "$(hwgl_record)")"
+	done
+done
+
+# Killed mid-copy of the shim, then maybe switched to an engine without it: the next launch
+# drops the cut-short copy and puts the player's DLL back.
+for next in same missing different; do
+	hwgl_case
+	printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+	user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+	(functions="$functions
+hwgl_swap_at() { case \"\$rec_move\" in \"engine dll \"*) [ \"\$1\" != taken ] || { perl -e 'truncate \$ARGV[0], 4' \"\$swap_x\"; perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$; } ;; esac; }" \
+		hwgl_launch waitforexitandrun "$case_dir/game/game.exe") > /dev/null 2>&1 || true
+	if [ "$next" = missing ]; then rm -rf "$case_dir/engine/lib/notproton-backends/hwgl-shim"
+	elif [ "$next" = different ]; then printf 'MZ a newer build, hwgl: loaded\n' > "$hwgl_src"; fi
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "a copy cut short, then an engine with the shim $next: the player's DLL is back" "a wrapper of its own||no" \
+		"$(cat "$exe_dir/opengl32.dll" 2>/dev/null)|$(beside_dll)|$(there "$(hwgl_record)")"
+done
+
+hwgl_case
+printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+user_conf 'HWGL_SHIM=1'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a new HWGL_SHIM_DIR puts the old folder's opengl32.dll back" "a wrapper of its own" "$(cat "$exe_dir/opengl32.dll" 2>/dev/null)"
+is "and leaves no backup there" "no" "$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
+is "and stages the shim in the new folder" "yes" "$(cmp -s "$hwgl_src" "$case_dir/game/opengl32.dll" && echo yes || echo no)"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "then the key off removes it from the new folder" "no" "$(there "$case_dir/game/opengl32.dll")"
+
+hwgl_case
+printf 'theirs\n' > "$exe_dir/OpenGL32.DLL"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a differently-cased OpenGL32.DLL is left alone" "no|theirs" \
+	"$(staged)|$(cat "$exe_dir/OpenGL32.DLL")"
+is "and opengl32 is not overridden there" "no" "$(hwgl_overridden)"
+
+hwgl_case
+ln -s "$case_dir/elsewhere" "$case_dir/game/.bridgeplay-hwgl-shim.lock"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+has "a game folder that cannot hold the lock says so" "hwgl-shim: could not lock" "$case_dir/log"
+is "and skips staging without the shared lock" "no" "$(staged)"
+is "without following the link" "no" "$(there "$case_dir/elsewhere")"
+
+hwgl_case
+cp "$hwgl_src" "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "an identical player copy is not claimed" "no|no" \
+	"$(there "$(hwgl_record)")|$(hwgl_overridden)"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "disabling leaves that copy in place" "yes" "$(staged)"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=0'
+ready="$case_dir/inuse-ready"
+launch waitforexitandrun "$case_dir/game/game.exe" STEAM_COMPAT_INSTALL_PATH="$case_dir/game" hwgl_hold="$ready" &
+holder=$!
+while [ ! -e "$ready" ] && kill -0 "$holder" 2>/dev/null; do sleep 0.1; done
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "the first disabled launch prevents concurrent staging" "original DLL|no" \
+	"$(cat "$exe_dir/opengl32.dll")|$(hwgl_overridden)"
+rm -f "$ready"
+wait "$holder"
+set -- "$case_dir/game"/.bridgeplay-hwgl-shim.inuse.*
+is "completed launches remove their markers" "no" "$(there "$1")"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "the next launch can stage the shim" "yes" "$(staged)"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'DLLOVERRIDES=opengl32=n,b'
+ready="$case_dir/inuse-ready"
+launch waitforexitandrun "$case_dir/game/game.exe" STEAM_COMPAT_INSTALL_PATH="$case_dir/game" hwgl_hold="$ready" &
+holder=$!
+while [ ! -e "$ready" ] && kill -0 "$holder" 2>/dev/null; do sleep 0.1; done
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "an unconfigured launch with its own opengl32 prevents concurrent staging" "original DLL|no" \
+	"$(cat "$exe_dir/opengl32.dll")|$(hwgl_overridden)"
+rm -f "$ready"
+wait "$holder"
+
+hwgl_case
+user_conf 'MSYNC=1'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+set -- "$case_dir/game"/.bridgeplay-hwgl-shim.*
+is "an unconfigured launch writes nothing into the game folder" "no" "$(there "$1")"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+(umask 077; hwgl_launch waitforexitandrun "$case_dir/game/game.exe")
+is "the record is readable by other macOS users" "-rw-r--r--" \
+	"$(stat -f %Sp "$(hwgl_record)")"
+ready="$case_dir/inuse-ready"
+/usr/bin/lockf -k "$case_dir/game/.bridgeplay-hwgl-shim.inuse.other" \
+	sh -c 'touch "$1"; while [ -e "$1" ]; do sleep 0.1; done' sh "$ready" &
+holder=$!
+while [ ! -e "$ready" ] && kill -0 "$holder" 2>/dev/null; do sleep 0.1; done
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a concurrent launch can reuse the same shim" "yes" "$(hwgl_overridden)"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "disabling leaves the shim in place while another launch holds it" "yes" "$(staged)"
+rm -f "$ready"
+wait "$holder"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "the next launch restores the original once the in-use lock is gone" "original DLL" "$(cat "$exe_dir/opengl32.dll")"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+mv "$exe_dir" "$case_dir/game/renamed"
+user_conf 'HWGL_SHIM=1'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "an unavailable recorded folder does not block staging elsewhere" "yes" "$(hwgl_overridden)"
+mv "$case_dir/game/renamed" "$exe_dir"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "cleanup resumes when the original folder returns" "original DLL" "$(cat "$exe_dir/opengl32.dll")"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+printf 'new DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "cleanup leaves a replacement DLL alone and retains recovery information" "new DLL|yes" \
+	"$(cat "$exe_dir/opengl32.dll")|$(there "$(hwgl_record)")"
+rm "$exe_dir/opengl32.dll"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "the backup is recovered when the replacement goes away" "original DLL" "$(cat "$exe_dir/opengl32.dll")"
+
+hwgl_case
+printf 'untracked backup\n' > "$exe_dir/opengl32.dll.bridgeplay-orig"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "the shim is not staged over a vacant path with an untracked backup" "no" "$(staged)"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "the untracked backup stays where it was" "no|untracked backup" \
+	"$(there "$exe_dir/opengl32.dll")|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig")"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+rm "$exe_dir/opengl32.dll"
+cp "$hwgl_src" "$exe_dir/OpenGL32.DLL"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "a differently cased replacement prevents restoring the old backup" "yes|original DLL" \
+	"$(cmp -s "$hwgl_src" "$exe_dir/OpenGL32.DLL" && echo yes || echo no)|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig")"
+rm "$exe_dir/OpenGL32.DLL"
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "removing the differently cased DLL lets cleanup restore the backup" "original DLL" "$(cat "$exe_dir/opengl32.dll")"
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+if (set -C; printf 'separate DLL\n' > "$exe_dir/OpenGL32.DLL") 2>/dev/null; then
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "cleanup removes the staged lowercase DLL when both spellings exist" "no" "$(there "$exe_dir/opengl32.dll")"
+	is "cleanup leaves the separate differently cased DLL alone" "separate DLL" "$(cat "$exe_dir/OpenGL32.DLL")"
+fi
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+unknown_mark="$case_dir/game/.bridgeplay-hwgl-shim.inuse.unreadable"
+touch "$unknown_mark"
+chmod 000 "$unknown_mark"
+if [ ! -r "$unknown_mark" ]; then
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "an unreadable marker defers cleanup" "yes" "$(staged)"
+	has "a failed marker probe is logged" "hwgl-shim: could not probe $(cd "$case_dir/game" && pwd -P)/${unknown_mark##*/}" "$case_dir/log"
+fi
+rm -f "$unknown_mark"
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+chmod 000 "$exe_dir/opengl32.dll"
+if [ ! -r "$exe_dir/opengl32.dll" ]; then
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "an unreadable staged DLL keeps its recovery record" "yes|yes" \
+		"$(there "$exe_dir/opengl32.dll")|$(there "$(hwgl_record)")"
+	chmod u+r "$exe_dir/opengl32.dll"
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "cleanup retries once the staged DLL can be read" "no|no" \
+		"$(there "$exe_dir/opengl32.dll")|$(there "$(hwgl_record)")"
+fi
+
+hwgl_case
+printf 'player DLL\n' > "$exe_dir/player.dll"
+ln -s player.dll "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "staging leaves a DLL symlink in place" "player.dll|no" \
+	"$(readlink "$exe_dir/opengl32.dll")|$(hwgl_overridden)"
+rm "$exe_dir/opengl32.dll"
+printf 'unreadable player DLL\n' > "$exe_dir/opengl32.dll"
+chmod 000 "$exe_dir/opengl32.dll"
+if [ ! -r "$exe_dir/opengl32.dll" ]; then
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "staging leaves an unreadable player DLL in place" "yes|no|no" \
+		"$(there "$exe_dir/opengl32.dll")|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")|$(hwgl_overridden)"
+fi
+
+hwgl_case
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+printf 'player backup\n' > "$exe_dir/opengl32.dll.bridgeplay-orig"
+user_conf 'HWGL_SHIM=0'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "cleanup leaves a backup it did not create at its original path" "no|player backup" \
+	"$(there "$exe_dir/opengl32.dll")|$(cat "$exe_dir/opengl32.dll.bridgeplay-orig")"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+recorded_exe_dir="$exe_dir"
+mv "$exe_dir" "$exe_dir.renaming"
+exe_dir="${exe_dir%/*}/release"
+mv "$recorded_exe_dir.renaming" "$exe_dir"
+if [ -d "$recorded_exe_dir" ]; then
+	user_conf 'HWGL_SHIM=0'
+	hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+	is "a case-only folder rename still restores the original DLL" "original DLL|no" \
+		"$(cat "$exe_dir/opengl32.dll")|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
+fi
 
 echo "== ROCKSTAR_SHIM stages rockstar-shim/ next to Social Club and the game"
 rockstar_case() {

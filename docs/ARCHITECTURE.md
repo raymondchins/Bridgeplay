@@ -16,6 +16,7 @@ each folder is, which process it ends up in, and where new code belongs.
 | `win32u-patch/`, `winemac-patch/`, `winebus-patch/`, `winecoreaudio-patch/`, `mmdevapi-patch/`, `wined3d-patch/`, `ws2_32-patch/`, `ngx-signer-patch/`, `d3dx11-patch/`, `d3dx9-patch/`, `hide-wine-exports-patch/` | Replacement Wine files inside the engine | Rebuilt binaries are committed in the app's Resources and copied over the engine at setup |
 | `winecx-gptk-patches/` | winecx-gptk's own patches, copied unchanged | Applied before Bridgeplay's patches when the WineCX 11.23 files are built |
 | `nvapi-shim/` | Windows `nvapi64.dll` in the game, in front of Apple's nvapi: reports a newer NVIDIA driver so games offer DLSS | Prebuilt in the app's Resources |
+| `hwgl-shim/` | 32-bit Windows `opengl32.dll` for OpenGL games that need a compatibility context (`HWGL_SHIM=1`, see its README) | Prebuilt in the app's Resources |
 | `rockstar-shim/` | Windows `version.dll` for the Rockstar Games Launcher and GTA (`ROCKSTAR_SHIM=1`, see its README) | Prebuilt in the app's Resources |
 | `int2e-shim/` | Windows `version.dll` forwarding VMProtect / direct `int 0x2e` syscalls to Wine (`INT2E_SHIM=1`, see its README) | Prebuilt in the app's Resources |
 | `d3d12-stub/` | Windows `d3d12.dll` in the game under DXMT on a D3DMetal engine (creates no device, so games fall back to D3D11) | Prebuilt in the app's Resources |

@@ -97,7 +97,7 @@ resolve_icon() {
       if [ "${icon_fetch_bg:-0}" != 1 ]; then
         fetch_client_icon
       elif (set -C; : > "$fetching") 2>/dev/null; then
-        (fetch_client_icon; rm -f "$fetching") < /dev/null > /dev/null 2>&1 5>&- 7>&- 8>&- 9>&- &
+        (fetch_client_icon; rm -f "$fetching") < /dev/null > /dev/null 2>&1 5>&- 6>&- 7>&- 8>&- 9>&- &
         echo "client icon $meta_clienticon is downloading beside the launch, a later launch uses it" >> "$log" 2>&1 || true
       fi
     fi
@@ -385,12 +385,20 @@ write_last_launch() {
   fi
 }
 
+# Only stage_hwgl_shim sets it: a value from the environment must never reach rm.
+hwgl_mark=""
+# shellcheck disable=SC2329 # the exit traps invoke this
+hwgl_shim_release() {
+  [ -z "${hwgl_mark:-}" ] || rm -f "$hwgl_mark" 2>/dev/null || true
+}
+
 # Set before an exit that has its own outcome code.
 np_outcome=""
 mark startup
 # shellcheck disable=SC2329 # the trap below invokes this
 report_early_exit() {
   status=$?
+  hwgl_shim_release
   # A signal (Steam's Stop) reaches this with status 0, as does only the anti-cheat
   # prompt's exit, which sets its outcome. One the seed's traps caught carries its status.
   if [ "$status" != 0 ] && [ "${np_signalled:-0}" != 1 ]; then
@@ -551,7 +559,7 @@ np_pad_report() {
   done
 }
 if [ "$verb" = waitforexitandrun ]; then
-  np_pad_report < /dev/null >> "$log" 2>&1 7>&- 8>&- 9>&- &
+  np_pad_report < /dev/null >> "$log" 2>&1 6>&- 7>&- 8>&- 9>&- &
 fi
 
 # Settings for every game, then per-game fixes, the later file winning per key: the shipped
@@ -567,6 +575,8 @@ gamefix_nvapi=""
 gamefix_dlss_fg=""
 gamefix_args=""
 gamefix_rockstar_shim=""
+gamefix_hwgl_shim=""
+gamefix_hwgl_dir=""
 gamefix_int2e_shim=""
 gamefix_anticheat=""
 gamefix_exe=""
@@ -601,7 +611,7 @@ gamefix_reason() {
   case "$1" in
     BACKEND)
       case "$2" in dxmt|dxvk|wined3d|d3dmetal) ;; *) echo "not dxmt, dxvk, wined3d or d3dmetal" ;; esac ;;
-    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|FPS_LIMIT_OFF|SUSTAINED|INT2E_SHIM)
+    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|HWGL_SHIM|FPS_LIMIT_OFF|SUSTAINED|INT2E_SHIM)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     FRAMEGEN)
       # 1 is the 2x of the first release.
@@ -644,6 +654,12 @@ gamefix_reason() {
     MTL_HUD_ENABLED|WINEDEBUG|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX) ;;
     ROSETTA_ADVERTISE_AVX)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
+    HWGL_SHIM_DIR)
+      # A folder inside the game's install folder.
+      case "$2" in
+        ''|/*|*/|*//*|.|..|./*|../*|*/.|*/..|*/./*|*/../*) echo "not a relative folder" ;;
+        *[!A-Za-z0-9\ _+.,\(\)/-]*) echo "a character outside A-Za-z0-9 _+.,()/-" ;;
+      esac ;;
     MOD_LOADERS)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     DXMT_?*|DXVK_?*|MVK_?*|VKD3D_?*|D3DM_?*|STAGING_?*) ;;
@@ -723,6 +739,9 @@ load_gamefixes() {
       NVAPI) gamefix_nvapi=$value; gamefix_log "NVAPI=$value from the $from conf" ;;
       DLSS_FG) gamefix_dlss_fg=$value; gamefix_log "DLSS_FG=$value from the $from conf" ;;
       ROCKSTAR_SHIM) gamefix_rockstar_shim=$value; gamefix_log "ROCKSTAR_SHIM=$value from the $from conf" ;;
+      # Read by stage_hwgl_shim, never exported.
+      HWGL_SHIM) gamefix_hwgl_shim=$value; gamefix_log "HWGL_SHIM=$value from the $from conf" ;;
+      HWGL_SHIM_DIR) gamefix_hwgl_dir=$value; gamefix_log "HWGL_SHIM_DIR=$value from the $from conf" ;;
       INT2E_SHIM) gamefix_int2e_shim=$value; gamefix_log "INT2E_SHIM=$value from the $from conf" ;;
       # Read by kernel_anticheat_notice, never exported.
       ANTICHEAT) gamefix_anticheat=$value; gamefix_log "ANTICHEAT=$value from the $from conf" ;;
@@ -1042,9 +1061,9 @@ managed_dlls() {
     printf '%s\n' dxgi d3d11 d3d10core
     ! d3dmetal_engine || printf '%s\n' d3d10 d3d12
     for dir in "$backend_root"/*/x86_64-windows "$backend_root"/*/i386-windows; do
-      # nvapi-shim, rockstar-shim, int2e-shim, and d3d12-stub are not Direct3D backends; their DLLs are
-      # handled with NVAPI, ROCKSTAR_SHIM, INT2E_SHIM and dxmt below.
-      case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
+      # nvapi-shim, rockstar-shim, int2e-shim, hwgl-shim and d3d12-stub are not Direct3D backends; their
+      # DLLs are handled with NVAPI, ROCKSTAR_SHIM, INT2E_SHIM, HWGL_SHIM and dxmt below.
+      case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/hwgl-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
       [ ! -d "$dir" ] || backend_dlls "$dir"
     done
   } | sort -u
@@ -1340,7 +1359,7 @@ restore_stock_dll() {
   ! cmp -s "$stock" "$3" || return 0
   # d3d12-stub counts here, so a stub the backend no longer wants goes back to Wine's d3d12.
   for theirs in "$backend_root"/*/"$1"/*.[dD][lL][lL]; do
-    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*) continue ;; esac
+    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/hwgl-shim/*) continue ;; esac
     [ -f "$theirs" ] || continue
     base=${theirs##*/}
     [ "$(printf '%s' "${base%.*}" | tr '[:upper:]' '[:lower:]')" = "$2" ] || continue
@@ -2126,6 +2145,471 @@ stage_rockstar_shim() {
   fi
 }
 
+# Resolve a validated relative directory inside the physical game folder.
+hwgl_shim_folder() {
+  hwgl_real=$(cd "$1${2:+/$2}" 2>/dev/null && pwd -P) || return 1
+  case "$hwgl_real/" in "$1/"*) printf '%s\n' "$hwgl_real" ;; *) return 1 ;; esac
+}
+
+# A recorded physical directory can change case, but must not be redirected by a symlink.
+hwgl_shim_recorded_folder() {
+  record_path="$1${2:+/$2}"
+  while [ "$record_path" != "$1" ]; do
+    [ ! -L "$record_path" ] || return 1
+    record_path=${record_path%/*}
+  done
+  hwgl_shim_folder "$1" "$2"
+}
+
+# Find an alternate spelling so staging or restoration cannot shadow a user's DLL.
+hwgl_shim_other_name() {
+  for other in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
+    [ "$other" != "$1/opengl32.dll" ] || continue
+    [ -e "$other" ] || [ -L "$other" ] || continue
+    printf '%s\n' "${other##*/}"
+    return 0
+  done
+  return 1
+}
+
+# File operations that never follow a link and never replace what is at the destination.
+#   kind PATH       prints file, link, folder, other or none (lstat)
+#   move FROM TO    rename(2) with RENAME_EXCL (renameatx_np): exit 3 if TO exists in any form,
+#                   4 if the volume cannot (exFAT, FAT)
+#   copy FROM TO    creates TO with O_EXCL|O_NOFOLLOW, mode 0644, and copies FROM into it
+#   prefix FROM TO  exit 0 if FROM is a regular file whose bytes begin TO (a copy cut short)
+#   replace FROM TO plain rename(2), for Bridgeplay's own record
+hwgl_fs() {
+  /usr/bin/perl -e '
+    use Fcntl;
+    my ($op, $from, $to) = @ARGV;
+    if ($op eq "kind") {
+      lstat($from);
+      print -l _ ? "link" : -f _ ? "file" : -d _ ? "folder" : -e _ ? "other" : "none";
+      exit 0;
+    }
+    if ($op eq "move") {
+      exit 0 if syscall(488, -2, $from, -2, $to, 4) == 0;
+      exit($!{EEXIST} ? 3 : $!{ENOTSUP} ? 4 : 1);
+    }
+    if ($op eq "copy") {
+      sysopen(my $in, $from, O_RDONLY) or exit 1;
+      sysopen(my $out, $to, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0644) or exit($!{EEXIST} ? 3 : 1);
+      chmod(0644, $out) or exit 1;
+      while (1) {
+        my $n = sysread($in, my $buf, 65536);
+        defined $n or exit 1;
+        last if $n == 0;
+        (syswrite($out, $buf) // -1) == $n or exit 1;
+      }
+      close($out) or exit 1;
+      exit 0;
+    }
+    if ($op eq "prefix") {
+      lstat($from);
+      -f _ or exit 1;
+      sysopen(my $part, $from, O_RDONLY | O_NOFOLLOW) or exit 1;
+      sysopen(my $whole, $to, O_RDONLY) or exit 1;
+      while (1) {
+        my $n = sysread($part, my $a, 65536);
+        defined $n or exit 1;
+        last if $n == 0;
+        my $m = sysread($whole, my $b, $n);
+        defined $m && $m == $n && $a eq $b or exit 1;
+      }
+      exit 0;
+    }
+    exit(rename($from, $to) ? 0 : 1) if $op eq "replace";
+    exit 2;
+  ' "$@"
+}
+
+# The SHA-256 of a regular file (never through a link): 1 if it is not $2, 2 if it can't be read.
+hwgl_is() {
+  [ "$(hwgl_fs kind "$1")" = file ] || return 1
+  is_sum=$(/usr/bin/shasum -a 256 < "$1") || return 2
+  [ "${is_sum%% *}" = "$2" ]
+}
+
+# Each folder's record, in the game folder, is the only account of what is Bridgeplay's there:
+# line 1 is the folder, relative to the game folder; "backup <sha>" is the player's opengl32.dll
+# set aside as opengl32.dll.bridgeplay-orig, "shim <sha>" the copy staged as opengl32.dll, and
+# "move <from> <to> <sha>" the journal of a hwgl_swap that has not finished.
+hwgl_record_load() {
+  rec_backup="" rec_shim="" rec_move=""
+  case "$(hwgl_fs kind "$record")" in
+    none) return 0 ;;
+    file) ;;
+    *) return 1 ;;
+  esac
+  rec_backup=$(sed -n 's/^backup //p' "$record") && rec_shim=$(sed -n 's/^shim //p' "$record") \
+    && rec_move=$(sed -n 's/^move //p' "$record")
+}
+
+# Replaces the record in one rename, or removes it once nothing in the folder is Bridgeplay's.
+hwgl_record_save() {
+  if [ -z "$rec_backup$rec_shim$rec_move" ]; then
+    rm -f "$record" 2>> "$log"
+    return
+  fi
+  record_tmp=$(mktemp "$record.XXXXXXXX") || return 1
+  if { { printf '%s\n' "$rel" && { [ -z "$rec_backup" ] || printf 'backup %s\n' "$rec_backup"; } \
+        && { [ -z "$rec_shim" ] || printf 'shim %s\n' "$rec_shim"; } \
+        && { [ -z "$rec_move" ] || printf 'move %s\n' "$rec_move"; }; } > "$record_tmp" \
+      && chmod a+r "$record_tmp" && hwgl_fs replace "$record_tmp" "$record"; } 2>> "$log"; then
+    return 0
+  fi
+  rm -f "$record_tmp" 2>/dev/null || true
+  return 1
+}
+
+# Called between the steps of a swap; the checks stop a launch there.
+hwgl_swap_at() {
+  :
+}
+
+# The path behind a swap's end $2 in folder $1.
+hwgl_swap_path() {
+  case "$2" in
+    dll) printf '%s\n' "$1/opengl32.dll" ;;
+    backup) printf '%s\n' "$1/opengl32.dll.bridgeplay-orig" ;;
+    engine) printf '%s\n' "$hwgl_src" ;;
+    none) ;;
+    *) return 1 ;;
+  esac
+}
+
+hwgl_swap_paths() {
+  swap_x="$1/opengl32.dll.bridgeplay-swap"
+  swap_from=$(hwgl_swap_path "$1" "$2") && swap_to=$(hwgl_swap_path "$1" "$3")
+}
+
+# hwgl_swap DIR FROM TO SHA moves one file in DIR: FROM is dll, backup or engine (a copy of
+# $hwgl_src), TO is dll, backup or none. It writes the journal to the record, takes FROM to
+# opengl32.dll.bridgeplay-swap, checks it is the regular file SHA, then renames it to TO (or
+# removes it for none) and records who owns what. Every rename refuses an existing destination
+# and none follows a link. Nothing is changed when anything is in the way. A launch killed at
+# any step leaves the journal, and hwgl_recover finishes or undoes the move from it alone.
+hwgl_swap() {
+  hwgl_swap_paths "$1" "$2" "$3" || return 1
+  [ -z "$rec_move" ] && [ "$(hwgl_fs kind "$swap_x")" = none ] && [ "$(hwgl_fs kind "$swap_from")" = file ] || return 1
+  [ "$3" = none ] || [ "$(hwgl_fs kind "$swap_to")" = none ] || return 1
+  [ "$3" != dll ] || ! hwgl_shim_other_name "$1" >/dev/null || return 1
+  rec_move="$2 $3 $4"
+  if ! hwgl_record_save; then
+    rec_move=""
+    return 1
+  fi
+  hwgl_swap_at journaled
+  take=0
+  if [ "$2" = engine ]; then
+    hwgl_fs copy "$swap_from" "$swap_x" || take=$?
+  else
+    hwgl_fs move "$swap_from" "$swap_x" || take=$?
+  fi
+  [ "$take" != 4 ] || graphics_log "hwgl-shim: the volume of $1 cannot move files without replacing them, left alone"
+  hwgl_swap_at taken
+  hwgl_recover "$1" && [ "$swap_done" = 1 ]
+}
+
+# Puts the file at opengl32.dll.bridgeplay-swap back where the move took it from; a copy of
+# the engine's shim is just dropped.
+hwgl_swap_back() {
+  if [ "$2" = engine ]; then
+    rm -f "$swap_x" 2>> "$log" && return 0
+  elif hwgl_fs move "$swap_x" "$swap_from"; then
+    return 0
+  fi
+  graphics_log "hwgl-shim: could not put ${swap_from##*/} back in $1, kept as ${swap_x##*/}"
+  return 1
+}
+
+# The swap name holds a file the move never took: the journal goes, the file stays, and the
+# folder is left alone while it is there.
+hwgl_swap_foreign() {
+  graphics_log "hwgl-shim: ${swap_x##*/} in $1 is not Bridgeplay's, left alone"
+  rec_move=""
+  hwgl_record_save || true
+}
+
+# Finishes or undoes the move in the record's journal, using only the journal and what is at
+# the three paths, so it can run any number of times. Without a journal the swap name must be
+# free. Fails, leaving everything as it is, while a file can go neither forward nor back.
+hwgl_recover() {
+  swap_done=0
+  swap_x="$1/opengl32.dll.bridgeplay-swap"
+  x_kind=$(hwgl_fs kind "$swap_x") || return 1
+  if [ -z "$rec_move" ]; then
+    [ "$x_kind" = none ] && return 0
+    graphics_log "hwgl-shim: ${swap_x##*/} in $1 is not Bridgeplay's, left alone"
+    return 1
+  fi
+  # shellcheck disable=SC2086 # the journal is three words
+  set -- "$1" $rec_move
+  [ "$#" = 4 ] && hwgl_swap_paths "$1" "$2" "$3" || return 1
+  if [ "$x_kind" = none ]; then
+    # Nothing in flight: the move finished, or never took the file.
+    if [ "$3" = none ]; then
+      is=0
+      hwgl_is "$swap_from" "$4" || is=$?
+      case "$is" in 0) ;; 1) swap_done=1 ;; *) return 1 ;; esac
+    else
+      ! hwgl_is "$swap_to" "$4" || swap_done=1
+    fi
+  else
+    is=0
+    [ "$x_kind" = file ] && hwgl_is "$swap_x" "$4" || is=$?
+    if [ "$is" != 0 ] && [ "$2" = engine ]; then
+      # A copy cut short is a prefix of the shim and goes; anything else was never Bridgeplay's.
+      # On an engine without that shim (switched after a killed launch) only the journal can
+      # tell: it was written while the swap name was free, and the copy creates it exclusively.
+      if [ "$is" != 1 ] || { hwgl_is "$swap_from" "$4" && ! hwgl_fs prefix "$swap_x" "$swap_from"; }; then
+        hwgl_swap_foreign "$1"
+        return 1
+      fi
+      rm -f "$swap_x" 2>> "$log" || return 1
+    elif [ "$is" != 0 ]; then
+      if [ "$is" = 1 ] && hwgl_is "$swap_from" "$4"; then
+        # The file is still where the move started, so the swap name was never its.
+        hwgl_swap_foreign "$1"
+        return 1
+      fi
+      # The file taken changed before it was taken: it goes back.
+      [ "$is" = 1 ] && hwgl_swap_back "$1" "$2" || return 1
+    elif [ "$3" = none ]; then
+      rm -f "$swap_x" 2>> "$log" || return 1
+      swap_done=1
+    else
+      hwgl_swap_at placing
+      if { [ "$3" != dll ] || ! hwgl_shim_other_name "$1" >/dev/null; } && hwgl_fs move "$swap_x" "$swap_to"; then
+        swap_done=1
+      else
+        hwgl_swap_back "$1" "$2" || return 1
+      fi
+    fi
+  fi
+  hwgl_swap_at placed
+  if [ "$swap_done" = 1 ]; then
+    case "$2-$3" in
+      dll-none) rec_shim="" ;;
+      dll-backup) rec_backup=$4 ;;
+      engine-dll) rec_shim=$4 ;;
+      backup-dll) rec_backup="" ;;
+    esac
+  fi
+  rec_move=""
+  hwgl_record_save
+}
+
+# Is opengl32.dll in $1 spelled exactly so? A case-insensitive lookup also finds OpenGL32.DLL.
+hwgl_shim_exact() {
+  for candidate in "$1"/[oO][pP][eE][nN][gG][lL]32.[dD][lL][lL]; do
+    [ "$candidate" != "$1/opengl32.dll" ] || return 0
+  done
+  return 1
+}
+
+# Takes Bridgeplay's copy out of $1 and puts the player's back; the record ($record, for $rel)
+# goes once nothing there is Bridgeplay's, and stays while something cannot be undone yet.
+hwgl_shim_unstage() {
+  [ -r "$1" ] && hwgl_record_load && hwgl_recover "$1" || return 1
+  if [ -n "$rec_shim" ] && hwgl_shim_exact "$1"; then
+    is=0
+    hwgl_is "$1/opengl32.dll" "$rec_shim" || is=$?
+    case "$is" in
+      0)
+        hwgl_swap "$1" dll none "$rec_shim" || return 1
+        graphics_log "hwgl-shim: removed opengl32.dll from $1" ;;
+      1) ;;
+      *) return 1 ;;
+    esac
+  fi
+  # Whatever is at opengl32.dll now is not Bridgeplay's.
+  rec_shim=""
+  if [ -n "$rec_backup" ]; then
+    is=0
+    hwgl_is "$1/opengl32.dll.bridgeplay-orig" "$rec_backup" || is=$?
+    if [ "$is" = 1 ] && [ "$(hwgl_fs kind "$1/opengl32.dll.bridgeplay-orig")" = none ]; then
+      rec_backup=""
+    elif [ "$is" != 0 ]; then
+      graphics_log "hwgl-shim: could not verify the backup in $1, left alone"
+      hwgl_record_save
+      return 1
+    elif hwgl_shim_other_name "$1" >/dev/null || ! hwgl_swap "$1" backup dll "$rec_backup"; then
+      graphics_log "hwgl-shim: $1 has a new opengl32.dll, opengl32.dll.bridgeplay-orig left alone"
+      hwgl_record_save
+      return 1
+    else
+      graphics_log "hwgl-shim: put the opengl32.dll in $1 back"
+    fi
+  fi
+  hwgl_record_save
+}
+
+# Run under the game-folder lock. Check all other launches and remove expired marks.
+hwgl_shim_in_use() {
+  active=1
+  for held in "$hwgl_root"/.bridgeplay-hwgl-shim.inuse.*; do
+    [ "$held" != "$hwgl_mark" ] && [ -f "$held" ] && [ ! -L "$held" ] || continue
+    rc=0
+    (rockstar_shim_lock_fd 4 "$held" && /usr/bin/lockf -s -t 0 4) 2>/dev/null || rc=$?
+    case "$rc" in
+      0) rm -f "$held" 2>/dev/null || true ;;
+      75) active=0 ;;
+      *) active=0; graphics_log "hwgl-shim: could not probe $held" ;;
+    esac
+  done
+  return "$active"
+}
+
+# Runs in a subshell with the shared game-folder lock held by the caller.
+hwgl_shim_prepare() {
+  dir=""
+  record=""
+  if [ "$hwgl_wanted" = 1 ]; then
+    if dir=$(hwgl_shim_folder "$hwgl_root" "$gamefix_hwgl_dir"); then
+      rel=${dir#"$hwgl_root"}
+      rel=${rel#/}
+      [ -z "$rel" ] || [ -z "$(gamefix_reason HWGL_SHIM_DIR "$rel")" ] || return 1
+      record_key=$(printf '%s' "$rel" | /usr/bin/shasum -a 256) || return 1
+      record="$hwgl_root/.bridgeplay-hwgl-shim.${record_key%% *}.record"
+    else
+      dir=""
+      graphics_log "hwgl-shim: $gamefix_hwgl_dir is not a folder inside $hwgl_root, left alone"
+    fi
+  fi
+  in_use=0
+  if hwgl_shim_in_use; then in_use=1; fi
+  for old_record in "$hwgl_root"/.bridgeplay-hwgl-shim.*.record; do
+    [ "$old_record" != "$record" ] && [ -f "$old_record" ] && [ ! -L "$old_record" ] || continue
+    old_rel=$(sed -n 1p "$old_record") || continue
+    [ -z "$old_rel" ] || [ -z "$(gamefix_reason HWGL_SHIM_DIR "$old_rel")" ] || continue
+    old_dir=$(hwgl_shim_recorded_folder "$hwgl_root" "$old_rel") || continue
+    if [ "$old_dir" = "$dir" ]; then
+      [ -e "$record" ] || record=$old_record
+    elif [ "$in_use" = 0 ]; then
+      # shellcheck disable=SC2030 # the subshell keeps the old record from replacing this one
+      (record=$old_record rel=$old_rel; hwgl_shim_unstage "$old_dir") || true
+    fi
+  done
+  # shellcheck disable=SC2031 # record is this folder's, set before the loop
+  [ -n "$record" ] && [ -r "$dir" ] && hwgl_record_load || return 1
+  if [ "$in_use" = 1 ]; then
+    [ -z "$rec_move" ] || return 1
+  elif ! hwgl_recover "$dir"; then
+    return 1
+  fi
+  target="$dir/opengl32.dll"
+  saved="$target.bridgeplay-orig"
+  if other_name=$(hwgl_shim_other_name "$dir"); then
+    graphics_log "hwgl-shim: $dir has its own $other_name, left alone"
+    return 1
+  fi
+  hwgl_sum=$(/usr/bin/shasum -a 256 < "$hwgl_src") || return 1
+  hwgl_sum=${hwgl_sum%% *}
+  target_kind=$(hwgl_fs kind "$target") || return 1
+  ours=0
+  if [ "$target_kind" = file ] && [ -n "$rec_shim" ]; then
+    is=0
+    hwgl_is "$target" "$rec_shim" || is=$?
+    case "$is" in 0) ours=1 ;; 1) ;; *) return 1 ;; esac
+    [ "$ours" = 0 ] || [ "$rec_shim" != "$hwgl_sum" ] || return 0
+  fi
+  case "$target_kind" in
+    none|file) ;;
+    *) graphics_log "hwgl-shim: $dir has a $target_kind at opengl32.dll, left alone"; return 1 ;;
+  esac
+  saved_kind=$(hwgl_fs kind "$saved") || return 1
+  if [ "$saved_kind" != none ] && { [ -z "$rec_backup" ] || ! hwgl_is "$saved" "$rec_backup"; }; then
+    graphics_log "hwgl-shim: $dir has an unverified opengl32.dll.bridgeplay-orig, left alone"
+    return 1
+  fi
+  original_sum=""
+  if [ "$target_kind" = file ] && [ "$ours" = 0 ]; then
+    if [ "$saved_kind" != none ]; then
+      graphics_log "hwgl-shim: $dir has its own opengl32.dll and an opengl32.dll.bridgeplay-orig, both left alone"
+      return 1
+    fi
+    original_sum=$(/usr/bin/shasum -a 256 < "$target") || return 1
+    original_sum=${original_sum%% *}
+    # A copy of this shim that Bridgeplay did not stage is the player's: never claimed.
+    [ "$original_sum" != "$hwgl_sum" ] || return 1
+  fi
+  if [ "$in_use" = 1 ]; then
+    graphics_log "hwgl-shim: another launch is using the shim in $hwgl_root, left alone"
+    return 1
+  fi
+  if [ "$ours" = 1 ] && ! hwgl_swap "$dir" dll none "$rec_shim"; then
+    graphics_log "hwgl-shim: could not replace the older shim in $dir, left alone"
+    return 1
+  fi
+  if [ -n "$original_sum" ] && ! hwgl_swap "$dir" dll backup "$original_sum"; then
+    graphics_log "hwgl-shim: could not set aside the opengl32.dll in $dir, left alone"
+    return 1
+  fi
+  if ! hwgl_swap "$dir" engine dll "$hwgl_sum"; then
+    graphics_log "hwgl-shim: could not stage opengl32.dll into $dir"
+    # The player's DLL, set aside now or by a launch that stopped, goes back.
+    if [ -n "$rec_backup" ] && [ -z "$rec_move" ]; then
+      hwgl_swap "$dir" backup dll "$rec_backup" || true
+    fi
+    return 1
+  fi
+  graphics_log "hwgl-shim: staged opengl32.dll into $dir"
+}
+
+stage_hwgl_shim() {
+  # Helpers (verb run) leave the game's files as they are.
+  [ "$verb" = waitforexitandrun ] || return 0
+  hwgl_game=${STEAM_COMPAT_INSTALL_PATH:-}
+  [ -n "$hwgl_game" ] && [ -d "$hwgl_game" ] || return 0
+  hwgl_src="$backend_root/hwgl-shim/i386-windows/opengl32.dll"
+  hwgl_wanted=0
+  if [ "$gamefix_hwgl_shim" = 1 ]; then
+    if [ -f "$hwgl_src" ]; then
+      hwgl_wanted=1
+    else
+      graphics_log "hwgl-shim: not in this engine, HWGL_SHIM=1 does nothing"
+    fi
+  fi
+  if [ -z "$gamefix_hwgl_shim$gamefix_hwgl_dir" ]; then
+    set -- "$hwgl_game"/.bridgeplay-hwgl-shim.*.record
+    # A launch that loads its own opengl32 is still marked in use, so another account
+    # enabling the shim can't swap the DLL while this one starts.
+    case ";$gamefix_dlloverrides;${WINEDLLOVERRIDES:-};" in
+      *opengl32*) ;;
+      *) [ -e "$1" ] || [ -L "$1" ] || return 0 ;;
+    esac
+  fi
+  if [ ! -x /usr/bin/perl ]; then
+    graphics_log "hwgl-shim: needs /usr/bin/perl to move files safely, left alone"
+    return 0
+  fi
+  hwgl_root=$(cd "$hwgl_game" 2>/dev/null && pwd -P) || return 0
+  hwgl_lock="$hwgl_root/.bridgeplay-hwgl-shim.lock"
+  # Some network volumes require a writable lock descriptor for every user.
+  (umask 000; set -C; : > "$hwgl_lock") 2>/dev/null || true
+  if ! rockstar_shim_lock_fd 7 "$hwgl_lock" || ! /usr/bin/lockf -s -t 30 7; then
+    exec 7>&-
+    graphics_log "hwgl-shim: could not lock $hwgl_game, left alone"
+    return 0
+  fi
+  if ! hwgl_mark=$(mktemp "$hwgl_root/.bridgeplay-hwgl-shim.inuse.XXXXXXXX") \
+    || ! chmod a+rw "$hwgl_mark" || ! rockstar_shim_lock_fd 6 "$hwgl_mark" \
+    || ! /usr/bin/lockf -s -t 0 6; then
+    [ -z "$hwgl_mark" ] || rm -f "$hwgl_mark" 2>/dev/null || true
+    hwgl_mark=""
+    exec 6>&- 7>&-
+    graphics_log "hwgl-shim: could not mark $hwgl_game in use"
+    return 0
+  fi
+  if (hwgl_shim_prepare); then
+    gamefix_dlloverrides="${gamefix_dlloverrides:+$gamefix_dlloverrides;}opengl32=n,b"
+    graphics_log "hwgl-shim: opengl32.dll beside the game exe, opengl32=n,b"
+  fi
+  exec 7>&-
+}
+
 # Copies of int2e-shim's version.dll are recognized by the "int2e-shim: " tag.
 int2e_shim_copy() {
   [ -f "$2" ] && [ ! -L "$2" ] || return 1
@@ -2525,7 +3009,7 @@ launch_progress() {
     env -i HOME="$HOME" TMPDIR="${TMPDIR:-/tmp}" PATH=/usr/bin:/bin:/usr/sbin:/sbin \
       "$progress_app" --launch-progress "$STEAM_COMPAT_DATA_PATH" "$prefix_was_new" \
       "$np_support/launchers/$app_id/bridgeplay-wine.log" "$$" \
-      < /dev/null > /dev/null 2>&1 7>&- 8>&- 9>&- &
+      < /dev/null > /dev/null 2>&1 6>&- 7>&- 8>&- 9>&- &
     np_panel_pid=$!
     echo "launch: progress panel started (new prefix: $prefix_was_new)" >> "$log" 2>&1 || true
   elif [ "$prefix_was_new" = 1 ]; then
@@ -4847,7 +5331,7 @@ BEGIN {
 # Runs "$@" with the boot environment of the game's last launch in place of the helper's.
 # It closes the lock fds itself: callers must not put lock redirections on it (without_lock_fds).
 boot_mirror() {
-  if [ -z "$np_mirror_file" ]; then "$@" 5>&- 7>&- 8>&- 9>&-; return; fi
+  if [ -z "$np_mirror_file" ]; then "$@" 5>&- 6>&- 7>&- 8>&- 9>&-; return; fi
   while IFS= read -r line; do
     case "${line%%=*}" in ''|*[!A-Za-z0-9_]*|[0-9]*|SDL_JOYSTICK_IOUSBXINPUT) continue ;; esac
     set -- "$line" "$@"
@@ -4856,7 +5340,7 @@ boot_mirror() {
   for name in $(/usr/bin/awk -v unset="$np_mirror_file" "$boot_env_awk"); do
     set -- -u "$name" "$@"
   done
-  /usr/bin/env "$@" 5>&- 7>&- 8>&- 9>&-
+  /usr/bin/env "$@" 5>&- 6>&- 7>&- 8>&- 9>&-
 }
 
 # The session's first Wine program boots its system processes, so only it gets boot_mirror:
@@ -5090,6 +5574,7 @@ select_backend "$1"
 activate_backend || true
 record_backend || true
 stage_rockstar_shim || true
+stage_hwgl_shim || true
 stage_int2e_shim || true
 detect_mod_loaders "$1" || true
 fex_graphics_notice "$1" || true
@@ -5794,13 +6279,13 @@ for shortcut in "$HOME"/Applications/*.app; do
   [ ! -x "$iconmaker" ] || "$iconmaker" --games-category "$app_id" >> "$log" 2>&1 || true
   break
 done
-trap - EXIT
+trap hwgl_shim_release EXIT
 mark "game start"
 np_started=$np_ms
 np_terminated=0
 launch_step start
 if [ "${NOTPROTON_LAUNCH_SERVICES:-0}" = "1" ]; then
-  open -n -W -a "$loader_app" "$@" >> "$log" 2>&1 5>&- &
+  open -n -W -a "$loader_app" "$@" >> "$log" 2>&1 5>&- 6>&- &
 else
   # A bundle started by `open` is its own TCC responsible process, so every game
   # needed a separate Input Monitoring grant before controllers worked. Started
@@ -5829,10 +6314,10 @@ else
   done
   echo "launching bundle directly so input permission stays with Steam" >> "$log" 2>&1 || true
   env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" TMPDIR="$TMPDIR" \
-    __CF_USER_TEXT_ENCODING="$__CF_USER_TEXT_ENCODING" "$@" >> "$log" 2>&1 5>&- &
+    __CF_USER_TEXT_ENCODING="$__CF_USER_TEXT_ENCODING" "$@" >> "$log" 2>&1 5>&- 6>&- &
 fi
 open_pid=$!
-/usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- &
+/usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- 6>&- &
 status=0
 wait "$open_pid" || status=$?
 # Before the step file tells it to quit: a panel still up saw no window.

@@ -137,6 +137,10 @@ All files above are in app/Sources/BridgeplayApp/Resources/. The engine's ntdll
 is patched at setup with detours built from ntdll-patch/ (detour*.bin in the
 same folder). nvapi64-shim.dll is Bridgeplay's own code, built from nvapi-shim/.
 version-rockstar-shim.dll is Bridgeplay's own code, built from rockstar-shim/.
+opengl32-hwgl-shim.dll is hwgl by Ishayu
+(https://github.com/Ishayu/homeworld-remastered-macos-fix, commit 9507114), MIT
+license (Copyright (c) 2026 Ishayu; hwgl-shim/LICENSE), built from hwgl-shim/,
+sha256 72093f31699c267b80c2bacc740fff87d7b47121ce85d24df045329312e1eba6.
 version-int2e-shim.dll is Bridgeplay's own code, built from int2e-shim/.
 SHA-256: 8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be
 d3d12-stub.dll is Bridgeplay's own code, built from d3d12-stub/.

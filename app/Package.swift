@@ -97,6 +97,7 @@ let package = Package(
                 .copy("Resources/d3dx9_36-winecx-11.23.dll"),
                 .copy("Resources/d3dx9_36-winecx-11.23-i386.dll"),
                 .copy("Resources/version-rockstar-shim.dll"),
+                .copy("Resources/opengl32-hwgl-shim.dll"),
                 .copy("Resources/dxgi-dxvk-macos-1.10.3.dll"),
                 .copy("Resources/d3d12-stub.dll"),
                 .copy("Resources/version-int2e-shim.dll"),

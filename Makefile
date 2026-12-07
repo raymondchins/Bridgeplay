@@ -100,7 +100,7 @@ DEPS := $(OBJS:.o=.d)
         overlay-shim-bench iconmaker icon \
         appinfo helpers-install ntdll-resolve detourcheck bridge runcheck compatcheck \
         compatsvc-check prefixstate-check breakercheck clientgatecheck pauselistcheck inputmonitorcheck shortcutcheck scriptcheck envcheck buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck \
-        gamefixescheck modloadercheck launchercheck padcheck mappingscheck launch-shell activatecheck stamp-check versioncheck ledgercheck stablecheck betacheck cicheck g1check compat-reported-check compat-export-check steamcanarycheck FORCE
+        gamefixescheck hwglcachecheck modloadercheck launchercheck padcheck mappingscheck launch-shell activatecheck stamp-check versioncheck ledgercheck stablecheck betacheck cicheck g1check compat-reported-check compat-export-check steamcanarycheck FORCE
 
 APP_PAYLOAD := app/Sources/BridgeplayApp/Resources/payload
 
@@ -236,6 +236,10 @@ gamedrivecheck:
 fontlinkcheck:
 	@if [ ! -f dylib/tests/fontlinkcheck.sh ]; then $(call SKIP,fontlinkcheck,dylib/tests/fontlinkcheck.sh); exit 0; fi; \
 	sh dylib/tests/fontlinkcheck.sh dylib/feats/compat_run.sh
+
+hwglcachecheck:
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	$(CC) -std=c11 -Wall -Wextra -pthread hwgl-shim/tests/cache.c -o "$$tmp/cache-test" && "$$tmp/cache-test"
 
 gamefixescheck:
 	@if [ ! -f dylib/tests/gamefixescheck.sh ]; then $(call SKIP,gamefixescheck,dylib/tests/gamefixescheck.sh); exit 0; fi; \
@@ -1021,6 +1025,7 @@ app: stamp-check app-payload $(ICON_CAR)
 	cp "$(ICON_DIR)/Assets.car" "$(ICON_DIR)/$(ICON_NAME).icns" \
 		"$(APP_BUNDLE)/Contents/Resources/"
 	cp $(APP_LICENSES) "$(APP_BUNDLE)/Contents/Resources/"
+	cp hwgl-shim/LICENSE "$(APP_BUNDLE)/Contents/Resources/LICENSE.hwgl"
 	@missing=$$(cd "$(APP_PAYLOAD)" && find . -type f ! -name '.DS_Store' | sed 's|^\./||' \
 		| while read -r rel; do \
 			[ -s "$(CURDIR)/$(APP_BUNDLE_PAYLOAD)/$$rel" ] || echo "$$rel"; \
@@ -1106,6 +1111,14 @@ native-shim-tests:
 	@if [ ! -f native-shim/tests/run.sh ]; then $(call SKIP,native-shim-tests,native-shim/tests/run.sh); exit 0; fi; \
 	sh native-shim/tests/run.sh
 
+# hwgl-shim's WGL attribute rewrite at its longest list, under AddressSanitizer, which is
+# what catches a buffer that is too short.
+.PHONY: hwglcheck
+hwglcheck:
+	@mkdir -p build/hwglcheck && \
+	cc -std=c11 -Wall -Wextra -Werror -g -fsanitize=address,undefined hwgl-shim/attribcheck.c -o build/hwglcheck/attribcheck && \
+	build/hwglcheck/attribcheck && echo "==> hwglcheck: the attribute rewrite fits its buffer"
+
 # Inventory fixtures exercise modern and legacy Steam libraries offline.
 .PHONY: np-inventory-check steam-launch-options-check benchcheck benchabcheck
 np-inventory-check:
@@ -1135,7 +1148,7 @@ CI_CHECKS := mincheck l10ncheck \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
 	activatecheck breakercheck clientgatecheck pauselistcheck inputmonitorcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck \
-	seedcheck gamefixescheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests \
+	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests hwglcheck \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a

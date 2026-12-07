@@ -69,7 +69,7 @@ GAMEFIX_KEYS = {
     "BACKEND", "ROSETTA_ADVERTISE_AVX", "DLLOVERRIDES", "MSYNC", "RETINA", "FRAMEGEN", "FRAMEGEN_QUALITY",
     "FRAMEGEN_UI", "FRAMEGEN_FALLBACK", "FRAMEGEN_ENGINE", "FPS_LIMIT", "FPS_LIMIT_OFF", "SCALING_FILTER",
     "PERF_OVERLAY", "NVAPI", "DLSS_FG", "STDOUT_NULL", "VSYNC", "GAME_MODE", "HIDE_WINE_EXPORTS",
-    "STEAMDECK", "ROCKSTAR_SHIM", "MTL_HUD_ENABLED", "WINEDEBUG", "WINE_LARGE_ADDRESS_AWARE",
+    "STEAMDECK", "ROCKSTAR_SHIM", "HWGL_SHIM", "MTL_HUD_ENABLED", "WINEDEBUG", "WINE_LARGE_ADDRESS_AWARE",
     "WINE_CPU_TOPOLOGY", "CX_FWD_COMPAT_GL_CTX",
 }
 GAMEFIX_PREFIXES = ("DXMT_", "DXVK_", "MVK_", "VKD3D_", "D3DM_", "STAGING_")
@@ -286,6 +286,12 @@ def run_facts(run_log):
         value = m.group(2).rstrip(",")
         if (key in GAMEFIX_KEYS or key.startswith(GAMEFIX_PREFIXES)) and re.fullmatch(r"[A-Za-z0-9_.,=;:+-]{1,64}", value):
             fixes[key] = value
+    # A folder inside the game folder, which may have spaces: the run script took only these.
+    # Only the shipped conf's folder is published; a player's own folder name may be personal.
+    for m in re.finditer(r"^gamefix: HWGL_SHIM_DIR=([A-Za-z0-9 _+.,()/-]{1,1024}) from the ([\w -]{1,24}) conf$",
+                         segment, re.M):
+        if all(part not in {"", ".", ".."} for part in m.group(1).split("/")):
+            fixes["HWGL_SHIM_DIR"] = m.group(1) if m.group(2) == "default" else "custom"
     return {
         "health": health[-1][0] if health else None,
         "seconds": int(health[-1][1]) if health else None,

@@ -311,6 +311,23 @@ struct FreeEngineWinecxTests {
         }
     }
 
+    // hwgl-shim: 11.17 ships the 32-bit opengl32.dll in its own folder, which the run script
+    // stages beside a game's exe only for HWGL_SHIM=1.
+    @Test("hwgl-shim ships with the app and is pinned for 11.17",
+          arguments: FreeEngineWinecx.releases.map(\.build))
+    func hwgl(id: String) throws {
+        let release = try #require(FreeEngineWinecx.release(build: id))
+        let expected: Set<String> = release.build == "winecx-11.17"
+            ? ["lib/notproton-backends/hwgl-shim/i386-windows/opengl32.dll"] : []
+        #expect(Set(release.hwgl.map(\.path)) == expected)
+        let table = FreeEngineWinecx.expectedFiles(release)
+        for file in release.hwgl {
+            let bundled = try #require(Bundle.module.url(forResource: file.resource, withExtension: file.ext))
+            #expect(Digest.sha256IfPresent(bundled) == file.sha256, "\(file.resource)")
+            #expect(table[file.path] == file.sha256, "\(file.path)")
+        }
+    }
+
     // d3d12-stub: 11.17 ships it in its own folder, which the run script stages only for dxmt.
     @Test("d3d12-stub ships with the app and is pinned for 11.17 and 11.23",
           arguments: FreeEngineWinecx.releases.map(\.build))
