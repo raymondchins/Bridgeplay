@@ -1767,6 +1767,26 @@ is "the next launch can stage the shim" "yes" "$(staged)"
 
 hwgl_case
 printf 'original DLL\n' > "$exe_dir/opengl32.dll"
+user_conf 'DLLOVERRIDES=opengl32=n,b'
+ready="$case_dir/inuse-ready"
+launch waitforexitandrun "$case_dir/game/game.exe" STEAM_COMPAT_INSTALL_PATH="$case_dir/game" hwgl_hold="$ready" &
+holder=$!
+while [ ! -e "$ready" ] && kill -0 "$holder" 2>/dev/null; do sleep 0.1; done
+user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+is "an unconfigured launch with its own opengl32 prevents concurrent staging" "original DLL|no" \
+	"$(cat "$exe_dir/opengl32.dll")|$(hwgl_overridden)"
+rm -f "$ready"
+wait "$holder"
+
+hwgl_case
+user_conf 'MSYNC=1'
+hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
+set -- "$case_dir/game"/.bridgeplay-hwgl-shim.*
+is "an unconfigured launch writes nothing into the game folder" "no" "$(there "$1")"
+
+hwgl_case
+printf 'original DLL\n' > "$exe_dir/opengl32.dll"
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
 (umask 077; hwgl_launch waitforexitandrun "$case_dir/game/game.exe")
 is "the record is readable by other macOS users" "-rw-r--r--" \

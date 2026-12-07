@@ -2574,7 +2574,12 @@ stage_hwgl_shim() {
   fi
   if [ -z "$gamefix_hwgl_shim$gamefix_hwgl_dir" ]; then
     set -- "$hwgl_game"/.bridgeplay-hwgl-shim.*.record
-    [ -e "$1" ] || [ -L "$1" ] || return 0
+    # A launch that loads its own opengl32 is still marked in use, so another account
+    # enabling the shim can't swap the DLL while this one starts.
+    case ";$gamefix_dlloverrides;${WINEDLLOVERRIDES:-};" in
+      *opengl32*) ;;
+      *) [ -e "$1" ] || [ -L "$1" ] || return 0 ;;
+    esac
   fi
   if [ ! -x /usr/bin/perl ]; then
     graphics_log "hwgl-shim: needs /usr/bin/perl to move files safely, left alone"
