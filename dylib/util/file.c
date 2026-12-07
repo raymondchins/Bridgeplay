@@ -1,6 +1,8 @@
 // File/Path Helpers.
 #include "file.h"
 
+#include <errno.h>
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <unistd.h>
@@ -73,4 +75,32 @@ void np_support_path(char *buf, size_t bufsz, const char *home, const char *rel)
         snprintf(buf, bufsz, "%s%s/%s", home, base, rel);
     else
         snprintf(buf, bufsz, "%s%s", home, base);
+}
+
+int np_write_atomic(const char *path, const char *bytes, size_t len) {
+    static unsigned serial;
+    char tmp[PATH_MAX];
+    int n = snprintf(tmp, sizeof tmp, "%s.%d.%u.tmp", path, (int)getpid(),
+                     __atomic_fetch_add(&serial, 1, __ATOMIC_RELAXED));
+    if (n < 0 || (size_t)n >= sizeof tmp)
+        return -1;
+    int fd = open(tmp, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0644);
+    if (fd < 0)
+        return -1;
+    for (size_t done = 0; done < len; ) {
+        ssize_t w = write(fd, bytes + done, len - done);
+        if (w < 0 && errno == EINTR)
+            continue;
+        if (w <= 0) {
+            close(fd);
+            unlink(tmp);
+            return -1;
+        }
+        done += (size_t)w;
+    }
+    if (close(fd) != 0 || rename(tmp, path) != 0) {
+        unlink(tmp);
+        return -1;
+    }
+    return 0;
 }

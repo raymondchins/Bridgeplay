@@ -54,7 +54,7 @@ struct BridgeplayApp: App {
                 .onChange(of: status.snapshot?.steam, initial: true) { refreshAfterUpdate() }
                 .onChange(of: status.isIdle) { refreshAfterUpdate() }
                 .sheet(isPresented: $showsSetup) {
-                    SetupAssistantView()
+                    SetupAssistantView(onOpenControllers: { pane = .controllers })
                         .environment(status)
                         .interactiveDismissDisabled()
                         .overlay(alignment: .top) { UpdateNotice(onlyWhenAsked: true) }
@@ -94,8 +94,8 @@ struct BridgeplayApp: App {
             Button("Refresh") {
                 Task {
                     switch pane {
-                    case .status, .guide, .gameDefaults: await status.refresh()
-                    case .prefixes, .backups: await prefixes.load()
+                    case .status, .guide, .gameDefaults, .controllers: await status.refresh()
+                    case .prefixes: await prefixes.load()
                     case .games:
                         await games.load()
                         await prefixes.load()
@@ -103,7 +103,7 @@ struct BridgeplayApp: App {
                 }
             }
             .keyboardShortcut("r", modifiers: .command)
-            .disabled(pane == .status || pane == .guide || pane == .gameDefaults ? !status.isIdle : prefixes.isLoading || games.isLoading)
+            .disabled(pane == .status || pane == .guide || pane == .gameDefaults || pane == .controllers ? !status.isIdle : prefixes.isLoading || games.isLoading)
 
             Divider()
         }

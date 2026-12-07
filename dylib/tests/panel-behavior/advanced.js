@@ -7,8 +7,7 @@ const emit = process.argv[2];
 if (!emit) { console.error('usage: advanced.js <emit>'); process.exit(2); }
 
 const AVX = 'AVX2';
-const RAW = 'Direct input';
-const HIDRAW = 'Disable hidraw';
+const MODE = 'Controller mode';
 const X87 = 'Reduced x87 precision';
 const METALFX = 'MetalFX';
 const FEX_TOOLS = ['bridgeplay-proton-fex'];
@@ -33,10 +32,10 @@ for (const form of Object.keys(FORMS)) {
   t.ok(!!v.adv && v.adv.props.className === 'MSCXAdv', 'the Wine panel has one Advanced group');
   t.ok(v.inside.some(n => n.type === 'summary' && n.props.children === 'Advanced'), 'its summary reads Advanced');
   t.ok(v.adv.props.open === false, 'it starts closed when none of its settings is set');
-  for (const l of [AVX, 'MSync', RAW, HIDRAW, METALFX]) {
+  for (const l of [AVX, 'MSync', METALFX]) {
     t.ok(labels(v.inside).includes(l) && !labels(v.outside).includes(l), `${l} is inside the group`);
   }
-  for (const l of ['Graphics', 'High Resolution', 'DLSS']) {
+  for (const l of ['Graphics', 'High Resolution', 'DLSS', 'Controller', MODE]) {
     t.ok(labels(v.outside).includes(l), `${l} stays outside the group`);
   }
   // A control in the closed group still writes, the same as before.
@@ -48,13 +47,13 @@ for (const form of Object.keys(FORMS)) {
   for (const [opts, what] of [
     ['WINEMSYNC=0 %command%', 'MSync off in launch options'],
     ['ROSETTA_ADVERTISE_AVX=0 %command%', 'AVX2 off'],
-    ['BRIDGEPLAY_RAW_CONTROLLERS=1 %command%', 'raw controllers'],
-    ['NOTPROTON_DISABLE_HIDRAW=1 %command%', 'hidraw in its pre-3.0 spelling'],
     ['CX_GRAPHICS_BACKEND=dxmt DXMT_CONFIG="d3d11.metalSpatialUpscaleFactor=2.0" %command%', 'a MetalFX factor'],
     ['CX_GRAPHICS_BACKEND=dxmt DXMT_METALFX_SPATIAL_SWAPCHAIN=1 %command%', 'MetalFX upscaling on'],
   ]) {
     t.ok(view(make(), opts).adv.props.open === true, `it opens for ${what}`);
   }
+  t.ok(view(make(), 'BRIDGEPLAY_RAW_CONTROLLERS=0 NOTPROTON_DISABLE_HIDRAW=1 %command%').adv.props.open === false,
+       'the controller settings, now outside the group, leave it closed');
   t.ok(view(make(), 'BRIDGEPLAY_RETINA=0 MTL_HUD_ENABLED=1 %command%').adv.props.open === false,
        'settings outside the group leave it closed');
   t.ok(view(make(), 'CX_GRAPHICS_BACKEND=d3dmetal DXMT_METALFX_SPATIAL_SWAPCHAIN=1 %command%').adv.props.open === false,

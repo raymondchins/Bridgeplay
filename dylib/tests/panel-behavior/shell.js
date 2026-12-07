@@ -12,8 +12,6 @@ const TOGGLES = {
   'MSync': 'WINEMSYNC',
   'High Resolution': 'BRIDGEPLAY_RETINA',
   'AVX2': 'ROSETTA_ADVERTISE_AVX',
-  'Direct input': 'BRIDGEPLAY_RAW_CONTROLLERS',
-  'Disable hidraw': 'BRIDGEPLAY_DISABLE_HIDRAW',
 };
 const ON_UNLESS_0 = { ROSETTA_ADVERTISE_AVX: true };
 const PANEL_KEYS = ['CX_GRAPHICS_BACKEND', 'MTL_HUD_ENABLED', 'D3DM_ENABLE_METALFX', 'DXMT_ENABLE_NVEXT',
@@ -76,7 +74,8 @@ function view(form, options) {
   toggles.MTL_HUD_ENABLED = hud(nodes);
   const backend = nodes.find(n => n.type === 'Dropdown' && n.props.rgOptions.some(o => o.data === 'dxvk'));
   const upscale = nodes.find(n => n.type === 'Dropdown' && n.props.rgOptions.some(o => o.data === '1.5'));
-  return { toggles, backend, upscale, overlay: overlay(nodes), limit: limit(nodes), filter: filter(nodes), written: P.written };
+  const mode = nodes.find(n => n.type === 'Dropdown' && n.props.label === 'Controller mode');
+  return { toggles, backend, upscale, mode, overlay: overlay(nodes), limit: limit(nodes), filter: filter(nodes), written: P.written };
 }
 
 function dxmt(conf) {
@@ -114,6 +113,11 @@ function agrees(t, v, env, what) {
     const on = key in ON_UNLESS_0 ? env[key] !== '0' : env[key] === '1';
     t.ok(node.props.checked === on, `${what}: ${key} shows ${node.props.checked}, game gets ${env[key]}`);
   }
+  // The run script: raw controllers on when unset or empty, hidraw off unless 1.
+  const pad = (env.BRIDGEPLAY_RAW_CONTROLLERS || '1') !== '1' ? 'steam' :
+    env.BRIDGEPLAY_DISABLE_HIDRAW === '1' ? 'twice' : '';
+  t.ok(v.mode.props.selectedOption === pad,
+       `${what}: controller mode shows "${v.mode.props.selectedOption}", the run script gets ${pad || 'automatic'}`);
   const level = env.MTL_HUD_ENABLED === '1' ? 'hud' :
     /^(fps|summary|detailed)$/.test(env.BRIDGEPLAY_PERF_OVERLAY || '') ? env.BRIDGEPLAY_PERF_OVERLAY : '0';
   t.ok(v.overlay.props.selectedOption === level,
@@ -156,8 +160,12 @@ const ACTIONS = [
     want: (v0, v1) => v1.toggles.WINEMSYNC.props.checked === !v0.toggles.WINEMSYNC.props.checked },
   { name: 'AVX2', run: v => v.toggles.ROSETTA_ADVERTISE_AVX.props.onChange(!v.toggles.ROSETTA_ADVERTISE_AVX.props.checked),
     want: (v0, v1) => v1.toggles.ROSETTA_ADVERTISE_AVX.props.checked === !v0.toggles.ROSETTA_ADVERTISE_AVX.props.checked },
-  { name: 'raw controllers', run: v => v.toggles.BRIDGEPLAY_RAW_CONTROLLERS.props.onChange(!v.toggles.BRIDGEPLAY_RAW_CONTROLLERS.props.checked),
-    want: (v0, v1) => v1.toggles.BRIDGEPLAY_RAW_CONTROLLERS.props.checked === !v0.toggles.BRIDGEPLAY_RAW_CONTROLLERS.props.checked },
+  { name: 'controller steam', run: v => v.mode.props.onChange({ data: 'steam' }),
+    want: (v0, v1) => v1.mode.props.selectedOption === 'steam' },
+  { name: 'controller twice', run: v => v.mode.props.onChange({ data: 'twice' }),
+    want: (v0, v1) => v1.mode.props.selectedOption === 'twice' },
+  { name: 'controller automatic', run: v => v.mode.props.onChange({ data: '' }),
+    want: (v0, v1) => v1.mode.props.selectedOption === '' },
   { name: 'backend dxvk', run: v => v.backend.props.onChange({ data: 'dxvk' }),
     want: (v0, v1) => v1.backend.props.selectedOption === 'dxvk' },
   { name: 'backend automatic', run: v => v.backend.props.onChange({ data: '' }),

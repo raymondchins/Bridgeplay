@@ -3875,8 +3875,8 @@ plan_hidden_controllers() {
 $controllers_wanted"
 }
 
-# Sets Wine's DisableHidraw for games with "Disable hidraw" checked. When it's
-# unchecked, the value is removed only if Bridgeplay set it.
+# Sets Wine's DisableHidraw for games with BRIDGEPLAY_DISABLE_HIDRAW=1 (the panel's "Fix a pad
+# that shows up twice"). When it's off, the value is removed only if Bridgeplay set it.
 plan_disable_hidraw() {
   hidraw_file="$STEAM_COMPAT_DATA_PATH/notproton-disable-hidraw"
   hidraw_value=""

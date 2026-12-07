@@ -10,7 +10,7 @@ if (!emit) { console.error('usage: tips.js <emit>'); process.exit(2); }
 const WINE = ['Graphics', 'DLSS', 'NVIDIA GPU for DLSS', 'High Resolution', 'Performance Overlay', 'FPS Limit',
   'Enable', 'Lower FPS when the Mac runs hot', 'Scaling Filter', 'Frame Generation', 'Mode', 'Quality',
   'Keep HUD and menus sharp', 'Skip blurry frames in fast motion', 'Engine', 'AVX2', 'MSync',
-  'Direct input', 'Disable hidraw'];
+  'Controller mode'];
 const NATIVE = ['Performance Overlay', 'FPS Limit', 'Enable', 'Scaling Filter', 'Frame Generation', 'Mode',
   'Controller layer'];
 
