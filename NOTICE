@@ -216,8 +216,8 @@ binaries it distributes, so Bridgeplay also publishes a copy of the winecx
 source behind the patched Wine files, packed with the patches and recipes by
 scripts/package-wine-patch-sources.sh:
 
-  wine-patch-sources-0deaa99a1f3b.tar.gz, sha256
-  d7bc9b73ccf1668f702ac226479c04b360400ac83bd42bd5d28b4832e7b180db, published on
+  wine-patch-sources-129600180797.tar.gz, sha256
+  5907cc330f264e3c4cb929010181f9bfa9b874cbdb4d7e524bb6978da0532f7d, published on
   this project's release of the same name. Covers winecx aa8cf4ad623fcd7ae7b822bbba7a147bd96b4f27,
   e0aa380780b73e20fabcfe78fd42713b94929a53 and 5b45f4564c4f87fa9c0f958733a5e9bb3918a058
   (the commits named above) plus the patch
