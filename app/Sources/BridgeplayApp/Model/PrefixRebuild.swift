@@ -593,9 +593,18 @@ private final class Carry {
     // another drive) resolves from that folder's real place, which the new pfx doesn't share
     // (#5997). Such a link goes absolute, anchored at that real place: the climb above it is
     // kept as written, so the kernel still follows any link it passes, as it did before.
+    // The walk checks the old tree's names (crossover, not steamuser), taken from directory when
+    // it lies under old, as written or resolved; a folder reached through another link (drive_c
+    // on another drive) isn't, so then the landing's place in the new pfx stands in.
     private func carried(_ written: String, from directory: URL, to landing: URL) -> String {
         guard !written.hasPrefix("/") else { return written }
-        var inside = Array(landing.pathComponents.dropFirst(fresh.pathComponents.count))
+        let source = [directory, physical(directory)].lazy.compactMap { dir in
+            [self.old, self.physical(self.old)].lazy.compactMap { root in
+                dir.pathComponents.starts(with: root.pathComponents)
+                    ? Array(dir.pathComponents.dropFirst(root.pathComponents.count)) : nil
+            }.first
+        }.first
+        var inside = source ?? Array(landing.pathComponents.dropFirst(fresh.pathComponents.count))
         let names = written.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
         for (index, name) in names.enumerated() where name != "." {
             let here = inside.reduce(old) { $0.appending(path: $1) }
@@ -612,6 +621,12 @@ private final class Carry {
             }
         }
         return written
+    }
+
+    private func physical(_ url: URL) -> URL {
+        guard let real = realpath(url.path(percentEncoded: false), nil) else { return url }
+        defer { free(real) }
+        return URL(filePath: String(cString: real))
     }
 
     private func isLink(_ url: URL) -> Bool {
