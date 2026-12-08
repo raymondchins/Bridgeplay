@@ -85,6 +85,7 @@ struct GameDataSafetyTests {
         #expect(save(in: f.trash.appending(path: "pfx")) == "save")
         #expect(exists(f.trash.appending(path: "bridgeplay-run.log")))
         #expect(save(in: backup.url) == "old")
+        #expect(exists(f.prefix.root.appending(path: PrefixStore.lockName)))
         #expect(PrefixStore.all(libraries: [f.library]).isEmpty)
         #expect(PrefixStore.backupOnly(libraries: [f.library]).map(\.appID) == ["1574480"])
 
@@ -92,6 +93,18 @@ struct GameDataSafetyTests {
         try PrefixTools.deletePermanently(f.prefix, keepingBackups: true)
         #expect(!exists(f.prefix.pfx))
         #expect(save(in: backup.url) == "old")
+    }
+
+    @Test("A stray file named like a backup doesn't keep the folder")
+    func deleteIgnoresStrayBackupFile() throws {
+        let f = try fixture("stray")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        try Data("note".utf8).write(to: f.prefix.root.appending(path: "pfx.previous-note.txt"))
+
+        try PrefixTools.delete(f.prefix, keepingBackups: true, trash: fakeTrash(f.trash))
+
+        #expect(!exists(f.prefix.root))
+        #expect(exists(f.trash.appending(path: f.prefix.root.lastPathComponent)))
     }
 
     @Test("When the Trash refuses, nothing is deleted and the failure says so")

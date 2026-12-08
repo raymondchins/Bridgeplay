@@ -665,9 +665,13 @@ enum PrefixTools {
         guard keepingBackups else { return [prefix.root] }
         let entries = try FileManager.default.contentsOfDirectory(
             at: prefix.root, includingPropertiesForKeys: nil)
-        let isBackup = { (url: URL) in url.lastPathComponent.hasPrefix(PrefixStore.backupPrefix) }
-        guard entries.contains(where: isBackup) else { return [prefix.root] }
-        let rest = entries.filter { !isBackup($0) }
+        // Same rule as the Backups list, so a stray pfx.previous-* file doesn't count.
+        let backups = Set(PrefixStore.backups(of: prefix).map(\.lastPathComponent))
+        guard !backups.isEmpty else { return [prefix.root] }
+        // The claim's lock file stays, so a launch can't take a fresh lock mid-delete.
+        let rest = entries.filter {
+            !backups.contains($0.lastPathComponent) && $0.lastPathComponent != PrefixStore.lockName
+        }
         return rest.filter { $0.lastPathComponent == "pfx" } + rest.filter { $0.lastPathComponent != "pfx" }
     }
 
