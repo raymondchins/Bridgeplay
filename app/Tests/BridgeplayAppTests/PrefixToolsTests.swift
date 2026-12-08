@@ -1853,8 +1853,8 @@ struct PrefixToolsTests {
         #expect(try fm.destinationOfSymbolicLink(atPath: inner) == "../shared")
     }
 
-    @Test("A link climbing out of another link lands where the kernel would")
-    func rebuildResolvesDotDotAfterLink() throws {
+    @Test("A link climbing out through a link back into the prefix keeps its target")
+    func rebuildKeepsLinkThroughPortalIntoPrefix() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
         let fm = FileManager.default
         defer { try? fm.removeItem(at: dir) }
@@ -1862,8 +1862,33 @@ struct PrefixToolsTests {
         try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
         try fm.moveItem(at: prefix.pfx, to: target)
         try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
-        let deep = dir.appending(path: "external/deep")
-        let shared = dir.appending(path: "external/shared")
+        let data = target.appending(path: "drive_c/Data")
+        try fm.createDirectory(at: data.appending(path: "saves"), withIntermediateDirectories: true)
+        try Data("portal save".utf8).write(to: data.appending(path: "saves/save.dat"))
+        try fm.createSymbolicLink(at: dir.appending(path: "elsewhere/portal"), withDestinationURL: data)
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "drive_c/Games").path(percentEncoded: false),
+                                  withDestinationPath: "../../portal/saves")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/Games/save.dat"), encoding: .utf8)
+            == "portal save")
+    }
+
+    @Test("A link climbing out of another link lands where the kernel would", arguments: [false, true])
+    func rebuildResolvesDotDotAfterLink(besidePfx: Bool) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx, to: target)
+        try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        // besidePfx: the target text also names a real folder beside the new pfx, which must not
+        // stand in for the folder the original link reached.
+        let base = besidePfx ? prefix.pfx.deletingLastPathComponent() : dir.appending(path: "external")
+        let deep = base.appending(path: "deep")
+        let shared = base.appending(path: "shared")
         try fm.createDirectory(at: deep, withIntermediateDirectories: true)
         try fm.createDirectory(at: shared, withIntermediateDirectories: true)
         try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))

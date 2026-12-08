@@ -589,34 +589,32 @@ private final class Carry {
         }
     }
 
-    // Where the kernel would land: a ".." after a link climbs out of that link's target,
-    // which collapsing the text first gets wrong. The last name stays unresolved.
-    private func resolved(_ url: URL) -> URL {
-        let name = url.lastPathComponent
-        let whole = name == ".." || name == "."
-        let path = (whole ? url : url.deletingLastPathComponent()).path(percentEncoded: false)
-        guard let real = realpath(path, nil) else {
-            return url.resolvingSymlinksInPath().standardized
-        }
-        defer { free(real) }
-        let parent = URL(filePath: String(cString: real), directoryHint: .isDirectory)
-        return whole ? parent : parent.appending(path: name)
-    }
-
-    // A relative link that leaves the prefix resolves from the old pfx's real place, which is
-    // not where the new pfx lands when pfx is itself a link (#5997). Such a link goes absolute.
+    // A relative link that climbs out of pfx resolves from the old pfx's real place, which is
+    // not where the new pfx lands when pfx is itself a link (#5997). Such a link goes absolute,
+    // anchored at that real place: the climb inside pfx is collapsed, the rest is kept as
+    // written so the kernel still follows any link it passes, as it did before.
     private func carried(_ written: String, from directory: URL, to landing: URL) -> String {
-        guard !written.hasPrefix("/") else { return written }
-        let fromOld = resolved(directory.appending(path: written))
-        // realpath spellings on both sides (/private/var, not /var).
-        guard !fromOld.pathComponents.starts(with: resolved(old.appending(path: ".")).pathComponents)
+        guard !written.hasPrefix("/"),
+              (try? old.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true,
+              let real = realpath(old.path(percentEncoded: false), nil)
         else { return written }
-        // The new pfx takes the old one's name, not its link target.
-        var fromNew = resolved(old)
-        for name in landing.pathComponents.dropFirst(fresh.pathComponents.count) {
-            fromNew.append(path: name)
+        defer { free(real) }
+        var inside = Array(landing.pathComponents.dropFirst(fresh.pathComponents.count))
+        let names = written.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        for (index, name) in names.enumerated() {
+            if name == "." { continue }
+            if name != ".." {
+                // A link inside pfx could lead anywhere: resolve the rest from its real folder.
+                let here = inside.reduce(old) { $0.appending(path: $1) }.appending(path: name)
+                if (try? here.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
+                    return written
+                }
+                inside.append(name)
+            } else if inside.popLast() == nil {
+                let rest = names[index...].joined(separator: "/")
+                return ([String(cString: real)] + inside + [rest]).joined(separator: "/")
+            }
         }
-        guard fromNew.appending(path: written).standardized.path != fromOld.path else { return written }
-        return fromOld.path(percentEncoded: false)
+        return written
     }
 }
