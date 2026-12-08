@@ -355,7 +355,12 @@ enum BundlePublisher {
             default:
                 throw Unreadable(path: full, reason: "not a file, folder or link")
             }
-            let entry = value + " " + String(info.st_mode & 0o777, radix: 8) + (try payloadAttributes(full))
+            var entry = value + " " + String(info.st_mode & 0o777, radix: 8) + (try payloadAttributes(full))
+            // Keys compare as Swift strings, which equate two Unicode spellings of one name,
+            // so a name that isn't ASCII also carries its bytes: a rename to another spelling shows.
+            if path.utf8.contains(where: { $0 >= 0x80 }) {
+                entry += " n" + path.utf8.map { String(format: "%02x", $0) }.joined()
+            }
             content[path] = entry
             owned[path] = entry + " o\(info.st_uid):\(info.st_gid)"
             for child in children.sorted() { try add(path == "." ? child : path + "/" + child) }
@@ -376,12 +381,18 @@ enum BundlePublisher {
     }
 
     private static func payloadAttributes(_ path: String) throws -> String {
-        let size = listxattr(path, nil, 0, XATTR_NOFOLLOW)
-        guard size >= 0 else { throw Unreadable(path: path, errno: errno) }
-        guard size > 0 else { return "" }
-        var names = [CChar](repeating: 0, count: size)
-        let read = listxattr(path, &names, size, XATTR_NOFOLLOW)
-        guard read >= 0 else { throw Unreadable(path: path, errno: errno) }
+        // macOS may add an attribute between sizing the list and reading it (ERANGE).
+        var names: [CChar] = [], read = 0, tries = 0
+        while true {
+            let size = listxattr(path, nil, 0, XATTR_NOFOLLOW)
+            guard size >= 0 else { throw Unreadable(path: path, errno: errno) }
+            guard size > 0 else { return "" }
+            names = [CChar](repeating: 0, count: size)
+            read = listxattr(path, &names, size, XATTR_NOFOLLOW)
+            if read >= 0 { break }
+            tries += 1
+            guard errno == ERANGE, tries < 5 else { throw Unreadable(path: path, errno: errno) }
+        }
         let list = names[..<read].split(separator: 0).map { String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
         var parts = ""
         for name in list.sorted() where isPayloadAttribute(name) {

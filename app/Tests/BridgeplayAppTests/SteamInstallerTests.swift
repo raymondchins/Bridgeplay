@@ -775,6 +775,15 @@ struct SteamInstallerTests {
         try FileManager.default.removeItem(atPath: link)
         #expect(symlink("cafe\u{301}", link) == 0)
         #expect(try BundlePublisher.fingerprint(app) != composed, "a link retargeted to another spelling")
+
+        // The same for a file renamed to another spelling of its name.
+        let nfc = app.appending(path: "Contents").path + "/caf\u{E9}.txt"
+        let fd = open(nfc, O_CREAT | O_WRONLY | O_EXCL, 0o644)
+        #expect(fd >= 0)
+        close(fd)
+        let renamedFrom = try BundlePublisher.fingerprint(app)
+        #expect(rename(nfc, app.appending(path: "Contents").path + "/cafe\u{301}.txt") == 0)
+        #expect(try BundlePublisher.fingerprint(app) != renamedFrom, "a file renamed to another spelling")
     }
 
     @Test("A copy that loses UF_TRACKED, setuid or com.apple.macl still publishes")
