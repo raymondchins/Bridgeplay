@@ -1556,6 +1556,28 @@
         }
       }
     },
+    "%lld backups stay in Backups." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld backup restano nei backup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Копии (%lld) остаются в резервных копиях."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%lld 个备份会保留在备份中。"
+          }
+        }
+      }
+    },
     "%lld of %lld" : {
       "localizations" : {
         "it" : {
@@ -1706,6 +1728,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "1 个备份"
+          }
+        }
+      }
+    },
+    "1 backup stays in Backups." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 backup resta nei backup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 копия остаётся в резервных копиях."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "1 个备份会保留在备份中。"
           }
         }
       }
@@ -17608,72 +17652,6 @@
         }
       }
     },
-    "Saves and %lld backups go too." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anche i salvataggi e %lld backup."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сохранения и копии (%lld) тоже."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "存档和 %lld 个备份也会一起移走。"
-          }
-        }
-      }
-    },
-    "Saves and 1 backup go too." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Anche i salvataggi e 1 backup."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сохранения и 1 копия тоже."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "存档和 1 个备份也会一起移走。"
-          }
-        }
-      }
-    },
-    "Saves and backups will be lost." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "I salvataggi e i backup andranno persi."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Сохранения и копии будут потеряны."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "存档和备份将会丢失。"
-          }
-        }
-      }
-    },
     "Saves are kept." : {
       "localizations" : {
         "it" : {
@@ -17760,6 +17738,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "存档已移至 Steam 云同步位置"
+          }
+        }
+      }
+    },
+    "Saves will be lost. Backups stay." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I salvataggi andranno persi. I backup restano."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранения будут потеряны. Копии останутся."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存档将会丢失。备份会保留。"
           }
         }
       }

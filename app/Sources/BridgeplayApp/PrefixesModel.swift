@@ -190,7 +190,7 @@ final class PrefixesModel {
         let trash = trash
         let done = await eachInTurn(targets, { prefix -> Bool in
             do {
-                try PrefixTools.delete(prefix, trash: trash)
+                try PrefixTools.delete(prefix, keepingBackups: true, trash: trash)
                 return true
             } catch is TrashUnavailable {
                 return false
@@ -207,24 +207,21 @@ final class PrefixesModel {
         if !kept.isEmpty { pendingConfirmation = .deletePermanently(kept, []) }
     }
 
-    // What the no-Trash dialog frees: the prefixes with their backups, nil while unmeasured.
+    // What the no-Trash dialog frees: the prefixes (their backups stay) and the chosen
+    // backups, nil while unmeasured.
     func permanentBytes(_ prefixes: [WinePrefix], _ backups: [PrefixBackup]) -> Int64? {
         var total = backups.reduce(into: Int64(0)) { $0 += $1.bytes }
         for prefix in prefixes {
             guard let bytes = usage[prefix.id]?.bytes else { return nil }
-            total += bytes + backupsBytes(of: prefix)
+            total += bytes
         }
         return total
-    }
-
-    private func backupsBytes(of prefix: WinePrefix) -> Int64 {
-        backups(of: prefix).reduce(into: Int64(0)) { $0 += $1.bytes }
     }
 
     // Only from the no-Trash dialog, after the user chose Delete Permanently.
     func deletePermanently(_ prefixes: [WinePrefix], _ targets: [PrefixBackup]) async {
         if !prefixes.isEmpty {
-            await eachInTurn(prefixes, { try PrefixTools.deletePermanently($0) }) { deleted in
+            await eachInTurn(prefixes, { try PrefixTools.deletePermanently($0, keepingBackups: true) }) { deleted in
                 if deleted.count == 1 {
                     return String(localized: "Deleted prefix for \(deleted[0].prefix.title).")
                 }

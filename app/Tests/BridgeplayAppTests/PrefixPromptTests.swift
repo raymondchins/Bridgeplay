@@ -50,11 +50,11 @@ struct PrefixPromptTests {
         #expect(!PrefixPrompt.deleteMessage([agent, ikaruga]).contains("Agent 64"))
     }
 
-    @Test("Delete says the backups inside the prefix go too")
+    @Test("Delete says the backups beside the prefix stay")
     func deleteNamesTheBackups() {
         #expect(PrefixPrompt.deleteMessage([agent], backups: 0) == PrefixPrompt.deleteMessage([agent]))
-        #expect(PrefixPrompt.deleteMessage([agent], backups: 1).hasPrefix("Saves and 1 backup go too."))
-        #expect(PrefixPrompt.deleteMessage([agent, ikaruga], backups: 3).hasPrefix("Saves and 3 backups go too."))
+        #expect(PrefixPrompt.deleteMessage([agent], backups: 1).hasSuffix("1 backup stays in Backups."))
+        #expect(PrefixPrompt.deleteMessage([agent, ikaruga], backups: 3).hasSuffix("3 backups stay in Backups."))
     }
 
     // Asked only when the Trash refused, so it must say nothing went yet and what is at stake.
@@ -65,7 +65,7 @@ struct PrefixPromptTests {
         let message = PrefixPrompt.deletePermanentlyMessage(bytes: 2_000_000_000, prefixes: 1)
         #expect(message.hasPrefix("Nothing deleted yet."))
         #expect(message.contains(Int64(2_000_000_000).formatted(.byteCount(style: .file))))
-        #expect(message.contains("Saves and backups will be lost."))
+        #expect(message.contains("Saves will be lost. Backups stay."))
         #expect(!PrefixPrompt.deletePermanentlyMessage(bytes: nil, prefixes: 0).contains("Saves"))
     }
 

@@ -72,6 +72,28 @@ struct GameDataSafetyTests {
         #expect(exists(f.library.compatdata))
     }
 
+    // #5998: the prefix list's Delete takes the prefix and leaves its parked backups listed.
+    @Test("Delete from the prefix list keeps the backups, in the Trash or permanently")
+    func deleteKeepsBackups() throws {
+        let f = try fixture("keep")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let backup = try makeBackup(f.prefix, stamp: "20260101-120000", save: "old")
+        try Data("log".utf8).write(to: f.prefix.root.appending(path: "bridgeplay-run.log"))
+
+        try PrefixTools.delete(f.prefix, keepingBackups: true, trash: fakeTrash(f.trash))
+
+        #expect(save(in: f.trash.appending(path: "pfx")) == "save")
+        #expect(exists(f.trash.appending(path: "bridgeplay-run.log")))
+        #expect(save(in: backup.url) == "old")
+        #expect(PrefixStore.all(libraries: [f.library]).isEmpty)
+        #expect(PrefixStore.backupOnly(libraries: [f.library]).map(\.appID) == ["1574480"])
+
+        try FileManager.default.createDirectory(at: f.prefix.pfx, withIntermediateDirectories: true)
+        try PrefixTools.deletePermanently(f.prefix, keepingBackups: true)
+        #expect(!exists(f.prefix.pfx))
+        #expect(save(in: backup.url) == "old")
+    }
+
     @Test("When the Trash refuses, nothing is deleted and the failure says so")
     func noTrashDeletesNothing() throws {
         let f = try fixture("notrash")

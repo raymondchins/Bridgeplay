@@ -17,14 +17,15 @@ enum PrefixPrompt {
         targets.count > 1 ? String(localized: "Move \(targets.count) to Trash") : String(localized: "Move to Trash")
     }
 
-    // Saves live in the prefix, and backups inside the folder a delete moves, so both go.
+    // Saves live in the prefix, so they go; the backups beside it stay (#5998).
     static func deleteMessage(_ targets: [WinePrefix], backups: Int = 0) -> String {
-        let what = switch backups {
-        case 0: String(localized: "Saves go too.")
-        case 1: String(localized: "Saves and 1 backup go too.")
-        default: String(localized: "Saves and \(backups) backups go too.")
+        var lines = [String(localized: "Saves go too."), String(localized: "Put them back before the next launch.")]
+        switch backups {
+        case 0: break
+        case 1: lines.append(String(localized: "1 backup stays in Backups."))
+        default: lines.append(String(localized: "\(backups) backups stay in Backups."))
         }
-        return sentences([what, String(localized: "Put them back before the next launch.")])
+        return sentences(lines)
     }
 
     // Asked only after a move to the Trash failed, so nothing has been deleted yet.
@@ -43,7 +44,7 @@ enum PrefixPrompt {
             lines.append(String(localized: "Can't be undone."))
         }
         if prefixes > 0 {
-            lines.append(String(localized: "Saves and backups will be lost."))
+            lines.append(String(localized: "Saves will be lost. Backups stay."))
         }
         return sentences(lines)
     }
