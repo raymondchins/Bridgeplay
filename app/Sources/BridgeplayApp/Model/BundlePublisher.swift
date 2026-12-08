@@ -263,7 +263,7 @@ enum BundlePublisher {
 
         var failure: StepFailure {
             StepFailure(step: SteamInstaller.step,
-                        detail: String(localized: "Bridgeplay couldn’t read Steam’s bundle to check it, so Steam was left as it was."))
+                        detail: String(localized: "Bridgeplay couldn’t read Steam’s bundle to check it. The log names the file."))
         }
 
         var errorDescription: String? { failure.errorDescription }
@@ -339,10 +339,13 @@ enum BundlePublisher {
                     throw Unreadable(path: full, reason: error.localizedDescription)
                 }
             case S_IFLNK:
-                var target = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
-                let length = readlink(full, &target, Int(PATH_MAX))
+                // The target's raw bytes: decoded text would let two different targets compare
+                // equal (invalid UTF-8, or another Unicode spelling of the same name).
+                var target = [UInt8](repeating: 0, count: Int(PATH_MAX) + 1)
+                let length = readlink(full, &target, target.count)
                 guard length >= 0 else { throw Unreadable(path: full, errno: errno) }
-                value = "@" + String(decoding: target[..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+                guard length < target.count else { throw Unreadable(path: full, reason: "link target too long") }
+                value = "@" + target[..<length].map { String(format: "%02x", $0) }.joined()
             case S_IFDIR:
                 value = "/"
                 // FileManager's path enumerator skips a folder it can't open without saying so.

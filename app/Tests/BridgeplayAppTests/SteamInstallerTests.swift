@@ -766,6 +766,15 @@ struct SteamInstallerTests {
         // A script's signature lives in its extended attributes, so it is payload.
         setAttribute("com.apple.cs.CodeSignature", "signature", on: app.appending(path: "Contents/MacOS/helper.sh"))
         #expect(try BundlePublisher.fingerprint(app) != before, "a code signature attribute")
+
+        // Two spellings of the same name are equal as Swift strings but are different targets.
+        let link = app.appending(path: "Contents/Accented").path
+        // symlink(2) keeps the bytes; FileManager would normalize both to one spelling.
+        #expect(symlink("caf\u{E9}", link) == 0)
+        let composed = try BundlePublisher.fingerprint(app)
+        try FileManager.default.removeItem(atPath: link)
+        #expect(symlink("cafe\u{301}", link) == 0)
+        #expect(try BundlePublisher.fingerprint(app) != composed, "a link retargeted to another spelling")
     }
 
     @Test("A copy that loses UF_TRACKED, setuid or com.apple.macl still publishes")
@@ -840,6 +849,17 @@ struct SteamInstallerTests {
         }
         #expect(!FileManager.default.fileExists(atPath: contents.appending(path: "bridgeplay-publish-test").path))
         #expect(try keptCopies(beside: app).count == 1)
+        // The changed Steam is the one live again, not a copy from before the change.
+        switch change {
+        case "content": #expect(try String(contentsOf: contents.appending(path: "Info.plist"), encoding: .utf8) == "<plist>new</plist>")
+        case "added": #expect(FileManager.default.fileExists(atPath: contents.appending(path: "added").path))
+        case "removed": #expect(!FileManager.default.fileExists(atPath: contents.appending(path: "MacOS/helper.sh").path))
+        case "link": #expect(try FileManager.default.destinationOfSymbolicLink(atPath: contents.appending(path: "Current").path) == "Resources")
+        case "permission":
+            let mode = try FileManager.default.attributesOfItem(atPath: contents.appending(path: "MacOS/steam_osx").path)[.posixPermissions] as? Int
+            #expect(mode == 0o700)
+        default: #expect(getxattr(contents.appending(path: "MacOS/helper.sh").path, "com.apple.cs.CodeSignature", nil, 0, 0, XATTR_NOFOLLOW) > 0)
+        }
     }
 
     @Test("A Steam that can't be read fails as unreadable, not as changed")
@@ -872,6 +892,10 @@ struct SteamInstallerTests {
         }
         #expect(!FileManager.default.fileExists(atPath: app.appending(path: "Contents/bridgeplay-publish-test").path))
         #expect(try keptCopies(beside: app).count == 1)
+        // What went back is the Steam that couldn't be read, still as it was.
+        var info = stat()
+        #expect(lstat(app.appending(path: "Contents/Info.plist").path, &info) == 0)
+        #expect(info.st_mode & 0o777 == 0)
     }
 
     @Test("A group change made while the copy is signed sends Steam back as it was")
