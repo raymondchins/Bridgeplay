@@ -238,6 +238,26 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertIn(second, kept)
         self.assertIn(first, kept)
 
+    def test_a_failed_rollback_names_the_kept_copy(self):
+        if not self.swaps():
+            self.skipTest("no atomic swap on this volume")
+        swap = helper.swap
+        first = CONFIG.replace(b"-arg", b"-first")
+        calls = []
+
+        def rollback_fails(a, b):
+            calls.append(1)
+            if len(calls) > 1:
+                raise OSError(5, "Input/output error", b)
+            self.path.write_bytes(first)
+            return swap(a, b)
+
+        with patch.object(helper, "swap", rollback_fails):
+            code, _, err = self.apply()
+        self.assertNotEqual(code, 0)
+        [kept] = [p for p in self.folder.iterdir() if p.is_file() and p.read_bytes() == first]
+        self.assertIn(kept.name, err)
+
     def test_steam_writing_after_the_last_check_before_the_rename_is_kept(self):
         if not self.swaps():
             self.skipTest("no atomic swap on this volume; the rename fallback loses this write")

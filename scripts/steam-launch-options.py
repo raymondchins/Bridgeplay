@@ -322,8 +322,13 @@ def apply(path, record, owner):
                 with open(staged, "rb") as gone:
                     kept = os.fstat(gone.fileno()).st_ino == read.st_ino and gone.read() == before
                 if not kept:
-                    if not swap(staged, path) or not ours():
-                        raise ValueError(f"The config kept changing during the edit. The other copy is at {staged}.")
+                    changing = f"The config kept changing during the edit. The other copy is at {staged}."
+                    try:
+                        back = swap(staged, path)
+                    except OSError as error:
+                        raise ValueError(f"{changing} ({error})") from error
+                    if not back or not ours():
+                        raise ValueError(changing)
                     os.unlink(staged)
                     os.unlink(saved)
                     continue
