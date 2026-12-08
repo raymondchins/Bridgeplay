@@ -205,6 +205,27 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertIn(newer, [b.read_bytes() for b in self.backups()])
         self.assertEqual(self.strays(), [])
 
+    def test_steam_writing_after_the_last_check_before_the_rename_is_kept(self):
+        # #5996: Steam starts, writes and quits after the version check and before the
+        # rename, while every process check says it's closed.
+        version = helper.version
+        newer = CONFIG.replace(b"-arg", b"-newer")
+        writes = []
+
+        def steam_writes_after(info):
+            result = version(info)
+            if not writes:
+                writes.append(1)
+                self.path.write_bytes(newer)
+            return result
+
+        with patch.object(helper, "version", steam_writes_after):
+            code, _, err = self.apply()
+        self.assertEqual(code, 0, err)
+        self.assertEqual(self.path.read_bytes(), newer.replace(b"%command%", b"BRIDGEPLAY_TEST=1 %command%"))
+        self.assertIn(newer, [b.read_bytes() for b in self.backups()])
+        self.assertEqual(self.strays(), [])
+
     def test_a_request_belongs_to_its_own_config(self):
         other = self.folder / "other.vdf"
         other.write_bytes(CONFIG)

@@ -9,7 +9,9 @@ Steam loads localconfig.vdf when it starts, keeps it in memory, and writes the
 whole file back every few minutes and when it quits. It takes no lock, so an
 edit made while Steam runs is overwritten. The helper therefore writes only while
 Steam is closed, and replaces the file atomically (a new file in the same
-folder, then a rename), so Steam reads either the old or the new file whole.
+folder, then an atomic swap), so Steam reads either the old or the new file whole.
+If the file swapped out is not the one read, Steam wrote in between: the swap is
+undone and the edit starts over from Steam's copy.
 
 The request is recorded beside the config before anything is written. If Steam
 is running, or starts while the file is being replaced and may have loaded the
@@ -28,6 +30,7 @@ A token already present is left alone; an app with no launch options gets
 """
 from contextlib import contextmanager
 import ctypes
+import errno
 import fcntl
 import json
 import os
@@ -192,6 +195,26 @@ def write_beside(path, data, like=None, prefix=".bridgeplay-"):
     return temp
 
 
+RENAME_SWAP = 0x2  # renamex_np; RENAME_EXCHANGE has the same value for renameat2
+AT_FDCWD = -100
+
+
+def swap(a, b):
+    """Atomically exchange two paths. False where the volume or system can't."""
+    if hasattr(LIBC, "renamex_np"):
+        result = LIBC.renamex_np(os.fsencode(a), os.fsencode(b), RENAME_SWAP)
+    elif hasattr(LIBC, "renameat2"):
+        result = LIBC.renameat2(AT_FDCWD, os.fsencode(a), AT_FDCWD, os.fsencode(b), RENAME_SWAP)
+    else:
+        return False
+    if result == 0:
+        return True
+    error = ctypes.get_errno()
+    if error in (errno.ENOTSUP, errno.EINVAL, errno.ENOSYS):
+        return False
+    raise OSError(error, os.strerror(error), b)
+
+
 def version(info):
     return (info.st_dev, info.st_ino, info.st_size, info.st_mtime_ns, info.st_ctime_ns)
 
@@ -274,6 +297,7 @@ def apply(path, record, owner):
                 return found, None
             saved = backup(path, before, live)
             staged = write_beside(path, after, live)
+        written = None
         try:
             if steam_running(owner):
                 os.unlink(staged)
@@ -286,9 +310,25 @@ def apply(path, record, owner):
                 os.unlink(saved)
                 continue
             written = os.stat(staged).st_ino
-            os.rename(staged, path)
+            if swap(staged, path):
+                # staged now holds what was live. Steam may have started, written and quit
+                # since the check above: put its copy back and start over from it.
+                with open(staged, "rb") as gone:
+                    kept = os.fstat(gone.fileno()).st_ino == read.st_ino and gone.read() == before
+                if not kept:
+                    if not swap(staged, path) or os.stat(staged).st_ino != written:
+                        raise ValueError(f"The config kept changing during the edit. The copy it replaced is at {staged}.")
+                    os.unlink(staged)
+                    os.unlink(saved)
+                    continue
+                os.unlink(staged)
+            else:
+                # CEILING: no atomic swap on this volume, so a Steam that writes between the
+                # check above and this rename loses that write — swap support covers APFS/HFS+.
+                os.rename(staged, path)
         except BaseException:
-            if os.path.lexists(staged):
+            # After a swap, staged may hold Steam's copy: only our own file is removed.
+            if os.path.lexists(staged) and written in (None, os.stat(staged).st_ino):
                 os.unlink(staged)
             raise
         fsync_folder(os.path.dirname(path))
