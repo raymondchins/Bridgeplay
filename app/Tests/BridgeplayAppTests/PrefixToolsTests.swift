@@ -1803,6 +1803,30 @@ struct PrefixToolsTests {
         }
     }
 
+    @Test("A relative save link inside a folder copied whole still reaches its target")
+    func rebuildKeepsRelativeLinkInCopiedFolder() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx, to: target)
+        try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        let shared = target.deletingLastPathComponent().appending(path: "shared")
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        let game = prefix.pfx.appending(path: "drive_c/ProgramData/LinkGame")
+        try fm.createDirectory(at: game, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: game.appending(path: "saves").path(percentEncoded: false),
+                                  withDestinationPath: "../../../../shared")
+        #expect(try String(contentsOf: game.appending(path: "saves/save.dat"), encoding: .utf8) == "shared save")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/ProgramData/LinkGame/saves/save.dat"),
+                           encoding: .utf8) == "shared save")
+    }
+
     @Test("A write to an old save after the rebuild lands in the kept backup")
     func rebuildKeepsLateWriteToParkedSave() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()

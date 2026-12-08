@@ -363,7 +363,7 @@ private final class Carry {
                 park(stray, beside: landing)
                 continue
             }
-            attempt(stray) { try fm.copyItem(at: stray, to: landing) }
+            attempt(stray) { try copy(stray, to: landing) }
         }
     }
 
@@ -384,7 +384,7 @@ private final class Carry {
             if isBrokenLink(target) { try? fm.removeItem(at: target) }
             var isDirectory: ObjCBool = false
             if !fm.fileExists(atPath: target.path(percentEncoded: false), isDirectory: &isDirectory) {
-                attempt(entry) { try fm.copyItem(at: entry, to: target) }
+                attempt(entry) { try copy(entry, to: target) }
             } else if escapes(target) || isDirectory.boolValue != directoryExists(entry) {
                 park(entry, beside: target)
             } else if isDirectory.boolValue {
@@ -397,6 +397,29 @@ private final class Carry {
             }
         }
         carryLinks(from: source, to: landing)
+    }
+
+    // A folder copied whole keeps its links verbatim, so relative ones that leave the prefix
+    // get the same rewrite carryLinks gives them (#5997).
+    private func copy(_ source: URL, to landing: URL) throws {
+        try fm.copyItem(at: source, to: landing)
+        guard directoryExists(landing),
+              let walk = fm.enumerator(atPath: landing.path(percentEncoded: false))
+        else { return }
+        // Relative paths, so /var and /private/var spellings can't skew the depth.
+        for case let relative as String in walk {
+            guard walk.fileAttributes?[.type] as? FileAttributeType == .typeSymbolicLink else { continue }
+            let link = landing.appending(path: relative)
+            guard let written = try? fm.destinationOfSymbolicLink(atPath: link.path(percentEncoded: false))
+            else { continue }
+            let parent = (relative as NSString).deletingLastPathComponent
+            let from = parent.isEmpty ? source : source.appending(path: parent)
+            let to = parent.isEmpty ? landing : landing.appending(path: parent)
+            let points = carried(written, from: from, to: to)
+            guard points != written else { continue }
+            try fm.removeItem(at: link)
+            try fm.createSymbolicLink(atPath: link.path(percentEncoded: false), withDestinationPath: points)
+        }
     }
 
     private func attempt(_ source: URL, _ work: () throws -> Void) {
@@ -470,7 +493,7 @@ private final class Carry {
             next += 1
         }
         let parked = parent.appending(path: name)
-        attempt(source) { try fm.copyItem(at: source, to: parked) }
+        attempt(source) { try copy(source, to: parked) }
         carried.insert(identity(of: parked))
     }
 
