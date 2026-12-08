@@ -549,12 +549,30 @@ private final class Carry {
             guard values?.isSymbolicLink == true else { continue }
             let landing = fresh.appending(path: entry.lastPathComponent)
             guard !fm.fileExists(atPath: landing.path(percentEncoded: false)) else { continue }
-            guard let points = try? fm.destinationOfSymbolicLink(
+            guard let written = try? fm.destinationOfSymbolicLink(
                 atPath: entry.path(percentEncoded: false)) else { continue }
+            let points = carried(written, from: old, to: fresh)
             attempt(entry) {
                 try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false),
                                           withDestinationPath: points)
             }
         }
+    }
+
+    // A relative link that leaves the prefix resolves from the old pfx's real place, which is
+    // not where the new pfx lands when pfx is itself a link (#5997). Such a link goes absolute.
+    private func carried(_ written: String, from directory: URL, to landing: URL) -> String {
+        guard !written.hasPrefix("/") else { return written }
+        let fromOld = directory.resolvingSymlinksInPath().appending(path: written).standardized
+        guard !fromOld.pathComponents.starts(with: old.resolvingSymlinksInPath().pathComponents)
+        else { return written }
+        // The new pfx takes the old one's name, not its link target.
+        var fromNew = old.deletingLastPathComponent().resolvingSymlinksInPath()
+            .appending(path: old.lastPathComponent)
+        for name in landing.pathComponents.dropFirst(fresh.pathComponents.count) {
+            fromNew.append(path: name)
+        }
+        guard fromNew.appending(path: written).standardized.path != fromOld.path else { return written }
+        return fromOld.path(percentEncoded: false)
     }
 }

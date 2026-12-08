@@ -1766,6 +1766,43 @@ struct PrefixToolsTests {
             == "outside save")
     }
 
+    // #5997: from the new pfx, a relative link written for the linked pfx's real place would miss.
+    @Test("A rebuild keeps a relative save link working when pfx is a link", arguments: [false, true])
+    func rebuildKeepsRelativeSaveLink(symlinkRoot: Bool) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if symlinkRoot {
+            try fm.moveItem(at: prefix.pfx, to: target)
+            try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        }
+        // Six levels up from Roaming is the folder that holds the pfx's real directory.
+        let shared = (symlinkRoot ? target : prefix.pfx).deletingLastPathComponent().appending(path: "shared")
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        let roaming = "drive_c/users/crossover/AppData/Roaming"
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "\(roaming)/rel-saves").path(percentEncoded: false),
+                                  withDestinationPath: "../../../../../../shared")
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "\(roaming)/game-alias").path(percentEncoded: false),
+                                  withDestinationPath: "game")
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "\(roaming)/rel-saves/save.dat"),
+                           encoding: .utf8) == "shared save")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        let live = prefix.pfx.appending(path: "drive_c/users/steamuser/AppData/Roaming")
+        #expect(try String(contentsOf: live.appending(path: "rel-saves/save.dat"), encoding: .utf8)
+            == "shared save")
+        #expect(try fm.destinationOfSymbolicLink(atPath: live.appending(path: "game-alias").path(percentEncoded: false))
+            == "game")
+        if !symlinkRoot {
+            #expect(try fm.destinationOfSymbolicLink(atPath: live.appending(path: "rel-saves").path(percentEncoded: false))
+                == "../../../../../../shared")
+        }
+    }
+
     @Test("A write to an old save after the rebuild lands in the kept backup")
     func rebuildKeepsLateWriteToParkedSave() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
