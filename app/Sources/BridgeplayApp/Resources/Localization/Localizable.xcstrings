@@ -4359,6 +4359,28 @@
         }
       }
     },
+    "Bridgeplay couldn’t read Steam’s bundle to check it. The log names the file." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay non è riuscito a leggere il bundle di Steam per controllarlo. Il log indica il file."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay не смог прочитать пакет Steam для проверки. Файл указан в журнале."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay 无法读取 Steam 应用程序包以进行检查。日志中列出了该文件。"
+          }
+        }
+      }
+    },
     "Bridgeplay does not run %@ with Winetricks." : {
       "localizations" : {
         "it" : {

@@ -697,6 +697,216 @@ struct SteamInstallerTests {
         #expect(FileManager.default.fileExists(atPath: fixture.app.appending(path: "Contents/first-change").path))
     }
 
+    // A small bundle for the publish checks: no download and no signing, so only the
+    // exchange and its fingerprints are under test.
+    private func plainBundle(in work: URL) throws -> URL {
+        let app = work.appending(path: "Steam.app")
+        let macos = app.appending(path: "Contents/MacOS")
+        try FileManager.default.createDirectory(at: macos, withIntermediateDirectories: true)
+        try Data("binary".utf8).write(to: macos.appending(path: "steam_osx"))
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: macos.appending(path: "steam_osx").path)
+        try Data("<plist/>".utf8).write(to: app.appending(path: "Contents/Info.plist"))
+        try Data("script".utf8).write(to: app.appending(path: "Contents/MacOS/helper.sh"))
+        try FileManager.default.createSymbolicLink(atPath: app.appending(path: "Contents/Current").path, withDestinationPath: "MacOS")
+        return app
+    }
+
+    private func setAttribute(_ name: String, _ value: String = "x", on url: URL) {
+        let bytes = Array(value.utf8)
+        #expect(setxattr(url.path, name, bytes, bytes.count, 0, XATTR_NOFOLLOW) == 0, "setxattr \(name)")
+    }
+
+    private func setFlags(_ flags: UInt32, on url: URL) {
+        var info = stat()
+        #expect(lstat(url.path, &info) == 0)
+        #expect(lchflags(url.path, info.st_flags | flags) == 0)
+    }
+
+    private func flags(of url: URL) -> UInt32 {
+        var info = stat()
+        return lstat(url.path, &info) == 0 ? info.st_flags : 0
+    }
+
+    // Publishes the bundle with a marker written into the copy; `prepared` says whether it got that far.
+    private func publishPlain(
+        _ app: URL, keepIn: URL, steamClosed: () -> Bool = { true }, check: (URL) throws -> Void = { _ in }
+    ) throws {
+        try BundlePublisher.publish(app, steamClosed: steamClosed, keepIn: keepIn, check: check) { candidate in
+            try Data("signed".utf8).write(to: candidate.appending(path: "Contents/bridgeplay-publish-test"))
+        }
+    }
+
+    private func keptCopies(beside app: URL) throws -> [String] {
+        try FileManager.default.contentsOfDirectory(atPath: app.deletingLastPathComponent().path).filter { $0.contains("-kept-") }
+    }
+
+    @Test("The fingerprint ignores what macOS changes on its own and sees the payload")
+    func fingerprintIsThePayload() throws {
+        let work = try scratchDirectory("fingerprint")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = try plainBundle(in: work)
+        let executable = app.appending(path: "Contents/MacOS/steam_osx")
+        let before = try BundlePublisher.fingerprint(app)
+
+        setFlags(UInt32(UF_TRACKED), on: app)
+        setFlags(UInt32(UF_TRACKED), on: executable)
+        for name in ["com.apple.macl", "com.apple.quarantine", "com.apple.lastuseddate#PS",
+                     "com.apple.metadata:kMDItemWhereFroms", "com.apple.provenance"] {
+            setAttribute(name, on: app)
+            setAttribute(name, on: executable)
+        }
+        #expect(chmod(executable.path, 0o4755) == 0)
+        #expect(try BundlePublisher.fingerprint(app) == before)
+
+        #expect(chmod(executable.path, 0o4700) == 0)
+        #expect(try BundlePublisher.fingerprint(app) != before, "a permission change")
+        #expect(chmod(executable.path, 0o755) == 0)
+        #expect(try BundlePublisher.fingerprint(app) == before)
+
+        // A script's signature lives in its extended attributes, so it is payload.
+        setAttribute("com.apple.cs.CodeSignature", "signature", on: app.appending(path: "Contents/MacOS/helper.sh"))
+        #expect(try BundlePublisher.fingerprint(app) != before, "a code signature attribute")
+
+        // Two spellings of the same name are equal as Swift strings but are different targets.
+        let link = app.appending(path: "Contents/Accented").path
+        // symlink(2) keeps the bytes; FileManager would normalize both to one spelling.
+        #expect(symlink("caf\u{E9}", link) == 0)
+        let composed = try BundlePublisher.fingerprint(app)
+        try FileManager.default.removeItem(atPath: link)
+        #expect(symlink("cafe\u{301}", link) == 0)
+        #expect(try BundlePublisher.fingerprint(app) != composed, "a link retargeted to another spelling")
+
+        // The same for a file renamed to another spelling of its name.
+        let nfc = app.appending(path: "Contents").path + "/caf\u{E9}.txt"
+        let fd = open(nfc, O_CREAT | O_WRONLY | O_EXCL, 0o644)
+        #expect(fd >= 0)
+        close(fd)
+        let renamedFrom = try BundlePublisher.fingerprint(app)
+        #expect(rename(nfc, app.appending(path: "Contents").path + "/cafe\u{301}.txt") == 0)
+        #expect(try BundlePublisher.fingerprint(app) != renamedFrom, "a file renamed to another spelling")
+    }
+
+    @Test("A copy that loses UF_TRACKED, setuid or com.apple.macl still publishes")
+    func cloneLosingSystemMetadataPublishes() throws {
+        let work = try scratchDirectory("publish")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = try plainBundle(in: work)
+        let executable = app.appending(path: "Contents/MacOS/steam_osx")
+        // What macOS leaves on an app in /Applications.
+        setFlags(UInt32(UF_TRACKED), on: app)
+        setFlags(UInt32(UF_TRACKED), on: executable)
+        setAttribute("com.apple.macl", on: app)
+        #expect(chmod(executable.path, 0o4755) == 0)
+
+        try publishPlain(app, keepIn: work.appending(path: "support"), check: { candidate in
+            // clonefileat drops the flag and setuid by itself; macl goes on one file and off another.
+            #expect(flags(of: candidate) & UInt32(UF_TRACKED) == 0, "the clone kept UF_TRACKED, so this test proves less")
+            #expect(removexattr(candidate.path, "com.apple.macl", XATTR_NOFOLLOW) == 0)
+            setAttribute("com.apple.macl", on: candidate.appending(path: "Contents/Info.plist"))
+        })
+
+        #expect(FileManager.default.fileExists(atPath: app.appending(path: "Contents/bridgeplay-publish-test").path))
+        #expect(try keptCopies(beside: app).isEmpty)
+    }
+
+    @Test("Metadata macOS changes on Steam during the exchange doesn't send Steam back")
+    func systemMetadataAroundTheExchangePublishes() throws {
+        let work = try scratchDirectory("publish")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = try plainBundle(in: work)
+        setFlags(UInt32(UF_TRACKED), on: app)
+        var checks = 0
+        try publishPlain(app, keepIn: work.appending(path: "support"), steamClosed: {
+            checks += 1
+            // After the last look before the exchange, so only the one after it sees these.
+            if checks == 2 {
+                #expect(lchflags(app.path, 0) == 0)
+                setAttribute("com.apple.macl", on: app)
+                setAttribute("com.apple.quarantine", on: app.appending(path: "Contents/Info.plist"))
+                setAttribute("com.apple.metadata:kMDItemLastUsedDate", on: app.appending(path: "Contents/MacOS/steam_osx"))
+            }
+            return true
+        })
+        #expect(FileManager.default.fileExists(atPath: app.appending(path: "Contents/bridgeplay-publish-test").path))
+        #expect(try keptCopies(beside: app).isEmpty)
+    }
+
+    @Test("A change to Steam's payload during the exchange still sends Steam back",
+          arguments: ["content", "added", "removed", "link", "permission", "signature attribute"])
+    func payloadChangeAroundTheExchangeIsRefused(change: String) throws {
+        let work = try scratchDirectory("publish")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = try plainBundle(in: work)
+        let contents = app.appending(path: "Contents")
+        var checks = 0
+        #expect(throws: StepFailure.self) {
+            try publishPlain(app, keepIn: work.appending(path: "support"), steamClosed: {
+                checks += 1
+                guard checks == 2 else { return true }
+                switch change {
+                case "content": try? Data("<plist>new</plist>".utf8).write(to: contents.appending(path: "Info.plist"))
+                case "added": try? Data("new".utf8).write(to: contents.appending(path: "added"))
+                case "removed": try? FileManager.default.removeItem(at: contents.appending(path: "MacOS/helper.sh"))
+                case "link":
+                    try? FileManager.default.removeItem(at: contents.appending(path: "Current"))
+                    try? FileManager.default.createSymbolicLink(atPath: contents.appending(path: "Current").path, withDestinationPath: "Resources")
+                case "permission": _ = chmod(contents.appending(path: "MacOS/steam_osx").path, 0o700)
+                default: setAttribute("com.apple.cs.CodeSignature", "signature", on: contents.appending(path: "MacOS/helper.sh"))
+                }
+                return true
+            })
+        }
+        #expect(!FileManager.default.fileExists(atPath: contents.appending(path: "bridgeplay-publish-test").path))
+        #expect(try keptCopies(beside: app).count == 1)
+        // The changed Steam is the one live again, not a copy from before the change.
+        switch change {
+        case "content": #expect(try String(contentsOf: contents.appending(path: "Info.plist"), encoding: .utf8) == "<plist>new</plist>")
+        case "added": #expect(FileManager.default.fileExists(atPath: contents.appending(path: "added").path))
+        case "removed": #expect(!FileManager.default.fileExists(atPath: contents.appending(path: "MacOS/helper.sh").path))
+        case "link": #expect(try FileManager.default.destinationOfSymbolicLink(atPath: contents.appending(path: "Current").path) == "Resources")
+        case "permission":
+            let mode = try FileManager.default.attributesOfItem(atPath: contents.appending(path: "MacOS/steam_osx").path)[.posixPermissions] as? Int
+            #expect(mode == 0o700)
+        default: #expect(getxattr(contents.appending(path: "MacOS/helper.sh").path, "com.apple.cs.CodeSignature", nil, 0, 0, XATTR_NOFOLLOW) > 0)
+        }
+    }
+
+    @Test("A Steam that can't be read fails as unreadable, not as changed")
+    func unreadableSteamIsItsOwnFailure() throws {
+        let work = try scratchDirectory("publish")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = try plainBundle(in: work)
+        #expect(chmod(app.appending(path: "Contents/Info.plist").path, 0) == 0)
+        #expect(throws: BundlePublisher.Unreadable.self) {
+            try BundlePublisher.publish(app, steamClosed: { true }, keepIn: work.appending(path: "support")) { _ in
+                Issue.record("prepared a copy of a Steam that couldn't be read")
+            }
+        }
+        #expect(try keptCopies(beside: app).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: work.appending(path: BundlePublisher.stagingName(for: "Steam.app")).path))
+    }
+
+    @Test("A Steam that can't be read after the exchange goes back and fails as unreadable")
+    func unreadableAfterTheExchangeGoesBack() throws {
+        let work = try scratchDirectory("publish")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = try plainBundle(in: work)
+        var checks = 0
+        #expect(throws: BundlePublisher.Unreadable.self) {
+            try publishPlain(app, keepIn: work.appending(path: "support"), steamClosed: {
+                checks += 1
+                if checks == 2 { _ = chmod(app.appending(path: "Contents/Info.plist").path, 0) }
+                return true
+            })
+        }
+        #expect(!FileManager.default.fileExists(atPath: app.appending(path: "Contents/bridgeplay-publish-test").path))
+        #expect(try keptCopies(beside: app).count == 1)
+        // What went back is the Steam that couldn't be read, still as it was.
+        var info = stat()
+        #expect(lstat(app.appending(path: "Contents/Info.plist").path, &info) == 0)
+        #expect(info.st_mode & 0o777 == 0)
+    }
+
     @Test("A group change made while the copy is signed sends Steam back as it was")
     func groupChangePreventsPublishing() async throws {
         let work = try scratchDirectory("install")
