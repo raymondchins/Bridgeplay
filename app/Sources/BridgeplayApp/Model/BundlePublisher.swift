@@ -181,7 +181,7 @@ enum BundlePublisher {
 
         // Steam as it is, owners included; the clone has this account's, so it is compared
         // without them.
-        let before = try fingerprints(liveUnit)
+        let before = try read(liveUnit)
         if clonefileat(parent, name, stage, name, UInt32(CLONE_NOFOLLOW | CLONE_ACL)) != 0 {
             let cloneError = errno
             guard cloneError == ENOTSUP || cloneError == EXDEV else {
@@ -196,18 +196,21 @@ enum BundlePublisher {
         let stagedFolder = publishBundle ? dup(stage) : try openFolder(name, in: stage, name: candidate.path)
         defer { close(stagedFolder) }
         let stagedUnit = publishBundle ? candidate : candidate.appending(path: "Contents")
-        guard try fingerprints(stagedUnit).content == before.content else { throw changed }
+        guard same(before.content, try read(stagedUnit).content, "the copy of \(liveUnit.path)") else { throw changed }
         let original = before.owned
 
         // Checks of Steam's own files (its insert, for one) belong here, on the clone: the
         // exchange only goes ahead if Steam still matches it.
         try prepare(candidate)
-        let journal = Journal(original: original, candidate: try fingerprint(stagedUnit))
+        let journal = Journal(original: original, candidate: try read(stagedUnit).owned)
         try atomicReplace(work.appending(path: journalName), with: JSONEncoder().encode(journal), step: SteamInstaller.step)
         // An update that finished while the copy was signed is caught before it is displaced.
-        guard try fingerprint(liveUnit) == original else { throw changed }
+        guard same(original, try read(liveUnit).owned, "\(liveUnit.path) before the exchange") else { throw changed }
         guard steamClosed() else { throw SteamInstaller.ClientStarted() }
-        guard liveIsSteam() else { throw changed }
+        guard liveIsSteam() else {
+            AppLog.note("install: \(app.path) is no longer the bundle that was copied")
+            throw changed
+        }
 
         func exchange() -> Int32? {
             renameatx_np(stagedFolder, liveName, liveFolder, liveName, UInt32(RENAME_SWAP)) == 0 ? nil : errno
@@ -218,20 +221,72 @@ enum BundlePublisher {
         }
         // stagedUnit now holds what was live. Anything other than Steam as first read means it
         // changed after it was copied: that version goes back, and nothing staged is deleted,
-        // since what a second exchange brings out may have changed too.
-        let displaced = try? fingerprint(stagedUnit)
-        guard displaced != original || !liveIsSteam() else { return }
-        keep = true
-        // A Steam started meanwhile runs from the signed bundle; swapping under it is worse.
-        guard steamClosed() else {
-            AppLog.note("install: Steam changed while it was being prepared and has started since, so the signed copy stays")
-            throw changed
+        // since what a second exchange brings out may have changed too. One that can't be read
+        // can't be vouched for either, so it goes back the same way.
+        func putBack(_ error: Error) throws -> Never {
+            keep = true
+            // A Steam started meanwhile runs from the signed bundle; swapping under it is worse.
+            guard steamClosed() else {
+                AppLog.note("install: Steam changed or couldn't be checked, and has started since, so the signed copy stays")
+                throw error
+            }
+            if let failure = exchange() {
+                AppLog.note("install: putting the earlier Steam back failed (\(String(cString: strerror(failure))))")
+                let cause = (error as? Unreadable)?.failure ?? error
+                throw SteamInstaller.revertFailed(cause, WriteRefused(path: app.path, errno: failure))
+            }
+            throw error
         }
-        if let failure = exchange() {
-            AppLog.note("install: putting the changed Steam back failed (\(String(cString: strerror(failure))))")
-            throw SteamInstaller.revertFailed(changed, WriteRefused(path: app.path, errno: failure))
+        let displaced: [String: String]
+        do { displaced = try read(stagedUnit).owned } catch { try putBack(error) }
+        guard same(original, displaced, "\(liveUnit.path) taken out by the exchange") else { try putBack(changed) }
+        guard liveIsSteam() else {
+            AppLog.note("install: \(app.path) is no longer the bundle that was copied")
+            try putBack(changed)
         }
-        throw changed
+    }
+
+    // Steam's bundle, or a part of it, that couldn't be read for the check. It is not a Steam
+    // that changed: the log names the path and the reason.
+    struct Unreadable: LocalizedError {
+        let path: String
+        let reason: String
+
+        init(path: String, reason: String) {
+            self.path = path
+            self.reason = reason
+        }
+
+        init(path: String, errno code: Int32) {
+            self.init(path: path, reason: String(cString: strerror(code)))
+        }
+
+        var failure: StepFailure {
+            StepFailure(step: SteamInstaller.step,
+                        detail: String(localized: "Bridgeplay couldn’t read Steam’s bundle to check it, so Steam was left as it was."))
+        }
+
+        var errorDescription: String? { failure.errorDescription }
+    }
+
+    // A fingerprint for publish: a read error is logged where it happened.
+    private static func read(_ unit: URL) throws -> (owned: [String: String], content: [String: String]) {
+        do {
+            return try fingerprints(unit)
+        } catch let error as Unreadable {
+            AppLog.note("install: could not read \(error.path) to check Steam: \(error.reason)")
+            throw error
+        }
+    }
+
+    // Whether two fingerprints match; if not, the log says where they first differ.
+    static func same(_ expected: [String: String], _ found: [String: String], _ what: String) -> Bool {
+        guard expected != found else { return true }
+        let differing = Set(expected.keys).union(found.keys).sorted().filter { expected[$0] != found[$0] }
+        let path = differing[0]
+        AppLog.note("install: \(what) differs at \(path) (\(differing.count) entries in all): "
+            + "was \(expected[path] ?? "absent"), now \(found[path] ?? "absent")")
+        return false
     }
 
     private static func openFolder(_ path: String, in folder: Int32, name: String) throws -> Int32 {
@@ -252,67 +307,90 @@ enum BundlePublisher {
         return first.st_dev == second.st_dev
     }
 
-    // Each entry by relative path: its type and content (a file's digest, a link's target),
-    // mode, flags, ACL, extended attributes and owner. Times are left out.
+    // What a bundle is made of, by relative path: each entry's type, its content (a file's
+    // digest, a link's target), its permission bits and the extended attributes that belong
+    // to the signed payload. Only that, because macOS changes the rest on its own while Steam
+    // is cloned and exchanged, and a check that sees those changes refuses every update:
+    // - st_flags: clonefileat drops UF_TRACKED, which macOS sets on apps in /Applications,
+    //   and the exchange can carry it across. No flag is part of what codesign seals.
+    // - setuid, setgid and sticky bits: clonefileat clears setuid and setgid on the copy.
+    //   Steam ships none, and signing doesn't need them.
+    // - ACLs: they say who may open a file, not what is in it; codesign ignores them, and a
+    //   copy made by another account or by the copyItem fallback needn't keep them.
+    // - Times are left out too.
+    // A changed, added or removed file, a changed link target or permission still shows.
     static func fingerprint(_ root: URL) throws -> [String: String] {
         try fingerprints(root).owned
     }
 
-    // `owned` adds each entry's owner and group to `content`.
+    // `owned` adds each entry's owner and group to `content`. Anything that can't be read
+    // throws Unreadable, never a partial fingerprint.
     static func fingerprints(_ root: URL) throws -> (owned: [String: String], content: [String: String]) {
-        let files = FileManager.default
-        guard let entries = files.enumerator(atPath: root.path) else { throw SteamInstaller.ClientStarted() }
         var content: [String: String] = [:], owned: [String: String] = [:]
-        func add(_ path: String, _ value: String, _ full: String) throws {
+        func add(_ path: String) throws {
+            let full = path == "." ? root.path : root.path + "/" + path
             var info = stat()
-            guard lstat(full, &info) == 0 else { throw SteamInstaller.ClientStarted() }
-            content[path] = value
-            owned[path] = value + " o\(info.st_uid):\(info.st_gid)"
-        }
-        try add(".", try metadata(root.path), root.path)
-        for case let path as String in entries {
-            let url = root.appending(path: path)
-            let attributes = try files.attributesOfItem(atPath: url.path)
+            guard lstat(full, &info) == 0 else { throw Unreadable(path: full, errno: errno) }
             let value: String
-            switch attributes[.type] as? FileAttributeType {
-            case .typeRegular: value = try Digest.sha256(of: url)
-            case .typeSymbolicLink: value = try "@" + files.destinationOfSymbolicLink(atPath: url.path)
-            case .typeDirectory: value = "/"
-            default: throw SteamInstaller.ClientStarted()
+            var children: [String] = []
+            switch info.st_mode & S_IFMT {
+            case S_IFREG:
+                do { value = try Digest.sha256(of: URL(filePath: full)) } catch {
+                    throw Unreadable(path: full, reason: error.localizedDescription)
+                }
+            case S_IFLNK:
+                var target = [CChar](repeating: 0, count: Int(PATH_MAX) + 1)
+                let length = readlink(full, &target, Int(PATH_MAX))
+                guard length >= 0 else { throw Unreadable(path: full, errno: errno) }
+                value = "@" + String(decoding: target[..<length].map { UInt8(bitPattern: $0) }, as: UTF8.self)
+            case S_IFDIR:
+                value = "/"
+                // FileManager's path enumerator skips a folder it can't open without saying so.
+                do { children = try FileManager.default.contentsOfDirectory(atPath: full) } catch {
+                    throw Unreadable(path: full, reason: error.localizedDescription)
+                }
+            default:
+                throw Unreadable(path: full, reason: "not a file, folder or link")
             }
-            try add(path, value + " " + (try metadata(url.path)), url.path)
+            let entry = value + " " + String(info.st_mode & 0o777, radix: 8) + (try payloadAttributes(full))
+            content[path] = entry
+            owned[path] = entry + " o\(info.st_uid):\(info.st_gid)"
+            for child in children.sorted() { try add(path == "." ? child : path + "/" + child) }
         }
+        try add(".")
         return (owned, content)
     }
 
-    // The system tags new files with com.apple.provenance, so a clone may carry one Steam lacks.
-    private static let ignoredAttributes: Set<String> = ["com.apple.provenance"]
+    // The extended attributes that are part of the payload:
+    // - com.apple.cs.*: codesign keeps the signature of a file that isn't Mach-O here, so a
+    //   change to it is a change to what Steam's signature covers.
+    // - com.apple.ResourceFork: file data; codesign refuses a bundle that has one.
+    // Every other one is written by macOS itself, around a copy or an exchange or just because
+    // Steam was opened: com.apple.macl, com.apple.quarantine, com.apple.FinderInfo,
+    // com.apple.lastuseddate#PS, com.apple.metadata:*, com.apple.provenance and the like.
+    private static func isPayloadAttribute(_ name: String) -> Bool {
+        name.hasPrefix("com.apple.cs.") || name == "com.apple.ResourceFork"
+    }
 
-    private static func metadata(_ path: String) throws -> String {
-        var info = stat()
-        guard lstat(path, &info) == 0 else { throw SteamInstaller.ClientStarted() }
-        var parts = [String(info.st_mode & 0o7777, radix: 8), String(info.st_flags, radix: 16)]
-        if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
-            if let text = acl_to_text(acl, nil) {
-                parts.append(String(cString: text).replacingOccurrences(of: "\n", with: ";"))
-                acl_free(UnsafeMutableRawPointer(text))
-            }
-            acl_free(UnsafeMutableRawPointer(acl))
-        }
+    private static func payloadAttributes(_ path: String) throws -> String {
         let size = listxattr(path, nil, 0, XATTR_NOFOLLOW)
-        if size > 0 {
-            var names = [CChar](repeating: 0, count: size)
-            let read = listxattr(path, &names, size, XATTR_NOFOLLOW)
-            if read > 0 {
-                let list = names[..<read].split(separator: 0).map { String(cString: Array($0) + [0]) }
-                for name in list.sorted() where !ignoredAttributes.contains(name) {
-                    let length = getxattr(path, name, nil, 0, 0, XATTR_NOFOLLOW)
-                    var value = [UInt8](repeating: 0, count: max(length, 0))
-                    if length > 0 { _ = getxattr(path, name, &value, length, 0, XATTR_NOFOLLOW) }
-                    parts.append(name + "=" + Digest.sha256(of: Data(value)))
-                }
+        guard size >= 0 else { throw Unreadable(path: path, errno: errno) }
+        guard size > 0 else { return "" }
+        var names = [CChar](repeating: 0, count: size)
+        let read = listxattr(path, &names, size, XATTR_NOFOLLOW)
+        guard read >= 0 else { throw Unreadable(path: path, errno: errno) }
+        let list = names[..<read].split(separator: 0).map { String(decoding: $0.map { UInt8(bitPattern: $0) }, as: UTF8.self) }
+        var parts = ""
+        for name in list.sorted() where isPayloadAttribute(name) {
+            let length = getxattr(path, name, nil, 0, 0, XATTR_NOFOLLOW)
+            guard length >= 0 else { throw Unreadable(path: path, reason: "\(name): \(String(cString: strerror(errno)))") }
+            var value = [UInt8](repeating: 0, count: length)
+            if length > 0 {
+                let got = getxattr(path, name, &value, length, 0, XATTR_NOFOLLOW)
+                guard got == length else { throw Unreadable(path: path, reason: "\(name) changed size while it was read") }
             }
+            parts += " " + name + "=" + Digest.sha256(of: Data(value))
         }
-        return parts.joined(separator: " ")
+        return parts
     }
 }
