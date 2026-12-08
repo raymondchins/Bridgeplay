@@ -920,6 +920,69 @@ struct SteamInstallerTests {
         #expect(!left.contains { $0.hasPrefix(".bridgeplay-signing") })
     }
 
+    @Test("UF_TRACKED on Steam does not look like a mid-publish change")
+    func trackedFlagDoesNotPreventPublishing() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        #expect(chflags(fixture.app.path, UInt32(UF_TRACKED)) == 0)
+        #expect(chflags(fixture.plist.path, UInt32(UF_TRACKED)) == 0)
+        let marker = "Contents/Resources/bridgeplay-publish-test"
+        try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { candidate in
+            try Data("new".utf8).write(to: candidate.appending(path: marker))
+        }
+        #expect(try String(contentsOf: fixture.app.appending(path: marker), encoding: .utf8) == "new")
+        let left = try FileManager.default.contentsOfDirectory(atPath: fixture.app.deletingLastPathComponent().path)
+        #expect(!left.contains { $0.hasPrefix(".bridgeplay-signing") })
+    }
+
+    @Test("com.apple.macl changes during the swap do not roll back publishing")
+    func maclChangeDoesNotPreventPublishing() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let macl = [UInt8](repeating: 0x11, count: 72)
+        #expect(setxattr(fixture.app.path, "com.apple.macl", macl, macl.count, 0, XATTR_NOFOLLOW) == 0)
+        let marker = "Contents/Resources/bridgeplay-publish-test"
+        try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { candidate in
+            try Data("new".utf8).write(to: candidate.appending(path: marker))
+            let updated = [UInt8](repeating: 0x22, count: 72)
+            #expect(setxattr(fixture.app.path, "com.apple.macl", updated, updated.count, 0, XATTR_NOFOLLOW) == 0)
+        }
+        #expect(try String(contentsOf: fixture.app.appending(path: marker), encoding: .utf8) == "new")
+        let left = try FileManager.default.contentsOfDirectory(atPath: fixture.app.deletingLastPathComponent().path)
+        #expect(!left.contains { $0.hasPrefix(".bridgeplay-signing") })
+    }
+
+    @Test("A quarantine xattr change while the copy is signed still prevents publishing")
+    func quarantineChangePreventsPublishing() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let quarantine = Array("0081;65000000;Safari;".utf8)
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { candidate in
+                try Data("new".utf8).write(to: candidate.appending(path: "Contents/Resources/bridgeplay-publish-test"))
+                #expect(setxattr(fixture.app.path, "com.apple.quarantine", quarantine, quarantine.count, 0, XATTR_NOFOLLOW) == 0)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: fixture.app.appending(path: "Contents/Resources/bridgeplay-publish-test").path))
+    }
+
+    @Test("A hidden flag change while the copy is signed still prevents publishing")
+    func hiddenFlagChangePreventsPublishing() async throws {
+        let work = try scratchDirectory("install")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        #expect(throws: StepFailure.self) {
+            try SteamInstaller.replaceWithSignedBundle(fixture.app, steamClosed: { true }) { candidate in
+                try Data("new".utf8).write(to: candidate.appending(path: "Contents/Resources/bridgeplay-publish-test"))
+                #expect(chflags(fixture.app.path, UInt32(UF_HIDDEN)) == 0)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: fixture.app.appending(path: "Contents/Resources/bridgeplay-publish-test").path))
+    }
+
     @Test("A revert that also failed names the install step once")
     func revertFailureSaysTheStepOnce() {
         let signing = StepFailure(step: SteamInstaller.step, detail: "x could not be signed.", retryable: true)

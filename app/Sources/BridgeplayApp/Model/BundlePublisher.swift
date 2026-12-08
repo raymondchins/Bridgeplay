@@ -196,7 +196,11 @@ enum BundlePublisher {
         let stagedFolder = publishBundle ? dup(stage) : try openFolder(name, in: stage, name: candidate.path)
         defer { close(stagedFolder) }
         let stagedUnit = publishBundle ? candidate : candidate.appending(path: "Contents")
-        guard try fingerprints(stagedUnit).content == before.content else { throw changed }
+        let stagedContent = try fingerprints(stagedUnit).content
+        guard stagedContent == before.content else {
+            logMismatch("clone", expected: before.content, actual: stagedContent)
+            throw changed
+        }
         let original = before.owned
 
         // Checks of Steam's own files (its insert, for one) belong here, on the clone: the
@@ -205,9 +209,16 @@ enum BundlePublisher {
         let journal = Journal(original: original, candidate: try fingerprint(stagedUnit))
         try atomicReplace(work.appending(path: journalName), with: JSONEncoder().encode(journal), step: SteamInstaller.step)
         // An update that finished while the copy was signed is caught before it is displaced.
-        guard try fingerprint(liveUnit) == original else { throw changed }
+        let liveBeforeSwap = try fingerprint(liveUnit)
+        guard liveBeforeSwap == original else {
+            logMismatch("before swap", expected: original, actual: liveBeforeSwap)
+            throw changed
+        }
         guard steamClosed() else { throw SteamInstaller.ClientStarted() }
-        guard liveIsSteam() else { throw changed }
+        guard liveIsSteam() else {
+            AppLog.note("install: Steam bundle was replaced before swap")
+            throw changed
+        }
 
         func exchange() -> Int32? {
             renameatx_np(stagedFolder, liveName, liveFolder, liveName, UInt32(RENAME_SWAP)) == 0 ? nil : errno
@@ -220,7 +231,13 @@ enum BundlePublisher {
         // changed after it was copied: that version goes back, and nothing staged is deleted,
         // since what a second exchange brings out may have changed too.
         let displaced = try? fingerprint(stagedUnit)
-        guard displaced != original || !liveIsSteam() else { return }
+        let stillSteam = liveIsSteam()
+        guard displaced != original || !stillSteam else { return }
+        if displaced != original {
+            logMismatch("after swap", expected: original, actual: displaced)
+        } else {
+            AppLog.note("install: Steam bundle was replaced during swap")
+        }
         keep = true
         // A Steam started meanwhile runs from the signed bundle; swapping under it is worse.
         guard steamClosed() else {
@@ -285,13 +302,34 @@ enum BundlePublisher {
         return (owned, content)
     }
 
-    // The system tags new files with com.apple.provenance, so a clone may carry one Steam lacks.
-    private static let ignoredAttributes: Set<String> = ["com.apple.provenance"]
+    // The system tags new files with com.apple.provenance and updates com.apple.macl on
+    // clones and atomic exchanges, so either may differ without Steam having changed.
+    private static let ignoredAttributes: Set<String> = [
+        "com.apple.provenance",
+        "com.apple.macl",
+    ]
+
+    // APFS tracks bookmarks and Dock/Finder aliases per inode with UF_TRACKED, which
+    // clonefileat clears on the clone.
+    private static let ignoredFlags: UInt32 = UInt32(UF_TRACKED)
+
+    private static func logMismatch(_ phase: String, expected: [String: String], actual: [String: String]?) {
+        guard let actual else {
+            AppLog.note("install: bundle fingerprint unreadable (\(phase))")
+            return
+        }
+        for key in Set(expected.keys).union(actual.keys).sorted() {
+            if expected[key] != actual[key] {
+                AppLog.note("install: bundle mismatch (\(phase)) at \(key): expected=\(expected[key] ?? "missing") actual=\(actual[key] ?? "missing")")
+                return
+            }
+        }
+    }
 
     private static func metadata(_ path: String) throws -> String {
         var info = stat()
         guard lstat(path, &info) == 0 else { throw SteamInstaller.ClientStarted() }
-        var parts = [String(info.st_mode & 0o7777, radix: 8), String(info.st_flags, radix: 16)]
+        var parts = [String(info.st_mode & 0o7777, radix: 8), String(info.st_flags & ~ignoredFlags, radix: 16)]
         if let acl = acl_get_link_np(path, ACL_TYPE_EXTENDED) {
             if let text = acl_to_text(acl, nil) {
                 parts.append(String(cString: text).replacingOccurrences(of: "\n", with: ";"))
