@@ -298,6 +298,12 @@ def apply(path, record, owner):
             saved = backup(path, before, live)
             staged = write_beside(path, after, live)
         written = None
+
+        def ours():
+            # Our staged file, unchanged: anything else may be Steam's newer copy, so it stays.
+            with open(staged, "rb") as f:
+                return os.fstat(f.fileno()).st_ino == written and f.read() == after
+
         try:
             if steam_running(owner):
                 os.unlink(staged)
@@ -316,8 +322,8 @@ def apply(path, record, owner):
                 with open(staged, "rb") as gone:
                     kept = os.fstat(gone.fileno()).st_ino == read.st_ino and gone.read() == before
                 if not kept:
-                    if not swap(staged, path) or os.stat(staged).st_ino != written:
-                        raise ValueError(f"The config kept changing during the edit. The copy it replaced is at {staged}.")
+                    if not swap(staged, path) or not ours():
+                        raise ValueError(f"The config kept changing during the edit. The other copy is at {staged}.")
                     os.unlink(staged)
                     os.unlink(saved)
                     continue
@@ -328,7 +334,7 @@ def apply(path, record, owner):
                 os.rename(staged, path)
         except BaseException:
             # After a swap, staged may hold Steam's copy: only our own file is removed.
-            if os.path.lexists(staged) and written in (None, os.stat(staged).st_ino):
+            if os.path.lexists(staged) and (written is None or ours()):
                 os.unlink(staged)
             raise
         fsync_folder(os.path.dirname(path))

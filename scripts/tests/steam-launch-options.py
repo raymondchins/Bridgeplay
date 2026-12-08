@@ -205,7 +205,42 @@ class LaunchOptionsTests(unittest.TestCase):
         self.assertIn(newer, [b.read_bytes() for b in self.backups()])
         self.assertEqual(self.strays(), [])
 
+    def swaps(self):
+        a, b = self.folder / "swap-a", self.folder / "swap-b"
+        a.write_bytes(b"a")
+        b.write_bytes(b"b")
+        try:
+            return helper.swap(str(a), str(b))
+        finally:
+            a.unlink()
+            b.unlink()
+
+    def test_steam_writing_during_the_rollback_is_not_deleted(self):
+        if not self.swaps():
+            self.skipTest("no atomic swap on this volume; the rename fallback has no rollback")
+        swap = helper.swap
+        first, second = CONFIG.replace(b"-arg", b"-first"), CONFIG.replace(b"-arg", b"-second")
+        calls = []
+
+        def steam_writes_in_place(a, b):
+            calls.append(1)
+            if len(calls) == 1:
+                self.path.write_bytes(first)  # in place, before the swap
+            result = swap(a, b)
+            if len(calls) == 1:
+                self.path.write_bytes(second)  # into our file, before the rollback
+            return result
+
+        with patch.object(helper, "swap", steam_writes_in_place):
+            code, _, _ = self.apply()
+        self.assertNotEqual(code, 0)
+        kept = [p.read_bytes() for p in self.folder.iterdir() if p.is_file()]
+        self.assertIn(second, kept)
+        self.assertIn(first, kept)
+
     def test_steam_writing_after_the_last_check_before_the_rename_is_kept(self):
+        if not self.swaps():
+            self.skipTest("no atomic swap on this volume; the rename fallback loses this write")
         # #5996: Steam starts, writes and quits after the version check and before the
         # rename, while every process check says it's closed.
         version = helper.version
