@@ -589,32 +589,32 @@ private final class Carry {
         }
     }
 
-    // A relative link that climbs out of pfx resolves from the old pfx's real place, which is
-    // not where the new pfx lands when pfx is itself a link (#5997). Such a link goes absolute,
-    // anchored at that real place: the climb inside pfx is collapsed, the rest is kept as
-    // written so the kernel still follows any link it passes, as it did before.
+    // A relative link that climbs out of a linked folder (pfx itself, or drive_c pointing at
+    // another drive) resolves from that folder's real place, which the new pfx doesn't share
+    // (#5997). Such a link goes absolute, anchored at that real place: the climb above it is
+    // kept as written, so the kernel still follows any link it passes, as it did before.
     private func carried(_ written: String, from directory: URL, to landing: URL) -> String {
-        guard !written.hasPrefix("/"),
-              (try? old.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true,
-              let real = realpath(old.path(percentEncoded: false), nil)
-        else { return written }
-        defer { free(real) }
+        guard !written.hasPrefix("/") else { return written }
         var inside = Array(landing.pathComponents.dropFirst(fresh.pathComponents.count))
         let names = written.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
-        for (index, name) in names.enumerated() {
-            if name == "." { continue }
+        for (index, name) in names.enumerated() where name != "." {
+            let here = inside.reduce(old) { $0.appending(path: $1) }
             if name != ".." {
-                // A link inside pfx could lead anywhere: resolve the rest from its real folder.
-                let here = inside.reduce(old) { $0.appending(path: $1) }.appending(path: name)
-                if (try? here.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true {
-                    return written
-                }
+                // A link inside pfx is carried as well, so the rest resolves as before.
+                if isLink(here.appending(path: name)) { return written }
                 inside.append(name)
-            } else if inside.popLast() == nil {
-                let rest = names[index...].joined(separator: "/")
-                return ([String(cString: real)] + inside + [rest]).joined(separator: "/")
+            } else if !isLink(here) {
+                if inside.popLast() == nil { return written }  // above a real pfx: same place
+            } else {
+                guard let real = realpath(here.path(percentEncoded: false), nil) else { return written }
+                defer { free(real) }
+                return ([String(cString: real)] + names[index...]).joined(separator: "/")
             }
         }
         return written
+    }
+
+    private func isLink(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
     }
 }
