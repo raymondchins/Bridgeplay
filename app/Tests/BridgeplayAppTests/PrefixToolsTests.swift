@@ -1853,6 +1853,32 @@ struct PrefixToolsTests {
         #expect(try fm.destinationOfSymbolicLink(atPath: inner) == "../shared")
     }
 
+    @Test("A link climbing out of another link lands where the kernel would")
+    func rebuildResolvesDotDotAfterLink() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx, to: target)
+        try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        let deep = dir.appending(path: "external/deep")
+        let shared = dir.appending(path: "external/shared")
+        try fm.createDirectory(at: deep, withIntermediateDirectories: true)
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        try fm.createSymbolicLink(at: dir.appending(path: "elsewhere/portal"), withDestinationURL: deep)
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "drive_c/Games").path(percentEncoded: false),
+                                  withDestinationPath: "../../portal/../shared")
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/Games/save.dat"), encoding: .utf8)
+            == "shared save")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/Games/save.dat"), encoding: .utf8)
+            == "shared save")
+    }
+
     @Test("A write to an old save after the rebuild lands in the kept backup")
     func rebuildKeepsLateWriteToParkedSave() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()
