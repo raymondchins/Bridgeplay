@@ -402,6 +402,13 @@ private final class Carry {
     // A folder copied whole keeps its links verbatim, so relative ones that leave the prefix
     // get the same rewrite carryLinks gives them (#5997).
     private func copy(_ source: URL, to landing: URL) throws {
+        // A link copied as the item itself: rewrite it, never walk into what it points at.
+        if let written = try? fm.destinationOfSymbolicLink(atPath: source.path(percentEncoded: false)) {
+            let points = carried(written, from: source.deletingLastPathComponent(),
+                                 to: landing.deletingLastPathComponent())
+            try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false), withDestinationPath: points)
+            return
+        }
         try fm.copyItem(at: source, to: landing)
         guard directoryExists(landing),
               let walk = fm.enumerator(atPath: landing.path(percentEncoded: false))
