@@ -638,19 +638,41 @@ enum PrefixTools {
         }
     }
 
-    static func delete(_ prefix: WinePrefix, trash: Trash = systemTrash) throws {
+    // keepingBackups: the prefix list's Delete leaves the pfx.previous-* backups beside it, so
+    // they stay in Backups and can be restored (#5998). Other callers take the whole folder.
+    static func delete(_ prefix: WinePrefix, keepingBackups: Bool = false, trash: Trash = systemTrash) throws {
         let claim = try claimForDelete(prefix)
         defer { claim.release() }
-        try moveToTrash(prefix.root, trash: trash)
+        for item in try deletable(prefix, keepingBackups: keepingBackups) {
+            try moveToTrash(item, trash: trash)
+        }
     }
 
     // Only after the user chose Delete Permanently for a drive without a Trash.
-    static func deletePermanently(_ prefix: WinePrefix) throws {
+    static func deletePermanently(_ prefix: WinePrefix, keepingBackups: Bool = false) throws {
         let claim = try claimForDelete(prefix)
         defer { claim.release() }
-        try WriteRefused.catching(prefix.root.path(percentEncoded: false)) {
-            try FileManager.default.removeItem(at: prefix.root)
+        for item in try deletable(prefix, keepingBackups: keepingBackups) {
+            try WriteRefused.catching(item.path(percentEncoded: false)) {
+                try FileManager.default.removeItem(at: item)
+            }
         }
+    }
+
+    // The whole game folder, or, when its backups stay, everything in it but them, pfx first
+    // so the prefix leaves the list even if a later item fails.
+    private static func deletable(_ prefix: WinePrefix, keepingBackups: Bool) throws -> [URL] {
+        guard keepingBackups else { return [prefix.root] }
+        let entries = try FileManager.default.contentsOfDirectory(
+            at: prefix.root, includingPropertiesForKeys: nil)
+        // Same rule as the Backups list, so a stray pfx.previous-* file doesn't count.
+        let backups = Set(PrefixStore.backups(of: prefix).map(\.lastPathComponent))
+        guard !backups.isEmpty else { return [prefix.root] }
+        // The claim's lock file stays, so a launch can't take a fresh lock mid-delete.
+        let rest = entries.filter {
+            !backups.contains($0.lastPathComponent) && $0.lastPathComponent != PrefixStore.lockName
+        }
+        return rest.filter { $0.lastPathComponent == "pfx" } + rest.filter { $0.lastPathComponent != "pfx" }
     }
 
     private static func claimForDelete(_ prefix: WinePrefix) throws -> PrefixClaim {
