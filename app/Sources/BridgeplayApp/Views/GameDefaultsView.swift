@@ -616,7 +616,7 @@ private struct DefaultsHero: View {
 }
 
 // A changed setting's way back: a small arrow, quiet until the pointer is on it.
-private struct ResetButton: View {
+struct ResetButton: View {
     // The setting's name, so VoiceOver says which one resets
     let title: String
     let action: () -> Void

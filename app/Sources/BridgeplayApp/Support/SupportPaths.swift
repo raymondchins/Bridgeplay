@@ -86,6 +86,16 @@ enum SupportPaths {
     // Read by the dylib at Steam launch, in np_compat_load_tool_list.
     static var toolList: URL { support.appending(path: "tools") }
 
+    // Epic Games (Legendary) standalone support paths.
+    static var epic: URL { support.appending(path: "epic") }
+    static var epicPrefixes: URL { epic.appending(path: "prefixes") }
+    static var standaloneRun: URL { support.appending(path: "standalone-run.sh") }
+    static var defaultEpicGamesDir: URL { home.appending(path: "Games/Bridgeplay/Epic") }
+
+    static func epicPrefix(forAppName appName: String, root: URL = SupportPaths.epicPrefixes) -> URL {
+        root.appending(path: appName).appending(path: "pfx")
+    }
+
     static func runnerRoot(forBuild build: String, runners: URL = SupportPaths.runners) -> URL {
         runners.appending(path: "crossover-\(build)")
     }
