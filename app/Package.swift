@@ -111,6 +111,7 @@ let package = Package(
                 .copy("Resources/detour2-fex-41303.bin"),
                 .copy("Resources/detour32-fex-41303.bin"),
                 .copy("Resources/detour64-fex-41303.bin"),
+                .copy("Resources/standalone-run.sh"),
             ],
             swiftSettings: [.swiftLanguageMode(.v6)]
         ),
