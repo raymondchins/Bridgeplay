@@ -15,6 +15,7 @@ struct SetupPreviewApp: App {
     @State private var status = SystemStatus()
     @State private var prefixes = PrefixesModel()
     @State private var games = GamesModel()
+    @State private var epic = EpicModel()
     // --pane gameDefaults opens the main window on that page.
     @State private var pane: Pane = {
         let arguments = CommandLine.arguments
@@ -69,6 +70,7 @@ struct SetupPreviewApp: App {
                 .environment(status)
                 .environment(prefixes)
                 .environment(games)
+                .environment(epic)
                 .frame(minWidth: 800, minHeight: 600)
                 // --cycle-panes switches page every 1.5 s, for profiling page changes
                 .task {

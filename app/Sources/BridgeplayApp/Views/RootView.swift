@@ -4,6 +4,7 @@ import BridgeplayUI
 enum Pane: String, CaseIterable, Identifiable, Hashable {
     case status
     case games
+    case epic
     case gameDefaults
     case controllers
     case guide
@@ -19,6 +20,7 @@ enum Pane: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .status: String(localized: "Status")
         case .games: String(localized: "Games")
+        case .epic: String(localized: "Epic Games")
         case .controllers: String(localized: "Controllers")
         case .gameDefaults: String(localized: "Game Defaults")
         case .guide: String(localized: "Guide")
@@ -29,6 +31,7 @@ enum Pane: String, CaseIterable, Identifiable, Hashable {
         switch self {
         case .status: "checklist"
         case .games: "square.grid.2x2"
+        case .epic: "bag"
         case .controllers: "gamecontroller"
         case .gameDefaults: "slider.horizontal.3"
         case .guide: "book"
@@ -139,6 +142,7 @@ struct RootView: View {
                 switch pane {
                 case .status: StatusView(openPane: { pane = $0 })
                 case .games: GamesPane(tab: prefixes.pendingConfirmation == nil ? .installed : .storage)
+                case .epic: EpicView()
                 case .controllers: ControllersView()
                 case .gameDefaults: GameDefaultsView()
                 case .guide: GuideView()
