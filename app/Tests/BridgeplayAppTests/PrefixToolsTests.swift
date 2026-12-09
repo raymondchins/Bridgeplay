@@ -1766,6 +1766,215 @@ struct PrefixToolsTests {
             == "outside save")
     }
 
+    // #5997: from the new pfx, a relative link written for the linked pfx's real place would miss.
+    @Test("A rebuild keeps a relative save link working when pfx is a link", arguments: [false, true])
+    func rebuildKeepsRelativeSaveLink(symlinkRoot: Bool) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        if symlinkRoot {
+            try fm.moveItem(at: prefix.pfx, to: target)
+            try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        }
+        // Six levels up from Roaming is the folder that holds the pfx's real directory.
+        let shared = (symlinkRoot ? target : prefix.pfx).deletingLastPathComponent().appending(path: "shared")
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        let roaming = "drive_c/users/crossover/AppData/Roaming"
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "\(roaming)/rel-saves").path(percentEncoded: false),
+                                  withDestinationPath: "../../../../../../shared")
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "\(roaming)/game-alias").path(percentEncoded: false),
+                                  withDestinationPath: "game")
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "\(roaming)/rel-saves/save.dat"),
+                           encoding: .utf8) == "shared save")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        let live = prefix.pfx.appending(path: "drive_c/users/steamuser/AppData/Roaming")
+        #expect(try String(contentsOf: live.appending(path: "rel-saves/save.dat"), encoding: .utf8)
+            == "shared save")
+        #expect(try fm.destinationOfSymbolicLink(atPath: live.appending(path: "game-alias").path(percentEncoded: false))
+            == "game")
+        if !symlinkRoot {
+            #expect(try fm.destinationOfSymbolicLink(atPath: live.appending(path: "rel-saves").path(percentEncoded: false))
+                == "../../../../../../shared")
+        }
+    }
+
+    @Test("A relative save link inside a folder copied whole still reaches its target")
+    func rebuildKeepsRelativeLinkInCopiedFolder() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx, to: target)
+        try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        let shared = target.deletingLastPathComponent().appending(path: "shared")
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        let game = prefix.pfx.appending(path: "drive_c/ProgramData/LinkGame")
+        try fm.createDirectory(at: game, withIntermediateDirectories: true)
+        try fm.createSymbolicLink(atPath: game.appending(path: "saves").path(percentEncoded: false),
+                                  withDestinationPath: "../../../../shared")
+        #expect(try String(contentsOf: game.appending(path: "saves/save.dat"), encoding: .utf8) == "shared save")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/ProgramData/LinkGame/saves/save.dat"),
+                           encoding: .utf8) == "shared save")
+    }
+
+    @Test("A stray drive_c link is rewritten itself, and links in its target are left alone")
+    func rebuildKeepsStrayDriveLink() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx, to: target)
+        try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        let games = target.deletingLastPathComponent().appending(path: "games")
+        let shared = target.deletingLastPathComponent().appending(path: "shared")
+        try fm.createDirectory(at: games, withIntermediateDirectories: true)
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        let inner = games.appending(path: "saves").path(percentEncoded: false)
+        try fm.createSymbolicLink(atPath: inner, withDestinationPath: "../shared")
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "drive_c/Games").path(percentEncoded: false),
+                                  withDestinationPath: "../../games")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/Games/saves/save.dat"),
+                           encoding: .utf8) == "shared save")
+        #expect(try fm.destinationOfSymbolicLink(atPath: inner) == "../shared")
+    }
+
+    @Test("A save link climbing out of a linked drive_c still reaches its target")
+    func rebuildKeepsLinkOutOfLinkedDrive() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let drive = dir.appending(path: "external/drive_c")
+        try fm.createDirectory(at: drive.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx.appending(path: "drive_c"), to: drive)
+        try fm.createSymbolicLink(at: prefix.pfx.appending(path: "drive_c"), withDestinationURL: drive)
+        let shared = dir.appending(path: "external/shared")
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        let roaming = prefix.pfx.appending(path: "drive_c/users/crossover/AppData/Roaming")
+        try fm.createSymbolicLink(atPath: roaming.appending(path: "rel-saves").path(percentEncoded: false),
+                                  withDestinationPath: "../../../../../shared")
+        #expect(try String(contentsOf: roaming.appending(path: "rel-saves/save.dat"), encoding: .utf8) == "shared save")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        let live = prefix.pfx.appending(path: "drive_c/users/steamuser/AppData/Roaming/rel-saves/save.dat")
+        #expect(try String(contentsOf: live, encoding: .utf8) == "shared save")
+    }
+
+    @Test("A link in a renamed profile is walked by its old folder names")
+    func rebuildWalksRenamedProfileByOldNames() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx, to: target)
+        try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        let deep = dir.appending(path: "external/a/b/c/d/e/f/deep")
+        let shared = dir.appending(path: "external/shared")
+        try fm.createDirectory(at: deep, withIntermediateDirectories: true)
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        let roaming = prefix.pfx.appending(path: "drive_c/users/crossover/AppData/Roaming")
+        try fm.createSymbolicLink(at: roaming.appending(path: "portal"), withDestinationURL: deep)
+        try fm.createSymbolicLink(atPath: roaming.appending(path: "rel-saves").path(percentEncoded: false),
+                                  withDestinationPath: "portal/../../../../../../../shared")
+        #expect(try String(contentsOf: roaming.appending(path: "rel-saves/save.dat"), encoding: .utf8) == "shared save")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        let live = prefix.pfx.appending(path: "drive_c/users/steamuser/AppData/Roaming/rel-saves/save.dat")
+        #expect(try String(contentsOf: live, encoding: .utf8) == "shared save")
+    }
+
+    @Test("An old steamuser link doesn't steer a link carried from crossover")
+    func rebuildIgnoresOldSteamuserLink() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let users = prefix.pfx.appending(path: "drive_c/users")
+        let profile = dir.appending(path: "external/profile")
+        try fm.createDirectory(at: profile, withIntermediateDirectories: true)
+        try? fm.removeItem(at: users.appending(path: "steamuser"))
+        try fm.createSymbolicLink(at: users.appending(path: "steamuser"), withDestinationURL: profile)
+        try fm.createDirectory(at: users.appending(path: "Public/saves"), withIntermediateDirectories: true)
+        try Data("public save".utf8).write(to: users.appending(path: "Public/saves/save.dat"))
+        let roaming = users.appending(path: "crossover/AppData/Roaming")
+        try fm.createSymbolicLink(atPath: roaming.appending(path: "rel-saves").path(percentEncoded: false),
+                                  withDestinationPath: "../../../Public/saves")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        let live = prefix.pfx.appending(path: "drive_c/users/steamuser/AppData/Roaming/rel-saves")
+        #expect(try fm.destinationOfSymbolicLink(atPath: live.path(percentEncoded: false)) == "../../../Public/saves")
+    }
+
+    @Test("A link climbing out through a link back into the prefix keeps its target")
+    func rebuildKeepsLinkThroughPortalIntoPrefix() throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx, to: target)
+        try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        let data = target.appending(path: "drive_c/Data")
+        try fm.createDirectory(at: data.appending(path: "saves"), withIntermediateDirectories: true)
+        try Data("portal save".utf8).write(to: data.appending(path: "saves/save.dat"))
+        try fm.createSymbolicLink(at: dir.appending(path: "elsewhere/portal"), withDestinationURL: data)
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "drive_c/Games").path(percentEncoded: false),
+                                  withDestinationPath: "../../portal/saves")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/Games/save.dat"), encoding: .utf8)
+            == "portal save")
+    }
+
+    @Test("A link climbing out of another link lands where the kernel would", arguments: [false, true])
+    func rebuildResolvesDotDotAfterLink(besidePfx: Bool) throws {
+        let (dir, runner, prefix) = try usedPrefixAndRunner()
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let target = dir.appending(path: "elsewhere/original-prefix")
+        try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try fm.moveItem(at: prefix.pfx, to: target)
+        try fm.createSymbolicLink(at: prefix.pfx, withDestinationURL: target)
+        // besidePfx: the target text also names a real folder beside the new pfx, which must not
+        // stand in for the folder the original link reached.
+        let base = besidePfx ? prefix.pfx.deletingLastPathComponent() : dir.appending(path: "external")
+        let deep = base.appending(path: "deep")
+        let shared = base.appending(path: "shared")
+        try fm.createDirectory(at: deep, withIntermediateDirectories: true)
+        try fm.createDirectory(at: shared, withIntermediateDirectories: true)
+        try Data("shared save".utf8).write(to: shared.appending(path: "save.dat"))
+        try fm.createSymbolicLink(at: dir.appending(path: "elsewhere/portal"), withDestinationURL: deep)
+        try fm.createSymbolicLink(atPath: prefix.pfx.appending(path: "drive_c/Games").path(percentEncoded: false),
+                                  withDestinationPath: "../../portal/../shared")
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/Games/save.dat"), encoding: .utf8)
+            == "shared save")
+
+        try PrefixTools.recreate(prefix, runner: runner)
+
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "drive_c/Games/save.dat"), encoding: .utf8)
+            == "shared save")
+    }
+
     @Test("A write to an old save after the rebuild lands in the kept backup")
     func rebuildKeepsLateWriteToParkedSave() throws {
         let (dir, runner, prefix) = try usedPrefixAndRunner()

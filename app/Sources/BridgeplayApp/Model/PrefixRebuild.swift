@@ -363,7 +363,7 @@ private final class Carry {
                 park(stray, beside: landing)
                 continue
             }
-            attempt(stray) { try fm.copyItem(at: stray, to: landing) }
+            attempt(stray) { try copy(stray, to: landing) }
         }
     }
 
@@ -384,7 +384,7 @@ private final class Carry {
             if isBrokenLink(target) { try? fm.removeItem(at: target) }
             var isDirectory: ObjCBool = false
             if !fm.fileExists(atPath: target.path(percentEncoded: false), isDirectory: &isDirectory) {
-                attempt(entry) { try fm.copyItem(at: entry, to: target) }
+                attempt(entry) { try copy(entry, to: target) }
             } else if escapes(target) || isDirectory.boolValue != directoryExists(entry) {
                 park(entry, beside: target)
             } else if isDirectory.boolValue {
@@ -397,6 +397,36 @@ private final class Carry {
             }
         }
         carryLinks(from: source, to: landing)
+    }
+
+    // A folder copied whole keeps its links verbatim, so relative ones that leave the prefix
+    // get the same rewrite carryLinks gives them (#5997).
+    private func copy(_ source: URL, to landing: URL) throws {
+        // A link copied as the item itself: rewrite it, never walk into what it points at.
+        if let written = try? fm.destinationOfSymbolicLink(atPath: source.path(percentEncoded: false)) {
+            let points = carried(written, from: source.deletingLastPathComponent(),
+                                 to: landing.deletingLastPathComponent())
+            try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false), withDestinationPath: points)
+            return
+        }
+        try fm.copyItem(at: source, to: landing)
+        guard directoryExists(landing),
+              let walk = fm.enumerator(atPath: landing.path(percentEncoded: false))
+        else { return }
+        // Relative paths, so /var and /private/var spellings can't skew the depth.
+        for case let relative as String in walk {
+            guard walk.fileAttributes?[.type] as? FileAttributeType == .typeSymbolicLink else { continue }
+            let link = landing.appending(path: relative)
+            guard let written = try? fm.destinationOfSymbolicLink(atPath: link.path(percentEncoded: false))
+            else { continue }
+            let parent = (relative as NSString).deletingLastPathComponent
+            let from = parent.isEmpty ? source : source.appending(path: parent)
+            let to = parent.isEmpty ? landing : landing.appending(path: parent)
+            let points = carried(written, from: from, to: to)
+            guard points != written else { continue }
+            try fm.removeItem(at: link)
+            try fm.createSymbolicLink(atPath: link.path(percentEncoded: false), withDestinationPath: points)
+        }
     }
 
     private func attempt(_ source: URL, _ work: () throws -> Void) {
@@ -470,7 +500,7 @@ private final class Carry {
             next += 1
         }
         let parked = parent.appending(path: name)
-        attempt(source) { try fm.copyItem(at: source, to: parked) }
+        attempt(source) { try copy(source, to: parked) }
         carried.insert(identity(of: parked))
     }
 
@@ -549,12 +579,57 @@ private final class Carry {
             guard values?.isSymbolicLink == true else { continue }
             let landing = fresh.appending(path: entry.lastPathComponent)
             guard !fm.fileExists(atPath: landing.path(percentEncoded: false)) else { continue }
-            guard let points = try? fm.destinationOfSymbolicLink(
+            guard let written = try? fm.destinationOfSymbolicLink(
                 atPath: entry.path(percentEncoded: false)) else { continue }
+            let points = carried(written, from: old, to: fresh)
             attempt(entry) {
                 try fm.createSymbolicLink(atPath: landing.path(percentEncoded: false),
                                           withDestinationPath: points)
             }
         }
+    }
+
+    // A relative link that climbs out of a linked folder (pfx itself, or drive_c pointing at
+    // another drive) resolves from that folder's real place, which the new pfx doesn't share
+    // (#5997). Such a link goes absolute, anchored at that real place: the climb above it is
+    // kept as written, so the kernel still follows any link it passes, as it did before.
+    // The walk checks the old tree's names (crossover, not steamuser), taken from directory when
+    // it lies under old, as written or resolved; a folder reached through another link (drive_c
+    // on another drive) isn't, so then the landing's place in the new pfx stands in.
+    private func carried(_ written: String, from directory: URL, to landing: URL) -> String {
+        guard !written.hasPrefix("/") else { return written }
+        let source = [directory, physical(directory)].lazy.compactMap { dir in
+            [self.old, self.physical(self.old)].lazy.compactMap { root in
+                dir.pathComponents.starts(with: root.pathComponents)
+                    ? Array(dir.pathComponents.dropFirst(root.pathComponents.count)) : nil
+            }.first
+        }.first
+        var inside = source ?? Array(landing.pathComponents.dropFirst(fresh.pathComponents.count))
+        let names = written.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        for (index, name) in names.enumerated() where name != "." {
+            let here = inside.reduce(old) { $0.appending(path: $1) }
+            if name != ".." {
+                // A link inside pfx is carried as well, so the rest resolves as before.
+                if isLink(here.appending(path: name)) { return written }
+                inside.append(name)
+            } else if !isLink(here) {
+                if inside.popLast() == nil { return written }  // above a real pfx: same place
+            } else {
+                guard let real = realpath(here.path(percentEncoded: false), nil) else { return written }
+                defer { free(real) }
+                return ([String(cString: real)] + names[index...]).joined(separator: "/")
+            }
+        }
+        return written
+    }
+
+    private func physical(_ url: URL) -> URL {
+        guard let real = realpath(url.path(percentEncoded: false), nil) else { return url }
+        defer { free(real) }
+        return URL(filePath: String(cString: real))
+    }
+
+    private func isLink(_ url: URL) -> Bool {
+        (try? url.resourceValues(forKeys: [.isSymbolicLinkKey]))?.isSymbolicLink == true
     }
 }
