@@ -594,16 +594,20 @@ A new or bumped engine also needs the 32-bit smoke test in [ntdll-patch/AGENTS.m
 | clean i386 ntdll | `65e02a40cb24f6111d97d15b725440b4370c7b4f1803b588520dfdb46a38ef62` |
 | patched i386 ntdll | `84c5015dd3b996ed66ecc4f0670f0744ba203f2bcec2ec5c65d14bfcd2129647` |
 
-4.7.3 (`winecx-11.17`): both detours fit in `.text` padding. The detour payloads and
+4.7.3 (`winecx-11.17`): both detours fit in `.text` padding. Both patches also carry
+`fixes`, same-length rewrites of `RtlWakeAddressAll` and `RtlWakeAddressSingle` that unlink the
+waiter and read its tid before clearing `entry->addr`. Wine cleared it first, so a timed-out
+waiter could return and its reused stack be written into the futex queue (Ravenswatch crashed
+on a queue head of `0x102`). The detour payloads and
 every other shipped file are in [Shipped binaries](#shipped-binaries).
 
 | Pin | sha256 |
 |---|---|
 | loader `lib/wine/x86_64-unix/wine` | `a680abba30b4888355adb39d8b62255e43546eb33d163897260627f7741ef648` |
 | clean x86_64 ntdll | `8b32c9f6f71b4f15fcaccb19b0f2adab9391ae73ad539cae9e136f8ee7d24128` |
-| patched x86_64 ntdll | `4573d521671a48212670e7543aa9ebf0921e383dada69477f677f435df2bef5a` |
+| patched x86_64 ntdll | `2ea218a661c8716e47c52b414bd3ae1f1e6bc63a9b69d58c3712b3ded68b2d85` |
 | clean i386 ntdll | `cc8a9035cea0e26c5d333ef220f1becefc27ae44d2cdcdaea3278e8739d26fd9` |
-| patched i386 ntdll | `628d08854dc42009f63dc489005c2a49a3f1fe4c6a949dc1ac505915004e5b70` |
+| patched i386 ntdll | `41a858ac8669200c0844e7e00497182fcb6e7b6c847dc81f3bb0b9c1c28fa084` |
 
 4.5.125 (`winecx-11.15`):
 
