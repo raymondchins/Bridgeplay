@@ -77,14 +77,18 @@ enum RunnerPatcher {
         build: RunnerBuild, root: URL, bridge: URL = SupportPaths.bridge
     ) -> [String] {
         var wrong: [String] = []
+        let originals = FreeEngineArm64.release(build: build.id)?.files
         for arch in WineArch.allCases {
-            guard let expected = build.patchedNtdll[arch] else { continue }
-            let live = root.appending(path: "lib/wine/\(arch.rawValue)/ntdll.dll")
+            let path = "lib/wine/\(arch.rawValue)/ntdll.dll"
+            guard let expected = build.patchedNtdll[arch] ?? originals?[path] else { continue }
+            let live = root.appending(path: path)
             guard let actual = Digest.sha256IfPresent(live) else {
                 wrong.append(String(localized: "\(arch.rawValue)/ntdll.dll is missing"))
                 continue
             }
-            if actual != expected {
+            if actual != expected, build.patchedNtdll[arch] == nil {
+                wrong.append(String(localized: "\(arch.rawValue)/\(live.lastPathComponent) is out of date"))
+            } else if actual != expected {
                 wrong.append(String(localized: "\(arch.rawValue)/ntdll.dll is not the patched copy"))
             }
         }
@@ -245,7 +249,6 @@ enum RunnerPatcher {
             )
         }
 
-
         guard entitlements(of: loader)?.contains(dyldEntitlement) == true else {
             throw StepFailure(
                 step: step,
@@ -254,17 +257,14 @@ enum RunnerPatcher {
         }
     }
 
+    // The app bundle holding the loader, or the loader itself.
     private static func signingTarget(for loader: URL) -> URL {
-        enclosingBundle(of: loader) ?? loader
-    }
-
-    private static func enclosingBundle(of loader: URL) -> URL? {
         var candidate = loader.deletingLastPathComponent()
         while candidate.pathComponents.count > 1 {
             if candidate.pathExtension == "app" { return candidate }
             candidate = candidate.deletingLastPathComponent()
         }
-        return nil
+        return loader
     }
 
     // WineHQ's loader is ad hoc signed without the hardened runtime, so dyld already
@@ -322,5 +322,4 @@ enum RunnerPatcher {
             "-p", backup.path(percentEncoded: false), file.path(percentEncoded: false),
         ])
     }
-
 }

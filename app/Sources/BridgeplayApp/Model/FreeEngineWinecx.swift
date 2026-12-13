@@ -105,6 +105,12 @@ struct WinecxRelease: Sendable {
 }
 
 enum FreeEngineWinecx {
+    static let optimizedLabel = String(localized: "Optimized by Bridgeplay")
+
+    static func visibleReleases(installedBuilds: Set<String>) -> [WinecxRelease] {
+        upgradePath + candidates.filter { installedBuilds.contains($0.build) }
+    }
+
 
     static let step = "Download free WineCX engine"
 
@@ -113,9 +119,7 @@ enum FreeEngineWinecx {
     // winecx-11.15, so the default tool only moves once 11.17 is verified on real games.
     static let current = v1117
     static let previous = v1115
-    // Newer than current and opt-in: installed only by `--setup-winecx --build winecx-11.23`,
-    // never made Steam's default, never offered as an upgrade. It becomes `current` once it is
-    // verified on real games.
+    // A candidate becomes the default only when the user explicitly selects it.
     static let candidates = [v1123]
     static let candidateToolNames = Set(candidates.flatMap { $0.runner.tools.map(\.name) })
     // The releases a user is moved along, newest first (WinecxUpgrade, SteamDefaultTool).

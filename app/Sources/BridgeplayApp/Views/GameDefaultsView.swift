@@ -11,7 +11,6 @@ struct GameDefaultsView: View {
     @State private var shipped = ""
     @State private var dllDraft = ""
     @State private var overrides: [GameDefaults.Override] = []
-    @State private var defaultTool: String?
     @State private var failure: String?
     @State private var confirmsReset = false
     @State private var clearing: GameDefaults.Override?
@@ -23,9 +22,11 @@ struct GameDefaultsView: View {
     @State private var icons: [String: NSImage] = [:]
 
     private var hasD3DMetal: Bool { status.snapshot?.gptkSource != nil }
+    private var switcher: EngineSwitcher { .shared }
 
     var body: some View {
         Form {
+            engineSection
             Section {
                 choiceRow(.backend)
                 toggleRow(.metalFX)
@@ -63,10 +64,7 @@ struct GameDefaultsView: View {
                         StatusRow(title: Self.title(problem.setting),
                                   value: String(localized: "Ignored: \(problem.reason)"), tone: .warning)
                     }
-                    row(String(localized: "Default Compatibility Tool"), "", changed: false, reset: {}) {
-                        Text(defaultTool ?? String(localized: "Not set"))
-                            .foregroundStyle(BP.fg2)
-                    }
+
                 } label: {
                     Text("Advanced")
                         .font(BP.sans(13, .semibold))
@@ -113,7 +111,74 @@ struct GameDefaultsView: View {
         } message: { _ in
             Text("Bridgeplay removes these settings from the game's conf and keeps a copy in its backups folder.")
         }
+        .defaultEngineDialog()
         .task { await load() }
+    }
+
+    // Steam's default compatibility tool as an engine. A change asks first (DefaultEngineDialog):
+    // Steam quits for it, and ARM64 may download first.
+    private var engineSection: some View {
+        let current = switcher.defaultTool
+        let tools = SupportedRunners.tools(for: status.snapshot?.installedRunners ?? [])
+        let installed = Set(tools.map(\.build))
+        let releases = FreeEngineWinecx.releases.filter { installed.contains($0.build) }
+        let active = FreeEngineWinecx.releases.first { release in
+            release.runner.tools.contains { $0.name == current }
+        }
+        let selectedWine = releases.first { $0.build == active?.build }
+        let selection = current.map(EngineSwitch.isArm64) == true ? "arm64" : selectedWine?.build ?? "other"
+        let hasWinecx = status.defaultWinecx != nil
+        return Section {
+            row(String(localized: "Default Engine"),
+                !releases.isEmpty ? String(localized: "For games without their own choice in Steam.")
+                    : String(localized: "Set up the WineCX engine first."),
+                changed: false, reset: {}) {
+                menu(String(localized: "Default Engine"), selection: Binding(get: { selection }, set: { picked in
+                    guard picked != selection else { return }
+                    if picked == "arm64", hasWinecx {
+                        switcher.confirmingDefault = .arm64
+                    } else if let release = releases.first(where: { $0.build == picked }) {
+                        switcher.confirmingDefault = .winecx(release.build)
+                    }
+                })) {
+                    if selection == "other" {
+                        Text(active?.runner.releaseVersion ?? current ?? String(localized: "Not set")).tag("other")
+                    }
+                    ForEach(releases, id: \.build) { release in
+                        Text(verbatim: winecxLabel(release)).tag(release.build)
+                    }
+                    if status.canOfferArm64 {
+                        Text("ARM64 (Experimental)").tag("arm64").selectionDisabled(!hasWinecx)
+                    }
+                }
+                .disabled(!status.canInstall)
+            }
+            if switcher.settingDefault, let activity = status.activity {
+                HStack(spacing: 10) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(DownloadMeter.shared.title ?? activity)
+                        .foregroundStyle(.secondary)
+                }
+                DownloadStrip()
+            } else if let failure = switcher.defaultFailure {
+                StatusRow(title: String(localized: "Something went wrong"), value: failure, tone: .bad,
+                          menu: ErrorReport.actions(failure, in: "Game Defaults"))
+            }
+        } header: {
+            header("Engine")
+        }
+    }
+
+    private func winecxLabel(_ release: WinecxRelease) -> String {
+        let name = release.runner.releaseVersion
+        if release.build == FreeEngineWinecx.current.build {
+            return "\(name) (\(String(localized: "Recommended")))"
+        }
+        if FreeEngineWinecx.candidates.contains(where: { $0.build == release.build }) {
+            return "\(name) (\(String(localized: "Experimental")))"
+        }
+        return name
     }
 
     // What every game gets right now, in a few words: the backend and whatever is switched on.
@@ -430,7 +495,7 @@ struct GameDefaultsView: View {
         user = GameDefaults.read(GameDefaults.file)
         shipped = GameDefaults.read(GameDefaults.shippedFile)
         dllDraft = resolved(.dllOverrides).value ?? ""
-        defaultTool = SteamDefaultTool.current(in: GameDefaults.read(SteamDefaultTool.config))?.name
+        await switcher.refreshConfig()
         overrides = await Task.detached(priority: .utility) { GameDefaults.overrides() }.value
         let ids = overrides.map(\.appID)
         icons = await Task.detached(priority: .utility) { Self.steamIcons(for: ids) }.value

@@ -75,7 +75,7 @@ enum FreeEngine {
     static let step = "Download free Wine engine"
 
     // A free engine's build id starts with its family: "winecx-11.17".
-    static let families = ["winecx": "WineCX", "winehq": "WineHQ"]
+    static let families = ["winecx": "WineCX", "winehq": "WineHQ", "arm64fex": "Bridgeplay ARM64"]
 
     static func family(ofBuild id: String) -> String? {
         id.split(separator: "-", maxSplits: 1).first.flatMap { families[String($0)] }

@@ -12,13 +12,16 @@ extension SystemStatus {
         case steamPatch
         case winecx
         case winehq
+        case arm64
     }
 
     nonisolated static func updatePlan(
         steam: SteamDeployment,
         hasRunner: Bool,
         winecx: FreeEngineState,
-        winehq: FreeEngineState
+        winehq: FreeEngineState,
+        arm64: FreeEngineState = .missing,
+        arm64Hosted: Bool = FreeEngineArm64.isHosted
     ) -> [UpdatePlan] {
         var plan: [UpdatePlan] = []
         if hasRunner, case .outdated(let deployed, let bundled) = steam, !deployed.isEmpty, deployed != bundled {
@@ -26,6 +29,8 @@ extension SystemStatus {
         }
         if winecx == .outdated { plan.append(.winecx) }
         if winehq == .outdated { plan.append(.winehq) }
+        // Until the archive is hosted an update would only fail on the missing download.
+        if arm64 == .outdated, arm64Hosted { plan.append(.arm64) }
         return plan
     }
 
@@ -37,7 +42,8 @@ extension SystemStatus {
             steam: snapshot.steam,
             hasRunner: snapshot.runner != .none,
             winecx: freeEngineState(FreeEngineWinecx.current.build),
-            winehq: freeEngineState(FreeEngine.current.build)
+            winehq: freeEngineState(FreeEngine.current.build),
+            arm64: freeEngineState(FreeEngineArm64.current.build)
         ).filter { includingSteamPatch || $0 != .steamPatch }
         guard !plan.isEmpty else { return }
 
@@ -59,6 +65,7 @@ extension SystemStatus {
             case .steamPatch: await requestInstall(leaveClientRunning: true)
             case .winecx: await installWinecxEngine()
             case .winehq: await installFreeEngine()
+            case .arm64: await installArm64Engine()
             }
         }
     }

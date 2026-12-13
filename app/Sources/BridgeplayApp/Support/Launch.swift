@@ -60,6 +60,11 @@ enum Launch {
             refuseWhileMigrating()
             SetupWinecxCommand.run()
         }
+        if CommandLine.arguments.dropFirst().contains(SetupArm64Command.flag) {
+            AppLog.note("command line: \(SetupArm64Command.flag)")
+            refuseWhileMigrating()
+            SetupArm64Command.run()
+        }
         BridgeplayApp.main()
     }
 

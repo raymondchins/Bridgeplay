@@ -200,7 +200,7 @@ enum SteamDefaultTool {
     static func successor(of name: String, installed: [String], toolExists: (String) -> Bool) -> String? {
         guard let gone = family(name), !toolExists(name) else { return nil }
         let candidates = installed.compactMap { tool -> (name: String, build: Substring)? in
-            guard !FreeEngineWinecx.candidateToolNames.contains(tool),
+            guard !SupportedRunners.optInToolNames.contains(tool),
                   let candidate = family(tool), candidate.name == gone.name,
                   candidate.build.compare(gone.build, options: .numeric) != .orderedAscending
             else { return nil }
@@ -388,6 +388,32 @@ enum SteamDefaultTool {
         _ winecx: [String] = winecxTools, installed: [String], compatTools: URL = SupportPaths.Steam.compatTools
     ) -> String? {
         winecx.first { installed.contains($0) && toolFolderExists($0, in: compatTools) }
+    }
+
+    // A default on Bridgeplay ARM64 that is no longer installed goes back to WineCX, so Steam
+    // doesn't run every game on whichever tool comes first. Never while Steam runs.
+    static func followRemovedArm64(
+        installed: [String], winecx: [String] = winecxTools,
+        in file: URL = config, backup: URL = backup,
+        compatTools: URL = SupportPaths.Steam.compatTools,
+        steamRunning: () -> Bool = { SteamBundle.isRunningForThisUser }
+    ) throws -> FollowResult {
+        let text: String
+        do {
+            text = try String(contentsOf: file, encoding: .utf8)
+        } catch let error as NSError
+            where error.domain == NSCocoaErrorDomain && error.code == CocoaError.fileReadNoSuchFile.rawValue {
+            return .unchanged
+        }
+        guard let name = current(in: text)?.name, FreeEngineArm64.toolNames.contains(name), !installed.contains(name),
+              let target = winecxTool(winecx, installed: installed, compatTools: compatTools)
+        else { return .unchanged }
+        do {
+            try set(target, in: file, backup: backup, steamRunning: steamRunning)
+        } catch is SteamRunning {
+            return .steamRunning
+        }
+        return .updated
     }
 
     private static func toolFolderExists(_ name: String, in compatTools: URL) -> Bool {

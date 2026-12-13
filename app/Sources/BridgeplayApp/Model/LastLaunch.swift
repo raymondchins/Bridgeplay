@@ -154,6 +154,8 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
     let ended: Date
     // A pfx folder exists, so Rebuild has something to rebuild.
     let hasPrefix: Bool
+    // The build it ran on, from the record; nil from a run log.
+    var engine: String? = nil
 
     var id: String { "\(prefix.id)@\(Int(ended.timeIntervalSince1970))" }
 
@@ -201,7 +203,7 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
         if let text = try? String(contentsOf: recordURL, encoding: .utf8), let record = LaunchRecord.parse(text) {
             let modified = modificationDate(recordURL) ?? Date.distantPast
             return LastLaunch(prefix: prefix, verdict: record.verdict, seconds: record.seconds,
-                              ended: record.ended ?? modified, hasPrefix: hasPrefix)
+                              ended: record.ended ?? modified, hasPrefix: hasPrefix, engine: record.engine)
         }
         let log = PrefixLog.launch.url(for: prefix)
         guard let modified = modificationDate(log), let text = PrefixLog.text(of: log),
@@ -238,7 +240,9 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
     // The last run block of a run log, sorted into a verdict. A block with neither an exit
     // line nor a stop before launch is a game still running, or a log cut short: no verdict.
     static func fromLog(_ log: String, modified: Date) -> (verdict: LaunchVerdict, seconds: Int?)? {
-        guard let block = lastRun(in: log) else { return nil }
+        guard let found = lastRun(in: log) else { return nil }
+        let block = Substring(droppingDeferredRebuilds(found))
+        guard !block.isEmpty else { return nil }
 
         if let session = GameSession.last(in: String(block), modified: modified) {
             return (verdict(exited: session.exitStatus, seconds: session.seconds,
@@ -252,6 +256,28 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
         if block.contains("=== Wine through FEX did not start") { return (.engineUnsupported, nil) }
         if block.contains("=== aborted during ") { return (.aborted, nil) }
         return nil
+    }
+
+    // A Steam helper (verb=run) meeting a prefix this engine can't use stops without asking, and
+    // the game's own launch asks to rebuild it. That stop is no launch, so its block is dropped.
+    static func droppingDeferredRebuilds(_ block: Substring) -> String {
+        let headers = ["\n=== bridgeplay run ", "\n=== notproton run "]
+        var cuts = [block.startIndex]
+        var from = block.startIndex
+        while let found = headers.compactMap({ block.range(of: $0, range: from..<block.endIndex) })
+            .min(by: { $0.lowerBound < $1.lowerBound }) {
+            cuts.append(block.index(after: found.lowerBound))
+            from = found.upperBound
+        }
+        cuts.append(block.endIndex)
+        var kept = ""
+        for (start, end) in zip(cuts, cuts.dropFirst()) where start < end {
+            let section = block[start..<end]
+            let isHelper = section.split(separator: "\n").prefix(4).contains("verb=run")
+            if isHelper, section.contains("rebuild the prefix in Bridgeplay ===") { continue }
+            kept += section
+        }
+        return kept
     }
 
     static func verdict(exited status: Int, seconds: Int?, stoppedBySteam: Bool, block: Substring) -> LaunchVerdict {

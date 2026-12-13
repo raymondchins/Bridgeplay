@@ -1,7 +1,15 @@
 import Foundation
 import Testing
+@testable import BridgeplayApp
 
 struct StatusRowStyleTests {
+    @Test func wineHQSetupOnlyRepairsExistingInstalls() {
+        #expect(!StatusView.offersWineHQSetup(state: .missing, hasRunner: false))
+        #expect(StatusView.offersWineHQSetup(state: .missing, hasRunner: true))
+        #expect(StatusView.offersWineHQSetup(state: .outdated, hasRunner: false))
+        #expect(!StatusView.offersWineHQSetup(state: .current, hasRunner: true))
+    }
+
     private func statusViewSource() throws -> String {
         let app = URL(filePath: #filePath)
             .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()

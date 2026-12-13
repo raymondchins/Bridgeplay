@@ -85,13 +85,13 @@ final class SetupAssistant {
     var metalHUD = GameDefaults.isOn(.metalHUD)
     var highResolution = GameDefaults.isOn(.highResolution)
 
-    nonisolated static let defaultStep = String(localized: "Make WineCX Steam's default")
+    nonisolated static let defaultStep = String(localized: "Make \(FreeEngineWinecx.current.runner.releaseVersion) Steam's default")
 
     static let plannedTasks = [
         // Everything Set Up downloads comes first, while Steam is still open.
         SetupTask(id: "download", title: String(localized: "Download the files")),
         SetupTask(id: "steam", title: String(localized: "Add Bridgeplay to Steam")),
-        SetupTask(id: "engine", title: String(localized: "Set up the WineCX engine")),
+        SetupTask(id: "engine", title: String(localized: "Set up \(FreeEngineWinecx.current.runner.releaseVersion)")),
         SetupTask(id: "default", title: defaultStep),
     ]
 
