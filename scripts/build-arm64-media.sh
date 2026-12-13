@@ -130,6 +130,11 @@ fetch() {
   dest=$DL/$name/$file
   mkdir -p "$DL/$name"
   if [ -f "$dest" ] && [ "$(sha256 "$dest")" = "$want" ]; then return 0; fi
+  if [ -n "${ARM64_MEDIA_SOURCES:-}" ] && [ -f "$ARM64_MEDIA_SOURCES/$file" ]; then
+    cp "$ARM64_MEDIA_SOURCES/$file" "$dest"
+    [ "$(sha256 "$dest")" = "$want" ] || die "$file does not match its pin $want"
+    return 0
+  fi
   if [ -n "$CACHE" ]; then
     for p in "$CACHE/$file" "$CACHE/cache/$file" "$CACHE"/*/"$file"; do
       if [ -f "$p" ] && [ "$(sha256 "$p")" = "$want" ]; then cp -c "$p" "$dest"; return 0; fi

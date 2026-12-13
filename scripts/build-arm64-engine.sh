@@ -379,9 +379,9 @@ media_args=()
 if [ -n "$MEDIA" ]; then
   step "building the media stack (scripts/build-arm64-media.sh)"
   mkdir -p "$MEDIA"
-  media_cache=$CACHE
-  if [ "$PACKAGED" = 1 ]; then media_cache=$REPO/media; fi
-  JOBS=$JOBS REPO=$REPO ARM64_ENGINE_CACHE=$media_cache bash "$MEDIA_SCRIPT" "$MEDIA" \
+  media_sources=""
+  if [ "$PACKAGED" = 1 ]; then media_sources=$REPO/media; fi
+  JOBS=$JOBS REPO=$REPO ARM64_MEDIA_SOURCES=$media_sources ARM64_ENGINE_CACHE=$CACHE bash "$MEDIA_SCRIPT" "$MEDIA" \
     || die "scripts/build-arm64-media.sh failed"
   for f in wine-configure.args root source SOURCES.txt; do
     [ -e "$MEDIA/$f" ] || die "scripts/build-arm64-media.sh left no $f in $MEDIA"
@@ -843,7 +843,7 @@ cat >> "$SB/SOURCES.txt" <<EOF
              It builds copies of wine/ and fex/ with local edits, then repacks the supplied
              trees. Commit IDs identify their upstream bases. Edit Wine before patching.
              DXMT, Mono and Gecko still use pinned release binaries. Those binaries and
-             llvm-mingw need a download or ARM64_ENGINE_CACHE. Homebrew kegs are required.
+             llvm-mingw and Meson need a download or ARM64_ENGINE_CACHE. Homebrew kegs are required.
              The toolchain is llvm-mingw $LLVM_MINGW_VERSION
              ($LLVM_MINGW_URL, sha256 $LLVM_MINGW_SHA256). Its build recipe follows
              Mach9 (zlib): $MACH9_REPO at $MACH9_COMMIT.
