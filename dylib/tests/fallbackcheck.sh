@@ -257,6 +257,16 @@ is "its helper follows the D3D11 launch" 0 "$rc"
 launch waitforexitandrun "$game/game-dx12.exe"
 launch run "$work/helper.exe"
 is "a mixed install remembers an explicit D3D12 launch" called "$(called "$cx")"
+new_game d3d11
+deep="$game/one/two/three/four/game.exe"
+pe_fixture "$deep" d3d12
+launch waitforexitandrun "$deep"
+is "a direct launch sees DX12 beyond the scan depth" called "$(called "$cx")"
+launch run "$work/helper.exe"
+is "a shallow DX11 sibling cannot override the deep DX12 launch" called "$(called "$cx")"
+launch waitforexitandrun "$game/game.exe"
+launch run "$work/helper.exe"
+is "a new direct DX11 launch clears the old WineCX choice" 0 "$rc"
 
 new_game plain
 mkdir -p "$support/gamefixes-default"
