@@ -35,26 +35,10 @@ usage() {
 die() { echo "==> $*" >&2; exit 1; }
 warn() { echo "==> warning: $*" >&2; }
 
-find_remote() {
-	want=$(printf '%s' "${BRIDGEPLAY_LEDGER_REMOTE_URL:-}" | tr '[:upper:]' '[:lower:]')
-	lslug=$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')
-	for r in $(git remote); do
-		url=$(git remote get-url "$r" | tr '[:upper:]' '[:lower:]')
-		if [ -n "$want" ]; then
-			[ "$url" = "$want" ] && { echo "$r"; return 0; }
-			continue
-		fi
-		case $url in
-			*github.com[:/]"$lslug"|*github.com[:/]"$lslug".git|*github.com[:/]"$lslug"/) echo "$r"; return 0 ;;
-		esac
-	done
-	return 1
-}
-
 remote_or_die() {
-	remote=$(find_remote) \
+	remote="" remote_url=""
+	release_remote \
 		|| die "no git remote points at ${BRIDGEPLAY_LEDGER_REMOTE_URL:-github.com/$slug}; git remote add bridgeplay https://github.com/$slug.git"
-	remote_url=$(git remote get-url "$remote")
 }
 
 work=""

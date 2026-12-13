@@ -1,5 +1,5 @@
 # shellcheck shell=sh
-# Version helpers shared by bump-version.sh, stamp-beta.sh and sync-upstream.sh. Source it, don't run it.
+# Version helpers shared by bump-version.sh, stamp-beta.sh and release-local.sh. Source it, don't run it.
 #
 # The committed version in dylib/version.h is always a plain X.Y.Z. Only a beta build carries
 # a label like X.Y.Z-beta.N, stamped in at build time by stamp-beta.sh and never committed.

@@ -434,7 +434,7 @@ ensure_app() { # BUILD LABEL [CLIENT]
 	# Stamped from this client since it was last built.
 	if [ -f "$kit/apps/$1/info" ] && [ "$(app_field "$1" label)" = "$2" ] && [ "$(app_field "$1" client)" = "$c" ] \
 		&& [ -z "$(find "$kit/clients/$c/commit" -newer "$kit/apps/$1/info")" ]; then return 0; fi
-	cmd_app "$2" "$1" --client "${3:-head}"
+	cmd_app "$2" "$1" --client "$c"
 }
 
 start() { # BUILD: a fresh sandbox with BUILD installed

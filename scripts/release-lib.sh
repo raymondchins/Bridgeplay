@@ -3,34 +3,12 @@
 # Shared by the release modes of scripts/release-local.sh. Source it after scripts/ledger-lib.sh,
 # from the repository root; don't run it. See docs/RELEASING.md.
 #
-# The caller sets: slug (owner/repo), remote and remote_url (release_remote sets them), sparkle
-# (the Sparkle bin folder) and key_args (empty, or `--ed-key-file FILE`).
+# The caller sets: slug (owner/repo), remote and remote_url (ledger-lib.sh's release_remote
+# sets them), sparkle (the Sparkle bin folder) and key_args (empty, or `--ed-key-file FILE`).
 
 SPARKLE_NS=http://www.andymatuschak.org/xml-namespaces/sparkle
 # F0.7: the betas a stable contains, on every stable item.
 BRIDGEPLAY_NS=https://bridgeplay.dev/ns/appcast/1
-
-# release_remote: sets remote and remote_url to the remote whose URL is github.com/$slug, or
-# BRIDGEPLAY_LEDGER_REMOTE_URL exactly (tests). Never by name.
-release_remote() {
-	_want=$(printf '%s' "${BRIDGEPLAY_LEDGER_REMOTE_URL:-}" | tr '[:upper:]' '[:lower:]')
-	_lslug=$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')
-	for _r in $(git remote); do
-		_url=$(git remote get-url "$_r" | tr '[:upper:]' '[:lower:]')
-		if [ -n "$_want" ]; then
-			[ "$_url" = "$_want" ] || continue
-		else
-			case $_url in
-				*github.com[:/]"$_lslug"|*github.com[:/]"$_lslug".git|*github.com[:/]"$_lslug"/) ;;
-				*) continue ;;
-			esac
-		fi
-		remote=$_r
-		remote_url=$(git remote get-url "$_r")
-		return 0
-	done
-	return 1
-}
 
 # --- the local lock, one for every release mode ------------------------------------------
 
