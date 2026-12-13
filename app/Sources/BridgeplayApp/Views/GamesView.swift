@@ -72,6 +72,7 @@ struct GamesView: View {
         .onChange(of: selection) { followSelection() }
         .onChange(of: games.games) { followSelection() }
         .prefixDialogs()
+        .engineSwitchDialog()
     }
 
     private func followSelection() {

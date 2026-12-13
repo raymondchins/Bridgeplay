@@ -2284,6 +2284,72 @@
         }
       }
     },
+    "ARM64 (Experimental)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 (sperimentale)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 (экспериментальный)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64（实验性）"
+          }
+        }
+      }
+    },
+    "ARM64 engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motore ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движок ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 引擎"
+          }
+        }
+      }
+    },
+    "ARM64 is Steam's default engine. Games it can't run go to WineCX." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 è il motore predefinito di Steam. I giochi che non può avviare passano a WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 — движок Steam по умолчанию. Игры, которые он не может запустить, переходят на WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 现在是 Steam 的默认引擎。它无法运行的游戏会交给 WineCX。"
+          }
+        }
+      }
+    },
     "About Bridgeplay" : {
       "localizations" : {
         "it" : {
@@ -4535,6 +4601,28 @@
         }
       }
     },
+    "Bridgeplay downloads the engine first (%@)." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay scarica prima il motore (%@)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала Bridgeplay скачает движок (%@)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay 会先下载引擎（%@）。"
+          }
+        }
+      }
+    },
     "Bridgeplay files still in Steam:" : {
       "localizations" : {
         "it" : {
@@ -5235,6 +5323,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "构建版本 %@ 未记录 %@ ntdll 的哈希值。"
+          }
+        }
+      }
+    },
+    "Build %@, Steam's default engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Build %@, motore predefinito di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сборка %@, движок Steam по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "构建版本 %@，Steam 的默认引擎"
           }
         }
       }
@@ -7875,6 +7985,28 @@
         }
       }
     },
+    "Download Bridgeplay ARM64 and set it up." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scarica Bridgeplay ARM64 e configuralo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скачать Bridgeplay ARM64 и настроить его."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载 Bridgeplay ARM64 并完成设置。"
+          }
+        }
+      }
+    },
     "Download WineCX and set it up." : {
       "localizations" : {
         "it" : {
@@ -9733,6 +9865,28 @@
         }
       }
     },
+    "Get" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ottieni"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Получить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取"
+          }
+        }
+      }
+    },
     "Get Apple's Game Porting Toolkit, then click Rescan in Bridgeplay's Status." : {
       "comment" : "Run script notification.",
       "extractionState" : "manual",
@@ -11125,6 +11279,28 @@
         }
       }
     },
+    "Its anti-cheat doesn't run on Wine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il suo anti-cheat non funziona con Wine"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Античит этой игры не работает в Wine"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其反作弊无法在 Wine 中运行"
+          }
+        }
+      }
+    },
     "Its output was still open when it exited, so none was captured." : {
       "localizations" : {
         "it" : {
@@ -12011,6 +12187,72 @@
         }
       }
     },
+    "Make ARM64 Default" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imposta ARM64 come predefinito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать ARM64 основным"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 ARM64 设为默认"
+          }
+        }
+      }
+    },
+    "Make ARM64 Steam's default" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imposta ARM64 come predefinito di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать ARM64 движком Steam по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 ARM64 设为 Steam 的默认引擎"
+          }
+        }
+      }
+    },
+    "Make ARM64 the default engine?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impostare ARM64 come motore predefinito?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать ARM64 движком по умолчанию?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要将 ARM64 设为默认引擎吗？"
+          }
+        }
+      }
+    },
     "Make Default" : {
       "localizations" : {
         "it" : {
@@ -12805,6 +13047,28 @@
         }
       }
     },
+    "Needs DirectX 12, which the ARM64 engine doesn't have yet" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Richiede DirectX 12, che il motore ARM64 non supporta ancora"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужен DirectX 12, которого в движке ARM64 пока нет"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 DirectX 12，ARM64 引擎暂不支持"
+          }
+        }
+      }
+    },
     "Needs Rosetta, which isn't installed." : {
       "localizations" : {
         "it" : {
@@ -12911,6 +13175,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "从未使用"
+          }
+        }
+      }
+    },
+    "New games, and games without their own choice in Steam, run on the ARM64 engine without Rosetta. DirectX 12 and anti-cheat games keep running on WineCX on their own. A game's first launch on ARM64 sets up a new Windows folder, and its saves are kept. Any game can go back with Run With. Steam quits to make the change." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I nuovi giochi, e quelli senza una scelta propria in Steam, usano il motore ARM64 senza Rosetta. I giochi DirectX 12 e con anti-cheat continuano automaticamente a usare WineCX. Il primo avvio di un gioco con ARM64 crea una nuova cartella Windows e i salvataggi vengono mantenuti. Ogni gioco può tornare indietro con Avvia con. Steam si chiude per applicare la modifica."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новые игры и игры без собственного выбора в Steam запускаются на движке ARM64 без Rosetta. Игры с DirectX 12 и с античитом сами продолжают работать на WineCX. При первом запуске игры на ARM64 создаётся новая папка Windows, сохранения остаются. Любую игру можно вернуть через меню «Запускать с помощью». Steam закроется, чтобы применить изменение."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新游戏以及在 Steam 中没有单独设置的游戏将使用 ARM64 引擎运行，无需 Rosetta。DirectX 12 游戏和带反作弊的游戏会自动继续使用 WineCX。游戏首次在 ARM64 上启动时会创建新的 Windows 文件夹，存档会保留。任何游戏都可以通过“运行方式”切换回来。Steam 会退出以应用此更改。"
           }
         }
       }
@@ -14811,6 +15097,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "开始游戏"
+          }
+        }
+      }
+    },
+    "Play DirectX 11 games without Rosetta. DirectX 12 games switch to WineCX automatically." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gioca ai titoli DirectX 11 senza Rosetta. I giochi DirectX 12 passano automaticamente a WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игры DirectX 11 работают без Rosetta. Для игр DirectX 12 автоматически включается WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DirectX 11 游戏无需 Rosetta 即可运行。DirectX 12 游戏会自动切换到 WineCX。"
           }
         }
       }
@@ -17780,6 +18088,28 @@
         }
       }
     },
+    "Run %@ on the ARM64 engine?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avviare %@ con il motore ARM64?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запустить %@ на движке ARM64?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用 ARM64 引擎运行 %@ 吗？"
+          }
+        }
+      }
+    },
     "Run Program…" : {
       "localizations" : {
         "it" : {
@@ -18512,6 +18842,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "请先设置 WineCX 引擎。"
+          }
+        }
+      }
+    },
+    "Set up the WineCX engine first. Games the ARM64 engine can't run go to it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura prima il motore WineCX. I giochi che il motore ARM64 non può avviare passano a WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала настройте движок WineCX. Игры, которые движок ARM64 не может запустить, переходят на него."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先设置 WineCX 引擎。ARM64 引擎无法运行的游戏会交给它运行。"
           }
         }
       }
@@ -21453,6 +21805,28 @@
         }
       }
     },
+    "Switch" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换"
+          }
+        }
+      }
+    },
     "Switched to DXVK" : {
       "localizations" : {
         "it" : {
@@ -21981,6 +22355,28 @@
         }
       }
     },
+    "The ARM64 engine is not set up. Get it, then try again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il motore ARM64 non è configurato. Ottienilo, poi riprova."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движок ARM64 не настроен. Получите его и повторите попытку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 引擎尚未设置。请先获取它，然后重试。"
+          }
+        }
+      }
+    },
     "The Fonts folder in %@ is a link to another folder, so Bridgeplay didn't run Winetricks. Replace the link with a regular Fonts folder, then try again." : {
       "localizations" : {
         "it" : {
@@ -22353,6 +22749,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "首次启动可能需要几分钟，期间可能黑屏。"
+          }
+        }
+      }
+    },
+    "The first launch sets up a new Windows folder for this game and may ask you to confirm. It takes about a minute. Your current folder and saves are kept, and you can switch back any time." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il primo avvio crea una nuova cartella Windows per questo gioco e potrebbe chiederti di confermare. Richiede circa un minuto. La cartella attuale e i salvataggi vengono mantenuti e puoi tornare indietro in qualsiasi momento."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При первом запуске для этой игры создаётся новая папка Windows, и вас могут попросить это подтвердить. Это занимает около минуты. Текущая папка и сохранения останутся, и вы сможете вернуться в любой момент."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首次启动会为此游戏创建新的 Windows 文件夹，可能会请你确认。大约需要一分钟。当前文件夹和存档都会保留，你随时可以切换回来。"
           }
         }
       }
@@ -23428,6 +23846,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在这台 Mac 上信任 Bridgeplay"
+          }
+        }
+      }
+    },
+    "Try ARM64 if a DirectX 11 game stutters on WineCX. It skips Rosetta, but some games run slower. DirectX 12 still uses WineCX." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se un gioco DirectX 11 va a scatti con WineCX, prova ARM64. Non usa Rosetta, ma alcuni giochi sono più lenti. I giochi DirectX 12 usano ancora WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если игра с DirectX 11 тормозит в WineCX, попробуйте ARM64. Rosetta не нужна, но некоторые игры работают медленнее. Игры с DirectX 12 по-прежнему используют WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 DirectX 11 游戏在 WineCX 下卡顿，可以试试 ARM64。它不需要 Rosetta，但部分游戏可能会变慢。DirectX 12 游戏仍使用 WineCX。"
           }
         }
       }

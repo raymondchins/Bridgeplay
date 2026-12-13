@@ -3,7 +3,7 @@ import Testing
 
 @testable import BridgeplayApp
 
-@Suite("Per-game engine choices")
+@Suite("Run With and the ARM64 engine cards")
 struct EngineSwitchTests {
 
     static let config = """
@@ -33,11 +33,47 @@ struct EngineSwitchTests {
     private let winecx = InstalledTool(
         tool: CompatTool(name: "bridgeplay-proton-winecx-11.17", flavor: .rosetta, display: "WineCX 11.17 (msync, D3DMetal)"),
         build: "winecx-11.17")
+    private let arm64 = InstalledTool(
+        tool: CompatTool(name: FreeEngineArm64.toolName, flavor: .fex, display: "Bridgeplay ARM64 (FEX)"),
+        build: FreeEngineArm64.current.build)
 
     private func makeDirectory() throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "np-switch-\(UUID().uuidString)")
         try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
         return url
+    }
+
+    @Test("The maintainers' list gives the API, anti-cheat and the ARM64 gain")
+    func parsesFacts() {
+        let data = Data("""
+        [{"appid": 1, "api": "D3D12", "anticheat": "none known"},
+         {"appid": 2, "api": "D3D11", "anticheat": "Easy Anti-Cheat"},
+         {"appid": 3, "api": "D3D11", "anticheat": "none known", "arm64_faster_pct": 23},
+         {"appid": 4, "api": "D3D11", "anticheat": "VAC", "arm64_faster_pct": 0}]
+        """.utf8)
+        let facts = GameFacts.parse(data)
+        #expect(facts["1"]?.needsDirectX12 == true)
+        #expect(facts["2"]?.hasKernelAnticheat == true)
+        #expect(facts["3"]?.arm64FasterPercent == 23)
+        #expect(facts["4"]?.hasKernelAnticheat == false)
+        #expect(facts["4"]?.arm64FasterPercent == nil)
+    }
+
+    @Test("Only the ARM64 item is disabled, and it says why")
+    func options() {
+        let dx12 = EngineSwitch.options(tools: [winecx, arm64], current: winecx.name, facts: GameFacts(api: "D3D12"))
+        #expect(dx12.map(\.label) == ["WineCX 11.17 (msync, D3DMetal)", "ARM64 (Experimental)"])
+        #expect(dx12.map(\.isCurrent) == [true, false])
+        #expect(dx12[0].disabledReason == nil)
+        #expect(dx12[1].disabledReason == "Needs DirectX 12, which the ARM64 engine doesn't have yet")
+
+        let anticheat = EngineSwitch.options(tools: [winecx, arm64], current: nil,
+                                             facts: GameFacts(api: "D3D11", anticheat: "BattlEye"))
+        #expect(anticheat[1].disabledReason == "Its anti-cheat doesn't run on Wine")
+        // Not on the list, or nothing in the way: it can be picked.
+        #expect(EngineSwitch.options(tools: [arm64], current: nil, facts: nil)[0].disabledReason == nil)
+        #expect(EngineSwitch.options(tools: [arm64], current: nil, facts: GameFacts(api: "D3D11", anticheat: "VAC"))[0]
+            .disabledReason == nil)
     }
 
     // Steam's lists for the tests: 374320 and 500 Windows-only, 620 on both, 730 nowhere known.
@@ -228,5 +264,40 @@ struct EngineSwitchTests {
         try Data(#"{"374320": "bridgeplay-proton-winecx-11.23", "1": null}"#.utf8).write(to: queue)
         #expect(EngineSwitch.entries(queue) == ["374320": EngineSwitch.Pending(tool: "bridgeplay-proton-winecx-11.23"),
                                                 "1": EngineSwitch.Pending(tool: nil)])
+    }
+
+    @Test("The suggestion shows after a WineCX session and never again once answered")
+    func nudgeShowsOnce() {
+        let facts = GameFacts(api: "D3D11", anticheat: "none known", arm64FasterPercent: 30)
+        var memory = EngineNudge.Memory()
+        func card(engine: String = "winecx-11.17", verdict: LaunchVerdict = .ok, installed: Bool = true) -> EngineNudge? {
+            EngineNudge.card(appID: "1", lastEngine: engine, verdict: verdict, facts: facts,
+                             engineInstalled: installed, memory: memory)
+        }
+        #expect(card() == .tryArm64(percent: 30))
+        #expect(card(installed: false) == .getEngine(percent: 30))
+        #expect(card(verdict: .crashed) == nil)
+        #expect(card(engine: "27.0.0.41303-fex") == nil)
+        #expect(EngineNudge.card(appID: "1", lastEngine: "winecx-11.17", verdict: .ok,
+                                 facts: GameFacts(api: "D3D12", arm64FasterPercent: 30),
+                                 engineInstalled: true, memory: memory) == nil)
+        memory.answered.insert("1")
+        #expect(card() == nil)
+        #expect(card(installed: false) == nil)
+    }
+
+    @Test("A failed first launch on ARM64 offers the way back until a launch there works")
+    func switchBack() {
+        let arm = FreeEngineArm64.current.build
+        var memory = EngineNudge.Memory()
+        #expect(EngineNudge.card(appID: "1", lastEngine: arm, verdict: .crashed, facts: nil,
+                                 engineInstalled: true, memory: memory) == nil)
+        memory.switched["1"] = "bridgeplay-proton-winecx-11.17"
+        #expect(EngineNudge.card(appID: "1", lastEngine: arm, verdict: .crashed, facts: nil,
+                                 engineInstalled: true, memory: memory) == .switchBack)
+        #expect(EngineNudge.card(appID: "1", lastEngine: arm, verdict: .ok, facts: nil,
+                                 engineInstalled: true, memory: memory) == nil)
+        #expect(EngineNudge.settled(memory, appID: "1", lastEngine: arm, verdict: .crashed) == memory)
+        #expect(EngineNudge.settled(memory, appID: "1", lastEngine: arm, verdict: .ok).switched.isEmpty)
     }
 }

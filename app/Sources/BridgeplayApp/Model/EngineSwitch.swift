@@ -1,8 +1,45 @@
 import Darwin
 import Foundation
 
+// Choosing a game's compatibility tool from the Games page ("Run With"), and the cards that
+// suggest the ARM64 engine or offer the way back (docs/WINECX.md, "Bridgeplay ARM64 engine").
 // A choice is Steam's per-game CompatToolMapping entry in config.vdf, which Steam rewrites when
 // it quits: while it runs, the choice waits in a queue and is written once Steam is closed.
+
+// What the maintainers' list (compat/games.json, cached by VerifiedGames) says about a game.
+struct GameFacts: Equatable, Sendable {
+    var api: String? = nil
+    var anticheat: String? = nil
+    // "arm64_faster_pct": how much faster the game ran on the ARM64 engine than on WineCX.
+    var arm64FasterPercent: Int? = nil
+
+    static func load(from file: URL = VerifiedGames.cache) -> [String: GameFacts] {
+        (try? Data(contentsOf: file)).map(parse) ?? [:]
+    }
+
+    static func parse(_ data: Data) -> [String: GameFacts] {
+        guard let games = try? JSONSerialization.jsonObject(with: data) as? [[String: Any]] else { return [:] }
+        var facts: [String: GameFacts] = [:]
+        for game in games {
+            guard let appID = (game["appid"] as? Int).map(String.init) ?? game["appid"] as? String else { continue }
+            let faster = (game["arm64_faster_pct"] as? Int).flatMap { (1...999).contains($0) ? $0 : nil }
+            facts[appID] = GameFacts(api: game["api"] as? String, anticheat: game["anticheat"] as? String,
+                                     arm64FasterPercent: faster)
+        }
+        return facts
+    }
+
+    // Kernel-level anti-cheat (CompatVerdicts ids); VAC and Denuvo's DRM run under Wine.
+    static let kernelAnticheat: Set<String> = ["eac", "battleye", "ricochet", "vanguard", "ace", "xigncode3",
+                                               "nprotect", "javelin"]
+
+    var needsDirectX12: Bool { api?.uppercased().contains("D3D12") == true || api?.uppercased().contains("DX12") == true }
+
+    var hasKernelAnticheat: Bool {
+        (anticheat ?? "").split(separator: ",").compactMap { CompatVerdicts.anticheatID(String($0)) }
+            .contains(where: Self.kernelAnticheat.contains)
+    }
+}
 
 // Steam's platform lists from appinfo.vdf, read with the appinfo helper as
 // scripts/np-test-game.sh reads them. A game with a native Mac version stays native: a tool
@@ -44,6 +81,34 @@ struct SteamPlatforms: Equatable, Sendable {
 }
 
 enum EngineSwitch {
+
+    struct Option: Equatable, Identifiable {
+        let tool: InstalledTool
+        let label: String
+        let isCurrent: Bool
+        // Why the tool can't run this game; nil when it can.
+        let disabledReason: String?
+        var id: String { tool.name }
+    }
+
+    static func isArm64(_ tool: String) -> Bool { FreeEngineArm64.toolNames.contains(tool) }
+
+    static func reason(_ tool: String, facts: GameFacts?) -> String? {
+        guard isArm64(tool), let facts else { return nil }
+        if facts.needsDirectX12 { return String(localized: "Needs DirectX 12, which the ARM64 engine doesn't have yet") }
+        if facts.hasKernelAnticheat { return String(localized: "Its anti-cheat doesn't run on Wine") }
+        return nil
+    }
+
+    // The "Run With" items: every installed tool, the ARM64 one under its short name.
+    static func options(tools: [InstalledTool], current: String?, facts: GameFacts?) -> [Option] {
+        tools.map { tool in
+            Option(tool: tool,
+                   label: isArm64(tool.name) ? String(localized: "ARM64 (Experimental)") : tool.display,
+                   isCurrent: tool.name == current,
+                   disabledReason: reason(tool.name, facts: facts))
+        }
+    }
 
     // The tool a game runs with: a queued choice, else its own entry, else Steam's default.
     static func currentTool(appID: String, config: String?, pending: [String: String?]) -> String? {
@@ -254,5 +319,52 @@ enum EngineSwitch {
             ids.insert(appID)
         }
         return ids.sorted()
+    }
+}
+
+// What the Last Launch section shows about the ARM64 engine for one game, at most one card.
+enum EngineNudge: Equatable {
+    case tryArm64(percent: Int)
+    case getEngine(percent: Int)
+    case switchBack
+
+    // Per-game memory, in UserDefaults: games whose suggestion was answered, and games switched
+    // to ARM64 from Bridgeplay (with the tool they had before) not yet launched there.
+    struct Memory: Codable, Equatable {
+        var answered: Set<String> = []
+        var switched: [String: String] = [:]
+        var confirmed: Set<String> = []
+    }
+
+    static let key = "arm64EngineMemory"
+
+    static func memory(_ defaults: UserDefaults = .standard) -> Memory {
+        defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Memory.self, from: $0) } ?? Memory()
+    }
+
+    static func save(_ memory: Memory, _ defaults: UserDefaults = .standard) {
+        if let data = try? JSONEncoder().encode(memory) { defaults.set(data, forKey: key) }
+    }
+
+    // The card for a game's last launch: the way back after a failed first ARM64 launch, or the
+    // suggestion after a session on WineCX when the list says ARM64 is faster, once per game.
+    static func card(appID: String, lastEngine: String?, verdict: LaunchVerdict, facts: GameFacts?,
+                     engineInstalled: Bool, memory: Memory) -> EngineNudge? {
+        if let lastEngine, FreeEngineArm64.release(build: lastEngine) != nil {
+            return verdict.failed && memory.switched[appID] != nil ? .switchBack : nil
+        }
+        guard let lastEngine, FreeEngine.family(ofBuild: lastEngine) == FreeEngine.families["winecx"],
+              !verdict.failed, !memory.answered.contains(appID),
+              let percent = facts?.arm64FasterPercent, EngineSwitch.reason(FreeEngineArm64.toolName, facts: facts) == nil
+        else { return nil }
+        return engineInstalled ? .tryArm64(percent: percent) : .getEngine(percent: percent)
+    }
+
+    // A launch on ARM64 that worked ends the first-launch watch.
+    static func settled(_ memory: Memory, appID: String, lastEngine: String?, verdict: LaunchVerdict) -> Memory {
+        guard let lastEngine, FreeEngineArm64.release(build: lastEngine) != nil, !verdict.failed else { return memory }
+        var next = memory
+        next.switched[appID] = nil
+        return next
     }
 }
