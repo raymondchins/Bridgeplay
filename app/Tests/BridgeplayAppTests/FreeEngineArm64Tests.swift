@@ -117,6 +117,15 @@ struct FreeEngineArm64Tests {
         }
     }
 
+    @Test("Only a true boolean grants the loader cross-architecture support")
+    func loaderEntitlement() throws {
+        for value: Any in [true, false, 1, "true"] {
+            let data = try PropertyListSerialization.data(
+                fromPropertyList: [RunnerPatcher.restrictedEntitlement: value], format: .xml, options: 0)
+            #expect(FreeEngineArm64.grantsCrossArchitecture(data) == ((value as? Bool) == true))
+        }
+    }
+
     @Test("The archive tar reads is a private copy, the one that was hashed")
     func pinnedCopyIsPrivate() throws {
         let dir = try makeDirectory()
@@ -129,6 +138,11 @@ struct FreeEngineArm64Tests {
         try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: true)
 
         let copy = try FreeEngineArm64.pinnedCopy(archive, release: pinned, into: staging)
+        let link = dir.appending(path: "link.tar.xz")
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: archive)
+        let other = dir.appending(path: "other")
+        try FileManager.default.createDirectory(at: other, withIntermediateDirectories: true)
+        #expect(throws: StepFailure.self) { _ = try FreeEngineArm64.pinnedCopy(link, release: pinned, into: other) }
         #expect(copy.path(percentEncoded: false).hasPrefix(staging.path(percentEncoded: false) + "/"))
         // A swap of the caller's file after the check does not reach what tar reads.
         try Data("something else".utf8).write(to: archive)

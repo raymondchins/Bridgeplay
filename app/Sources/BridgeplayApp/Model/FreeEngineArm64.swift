@@ -120,9 +120,15 @@ enum FreeEngineArm64 {
             throw refuse("is not signed by Bridgeplay")
         }
         let entitlements = try Shell.run("/usr/bin/codesign", ["-d", "--entitlements", ":-", app])
-        guard entitlements.stdout.contains(RunnerPatcher.restrictedEntitlement) else {
+        guard entitlements.succeeded, grantsCrossArchitecture(Data(entitlements.stdout.utf8)) else {
             throw refuse("lacks the cross-architecture entitlement")
         }
+    }
+
+    static func grantsCrossArchitecture(_ data: Data) -> Bool {
+        guard let plist = try? PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any],
+              let value = plist[RunnerPatcher.restrictedEntitlement] as? NSNumber else { return false }
+        return CFGetTypeID(value) == CFBooleanGetTypeID() && value.boolValue
     }
 
     enum Phase: Sendable {
@@ -172,7 +178,8 @@ enum FreeEngineArm64 {
         } catch {
             throw StepFailure(step: step, detail: "Copying \(archive.path(percentEncoded: false)) failed. \(error.localizedDescription)")
         }
-        guard Digest.sha256IfPresent(copy) == release.sha256 else {
+        guard try copy.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType == .regular,
+              Digest.sha256IfPresent(copy) == release.sha256 else {
             throw StepFailure(step: step, detail: "\(archive.path(percentEncoded: false)) is not the pinned \(release.archive).")
         }
         return copy
