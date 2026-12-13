@@ -3,6 +3,16 @@ import Testing
 @testable import BridgeplayApp
 
 struct StatusRowStyleTests {
+    @Test func statusRefreshDoesNotStartAnInteractiveUpdateCheck() throws {
+        let source = try statusViewSource()
+        let start = try #require(source.range(of: "private var refreshButton: some View {"))
+        let button = try #require(source[start.upperBound...].components(separatedBy: "\n    }").first)
+        #expect(button.contains("AppUpdater.shared.checkInBackground()"))
+        #expect(!button.contains("AppUpdater.shared.check()"))
+        #expect(button.contains("await status.refresh()"))
+        #expect(button.contains("await status.updateEverything()"))
+    }
+
     @Test func wineHQSetupOnlyRepairsExistingInstalls() {
         #expect(!StatusView.offersWineHQSetup(state: .missing, hasRunner: false))
         #expect(StatusView.offersWineHQSetup(state: .missing, hasRunner: true))

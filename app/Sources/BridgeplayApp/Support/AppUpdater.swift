@@ -112,9 +112,16 @@ final class AppUpdater {
         for call in action.calls {
             switch call {
             case .resetUpdateCycle: updater.resetUpdateCycle()
-            case .checkInBackground: updater.checkForUpdatesInBackground()
+            case .checkInBackground: checkInBackground()
             }
         }
+        #endif
+    }
+
+    // A failed feed request must not block the Status page with a modal alert.
+    func checkInBackground() {
+        #if !DEBUG
+        controller.updater.checkForUpdatesInBackground()
         #endif
     }
 

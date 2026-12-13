@@ -596,7 +596,7 @@ struct StatusView: View {
 
     private var refreshButton: some View {
         Button("Refresh", systemImage: "arrow.clockwise") {
-            AppUpdater.shared.check()
+            AppUpdater.shared.checkInBackground()
             Task {
                 await status.refresh()
                 await status.updateEverything()
