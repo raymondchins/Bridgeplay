@@ -168,7 +168,7 @@ fetch() {
 # checkout <dir> <repo> <commit> <cache names...>: SRC/<dir> at the commit with a clean tree,
 # copied from the cache when a clone there is at the commit, cloned otherwise.
 checkout() {
-  local dir=$SRC/$1 repo=$2 commit=$3 c
+  local dir=$SRC/$1 repo=$2 commit=$3 c submodule_status
   shift 3
   if [ ! -e "$dir/.git" ]; then
     for c in "$@"; do
@@ -191,7 +191,8 @@ checkout() {
   git -C "$dir" submodule update -q --init --recursive
   [ "$(git -C "$dir" rev-parse HEAD)" = "$commit" ] || die "$dir is not at $commit"
   [ -z "$(git -C "$dir" status --porcelain --untracked-files=no)" ] || die "$dir has local changes"
-  if git -C "$dir" submodule status --recursive | grep -q '^[-+U]'; then
+  submodule_status=$(git -C "$dir" submodule status --recursive)
+  if grep -q '^[-+U]' <<<"$submodule_status"; then
     die "$dir submodules do not match $commit"
   fi
 }
@@ -378,7 +379,10 @@ wine_config=(--prefix="$INSTALL_PREFIX"
   CODESIGN_IDENTITY=- PROVISIONING_PROFILE= CC="clang -arch arm64"
   CFLAGS="-O2 $PREFIX_MAP" CROSSCFLAGS="-O2 $PREFIX_MAP")
 for m in gstreamer ffmpeg; do
-  printf '%s\n' ${media_args[@]+"${media_args[@]}"} | grep -qx -- "--with-$m" || wine_config+=("--without-$m")
+  for a in ${media_args[@]+"${media_args[@]}"}; do
+    [ "$a" != "--with-$m" ] || continue 2
+  done
+  wine_config+=("--without-$m")
 done
 wine_config+=(${media_args[@]+"${media_args[@]}"})
 # A tree configured with other arguments, or a configure patch, starts over.
@@ -690,7 +694,8 @@ while IFS= read -r f; do
   case $f in */wine.app/*) continue ;; esac
   codesign --verify "$f" 2>/dev/null || codesign --force --sign - "$f"
 done <<<"$macho"
-find "$ROOT" -name '*.a' -o -name '*.h' | grep -q . && die "development files left in the bundle"
+dev_files=$(find "$ROOT" -name '*.a' -o -name '*.h')
+[ -z "$dev_files" ] || die "development files left in the bundle"
 leaks=$(grep -rlF -e "$HOME/" -e "$WORK/" "$ROOT" || true)
 [ -z "$leaks" ] || { printf '  %s\n' "$leaks"; die "these files carry this machine's paths"; }
 
