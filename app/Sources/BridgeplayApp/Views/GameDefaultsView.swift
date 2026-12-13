@@ -116,6 +116,7 @@ struct GameDefaultsView: View {
     }
 
     // Steam's default compatibility tool as an engine. A change asks first (DefaultEngineDialog):
+    // Steam quits for it, and ARM64 may download first.
     private var engineSection: some View {
         let current = switcher.defaultTool
         let tools = SupportedRunners.tools(for: status.snapshot?.installedRunners ?? [])
@@ -125,7 +126,8 @@ struct GameDefaultsView: View {
             release.runner.tools.contains { $0.name == current }
         }
         let selectedWine = releases.first { $0.build == active?.build }
-        let selection = selectedWine?.build ?? "other"
+        let selection = current.map(EngineSwitch.isArm64) == true ? "arm64" : selectedWine?.build ?? "other"
+        let hasWinecx = status.defaultWinecx != nil
         return Section {
             row(String(localized: "Default Engine"),
                 !releases.isEmpty ? String(localized: "For games without their own choice in Steam.")
@@ -133,8 +135,10 @@ struct GameDefaultsView: View {
                 changed: false, reset: {}) {
                 menu(String(localized: "Default Engine"), selection: Binding(get: { selection }, set: { picked in
                     guard picked != selection else { return }
-                    if let release = releases.first(where: { $0.build == picked }) {
-                        switcher.confirmingDefault = DefaultEngineChoice(build: release.build)
+                    if picked == "arm64", hasWinecx {
+                        switcher.confirmingDefault = .arm64
+                    } else if let release = releases.first(where: { $0.build == picked }) {
+                        switcher.confirmingDefault = .winecx(release.build)
                     }
                 })) {
                     if selection == "other" {
@@ -142,6 +146,9 @@ struct GameDefaultsView: View {
                     }
                     ForEach(releases, id: \.build) { release in
                         Text(verbatim: winecxLabel(release)).tag(release.build)
+                    }
+                    if status.canOfferArm64 {
+                        Text("ARM64 (Experimental)").tag("arm64").selectionDisabled(!hasWinecx)
                     }
                 }
                 .disabled(!status.canInstall)

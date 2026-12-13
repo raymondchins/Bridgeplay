@@ -39,6 +39,7 @@ struct StatusSnapshot: Sendable {
     var runner: RunnerState
     var payload: PayloadState
     var installedRunners: [RunnerBuild] = []
+    var arm64Ready = false
     var orphanedRunners: [String] = []
     var damagedRunners: [String] = []
     var installContent: DeploymentContent.Status = .unchecked
@@ -76,6 +77,7 @@ struct StatusSnapshot: Sendable {
             runner: runner,
             payload: PayloadInspector.inspect(builds: installed),
             installedRunners: installed,
+            arm64Ready: CompatToolList.arm64Ready(tools: SupportedRunners.tools(for: installed)),
             orphanedRunners: RunnerStore.orphanedClones(),
             damagedRunners: RunnerStore.damagedClones(),
             installContent: DeploymentContent.current(version: bundledVersion),
@@ -109,6 +111,9 @@ enum FreeEngineStatus {
         if id == FreeEngine.current.build { return FreeEngine.hasRenderer(root: install.crossOverRoot) }
         if let release = FreeEngineWinecx.release(build: id) {
             return FreeEngineWinecx.hasBackends(root: install.crossOverRoot, release: release)
+        }
+        if let release = FreeEngineArm64.release(build: id) {
+            return FreeEngineArm64.isCurrent(root: install.crossOverRoot, release: release)
         }
         return false
     }
@@ -384,6 +389,16 @@ final class SystemStatus {
             defer { lock.release() }
             try await requireUnblockedContent()
             let changed = try await Task.detached(priority: .userInitiated) {
+                if let release = FreeEngineArm64.release(build: build) {
+                    return try Self.withUnusedArm64Engine(release) {
+                        let changed = try RunnerInstaller.removeClone(forBuild: build)
+                        let bundle = FreeEngineArm64.bundle(for: release)
+                        if FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) {
+                            try FileManager.default.removeItem(at: bundle)
+                        }
+                        return changed
+                    }
+                }
                 if let release = FreeEngineWinecx.release(build: build),
                    FileManager.default.fileExists(atPath: SteamDefaultTool.config.path),
                    let current = SteamDefaultTool.current(in: try String(contentsOf: SteamDefaultTool.config, encoding: .utf8)),
@@ -394,6 +409,38 @@ final class SystemStatus {
             }.value
             let removed = String(localized: "Removed build \(SupportedRunners.displayVersion(forID: build)).")
             return changed && SteamBundle.isRunning ? "\(removed) \(Self.toolsRestartHint)" : removed
+        }
+    }
+
+    // Choices can be queued even while the caller holds the installation lock.
+    nonisolated static func withUnusedArm64Engine(
+        _ release: Arm64Release, config: URL = SteamDefaultTool.config, queue: URL = EngineSwitch.queueFile,
+        remove: () throws -> Bool
+    ) throws -> Bool {
+        try EngineSwitch.withQueueLock(queue) {
+            let text = try String(contentsOf: config, encoding: .utf8)
+            let tools = Set(release.runner.tools.map(\.name))
+            let inUse = StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
+            // An unrecognized default layout cannot prove the engine is unused.
+            if let current = SteamDefaultTool.current(in: text) {
+                guard !tools.contains(current.name) else { throw inUse }
+            } else if tools.contains(where: { text.contains("\"\($0)\"") }) {
+                throw inUse
+            }
+            // A queued switch away does not release a mapping still active in Steam.
+            guard SteamDefaultTool.updated(text, tool: "") != nil,
+                  EngineSwitch.games(using: tools, config: text, pending: [:]).isEmpty else { throw inUse }
+
+            // The display reader treats an unreadable queue as empty. Only a missing file is safe here.
+            do {
+                let data = try Data(contentsOf: queue)
+                guard let choices = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw inUse }
+                for choice in choices.values {
+                    let tool = (choice as? [String: Any])?["tool"] ?? choice
+                    guard tool is NSNull || (tool as? String).map({ !tools.contains($0) }) == true else { throw inUse }
+                }
+            } catch CocoaError.fileReadNoSuchFile {}
+            return try remove()
         }
     }
 
@@ -535,6 +582,17 @@ final class SystemStatus {
             return .failed
         }
         guard successors != .steamRunning else { return successors }
+        let arm64: SteamDefaultTool.FollowResult
+        do {
+            arm64 = try SteamDefaultTool.followRemovedArm64(installed: installed)
+            if arm64 == .updated {
+                AppLog.note("default tool: Bridgeplay ARM64 is gone, so Steam's default went back to WineCX")
+            }
+        } catch {
+            AppLog.note("default tool: could not move the default off the removed ARM64 engine: \(error.localizedDescription)")
+            return .failed
+        }
+        guard arm64 != .steamRunning else { return arm64 }
         do {
             let winecx = try SteamDefaultTool.followCurrentWinecx(
                 current: FreeEngineWinecx.currentTool, older: FreeEngineWinecx.olderTools,
@@ -542,7 +600,7 @@ final class SystemStatus {
             if winecx == .updated {
                 AppLog.note("default tool: moved Steam's default to \(FreeEngineWinecx.currentTool ?? "?")")
             }
-            return winecx == .unchanged ? successors : winecx
+            return winecx != .unchanged ? winecx : arm64 != .unchanged ? arm64 : successors
         } catch {
             AppLog.note("default tool: could not move the default to the current WineCX: \(error.localizedDescription)")
             return .failed
@@ -691,22 +749,101 @@ final class SystemStatus {
         }
     }
 
-    func setDefaultEngine(_ choice: DefaultEngineChoice) async {
+    var canOfferArm64: Bool {
+        FreeEngineArm64.isSupportedHere && (FreeEngineArm64.isHosted
+            || ProcessInfo.processInfo.environment[FreeEngineArm64.archiveVariable]?.isEmpty == false
+            || freeEngineState(FreeEngineArm64.current.build) != .missing)
+    }
+
+    var arm64SetupState: FreeEngineState {
+        let state = freeEngineState(FreeEngineArm64.current.build)
+        return state == .current && snapshot?.arm64Ready != true ? .outdated : state
+    }
+
+    nonisolated private static func prepareArm64(progress: @escaping @Sendable (String) -> Void) async throws -> CrossOverInstall {
+        try await Task.detached(priority: .userInitiated) {
+            if FreeEngineArm64.isInstalled() {
+                return CrossOverSource.inspect(bundle: FreeEngineArm64.bundle())
+            }
+            return try await FreeEngineArm64.install { progress($0.label) }
+        }.value
+    }
+
+    func installArm64Engine() async {
         guard canInstall else { return }
-        let step = SetupAssistant.defaultStep
-        await perform(from: step, retryAfterStoppingLeftovers: { await self.setDefaultEngine(choice) }) { _ in
+        await perform(from: FreeEngineArm64.step, engineBuild: FreeEngineArm64.current.build, retryAfterStoppingLeftovers: { await self.installArm64Engine() }) { progress in
+            let lock = try DeploymentContent.acquireInstallationLock()
+            defer { lock.release() }
+            try await requireInstallableContent(step: FreeEngineArm64.step)
+            let install = try await Self.prepareArm64(progress: progress)
+            let result = try await Task.detached(priority: .userInitiated) {
+                try RunnerSetup.run(from: install, replacingExisting: true) { progress($0.label) }
+            }.value
+            return await runnerOutcome(result)
+        }
+    }
+
+    static let arm64DefaultStep = String(localized: "Make ARM64 Steam's default")
+
+    // Makes Bridgeplay ARM64 or WineCX Steam's default compatibility tool, for games without a
+    // choice of their own. ARM64 is set up first when it is missing or outdated, and needs a
+    // WineCX tool for the games it hands on (compat_run.sh's arm64_fallback). Steam is quit the
+    // way Setup does it; per-game choices stay.
+    func setDefaultEngine(_ choice: DefaultEngineChoice) async {
+        let arm64 = choice == .arm64
+        guard canInstall else { return }
+        // Steam writes each tool's run script from the Bridgeplay in Steam.app, and only this
+        // build's knows ARM64 and hands it what it can't run. Right after an update Steam may
+        // still carry the older one, so it goes first (that install quits Steam too).
+        if arm64, case .outdated? = snapshot?.steam {
+            await requestInstall()
+            guard case .installed? = snapshot?.steam else { return }
+        }
+        let step = arm64 ? Self.arm64DefaultStep : SetupAssistant.defaultStep
+        let needsEngine = arm64 && arm64SetupState != .current
+        await perform(from: step, retryAfterStoppingLeftovers: {
+            await self.setDefaultEngine(choice)
+        }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             try await requireInstallableContent(step: step)
-            try await Task.detached(priority: .userInitiated) {
-                guard let name = choice.release?.runner.tools.first?.name,
-                      let tool = SteamDefaultTool.explicitWinecxTool(name, installed: CompatToolList.installed().map(\.name)) else {
-                    throw StepFailure(step: step, detail: String(localized: "Set up the WineCX engine first."))
+            // Checked before the download too: ARM64 hands the games it can't run to WineCX.
+            if needsEngine {
+                _ = try await Task.detached(priority: .userInitiated) { try Self.winecxDefault(step: step, choice: choice) }.value
+                let install = try await Self.prepareArm64(progress: progress)
+                _ = try await Task.detached(priority: .userInitiated) {
+                    try RunnerSetup.run(from: install, replacingExisting: true) { progress($0.label) }
+                }.value
+                progress(step)
+            }
+            let tool = try await Task.detached(priority: .userInitiated) { () throws -> String in
+                let winecx = try Self.winecxDefault(step: step, choice: choice)
+                let tool = arm64 ? FreeEngineArm64.toolName : winecx
+                if arm64 && !CompatToolList.arm64Ready(tools: CompatToolList.installed()) {
+                    throw StepFailure(step: step, detail: String(localized: "The ARM64 engine is not set up. Get it, then try again."))
                 }
-                try SetupAssistant.makeDefault(tool, write: { try SteamDefaultTool.set($0, explicitChoice: true) })
+                try SetupAssistant.makeDefault(tool, stop: { try SteamBundle.stopClient(step: step) },
+                                               write: { try SteamDefaultTool.set($0, explicitChoice: !arm64) })
+                return tool
             }.value
-            return String(localized: "\(choice.release?.runner.releaseVersion ?? "WineCX") is Steam's default engine.")
+            AppLog.note("default tool: Steam's default is \(tool)")
+            return arm64
+                ? String(localized: "ARM64 is Steam's default engine. Games it can't run go to WineCX.")
+                : String(localized: "\(choice.release?.runner.releaseVersion ?? "WineCX") is Steam's default engine.")
         }
+    }
+
+    // The WineCX tool Steam's default goes to.
+    nonisolated private static func winecxDefault(step: String, choice: DefaultEngineChoice) throws -> String {
+        let installed = CompatToolList.installed().map(\.name)
+        let resolved = choice == .arm64 ? SteamDefaultTool.winecxTool(installed: installed)
+            : choice.release?.runner.tools.first.flatMap { SteamDefaultTool.explicitWinecxTool($0.name, installed: installed) }
+        guard let tool = resolved else {
+            throw StepFailure(step: step, detail: choice == .arm64
+                ? String(localized: "Set up the WineCX engine first. Games the ARM64 engine can't run go to it.")
+                : String(localized: "Set up the WineCX engine first."))
+        }
+        return tool
     }
 
     static let rescanStep = String(localized: "Look for the Game Porting Toolkit")

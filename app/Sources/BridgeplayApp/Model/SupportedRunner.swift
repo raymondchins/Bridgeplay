@@ -51,7 +51,10 @@ struct RunnerBuild: Sendable, Equatable, Identifiable {
         )
     }
 
-    var flavorName: String { flavor?.uppercased() ?? "Rosetta" }
+    // A free engine with only FEX tools (Bridgeplay ARM64) has no flavor suffix in its id.
+    var flavorName: String {
+        flavor?.uppercased() ?? (!tools.isEmpty && tools.allSatisfy { $0.flavor == .fex } ? "FEX" : "Rosetta")
+    }
 
     var displayVersion: String { "\(releaseVersion) \(flavorName)" }
 }
@@ -103,8 +106,11 @@ enum SupportedRunners {
         "bridgeplay-proton-fex-41069", "bridgeplay-proton-fex-rosetta-41069", "bridgeplay-proton-preview-41069",
         "bridgeplay-proton-fex-41073", "bridgeplay-proton-fex-rosetta-41073", "bridgeplay-proton-preview-41073",
         "bridgeplay-proton-fex-41303", "bridgeplay-proton-fex-rosetta-41303", "bridgeplay-proton-26.3", "bridgeplay-proton-winecx-11.17",
-        "bridgeplay-proton-winecx", "bridgeplay-proton-winehq", "bridgeplay-proton-winecx-11.23",
+        "bridgeplay-proton-winecx", "bridgeplay-proton-winehq", FreeEngineArm64.toolName, "bridgeplay-proton-winecx-11.23",
     ]
+
+    // Steam can use these by explicit choice, but automatic fallback skips them.
+    static var optInToolNames: Set<String> { FreeEngineWinecx.candidateToolNames.union(FreeEngineArm64.toolNames) }
 
     // The single tool name 1.0.x used, 'notproton' before 3.0.
     static let legacyToolName = "bridgeplay-proton"
@@ -119,7 +125,8 @@ enum SupportedRunners {
 
     static func tools(
         for builds: [RunnerBuild], legacy: LegacyHolder = .nobody,
-        fexAvailable: Bool = CompatTool.Flavor.fexAvailable, keeping kept: Set<String> = []
+        fexAvailable: Bool = CompatTool.Flavor.fexAvailable, keeping kept: Set<String> = [],
+        arm64Available: Bool = FreeEngineArm64.isSupportedHere
     ) -> [InstalledTool] {
         let installed = Set(builds.map(\.id))
         let holder: String? = switch legacy {
@@ -134,6 +141,7 @@ enum SupportedRunners {
                 )
             }
         }.filter { $0.tool.flavor != .fex || fexAvailable || kept.contains($0.name) }
+            .filter { arm64Available || !FreeEngineArm64.toolNames.contains($0.name) }
         func rank(_ tool: InstalledTool) -> Int {
             toolPreference.firstIndex(of: tool.name) ?? toolPreference.count
         }
@@ -330,7 +338,7 @@ enum SupportedRunners {
             ],
             isPreview: true
         ),
-    ] + FreeEngineWinecx.runnerBuilds
+    ] + FreeEngineWinecx.runnerBuilds + FreeEngineArm64.runnerBuilds
 
     static func build(loaderSHA256 hash: String) -> RunnerBuild? {
         all.lazy.compactMap { $0.matching(loaderSHA256: hash) }.first

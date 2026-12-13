@@ -1,3 +1,7 @@
+// The Games page's "Run With" menu and the Last Launch cards share one switcher: it asks before
+// a game's first switch to the ARM64 engine, writes or queues the choice (EngineSwitch), and
+// says when the choice waits for Steam to close.
+
 import SwiftUI
 
 @MainActor
@@ -6,10 +10,20 @@ final class EngineSwitcher {
 
     static let shared = EngineSwitcher()
 
+    struct Request: Equatable, Identifiable {
+        let appID: String
+        let title: String
+        let tool: String?
+        var id: String { "\(appID):\(tool ?? "default")" }
+    }
+
     // Steam's config.vdf, the queue and Steam's platform lists, read on refresh().
     private(set) var config: String?
     private(set) var pending: [String: String?] = [:]
+    private(set) var facts: [String: GameFacts] = [:]
     private(set) var platforms: SteamPlatforms?
+    private(set) var memory = EngineNudge.memory()
+    var confirming: Request?
     var confirmingDefault: DefaultEngineChoice?
     private(set) var settingDefault = false
     private(set) var defaultFailure: String?
@@ -17,16 +31,20 @@ final class EngineSwitcher {
     private(set) var waitsForSteam = false
     private(set) var failure: String?
     private(set) var isQuitting = false
+    private(set) var quitBlocked = false
 
     func refresh() async {
-        let (config, pending, platforms) = await Task.detached(priority: .utility) {
-            (try? String(contentsOf: SteamDefaultTool.config, encoding: .utf8), EngineSwitch.entries(),
+        let (config, pending, facts, platforms) = await Task.detached(priority: .utility) {
+            (try? String(contentsOf: SteamDefaultTool.config, encoding: .utf8), EngineSwitch.entries(), GameFacts.load(),
              SteamPlatforms.read())
         }.value
         self.config = config
         self.pending = pending.mapValues(\.tool)
+        self.facts = facts
         self.platforms = platforms
         waitsForSteam = EngineSwitch.waits(pending)
+        if !waitsForSteam { quitBlocked = false }
+        memory = EngineNudge.memory()
     }
 
     // Steam's default compatibility tool, for games without a choice of their own.
@@ -54,20 +72,38 @@ final class EngineSwitcher {
         SteamPlatforms.allowsTool(appID, in: platforms)
     }
 
-    func perform(_ tool: String?, for game: InstalledGame) async {
+    func currentTool(_ appID: String) -> String? {
+        EngineSwitch.currentTool(appID: appID, config: config, pending: pending)
+    }
+
+    // The first switch of a game to ARM64 asks first; anything else switches straight away.
+    func request(_ tool: String, appID: String, title: String) {
+        if EngineSwitch.isArm64(tool), !memory.confirmed.contains(appID) {
+            confirming = Request(appID: appID, title: title, tool: tool)
+        } else {
+            Task { await perform(Request(appID: appID, title: title, tool: tool)) }
+        }
+    }
+
+    func perform(_ request: Request) async {
         failure = nil
         // Never a Windows tool for a game with a Mac version: checked again here, and once more
         // before the queue is written to config.vdf.
-        guard allowsTool(game.appID) else {
-            AppLog.note("game tools: \(game.appID) -> \(tool ?? "default") refused, not Windows-only in Steam's app info")
-            failure = String(localized: "\(game.title) may have a Mac version in Steam, so its compatibility tool stays as it is.")
+        guard allowsTool(request.appID) else {
+            AppLog.note("game tools: \(request.appID) -> \(request.tool ?? "default") refused, not Windows-only in Steam's app info")
+            failure = String(localized: "\(request.title) may have a Mac version in Steam, so its compatibility tool stays as it is.")
             return
         }
+        let previous = currentTool(request.appID)
         // Queued first, so a choice made while setup holds the lock is written on the next check.
         // The queue has its own lock, so neither this nor a check writing it elsewhere loses a choice.
         let error = await Task.detached(priority: .userInitiated) { () -> String? in
             do {
-                try EngineSwitch.enqueue(tool, for: game.appID)
+                if request.tool == FreeEngineArm64.toolName,
+                   !CompatToolList.arm64Ready(tools: CompatToolList.installed()) {
+                    return String(localized: "The ARM64 engine is not set up. Get it, then try again.")
+                }
+                try EngineSwitch.enqueue(request.tool, for: request.appID)
                 guard let lock = try? DeploymentContent.acquireInstallationLock() else { return nil }
                 defer { lock.release() }
                 try EngineSwitch.applyQueue()
@@ -76,67 +112,130 @@ final class EngineSwitcher {
                 return error.localizedDescription
             }
         }.value
-        AppLog.note("game tools: \(game.appID) -> \(tool ?? "default")\(error.map { ", failed: \($0)" } ?? "")")
+        AppLog.note("game tools: \(request.appID) -> \(request.tool ?? "default")\(error.map { ", failed: \($0)" } ?? "")")
+        if error == nil {
+            Self.recordSwitch(request, previous: previous)
+            memory = EngineNudge.memory()
+        }
         failure = error
         await refresh()
     }
 
+    // Merge after the await so another game's answer or switch survives.
+    static func recordSwitch(_ request: Request, previous: String?, defaults: UserDefaults = .standard) {
+        var memory = EngineNudge.memory(defaults)
+        if request.tool.map(EngineSwitch.isArm64) == true {
+            memory.confirmed.insert(request.appID)
+            memory.answered.insert(request.appID)
+            if let previous, !EngineSwitch.isArm64(previous) {
+                memory.switched[request.appID] = previous
+                if memory.switchedAt == nil { memory.switchedAt = [:] }
+                memory.switchedAt?[request.appID] = Date()
+            }
+        } else {
+            memory.switched[request.appID] = nil
+            memory.switchedAt?[request.appID] = nil
+        }
+        EngineNudge.save(memory, defaults)
+    }
+
+    func notNow(_ appID: String) {
+        var memory = EngineNudge.memory()
+        memory.answered.insert(appID)
+        EngineNudge.save(memory)
+        self.memory = memory
+    }
+
+    // The way back: the tool the game had before ARM64, else the current WineCX.
+    func switchBack(appID: String, title: String) {
+        let previous = memory.switched[appID]
+        Task {
+            let tool = await Task.detached(priority: .userInitiated) {
+                EngineNudge.recoveryTool(previous: previous, installed: CompatToolList.installed().map(\.name))
+            }.value
+            guard let tool else {
+                failure = String(localized: "Set up the WineCX engine first.")
+                return
+            }
+            await perform(Request(appID: appID, title: title, tool: tool))
+        }
+    }
+
     func quitSteamNow() async {
+        guard !isQuitting else { return }
         isQuitting = true
         failure = nil
-        let error = await Task.detached(priority: .userInitiated) { () -> String? in
+        let (blocked, error) = await Task.detached(priority: .userInitiated) { () -> (Bool, String?) in
+            guard RunnerInstaller.activity() == nil, !WineServer.isRunning() else { return (true, nil) }
             do {
                 _ = try SteamBundle.stopClient(step: SteamDefaultTool.step)
                 EngineSwitch.applyQueueIfSteamClosed()
-                return nil
+                return (false, nil)
             } catch {
-                return error.localizedDescription
+                return (false, error.localizedDescription)
             }
         }.value
+        quitBlocked = blocked
         failure = error
         isQuitting = false
         await refresh()
     }
 }
 
-// The "Run With" submenu for one game.
-struct RunWithMenu: View {
-    let game: InstalledGame
-    let tools: [InstalledTool]
-    let switcher: EngineSwitcher
-
-    var body: some View {
-        let selected = switcher.pending[game.appID]
-            ?? switcher.config.flatMap { SteamDefaultTool.current(in: $0, key: game.appID)?.name }
-        Menu("Run With") {
-            Picker("Run With", selection: Binding(
-                get: { selected },
-                set: { tool in Task { await switcher.perform(tool, for: game) } }
-            )) {
-                Text("Default Engine").tag(String?.none)
-                ForEach(tools, id: \.name) { tool in
-                    Text(verbatim: tool.display).tag(Optional(tool.name))
-                }
-            }
-            .pickerStyle(.inline)
-            .labelsHidden()
-        }
-    }
-}
-
-struct DefaultEngineDialog: ViewModifier {
-    @Environment(SystemStatus.self) private var status
+// The question before a game's first switch to ARM64.
+struct EngineSwitchDialog: ViewModifier {
     @Bindable var switcher = EngineSwitcher.shared
 
     func body(content: Content) -> some View {
         content.confirmationDialog(
-            String(localized: "Make \(switcher.confirmingDefault?.release?.runner.releaseVersion ?? "WineCX") the default engine?"),
-            isPresented: Binding(get: { switcher.confirmingDefault != nil },
+            String(localized: "Run \(switcher.confirming?.title ?? "") on the ARM64 engine?").keepingLastWordsTogether,
+            isPresented: Binding(get: { switcher.confirming != nil }, set: { if !$0 { switcher.confirming = nil } }),
+            titleVisibility: .visible,
+            presenting: switcher.confirming
+        ) { request in
+            Button(String(localized: "Switch")) {
+                switcher.confirming = nil
+                Task { await switcher.perform(request) }
+            }
+            .keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) { switcher.confirming = nil }
+        } message: { _ in
+            Text(String(localized: "The first launch sets up a new Windows folder for this game and may ask you to confirm. It takes about a minute. Your current folder and saves are kept, and you can switch back any time.").keepingLastWordsTogether)
+        }
+    }
+}
+
+// The question before Steam's default engine changes, from Game Defaults or the Status page.
+struct DefaultEngineDialog: ViewModifier {
+    @Environment(SystemStatus.self) private var status
+    @Bindable var switcher = EngineSwitcher.shared
+
+    private var introducesArm64: Bool {
+        switcher.confirmingDefault == .arm64 && Arm64Intro.shouldShow(
+            supported: status.canOfferArm64, hasRunner: status.defaultWinecx != nil,
+            defaultTool: switcher.defaultTool, shownBuild: UserDefaults.standard.string(forKey: Arm64Intro.shownKey))
+    }
+
+    func body(content: Content) -> some View {
+        content.sheet(isPresented: Binding(
+            get: { introducesArm64 },
+            set: { if !$0 { switcher.confirmingDefault = nil } }
+        )) {
+            Arm64IntroSheet {
+                switcher.confirmingDefault = nil
+                Task { await switcher.setDefault(.arm64, status: status) }
+            }
+        }
+        .confirmationDialog(
+            switcher.confirmingDefault == .arm64
+                ? String(localized: "Make ARM64 the default engine?")
+                : String(localized: "Make \(switcher.confirmingDefault?.release?.runner.releaseVersion ?? "WineCX") the default engine?"),
+            isPresented: Binding(get: { switcher.confirmingDefault != nil && !introducesArm64 },
                                  set: { if !$0 { switcher.confirmingDefault = nil } }),
             titleVisibility: .visible,
             presenting: switcher.confirmingDefault
         ) { choice in
-            Button(String(localized: "Make WineCX Default")) {
+            Button(choice == .arm64 ? String(localized: "Make ARM64 Default") : String(localized: "Make WineCX Default")) {
                 switcher.confirmingDefault = nil
                 Task { await switcher.setDefault(choice, status: status) }
             }
@@ -148,14 +247,55 @@ struct DefaultEngineDialog: ViewModifier {
     }
 
     private func message(_ choice: DefaultEngineChoice) -> String {
-        let notice = String(localized: "Steam will quit to apply this change. Games with their own engine selection keep it.")
-        guard choice.experimentalWine else { return notice }
-        return String(localized: "This version is experimental. Some games may run slower or fail to start. You can switch back in Status.") + " " + notice
+        guard choice == .arm64 else {
+            let notice = String(localized: "Steam will quit to apply this change. Games with their own engine selection keep it.")
+            guard choice.experimentalWine else { return notice }
+            return String(localized: "This version is experimental. Some games may run slower or fail to start. You can switch back in Status.") + " " + notice
+        }
+        let message = String(localized: "New games, and games without their own choice in Steam, run on the ARM64 engine without Rosetta. DirectX 12 and anti-cheat games keep running on WineCX on their own. A game's first launch on ARM64 sets up a new Windows folder, and its saves are kept. Any game can go back with Run With. Steam quits to make the change.")
+        let release = FreeEngineArm64.current
+        guard FreeEngineArm64.isHosted, status.freeEngineState(release.build) != .current else { return message }
+        let size = release.archiveBytes.formatted(.byteCount(style: .file))
+        return String(localized: "Bridgeplay downloads the engine first (\(size)).") + " " + message
     }
 }
 
 extension View {
+    func engineSwitchDialog() -> some View { modifier(EngineSwitchDialog()) }
     func defaultEngineDialog() -> some View { modifier(DefaultEngineDialog()) }
+}
+
+// The "Run With" submenu for one game.
+struct RunWithMenu: View {
+    let game: InstalledGame
+    let tools: [InstalledTool]
+    let switcher: EngineSwitcher
+
+    var body: some View {
+        let selected = switcher.pending[game.appID]
+            ?? switcher.config.flatMap { SteamDefaultTool.current(in: $0, key: game.appID)?.name }
+        let options = EngineSwitch.options(tools: tools, current: selected,
+                                           facts: switcher.facts[game.appID])
+        Menu(String(localized: "Run With")) {
+            Toggle("Default Engine", isOn: Binding(
+                get: { selected == nil },
+                set: { _ in
+                    guard selected != nil else { return }
+                    let request = EngineSwitcher.Request(appID: game.appID, title: game.title, tool: nil)
+                    Task { await switcher.perform(request) }
+                }))
+            ForEach(options) { option in
+                Toggle(option.label, isOn: Binding(
+                    get: { option.isCurrent },
+                    set: { _ in
+                        guard !option.isCurrent else { return }
+                        switcher.request(option.tool.name, appID: game.appID, title: game.title)
+                    }))
+                .disabled(option.disabledReason != nil)
+                .help(option.disabledReason ?? "")
+            }
+        }
+    }
 }
 
 // Shown while a choice waits for Steam, or when one failed.
@@ -168,7 +308,7 @@ struct EngineSwitchBar: View {
         } else if switcher.waitsForSteam {
             StatusRow(
                 title: String(localized: "Run With"),
-                value: String(localized: "Applies when Steam closes"),
+                value: switcher.quitBlocked ? String(localized: "Quit your game first.") : String(localized: "Applies when Steam closes"),
                 tone: .info,
                 action: StatusAction(label: String(localized: "Quit Steam Now"), isEnabled: !switcher.isQuitting) {
                     Task { await switcher.quitSteamNow() }

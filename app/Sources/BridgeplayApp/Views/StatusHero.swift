@@ -99,7 +99,9 @@ struct StatusHero: View {
         var chips: [String] = []
         if let name = EngineSwitcher.shared.defaultTool,
            let tool = SupportedRunners.tools(for: snapshot.installedRunners).first(where: { $0.name == name }) {
-            if let wine = FreeEngineWinecx.release(build: tool.build) {
+            if EngineSwitch.isArm64(name) {
+                chips += ["ARM64", "DXMT"]
+            } else if let wine = FreeEngineWinecx.release(build: tool.build) {
                 chips += [wine.runner.releaseVersion, snapshot.gptkSource == nil ? "DXMT" : "D3DMetal"]
             } else {
                 chips.append(Self.engineName(tool.build))

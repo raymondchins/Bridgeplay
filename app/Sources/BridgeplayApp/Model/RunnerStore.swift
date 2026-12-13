@@ -95,10 +95,16 @@ enum RunnerStore {
 }
 
 enum CompatToolList {
+    static func arm64Ready(tools: [InstalledTool], file: URL = SupportPaths.toolList) -> Bool {
+        guard let tool = tools.first(where: {
+            $0.name == FreeEngineArm64.toolName && $0.build == FreeEngineArm64.current.build
+        }), let listed = try? String(contentsOf: file, encoding: .utf8) else { return false }
+        return listed.split(separator: "\n").contains { $0.hasPrefix("\(tool.name)\t\(tool.build)\tfex\t") }
+    }
 
     static func contents(_ tools: [InstalledTool]) -> String {
         tools.map { tool in
-            let optIn = FreeEngineWinecx.candidateToolNames.contains(tool.name) ? "\topt-in" : ""
+            let optIn = SupportedRunners.optInToolNames.contains(tool.name) ? "\topt-in" : ""
             return "\(tool.name)\t\(tool.build)\t\(tool.tool.flavor.rawValue)\t\(tool.display)\(optIn)\n"
         }.joined()
     }
