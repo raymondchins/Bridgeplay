@@ -186,7 +186,8 @@ echo "    release tag: $name"
 [ "$publish" -eq 1 ] || exit 0
 slug=raymondchins/Bridgeplay
 if gh release view "$name" -R "$slug" >/dev/null 2>&1; then
-	if gh release view "$name" -R "$slug" --json assets -q '.assets[].name' | grep -qxF "$name.tar.gz"; then
+	assets=$(gh release view "$name" -R "$slug" --json assets -q '.assets[].name')
+	if grep -qxF "$name.tar.gz" <<<"$assets"; then
 		echo "==> $name is already published"
 	else
 		# A release left without its asset by a failed upload.
