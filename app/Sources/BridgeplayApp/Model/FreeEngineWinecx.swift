@@ -58,6 +58,7 @@ struct WinecxRelease: Sendable {
     // dlopens by leaf name, which dyld finds through winebus.so's @loader_path/../../
     // rpath, i.e. in lib/.
     let gamepad: [WinecxBundledFile]
+    let media: [WinecxBundledFile]
     // ws2_32 rebuilt so getaddrinfo on this machine's own host name drops the loopback and
     // link-local addresses macOS lists first, as Windows never returns them
     // (ws2_32-patch/). Empty where the runtime's own ws2_32 is kept.
@@ -101,10 +102,30 @@ struct WinecxRelease: Sendable {
     let ntdllPatches: [NtdllPatch]
 
     // The app's own files, every category above.
-    var bundled: [WinecxBundledFile] { gamepad + network + nvidia + audio + d3dx + loader + rockstar + hwgl + dxmt + int2e }
+    var bundled: [WinecxBundledFile] {
+        [gamepad, media, network, nvidia, audio, d3dx, loader, rockstar, hwgl, dxmt, int2e].flatMap { $0 }
+    }
 }
 
 enum FreeEngineWinecx {
+
+    static let patchRevision = 1
+
+    static func patchedVersion(for release: WinecxRelease) -> String {
+        "\(release.build.dropFirst("winecx-".count))-bp.\(patchRevision)"
+    }
+
+    static let manifestPath = ".bridgeplay-runtime.json"
+
+    // A local development build may change its patches without changing the upstream archive.
+    static func manifest(for release: WinecxRelease) throws -> Data {
+        let record: [String: Any] = [
+            "name": release.runner.releaseVersion, "version": patchedVersion(for: release), "base": release.build,
+            "winecxGPTK": release.runtime, "archiveSHA256": release.sha256,
+            "rendererSHA256": release.renderer.sha256, "filePins": expectedFiles(release)
+        ]
+        return try JSONSerialization.data(withJSONObject: record, options: [.sortedKeys, .prettyPrinted])
+    }
 
     static let step = "Download free WineCX engine"
 
@@ -189,8 +210,16 @@ enum FreeEngineWinecx {
                               sha256: "6223c035c824c90708abbc3e733f8d1d6ed6b8b4e9a3e1a5c813493ceba50473"),
             WinecxBundledFile(resource: "winebus-winecx-11.17", ext: "sys",
                               path: "lib/wine/x86_64-windows/winebus.sys",
-                              sha256: "da108d1c3788fa32807ef08c4d26d8a89812c230317ffa7ba5111e126bda607c"),
+                              sha256: "6c428002e99937837c9ebc408d4ab8f6ec73172003e880e517c1691410e13403"),
             sdl,
+        ],
+        media: [
+            WinecxBundledFile(resource: "mfreadwrite-winecx-11.17", ext: "dll",
+                              path: "lib/wine/x86_64-windows/mfreadwrite.dll",
+                              sha256: "d2402f6d53d2ede8cfeb34c3a4041e07f8f8a4d89f395099a836c39c1b5f424a"),
+            WinecxBundledFile(resource: "mfreadwrite-winecx-11.17-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/mfreadwrite.dll",
+                              sha256: "740b1f0573ffd6a4acabcb3429b9592115c4e8c35af0be305f2b5242524b528c"),
         ],
         // ws2_32.dll: winecx e0aa380's PE half with ws2_32-patch/winecx-own-hostname.patch.
         network: [
@@ -228,7 +257,7 @@ enum FreeEngineWinecx {
         audio: [
             WinecxBundledFile(resource: "winecoreaudio-winecx-11.17", ext: "so",
                               path: "lib/wine/x86_64-unix/winecoreaudio.so",
-                              sha256: "680b267e8cf41af0868de4adf7f6760615a434a4be06b4ab0cfeece2d9240faa"),
+                              sha256: "119cd426e830583c80d420507acb258f70c6b243788900758da1cd0c3689ef9b"),
             // mmdevapi.dll: winecx e0aa380's PE halves, both arches, with
             // mmdevapi-patch/winecx-follow-system-default.patch. No fallback, so an engine set
             // up with the runtime's own shows "Update & Set Up" once and gets these.
@@ -278,6 +307,9 @@ enum FreeEngineWinecx {
         // kernel32.dll, kernelbase.dll: winecx e0aa380's PE halves with
         // hide-wine-exports-patch/winecx-hide-wine-exports.patch.
         loader: [
+            WinecxBundledFile(resource: "ntdll-winecx-11.17", ext: "so",
+                              path: "lib/wine/x86_64-unix/ntdll.so",
+                              sha256: "1fabfea57929894f26f9c55776afd38e8a08b8127d234ff4da3c96f457a1d435"),
             WinecxBundledFile(resource: "kernel32-winecx-11.17", ext: "dll",
                               path: "lib/wine/x86_64-windows/kernel32.dll",
                               sha256: "9cffe153abd3f91f7157f936377baac47c5aef9fa807e263a0f9e051c6010af3"),
@@ -399,6 +431,7 @@ enum FreeEngineWinecx {
                               sha256: "5c7aab46da14c0a74cd3a64ef1d820e4288399ee41df2ed1268af0bf1872d5ce"),
             sdl,
         ],
+        media: [],
         // ws2_32.dll: winecx aa8cf4a's PE half with ws2_32-patch/winecx-11.23-own-hostname.patch.
         network: [
             WinecxBundledFile(resource: "ws2_32-winecx-11.23", ext: "dll",
@@ -581,6 +614,7 @@ enum FreeEngineWinecx {
                               sha256: "1bc53184f5d026ab84a26cf6ef721348fc3b028c019ff969e69eb6cf9b9d1af9"),
             sdl,
         ],
+        media: [],
         network: [],
         nvidia: [],
         audio: [],
@@ -713,6 +747,12 @@ enum FreeEngineWinecx {
         if !FileManager.default.fileExists(atPath: msyncMarker(in: root).path(percentEncoded: false)) {
             problems.append(msyncMarkerPath)
         }
+        if release.build == current.build {
+            let actual = Digest.sha256IfPresent(root.appending(path: manifestPath))
+            if actual == nil || actual != (try? Digest.sha256(of: manifest(for: release))) {
+                problems.append(manifestPath)
+            }
+        }
         return problems + WinecxD3DMetal.layoutProblems(root: root, stock: release.d3dStock)
     }
 
@@ -809,6 +849,9 @@ enum FreeEngineWinecx {
                 root: root, step: step)
         }
         try Data("\(release.build)\n".utf8).write(to: msyncMarker(in: root))
+        if release.build == current.build {
+            try manifest(for: release).write(to: root.appending(path: manifestPath), options: .atomic)
+        }
 
         // The winecx tree keeps its unix loader beside the unix libraries the way
         // CrossOver does, so like the WineHQ engine it needs no reshaping inside.

@@ -5,6 +5,64 @@ import Testing
 
 @Suite("Free WineCX engine")
 struct FreeEngineWinecxTests {
+    @Test("Runtime stamp identifies the patched engine and rejects stale builds")
+    func runtimeStamp() throws {
+        let root = try makeDirectory("runtime")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let release = FreeEngineWinecx.current
+        let path = FreeEngineWinecx.manifestPath
+        let data = try FreeEngineWinecx.manifest(for: release)
+        let info = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(info["name"] as? String == "WineCX 11.17")
+        #expect(info["version"] as? String == "11.17-bp.1")
+        #expect(info["winecxGPTK"] as? String == "4.7.3")
+        #expect(info["base"] as? String == release.build)
+        #expect(info["filePins"] as? [String: String] == FreeEngineWinecx.expectedFiles())
+        #expect(Set(release.media.map(\.path)) == ["lib/wine/i386-windows/mfreadwrite.dll",
+                                                  "lib/wine/x86_64-windows/mfreadwrite.dll"])
+        let file = root.appending(path: path)
+        try data.write(to: file)
+        #expect(!FreeEngineWinecx.layoutProblems(root: root).contains(path))
+        try Data("old".utf8).write(to: file)
+        #expect(FreeEngineWinecx.layoutProblems(root: root).contains(path))
+        #expect(!FreeEngineWinecx.layoutProblems(root: root, release: FreeEngineWinecx.v1123).contains(path))
+    }
+
+    #if DEBUG
+    @Test("Assembly refuses an existing output without replacing its contents")
+    func existingRuntimeOutput() throws {
+        let root = try makeDirectory("existing")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let file = root.appending(path: FreeEngineWinecx.manifestPath)
+        try Data("old".utf8).write(to: file)
+        do {
+            try RuntimeBuild.assemble(at: root)
+            Issue.record("Replaced existing output")
+        } catch let error as StepFailure {
+            #expect(error.detail == "Output already exists.")
+        }
+        #expect(try Data(contentsOf: file) == Data("old".utf8))
+    }
+
+    @Test("Assembly creates missing parents and discards a stale staged runtime")
+    func staleStagedRuntime() throws {
+        let root = try makeDirectory("stale")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let parent = root.appending(path: "build")
+        let output = parent.appending(path: "WineCX-11.17-bp.1")
+        do {
+            try RuntimeBuild.stage(at: output) { staging in
+                try Data("old".utf8).write(to: staging.appending(path: FreeEngineWinecx.manifestPath))
+                return staging
+            }
+            Issue.record("Published a stale runtime")
+        } catch let error as StepFailure {
+            #expect(error.detail.hasPrefix("Invalid runtime files:"))
+            #expect(error.detail.contains(FreeEngineWinecx.manifestPath))
+        }
+        #expect(try FileManager.default.contentsOfDirectory(atPath: parent.path).isEmpty)
+    }
+    #endif
 
     private func makeDirectory(_ label: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "np-winecx-\(label)-\(UUID().uuidString)")
@@ -236,7 +294,7 @@ struct FreeEngineWinecxTests {
         let release = try #require(FreeEngineWinecx.release(build: id))
         var expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/wine/x86_64-windows/kernel32.dll", "lib/wine/x86_64-windows/kernelbase.dll"] : []
-        if id == "winecx-11.23" { expected.insert("lib/wine/x86_64-unix/ntdll.so") }
+        if id == "winecx-11.23" || id == "winecx-11.17" { expected.insert("lib/wine/x86_64-unix/ntdll.so") }
         #expect(Set(release.loader.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)
         for file in release.loader {

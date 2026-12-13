@@ -1,19 +1,19 @@
-#!/bin/sh
+#!/bin/bash
 # Pack the Corresponding Source (LGPL-2.1-or-later) of the patched WineCX binaries listed
 # in NOTICE under "Patched Wine (WineCX) binaries": a full source tree of winecx at each
 # pinned commit, plus every patch directory in this repository and the recipe docs, into
 # out/wine-patch-sources-<id>.tar.gz. The id is derived from the pinned commits and the
 # patch files, so it only changes when one of those does.
 #
-#   scripts/package-wine-patch-sources.sh            pack, then print the pin for NOTICE
-#   scripts/package-wine-patch-sources.sh --publish  also create the GitHub release that hosts it
+#   scripts/package-wine-patch-sources.sh            pack local sources, including untracked fixes
+#   scripts/package-wine-patch-sources.sh --publish  require committed sources before publishing
 #
 # The source for these binaries is winecx (https://github.com/dappermint/winecx) at the
 # exact commits patched, plus the patches here. LGPL-2.1-or-later asks whoever distributes
 # the binaries to also provide that source, so Bridgeplay publishes it alongside its own
 # releases, crediting winecx as the source. Run it again whenever docs/WINECX.md's winecx
 # pins change, then run with --publish and update NOTICE's pin.
-set -eu
+set -euo pipefail
 
 die() { echo "==> $*" >&2; exit 1; }
 
@@ -27,7 +27,7 @@ case "${1:-}" in
 esac
 
 # Keep this list in step with the "Patched Wine (WineCX) binaries" section of NOTICE.
-patch_dirs="winecx-gptk-patches win32u-patch winemac-patch winebus-patch winecoreaudio-patch mmdevapi-patch wined3d-patch ws2_32-patch d3dx11-patch d3dx9-patch ngx-signer-patch hide-wine-exports-patch ntdll-patch"
+patch_dirs="winecx-gptk-patches win32u-patch winemac-patch winebus-patch winecoreaudio-patch mfreadwrite-patch mmdevapi-patch wined3d-patch ws2_32-patch d3dx11-patch d3dx9-patch ngx-signer-patch hide-wine-exports-patch ntdll-patch"
 for d in $patch_dirs; do
 	[ -d "$d" ] || die "missing $d; update patch_dirs in $0 to match NOTICE"
 done
@@ -42,30 +42,75 @@ for sha in "$sha_1123" "$sha_1117" "$sha_1115"; do
 	grep -qF "winecx \`$sha\`" docs/WINECX.md || die "winecx $sha in NOTICE is not pinned in docs/WINECX.md"
 done
 
-# The id covers every input that determines the archive's bytes (except the generated
-# README.md, whose only variables -- $id and the short shas -- are themselves already
-# hashed below): the three commits, every patch file's content and executable bit, the two
-# recipe/license files copied in below, and this script itself (its README template and
-# winecx_url are otherwise invisible to the hash). So any of them changing gives a new id,
-# and --publish never mistakes stale content for what's already published under an
-# unchanged name. Only tracked files count, so build output left in a patch directory can't
-# change the id or end up in the archive.
-id=$(
-	{
-		printf '%s\n%s\n%s\n' "$sha_1123" "$sha_1117" "$sha_1115"
-		for d in $patch_dirs; do
-			git ls-files "$d" | LC_ALL=C sort | while read -r f; do
-				stat -f '%Lp' "$f"
-				shasum -a 256 "$f"
-			done
-		done
-		shasum -a 256 docs/WINECX.md LICENSE.wine scripts/package-wine-patch-sources.sh
-	} | shasum -a 256 | cut -c1-12
-)
-name=wine-patch-sources-$id
-
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT
+# Take one snapshot for both the id and the archive. Local builds can precede git add.
+id=$(python3 - "$work/stage" "$publish" "$sha_1123" "$sha_1117" "$sha_1115" "$patch_dirs" <<'PY'
+import hashlib
+from pathlib import Path
+import re
+import subprocess
+import sys
+
+stage = Path(sys.argv[1])
+dirs = sys.argv[6].split()
+
+def listing(*options):
+    raw = subprocess.check_output(["git", "ls-files", "-z", *options, "--", *dirs])
+    return set(raw.decode().split("\0")) - {""}
+
+tracked = listing()
+files = tracked | {name for name in listing("--others", "--exclude-standard")
+                   if Path(name).suffix in {".patch", ".py", ".sh", ".c", ".h", ".S", ".ld"}
+                   or Path(name).name == "README.md"}
+
+required = {
+    "winebus-patch/README.md", "winecoreaudio-patch/README.md", "winecx-gptk-patches/README.md",
+    "winebus-patch/test-hid.c", "winebus-patch/winecx-11.17-hid-report-length.patch",
+    "winecoreaudio-patch/check-event-timer.py", "winecoreaudio-patch/winecx-11.23-event-timer.patch",
+    "ntdll-patch/runtime-1117/build.sh", "ntdll-patch/runtime-1117/check.py",
+    "mfreadwrite-patch/README.md", "mfreadwrite-patch/check.sh",
+    "mfreadwrite-patch/winecx-11.17-shared-output.patch",
+}
+for doc in ("NOTICE", "docs/WINECX.md"):
+    required.update(re.findall(r"\b[\w-]+-patch(?:es)?/[\w./-]+\.(?:patch|py|sh|c|md)\b",
+                               Path(doc).read_text()))
+for n in (1, 2, 3, 5, 6, 7, 8):
+    prefix = f"winecx-gptk-patches/{n:04}-"
+    if not any(name.startswith(prefix) and name.endswith(".patch") for name in files):
+        sys.exit(f"missing {prefix}*.patch")
+# The ARM64 engine ships its own corresponding source archive.
+files = {name for name in files if "/arm64/" not in name}
+required = {name for name in required if "/arm64/" not in name}
+if required - files:
+    sys.exit("missing source: " + ", ".join(sorted(required - files)))
+if sys.argv[2] == "1":
+    if files - tracked:
+        sys.exit("untracked source: " + ", ".join(sorted(files - tracked)))
+    subprocess.run(["git", "diff", "--exit-code", "--stat", "HEAD", "--", *dirs,
+                    "docs/WINECX.md", "LICENSE.wine", "scripts/package-wine-patch-sources.sh"],
+                   check=True)
+
+digest = hashlib.sha256("\n".join(sys.argv[3:6]).encode())
+for name in sorted(files | {"docs/WINECX.md", "LICENSE.wine", "scripts/package-wine-patch-sources.sh"}):
+    source = Path(name)
+    if ("\n" in name or not source.is_file() or source.resolve() != source.absolute()
+            or not source.stat().st_size):
+        sys.exit(f"missing, empty or linked source: {name}")
+    data = source.read_bytes()
+    mode = 0o755 if name in files and source.stat().st_mode & 0o100 else 0o644
+    digest.update(f"{name}\0{mode}\0".encode() + hashlib.sha256(data).digest())
+    if name != "scripts/package-wine-patch-sources.sh":
+        dest = stage / "patches" / name if name in files else stage / source.name
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_bytes(data)
+        dest.chmod(mode)
+print(digest.hexdigest()[:12])
+PY
+)
+name=wine-patch-sources-$id
+stage="$work/$name"
+mv "$work/stage" "$stage"
 mirror="$repo/scratch/wine-patch-sources-build/winecx.git"
 mkdir -p "$(dirname "$mirror")"
 if [ ! -d "$mirror" ]; then
@@ -77,21 +122,6 @@ for sha in "$sha_1123" "$sha_1117" "$sha_1115"; do
 		|| git -C "$mirror" fetch --quiet origin "$sha"
 	git -C "$mirror" cat-file -e "$sha^{commit}" 2>/dev/null || die "winecx $sha not found"
 done
-
-stage="$work/$name"
-mkdir -p "$stage/patches"
-for d in $patch_dirs; do
-	git ls-files "$d" | while read -r f; do
-		mkdir -p "$stage/patches/$(dirname "$f")"
-		cp "$f" "$stage/patches/$f"
-	done
-done
-# Not NOTICE: it names this archive's own sha256, so bundling it would make the archive's
-# bytes, and so its sha256, depend on what was last pasted into NOTICE.
-cp docs/WINECX.md LICENSE.wine "$stage/"
-# Only their content is hashed into id above, not their mode; force a fixed mode so a
-# stray +x in the working tree can't change the archive's bytes under an unchanged id.
-chmod 644 "$stage/WINECX.md" "$stage/LICENSE.wine"
 
 extract() {
 	short=$(git -C "$mirror" rev-parse --short=12 "$1")
@@ -156,7 +186,8 @@ echo "    release tag: $name"
 [ "$publish" -eq 1 ] || exit 0
 slug=raymondchins/Bridgeplay
 if gh release view "$name" -R "$slug" >/dev/null 2>&1; then
-	if gh release view "$name" -R "$slug" --json assets -q '.assets[].name' | grep -qxF "$name.tar.gz"; then
+	assets=$(gh release view "$name" -R "$slug" --json assets -q '.assets[].name')
+	if grep -qxF "$name.tar.gz" <<<"$assets"; then
 		echo "==> $name is already published"
 	else
 		# A release left without its asset by a failed upload.

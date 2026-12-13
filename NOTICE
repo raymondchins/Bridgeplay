@@ -107,8 +107,23 @@ below for the current archive's name and sha256).
                                   string edit of the runtime's win32u.so)
     winemac-winecx-11.17.so       winemac-patch/winecx-11.17-d3dmetal-retina.patch
     winebus-winecx-11.17.so       unmodified source, built with SDL2 support
-    winebus-winecx-11.17.sys      winebus-patch/winecx-sdl-mappings.patch
-    winecoreaudio-winecx-11.17.so winecoreaudio-patch/winecx-render-buffer.patch
+    winebus-winecx-11.17.sys      winebus-patch/winecx-sdl-mappings.patch and
+                                  winebus-patch/winecx-11.17-hid-report-length.patch
+                                  (Sean Reid, Wine 43761b4f33283d6803de4f67523633e2e1689ea7)
+    winecoreaudio-winecx-11.17.so winecoreaudio-patch/winecx-render-buffer.patch and
+                                  winecoreaudio-patch/winecx-11.23-event-timer.patch
+    ntdll-winecx-11.17.so         winecx-gptk-patches/0007 (Adam Franke)
+    mfreadwrite-winecx-11.17.dll  mfreadwrite-patch/winecx-11.17-shared-output.patch
+                                  (adapted from Adam Franke's winecx-gptk patch 0008)
+    mfreadwrite-winecx-11.17-i386.dll (same patch)
+
+    WineCX 11.17 with Bridgeplay patches (11.17-bp.1), modified 2026-12-13, LGPL-2.1-or-later
+    6c428002e99937837c9ebc408d4ab8f6ec73172003e880e517c1691410e13403  winebus-winecx-11.17.sys
+    119cd426e830583c80d420507acb258f70c6b243788900758da1cd0c3689ef9b  winecoreaudio-winecx-11.17.so
+    1fabfea57929894f26f9c55776afd38e8a08b8127d234ff4da3c96f457a1d435  ntdll-winecx-11.17.so
+    d2402f6d53d2ede8cfeb34c3a4041e07f8f8a4d89f395099a836c39c1b5f424a  mfreadwrite-winecx-11.17.dll
+    740b1f0573ffd6a4acabcb3429b9592115c4e8c35af0be305f2b5242524b528c  mfreadwrite-winecx-11.17-i386.dll
+
     mmdevapi-winecx-11.17.dll     mmdevapi-patch/winecx-follow-system-default.patch
     mmdevapi-winecx-11.17-i386.dll   (same patch)
     wined3d-winecx-11.17.dll      wined3d-patch/winecx-driver-version.patch
@@ -216,8 +231,8 @@ binaries it distributes, so Bridgeplay also publishes a copy of the winecx
 source behind the patched Wine files, packed with the patches and recipes by
 scripts/package-wine-patch-sources.sh:
 
-  wine-patch-sources-129600180797.tar.gz, sha256
-  5907cc330f264e3c4cb929010181f9bfa9b874cbdb4d7e524bb6978da0532f7d, published on
+  wine-patch-sources-a39377d1c11b.tar.gz, sha256
+  37dc6a1df1ed049cac8a7dda1f5a8fcb1946514bb5129cf5f5be8a63d6225fe2, for
   this project's release of the same name. Covers winecx aa8cf4ad623fcd7ae7b822bbba7a147bd96b4f27,
   e0aa380780b73e20fabcfe78fd42713b94929a53 and 5b45f4564c4f87fa9c0f958733a5e9bb3918a058
   (the commits named above) plus the patch
