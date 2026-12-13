@@ -4669,15 +4669,15 @@ arm64_fallback() {
   [ -n "$fb_code" ] || return 0
   if ! fb_tool=$(fallback_tool); then
     echo "fallback: $fb_why, but no WineCX tool is set up to run it" >> "$log" 2>&1 || true
-    show_alert "WineCX engine needed" "The ARM64 engine can't run this game yet. Set up the WineCX engine in Bridgeplay, then launch the game again."
+    show_alert "WineCX engine needed" "This game needs WineCX. Set it up in Bridgeplay, then launch the game again."
     np_outcome=engine_missing
     exit 1
   fi
   echo "fallback: $fb_why, handing the launch to $fb_tool" >> "$log" 2>&1 || true
   if [ "$verb" = waitforexitandrun ] && [ "$fb_last" != "$fb_code" ]; then
     case "$fb_code" in
-      d3d12) notify_user "This game runs on WineCX" "The ARM64 engine has no DirectX 12 yet." ;;
-      anticheat) notify_user "This game runs on WineCX" "Its anti-cheat can't run on the ARM64 engine." ;;
+      d3d12) notify_user "This game runs on WineCX" "Games that use DirectX 12 still need WineCX." ;;
+      anticheat) notify_user "This game runs on WineCX" "This game's anti-cheat doesn't run on ARM64." ;;
       *) notify_user "This game runs on WineCX" "It doesn't run on the ARM64 engine yet." ;;
     esac
   fi

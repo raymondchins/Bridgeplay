@@ -127,6 +127,8 @@ pe_fixture() {
 	fi
 }
 
+# Keep shell metacharacters literal in the environment round trip.
+# shellcheck disable=SC2016
 odd='a "b" $c `d` \e
 second line'
 case_vars=""
@@ -192,7 +194,7 @@ is "nor leave a last launch" no "$([ -e "$compat/bridgeplay-last-launch" ] && ec
 no_prefix "no ARM64 prefix is made"
 is "the decision is kept for Steam's helpers" d3d12 "$(cat "$compat/bridgeplay-arm64-fallback" 2>/dev/null)"
 has "the player is told once" "This game runs on WineCX
-The ARM64 engine has no DirectX 12 yet." "$(noticed)"
+Games that use DirectX 12 still need WineCX." "$(noticed)"
 launch waitforexitandrun "$game/game.exe"
 is "the next launch goes too" called "$(called "$cx")"
 is "without telling again" "" "$(quiet)"
@@ -242,7 +244,7 @@ launch waitforexitandrun "$game/game.exe"
 is "a game with a kernel anti-cheat driver" called "$(called "$cx")"
 has "logged" "fallback: kernel anti-cheat Ricochet (Randgrid.sys), handing the launch to bridgeplay-proton-winecx-11.17" "$(log)"
 is "the anti-cheat prompt is left to WineCX" "" "$(cat "$work/alerted" 2>/dev/null)"
-has "the player is told why" "Its anti-cheat can't run on the ARM64 engine." "$(noticed)"
+has "the player is told why" "This game's anti-cheat doesn't run on ARM64." "$(noticed)"
 no_prefix "no ARM64 prefix"
 new_game plain
 mkdir -p "$support/gamefixes-default"
@@ -312,7 +314,7 @@ is "the launch stops" 1 "$rc"
 is "no tool runs" "" "$(called "$cx")$(called "$candidate")"
 is "the player is told what to do" "-
 WineCX engine needed
-The ARM64 engine can't run this game yet. Set up the WineCX engine in Bridgeplay, then launch the game again." \
+This game needs WineCX. Set it up in Bridgeplay, then launch the game again." \
 	"$(cat "$work/alerted" 2>/dev/null)"
 has "logged" "fallback: the game imports d3d12.dll and this engine has no Direct3D 12, but no WineCX tool is set up to run it" "$(log)"
 has "the last launch says the engine is missing" "code=engine_missing" "$(cat "$compat/bridgeplay-last-launch" 2>/dev/null)"
@@ -345,6 +347,8 @@ for marker in '^mark "runner check"$' '^  kernel_anticheat_notice$' '^  export W
 		bad "the handoff runs before $marker" "< ${where:-missing}" "${fallback_at:-missing}"
 	fi
 done
+# Match the script source, including the literal variable name.
+# shellcheck disable=SC2016
 entry_at=$(at '^case "\$verb" in run|waitforexitandrun) np_entry_env=')
 first_export=$(at 'export NOTPROTON_')
 if [ -n "$entry_at" ] && [ -n "$first_export" ] && [ "$entry_at" -lt "$first_export" ]; then
