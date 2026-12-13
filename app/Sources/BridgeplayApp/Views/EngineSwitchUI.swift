@@ -127,9 +127,14 @@ final class EngineSwitcher {
         if request.tool.map(EngineSwitch.isArm64) == true {
             memory.confirmed.insert(request.appID)
             memory.answered.insert(request.appID)
-            if let previous, !EngineSwitch.isArm64(previous) { memory.switched[request.appID] = previous }
+            if let previous, !EngineSwitch.isArm64(previous) {
+                memory.switched[request.appID] = previous
+                if memory.switchedAt == nil { memory.switchedAt = [:] }
+                memory.switchedAt?[request.appID] = Date()
+            }
         } else {
             memory.switched[request.appID] = nil
+            memory.switchedAt?[request.appID] = nil
         }
         EngineNudge.save(memory, defaults)
     }
@@ -143,8 +148,17 @@ final class EngineSwitcher {
 
     // The way back: the tool the game had before ARM64, else the current WineCX.
     func switchBack(appID: String, title: String) {
-        guard let tool = memory.switched[appID] ?? FreeEngineWinecx.currentTool else { return }
-        Task { await perform(Request(appID: appID, title: title, tool: tool)) }
+        let previous = memory.switched[appID]
+        Task {
+            let tool = await Task.detached(priority: .userInitiated) {
+                EngineNudge.recoveryTool(previous: previous, installed: CompatToolList.installed().map(\.name))
+            }.value
+            guard let tool else {
+                failure = String(localized: "Set up the WineCX engine first.")
+                return
+            }
+            await perform(Request(appID: appID, title: title, tool: tool))
+        }
     }
 
     func quitSteamNow() async {

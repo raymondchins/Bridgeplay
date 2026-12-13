@@ -18,5 +18,14 @@ struct EngineSwitcherMemoryTests {
         #expect(saved.answered == ["1", "2"])
         #expect(saved.confirmed == ["1", "3"])
         #expect(saved.switched == ["1": "winecx", "3": "old"])
+        let date = try #require(saved.switchedAt?["1"])
+        let prefix = WinePrefix(appID: "1", name: "Game", library: SteamLibrary(root: .temporaryDirectory), lastUsed: nil)
+        func launch(_ seconds: TimeInterval, _ verdict: LaunchVerdict) -> LastLaunch {
+            LastLaunch(prefix: prefix, verdict: verdict, seconds: 1, ended: date.addingTimeInterval(seconds),
+                       hasPrefix: true, engine: FreeEngineArm64.current.build)
+        }
+        #expect(saved.relevantLaunches([launch(-1, .ok)]).isEmpty)
+        let failure = launch(3, .crashed)
+        #expect(saved.relevantLaunches([failure, launch(1, .ok)]) == [failure])
     }
 }

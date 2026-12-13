@@ -30,10 +30,9 @@ struct LastLaunchSection: View {
     // At most one card per game, newest launch first, only on Macs the engine runs on.
     private var engineCards: [(launch: LastLaunch, nudge: EngineNudge)] {
         guard status.canOfferArm64 else { return [] }
-        var seen = Set<String>()
         let installed = status.arm64SetupState == .current
-        return launches.compactMap { launch in
-            guard seen.insert(launch.prefix.appID).inserted, switcher.allowsTool(launch.prefix.appID),
+        return switcher.memory.relevantLaunches(launches).compactMap { launch in
+            guard switcher.allowsTool(launch.prefix.appID),
                   let nudge = EngineNudge.card(appID: launch.prefix.appID, lastEngine: launch.engine, verdict: launch.verdict,
                                                facts: switcher.facts[launch.prefix.appID], engineInstalled: installed,
                                                memory: switcher.memory)
@@ -47,7 +46,7 @@ struct LastLaunchSection: View {
         await switcher.refresh()
         var memory = EngineNudge.memory()
         let before = memory
-        for launch in launches {
+        for launch in memory.relevantLaunches(launches) {
             memory = EngineNudge.settled(memory, appID: launch.prefix.appID, lastEngine: launch.engine, verdict: launch.verdict)
         }
         if memory != before {

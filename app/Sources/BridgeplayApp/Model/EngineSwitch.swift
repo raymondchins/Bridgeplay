@@ -347,10 +347,25 @@ enum EngineNudge: Equatable {
     struct Memory: Codable, Equatable {
         var answered: Set<String> = []
         var switched: [String: String] = [:]
+        var switchedAt: [String: Date]?
         var confirmed: Set<String> = []
+
+        // LastLaunch.scan returns newest first, including duplicate games across libraries.
+        func relevantLaunches(_ launches: [LastLaunch]) -> [LastLaunch] {
+            var seen = Set<String>()
+            return launches.filter { launch in
+                let id = launch.prefix.appID
+                return seen.insert(id).inserted && launch.ended > (switchedAt?[id] ?? .distantPast)
+            }
+        }
     }
 
     static let key = "arm64EngineMemory"
+
+    static func recoveryTool(previous: String?, installed: [String], compatTools: URL = SupportPaths.Steam.compatTools) -> String? {
+        let choices = [previous].compactMap { $0 }.filter { !EngineSwitch.isArm64($0) } + SteamDefaultTool.winecxTools
+        return SteamDefaultTool.winecxTool(choices, installed: installed, compatTools: compatTools)
+    }
 
     static func memory(_ defaults: UserDefaults = .standard) -> Memory {
         defaults.data(forKey: key).flatMap { try? JSONDecoder().decode(Memory.self, from: $0) } ?? Memory()
@@ -379,6 +394,7 @@ enum EngineNudge: Equatable {
         guard let lastEngine, FreeEngineArm64.release(build: lastEngine) != nil, !verdict.failed else { return memory }
         var next = memory
         next.switched[appID] = nil
+        next.switchedAt?[appID] = nil
         return next
     }
 }

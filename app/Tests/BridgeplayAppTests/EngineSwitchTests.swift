@@ -340,6 +340,20 @@ struct EngineSwitchTests {
         #expect(card(installed: false) == nil)
     }
 
+    @Test("Switch Back needs an installed runner and tool folder")
+    func recoveryTool() throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let old = "bridgeplay-proton-winecx-11.23"
+        let both = [old, winecx.name]
+        #expect(EngineNudge.recoveryTool(previous: old, installed: both, compatTools: dir) == nil)
+        try FileManager.default.createDirectory(at: dir.appending(path: winecx.name), withIntermediateDirectories: true)
+        #expect(EngineNudge.recoveryTool(previous: old, installed: both, compatTools: dir) == winecx.name)
+        try FileManager.default.createDirectory(at: dir.appending(path: old), withIntermediateDirectories: true)
+        #expect(EngineNudge.recoveryTool(previous: old, installed: [winecx.name], compatTools: dir) == winecx.name)
+        #expect(EngineNudge.recoveryTool(previous: old, installed: both, compatTools: dir) == old)
+    }
+
     @Test("A failed first launch on ARM64 offers the way back until a launch there works")
     func switchBack() {
         let arm = FreeEngineArm64.current.build
