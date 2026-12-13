@@ -154,13 +154,12 @@ static int compat_platform_job(void) {
 
 int np_hooks_install_all(const struct mach_header_64 *mh, intptr_t slide,
                          np_resolve_result_t *resolved, int *total_out) {
-    np_hooks_compat_set_helpers(
-        np_lookup_address(resolved, "CCompatManager::YldRegisterTool"),
-        np_lookup_address(resolved, "CCompatManager::GetValidPlatforms"),
-        np_lookup_address(resolved, "CCompatManager::FindToolForTargetApp"),
-        np_lookup_address(resolved, "CCompatManager::SetCompatToolMapping"),
-        np_lookup_address(resolved, "CCompatManager::FindMapping"),
-        np_lookup_address(resolved, "CCompatManager::GetWildcardMapping"));
+    np_compat_set_register_fn(np_lookup_address(resolved, "CCompatManager::YldRegisterTool"));
+    np_compat_set_valid_platforms_fn(np_lookup_address(resolved, "CCompatManager::GetValidPlatforms"));
+    np_compat_set_find_tool_fn(np_lookup_address(resolved, "CCompatManager::FindToolForTargetApp"));
+    np_compat_set_mapping_fn(np_lookup_address(resolved, "CCompatManager::SetCompatToolMapping"));
+    np_compat_set_app_mapping_fn(np_lookup_address(resolved, "CCompatManager::FindMapping"));
+    np_compat_set_wildcard_fn(np_lookup_address(resolved, "CCompatManager::GetWildcardMapping"));
     np_compat_set_platform_fns(
         np_lookup_address(resolved, "CCompatManager::YldCheckIfAppNeedsPlatformCompatibility"),
         np_lookup_address(resolved, "CCompatManager::SetAppPlatformOverride"),

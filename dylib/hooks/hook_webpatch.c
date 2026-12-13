@@ -2,6 +2,7 @@
 // rewritten in memory and handed back as an anonymous fd, so the on-disk file is
 // not modified, to keep the Steam bootstrap happy.
 
+#include "hooks.h"
 #include "../feats/webpatch.h"
 #include "../feats/breaker.h"
 #include "../feats/compat.h"
@@ -19,15 +20,6 @@
 #include <sys/syscall.h>
 #include <stdio.h>
 #include <errno.h>
-
-#define DYLD_INTERPOSE(_replacement, _replacee) \
-    __attribute__((used)) static struct { \
-        const void *replacement; \
-        const void *replacee; \
-    } _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = { \
-        (const void *)(uintptr_t)&_replacement, \
-        (const void *)(uintptr_t)&_replacee \
-    }
 
 
 _Pragma("clang diagnostic push")

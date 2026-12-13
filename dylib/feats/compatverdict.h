@@ -16,7 +16,4 @@
 // reach the page; a line that is anything else is skipped.
 char *np_compatverdict_javascript(const char *home);
 
-// The same from text already read, for the tests.
-char *np_compatverdict_from(const char *text, size_t len);
-
 #endif // NOTPROTON_FEATS_COMPATVERDICT_H

@@ -272,7 +272,7 @@ uintptr_t np_webui_lookup_site(uintptr_t register_fn, uintptr_t dispatch_fn) {
 static const char *route_at(uintptr_t elements, int index) {
     uintptr_t slot = elements + (uintptr_t)index * ROUTE_STRIDE;
     uint64_t  name = *(const uint64_t *)slot;
-    if (name < 0x100000000ULL || name >= 0x800000000000ULL) return NULL;
+    if (!np_plausible_addr(name)) return NULL;
 
     const char *s = (const char *)(uintptr_t)name;
     for (int i = 0; i < 128; i++) {

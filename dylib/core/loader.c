@@ -214,15 +214,6 @@ static void *np_dlsym(void *handle, const char *symbol) {
     __attribute__((musttail)) return dlsym(handle, symbol);
 }
 
-#define DYLD_INTERPOSE(_replacement, _replacee) \
-    __attribute__((used)) static struct { \
-        const void *replacement; \
-        const void *replacee; \
-    } _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = { \
-        (const void *)(uintptr_t)&_replacement, \
-        (const void *)(uintptr_t)&_replacee \
-    }
-
 DYLD_INTERPOSE(np_dlsym, dlsym);
 
 static void install_steamclient(const struct mach_header_64 *mh, intptr_t slide) {

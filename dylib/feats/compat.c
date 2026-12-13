@@ -121,10 +121,6 @@ static int ldr64_from(uint32_t w, uint32_t base, uint32_t *off) {
     return 1;
 }
 
-static int ldr64_from_x0(uint32_t w, uint32_t *off) {
-    return ldr64_from(w, 0, off);
-}
-
 // LDRB Wt,[Xn,#imm] for a named base register.
 static int ldrb_from(uint32_t w, uint32_t base, uint32_t *off) {
     if ((w & 0xFFC00000u) != 0x39400000u) return 0;
@@ -392,7 +388,7 @@ int np_compat_probe_tool_layout(uintptr_t appid_gate, uintptr_t oslist_gate) {
     // instructions of the branch landing.
     uint32_t install_off = 0;
     for (uintptr_t pc = local_path; pc < local_path + 0x20; pc += 4) {
-        if (ldr64_from_x0(*(const uint32_t *)pc, &install_off)) break;
+        if (ldr64_from(*(const uint32_t *)pc, 0, &install_off)) break;
     }
     if (!install_off) {
         NP_WARN("np_compat_probe_tool_layout: no install load at 0x%lx",
@@ -578,18 +574,21 @@ const char *np_compat_tool_name(const void *tool) {
     return np_plausible_addr((uint64_t)(uintptr_t)name) ? name : NULL;
 }
 
+static int tools_dir_path(char *out, size_t size) {
+    const char *home = np_home_dir();
+    if (!home) return -1;
+    snprintf(out, size, "%s/Library/Application Support/Steam/compatibilitytools.d", home);
+    return 0;
+}
+
 // The compatibility tool needs to go in the folder Steam normally (on Linux)
 // scans for compatibility tools. So the tool is shoved into
 // ~/Library/Application Support/Steam/compatibilitytools.d and
 // STEAM_EXTRA_COMPAT_TOOLS_PATHS points there.
 void np_compat_export_tools_path(void) {
-    const char *home = np_home_dir();
-    if (!home) return;
-    if (getenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS")) return;
-
     char tools_dir[512];
-    snprintf(tools_dir, sizeof(tools_dir),
-             "%s/Library/Application Support/Steam/compatibilitytools.d", home);
+    if (tools_dir_path(tools_dir, sizeof(tools_dir)) != 0) return;
+    if (getenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS")) return;
 
     setenv("STEAM_EXTRA_COMPAT_TOOLS_PATHS", tools_dir, 1);
     NP_LOG("np_compat_export_tools_path: set STEAM_EXTRA_COMPAT_TOOLS_PATHS=%s",
@@ -665,6 +664,12 @@ static int parse_tool_line(char *line, tool_entry_t *out) {
     return 1;
 }
 
+static int is_listed(const char *name) {
+    for (int i = 0; i < g_tool_count; i++)
+        if (strcmp(g_tools[i].name, name) == 0) return 1;
+    return 0;
+}
+
 int np_compat_load_tool_list(const char *path, const char *tools_dir) {
     g_tool_count = 0;
     g_tool_list_present = 0;
@@ -691,10 +696,7 @@ int np_compat_load_tool_list(const char *path, const char *tools_dir) {
             continue;
         }
 
-        int taken = 0;
-        for (int i = 0; i < g_tool_count; i++)
-            taken |= strcmp(g_tools[i].name, entry.name) == 0;
-        if (taken) {
+        if (is_listed(entry.name)) {
             NP_WARN("np_compat_load_tool_list: %s is listed twice, the later line "
                     "(build %s) is skipped", entry.name, entry.build);
             continue;
@@ -718,13 +720,6 @@ int np_compat_load_tool_list(const char *path, const char *tools_dir) {
     return g_tool_count;
 }
 
-static int tools_dir_path(char *out, size_t size) {
-    const char *home = np_home_dir();
-    if (!home) return -1;
-    snprintf(out, size, "%s/Library/Application Support/Steam/compatibilitytools.d", home);
-    return 0;
-}
-
 static void load_tool_list(void) {
     const char *home = np_home_dir();
     char tools_dir[512];
@@ -745,6 +740,14 @@ uint32_t np_compat_manager_tools_max(void) {
     return COMPAT_MANAGER_TOOLS_HEADROOM + (uint32_t)g_tool_count;
 }
 
+static void write_tool_file(const char *dir, const char *name, const char *content,
+                            int executable, int *wrote) {
+    char path[768];
+    snprintf(path, sizeof(path), "%s/%s", dir, name);
+    if (write_file(path, content, executable) == 0) (*wrote)++;
+    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+}
+
 static int write_tool(const tool_entry_t *tool) {
     if (ensure_dir(tool->dir) != 0) {
         NP_WARN("np_compat_ensure_tool_manifest: cannot create %s", tool->dir);
@@ -760,37 +763,25 @@ static int write_tool(const tool_entry_t *tool) {
 
     // Rewritten every launch so field changes take effect. A rescan replaces it in
     // place rather than adding a second copy.
-    snprintf(path, sizeof(path), "%s/compatibilitytool.vdf", tool->dir);
-    if (write_file(path, declaration, 0) == 0) wrote++;
-    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+    write_tool_file(tool->dir, "compatibilitytool.vdf", declaration, 0, &wrote);
 
     snprintf(path, sizeof(path), "%s/toolmanifest.vdf", tool->dir);
-    if (access(path, F_OK) != 0) {
-        if (write_file(path, TOOL_MANIFEST, 0) == 0) wrote++;
-        else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
-    }
+    if (access(path, F_OK) != 0)
+        write_tool_file(tool->dir, "toolmanifest.vdf", TOOL_MANIFEST, 0, &wrote);
 
     // The run script is the shim this project owns and updates, so rewrite it
     // every launch rather than leaving a stale copy behind.
-    snprintf(path, sizeof(path), "%s/run", tool->dir);
-    if (write_file(path, RUN_SCRIPT, 1) == 0) wrote++;
-    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+    write_tool_file(tool->dir, "run", RUN_SCRIPT, 1, &wrote);
 
     // Read by the run script when it shows an alert; without it alerts are in English.
-    snprintf(path, sizeof(path), "%s/bridgeplay-alerts.tsv", tool->dir);
-    if (write_file(path, ALERT_STRINGS, 0) == 0) wrote++;
-    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+    write_tool_file(tool->dir, "bridgeplay-alerts.tsv", ALERT_STRINGS, 0, &wrote);
 
     char line[80];
     snprintf(line, sizeof(line), "%s\n", tool->flavor);
-    snprintf(path, sizeof(path), "%s/flavor", tool->dir);
-    if (write_file(path, line, 0) == 0) wrote++;
-    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+    write_tool_file(tool->dir, "flavor", line, 0, &wrote);
 
     snprintf(line, sizeof(line), "%s\n", tool->build);
-    snprintf(path, sizeof(path), "%s/build", tool->dir);
-    if (write_file(path, line, 0) == 0) wrote++;
-    else NP_WARN("np_compat_ensure_tool_manifest: failed to write %s", path);
+    write_tool_file(tool->dir, "build", line, 0, &wrote);
 
     if (wrote > 0)
         NP_LOG("np_compat_ensure_tool_manifest: wrote %d file(s) to %s", wrote, tool->dir);
@@ -837,12 +828,6 @@ static void remove_tool(const char *tools_dir, const char *name) {
     else
         NP_WARN("np_compat_ensure_tool_manifest: %s holds files this did not write, "
                 "so it stays", tool_dir);
-}
-
-static int is_listed(const char *name) {
-    for (int i = 0; i < g_tool_count; i++)
-        if (strcmp(g_tools[i].name, name) == 0) return 1;
-    return 0;
 }
 
 static void remove_unlisted_tools(const char *tools_dir) {

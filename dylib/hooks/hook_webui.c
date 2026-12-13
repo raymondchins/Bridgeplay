@@ -6,9 +6,6 @@
 #include "../feats/webui.h"
 #include "../util/log.h"
 #include <stdint.h>
-#include <string.h>
-
-#define LOOKUP_LABEL "CWebUITransport::RouteLookup"
 
 static const struct mach_header_64 *g_mh;
 static intptr_t g_slide;
@@ -23,7 +20,7 @@ static void register_routes(void *address, void *ctx) {
 
 static np_patch_entry_t g_hooks[] = {
     {
-        .label            = LOOKUP_LABEL,
+        .label            = "CWebUITransport::RouteLookup",
         .entry            = (void *)register_routes,
         .trampoline       = NULL,
         .mode             = NP_PATCH_PREHOOK,
@@ -39,10 +36,7 @@ void np_hooks_webui_bind(const struct mach_header_64 *mh, intptr_t slide,
     g_mh    = mh;
     g_slide = slide;
 
-    uintptr_t site = np_webui_lookup_site(register_fn, dispatch_fn);
-    for (size_t i = 0; i < sizeof(g_hooks) / sizeof(g_hooks[0]); i++)
-        if (strcmp(g_hooks[i].label, LOOKUP_LABEL) == 0)
-            g_hooks[i].address = site;
+    g_hooks[0].address = np_webui_lookup_site(register_fn, dispatch_fn);
 }
 
 int np_hooks_webui_count(void) {

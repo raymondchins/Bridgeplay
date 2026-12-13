@@ -25,6 +25,16 @@ typedef struct {
     np_patch_mode_t  mode;
 } np_patch_entry_t;
 
+// Has dyld bind calls to `_replacee` from every other image to `_replacement`.
+#define DYLD_INTERPOSE(_replacement, _replacee) \
+    __attribute__((used)) static struct { \
+        const void *replacement; \
+        const void *replacee; \
+    } _interpose_##_replacee __attribute__((section("__DATA,__interpose"))) = { \
+        (const void *)(uintptr_t)&_replacement, \
+        (const void *)(uintptr_t)&_replacee \
+    }
+
 int               np_hooks_compat_count(void);
 np_patch_entry_t *np_hooks_compat_defs(void);
 
@@ -33,13 +43,6 @@ void np_hooks_compat_publish_originals(void);
 // first. Returns 1 when it did. See np_compat_vtable_slot0.
 int np_hooks_compat_enabled_slot(const struct mach_header_64 *mh, intptr_t slide,
                                  uintptr_t bis_enabled);
-
-void np_hooks_compat_set_helpers(uintptr_t yld_register_tool,
-                                 uintptr_t get_valid_platforms,
-                                 uintptr_t find_tool_for_target_app,
-                                 uintptr_t set_compat_tool_mapping,
-                                 uintptr_t find_mapping,
-                                 uintptr_t get_wildcard_mapping);
 
 int               np_hooks_webui_count(void);
 np_patch_entry_t *np_hooks_webui_defs(void);

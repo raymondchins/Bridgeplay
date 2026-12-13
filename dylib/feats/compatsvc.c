@@ -155,14 +155,13 @@ static int offered(const uint8_t *tool, uint32_t platforms, int bypass) {
     return 1;
 }
 
-static const char *tool_name(const void *tool) {
-    return np_compat_tool_name(tool);
+static uint32_t request_appid(uintptr_t request) {
+    uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
+    return (has_bits & REQ_HAS_APPID) ? *(const uint32_t *)(request + REQ_APPID_OFF) : 0;
 }
 
 static int get_compat_tools(uintptr_t request, uintptr_t response) {
-    uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
-    uint32_t appid    = (has_bits & REQ_HAS_APPID)
-                      ? *(const uint32_t *)(request + REQ_APPID_OFF) : 0;
+    uint32_t appid = request_appid(request);
 
     uint8_t *mgr = (uint8_t *)np_compat_manager();
     if (!mgr) {
@@ -202,17 +201,17 @@ static int get_compat_tools(uintptr_t request, uintptr_t response) {
     uint32_t platforms = appid ? np_compat_valid_platforms(mgr, appid)
                                : PLATFORMS_UNSCOPED;
     // The resolved tool and the raw mapping.
-    const char *active = tool_name(np_compat_tool_for_app(mgr, appid));
+    const char *active = np_compat_tool_name(np_compat_tool_for_app(mgr, appid));
     // Raw mapping, including names that resolve to no installed tool.
     const char *chosen = appid ? np_compat_app_mapping(mgr, appid)
-                               : tool_name(np_compat_chosen_tool(mgr, 0));
+                               : np_compat_tool_name(np_compat_chosen_tool(mgr, 0));
     const bool  holds_none = np_compat_is_none(chosen);
     // The fallback tool for when no choice is made. The wildcard covers apps the
     // client will not run natively (Windows stuff). Left unset where nothing carries the app,
     // so the "Default" entry shows no name.
     const char *fallback = np_compat_wildcard_mapping(mgr, appid);
     if (!fallback && (appid == 0 || np_compat_would_force(mgr, appid)))
-        fallback = tool_name(np_compat_registered_tool(mgr));
+        fallback = np_compat_tool_name(np_compat_registered_tool(mgr));
 
     int32_t best = 0;
     for (uint32_t i = 0; i < count; i++) {
@@ -236,7 +235,7 @@ static int get_compat_tools(uintptr_t request, uintptr_t response) {
         const uint8_t *tool = array + (size_t)i * np_compat_tool_stride();
         if (!offered(tool, platforms, bypass)) continue;
 
-        const char *name = tool_name(tool);
+        const char *name = np_compat_tool_name(tool);
         if (!name) continue;
 
         int32_t prio = *(const int32_t *)(tool + np_compat_tool_off(COMPAT_TOOL_PRIORITY_OFF));
@@ -334,13 +333,8 @@ static int read_state(uint32_t appid, np_prefix_state_t *st) {
     np_support_path(support, sizeof support, home, NULL);
     snprintf(server, sizeof server, "/tmp/.wine-%u", (unsigned)getuid());
     np_prefix_roots_t roots = { steam, support, server };
-    np_prefix_state(appid, tool_name(np_compat_tool_for_app(mgr, appid)), &roots, st);
+    np_prefix_state(appid, np_compat_tool_name(np_compat_tool_for_app(mgr, appid)), &roots, st);
     return 1;
-}
-
-static uint32_t request_appid(uintptr_t request) {
-    uint32_t has_bits = *(const uint32_t *)(request + REQ_HAS_BITS_OFF);
-    return (has_bits & REQ_HAS_APPID) ? *(const uint32_t *)(request + REQ_APPID_OFF) : 0;
 }
 
 static int answer_json(uintptr_t response, uint32_t appid, const char *json) {
@@ -468,14 +462,6 @@ static int start_rebuild(uintptr_t request, uintptr_t response) {
     return answer_json(response, appid, json);
 }
 
-static int rebuild_prefix(uintptr_t request, uintptr_t response) {
-    return start_rebuild(request, response);
-}
-
-static int backup_and_rebuild_prefix(uintptr_t request, uintptr_t response) {
-    return start_rebuild(request, response);
-}
-
 static int open_prefix_log(uintptr_t request, uintptr_t response) {
     uint32_t appid = request_appid(request);
     np_prefix_state_t st;
@@ -565,9 +551,8 @@ void np_compatsvc_register(const struct mach_header_64 *mh, intptr_t slide,
     g_routes = NP_COMPATSVC_READY;
 
     if (!np_webui_register_route(ROUTE_PREFIX_STATE, request, response, prefix_state)
-        || !np_webui_register_route(ROUTE_REBUILD, request, response, rebuild_prefix)
-        || !np_webui_register_route(ROUTE_BACKUP_REBUILD, request, response,
-                                    backup_and_rebuild_prefix)
+        || !np_webui_register_route(ROUTE_REBUILD, request, response, start_rebuild)
+        || !np_webui_register_route(ROUTE_BACKUP_REBUILD, request, response, start_rebuild)
         || !np_webui_register_route(ROUTE_OPEN_LOG, request, response, open_prefix_log))
         NP_WARN("compatsvc: the Compatibility page cannot rebuild prefixes");
     if (!np_webui_register_route(ROUTE_TAKE_QUICK_SETTINGS, request, response, take_quick_settings))
