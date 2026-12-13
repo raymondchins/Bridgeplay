@@ -119,6 +119,8 @@ enum BackgroundAgent {
 
             let version = AppVersion.bundled
             let seen = SteamPatchKeeper.capture(bundledVersion: version)
+            // Games' "Run With" choices made while Steam ran (EngineSwitch).
+            if !seen.steamRunning { EngineSwitch.applyQueueIfSteamClosed() }
             let steamBuild = SteamHealthStore.installedSteamBuild(package: BackgroundAgent.steamPackage)
             let deployed = SteamBundle.deployedVersion(at: SupportPaths.deployedVersion)
             var failed = defaults.bool(forKey: BackgroundCheck.lastTryFailedKey)

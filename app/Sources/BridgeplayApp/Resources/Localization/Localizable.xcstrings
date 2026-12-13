@@ -995,6 +995,28 @@
         }
       }
     },
+    "%@ may have a Mac version in Steam, so its compatibility tool stays as it is." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ potrebbe avere una versione per Mac su Steam, quindi il suo strumento di compatibilità resta com'è."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У %@ может быть версия для Mac в Steam, поэтому инструмент совместимости остаётся прежним."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在 Steam 中可能有 Mac 版本，因此其兼容工具保持不变。"
+          }
+        }
+      }
+    },
     "%@ names the package %@, which is not declared. Declared: %@." : {
       "localizations" : {
         "it" : {
@@ -3274,6 +3296,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apple 为 DirectX 11 和 12 游戏提供的工具包。"
+          }
+        }
+      }
+    },
+    "Applies when Steam closes" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si applica alla chiusura di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Применится после закрытия Steam"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 关闭后生效"
           }
         }
       }
@@ -7253,6 +7297,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "默认兼容性工具"
+          }
+        }
+      }
+    },
+    "Default Engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motore predefinito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движок по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "默认引擎"
           }
         }
       }
@@ -15135,6 +15201,28 @@
         }
       }
     },
+    "Quit Steam Now" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiudi Steam ora"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть Steam сейчас"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即退出 Steam"
+          }
+        }
+      }
+    },
     "Quit Steam first, then choose Try Again." : {
       "localizations" : {
         "it" : {
@@ -17534,6 +17622,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行 Winetricks"
+          }
+        }
+      }
+    },
+    "Run With" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avvia con"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запускать с помощью"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行方式"
           }
         }
       }
@@ -24160,28 +24270,6 @@
         }
       }
     },
-    "Which engine runs the game. Default is Bridgeplay's own: WineCX 11.17 with msync and D3DMetal. WineHQ 11.15 is there for games that want DXMT or DXVK. Pick a Proton build only if you know it runs on a Mac." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quale motore esegue il gioco. Quello predefinito è di Bridgeplay: WineCX 11.17 con msync e D3DMetal. WineHQ 11.15 serve ai giochi che vogliono DXMT o DXVK. Scegli una build di Proton solo se sai che gira su Mac."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Какой движок запускает игру. По умолчанию собственный движок Bridgeplay: WineCX 11.17 с msync и D3DMetal. WineHQ 11.15 нужен для игр, которым требуется DXMT или DXVK. Выбирайте сборку Proton, только если точно знаете, что она работает на Mac."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "由哪个引擎运行游戏。默认是 Bridgeplay 自带的：WineCX 11.17，配合 msync 和 D3DMetal。WineHQ 11.15 供需要 DXMT 或 DXVK 的游戏使用。只有确定某个 Proton 版本能在 Mac 上运行时才选它。"
-          }
-        }
-      }
-    },
     "Windows games install and start from your Steam library like Mac games. Each game's Bridgeplay settings are in Steam, on its Properties page, and every one is explained below." : {
       "localizations" : {
         "it" : {
@@ -24422,6 +24510,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "WineCX 引擎"
+          }
+        }
+      }
+    },
+    "WineCX supports D3DMetal, DXMT and DXVK. To try a different engine for one game, right-click it in Games and choose Run With." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WineCX supporta D3DMetal, DXMT e DXVK. Per provare un altro motore per un solo gioco, fai clic destro sul gioco in Giochi e scegli Avvia con."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WineCX поддерживает D3DMetal, DXMT и DXVK. Чтобы попробовать другой движок для одной игры, нажмите на неё правой кнопкой мыши в разделе «Игры» и выберите «Запускать с помощью»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "WineCX 支持 D3DMetal、DXMT 和 DXVK。若只想为一款游戏试用其他引擎，请在“游戏”中右键点按该游戏，然后选择“运行方式”。"
           }
         }
       }

@@ -12,6 +12,7 @@ struct GamesView: View {
     @State private var selection: InstalledGame.ID?
     @State private var search = ""
     @State private var sortOrder = [KeyPathComparator(\GameRow.lastLaunch, order: .reverse)]
+    private var switcher: EngineSwitcher { .shared }
 
     var body: some View {
         Group {
@@ -41,6 +42,8 @@ struct GamesView: View {
                     },
                     menu: ErrorReport.actions(failed.message, in: "Games")
                 ))
+            } else if switcher.failure != nil || switcher.waitsForSteam {
+                EngineSwitchBar(switcher: switcher).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
             } else if let outcome = prefixes.outcome {
                 bar(StatusRow(title: String(localized: "Done"), value: outcome, tone: .ok))
             }
@@ -78,6 +81,7 @@ struct GamesView: View {
     private func refresh() async {
         await games.load()
         await prefixes.load()
+        await switcher.refresh()
     }
 
     private var selected: InstalledGame? {
@@ -229,6 +233,10 @@ struct GamesView: View {
     private func actions(for game: InstalledGame) -> some View {
         let target = prefix(of: game)
         Button("Play") { play(game) }
+        // Only for a game Steam lists as Windows-only: a native Mac game stays native.
+        if !prefixes.tools.isEmpty, switcher.allowsTool(game.appID) {
+            RunWithMenu(game: game, tools: prefixes.tools, switcher: switcher)
+        }
         Divider()
         Menu("Open Log") {
             ForEach(PrefixLog.allCases, id: \.self) { log in

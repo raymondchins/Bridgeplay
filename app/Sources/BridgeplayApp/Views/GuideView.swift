@@ -94,7 +94,7 @@ struct GuideView: View {
 
             SteamBlock(title: "Steam Play") {
                 SteamRow(.select(String(localized: "Select compatibility tool"), "Default (WineCX 11.17 (msync, D3D…"),
-                         note: String(localized: "Which engine runs the game. Default is Bridgeplay's own: WineCX 11.17 with msync and D3DMetal. WineHQ 11.15 is there for games that want DXMT or DXVK. Pick a Proton build only if you know it runs on a Mac."))
+                         note: String(localized: "WineCX supports D3DMetal, DXMT and DXVK. To try a different engine for one game, right-click it in Games and choose Run With."))
                 SteamRow(.toggle(String(localized: "Show all compatibility tools"), false),
                          note: String(localized: "Steam's own switch. It also lists tools made for Linux, which do not run on a Mac. Leave it off."))
             }
