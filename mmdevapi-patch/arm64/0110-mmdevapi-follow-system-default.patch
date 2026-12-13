@@ -2,10 +2,10 @@ mmdevapi: follow the macOS default device and send OnDefaultDeviceChanged.
 
 What: once a process has registered a notification client, its notification thread asks the
 driver for the system default every second; when it moved, mmdevapi makes that device its
-default (adding it first if new), updates endpoint states with it, and sends
+default (adding it first if new), reports added devices and state changes, and sends
 OnDefaultDeviceChanged for the console, multimedia and communications roles. A role whose
 default the user set in Wine's registry keeps it. An incomplete driver scan (S_FALSE from
-0109) keeps the last endpoint snapshot.
+0109) keeps the last endpoint snapshot. Activation requires both format writes to succeed.
 Why: Wine reads the macOS default once, so a game that follows the default on Windows stays
 on the old output when headphones connect or another output is picked.
 Games: Deadlock (#3862), Bluetooth headphone users generally.
@@ -15,13 +15,13 @@ only spatialaudio.c and is not needed here.
 Against: athei/wine af7a71d (Wine 12.0-rc1), after ntdll-patch/arm64/steamclient.patch. Licence: LGPL-2.1-or-later (Wine's).
 
 diff --git a/dlls/mmdevapi/devenum.c b/dlls/mmdevapi/devenum.c
-index 8143208..f444233 100644
+index 8143208..d8d6b85 100644
 --- a/dlls/mmdevapi/devenum.c
 +++ b/dlls/mmdevapi/devenum.c
 @@ -71,6 +71,15 @@ static const IMMEndpointVtbl MMEndpointVtbl;
  static MMDevEnumImpl enumerator;
  static struct list device_list = LIST_INIT(device_list);
- 
+
 +static CRITICAL_SECTION g_dev_lock;
 +static CRITICAL_SECTION_DEBUG g_dev_lock_debug =
 +{
@@ -37,7 +37,7 @@ index 8143208..f444233 100644
 @@ -169,12 +178,15 @@ BOOL get_device_name_from_guid( const GUID *guid, char **name, EDataFlow *flow )
      DWORD index = 0;
      HKEY key;
- 
+
 +    EnterCriticalSection(&g_dev_lock);
      if ((dev = find_device_in_cache( guid )))
      {
@@ -48,7 +48,7 @@ index 8143208..f444233 100644
 +        return *name != NULL;
      }
 +    LeaveCriticalSection(&g_dev_lock);
- 
+
      swprintf( key_name, ARRAY_SIZE(key_name), L"Software\\Wine\\Drivers\\%s\\devices", drvs.module_name );
      if (RegOpenKeyExW( HKEY_CURRENT_USER, key_name, 0, KEY_READ | KEY_WOW64_64KEY, &key )) return FALSE;
 @@ -203,7 +215,9 @@ BOOL get_device_name_from_guid( const GUID *guid, char **name, EDataFlow *flow )
@@ -68,7 +68,7 @@ index 8143208..f444233 100644
      LSTATUS status;
 +    GUID tmp;
      int len;
- 
+
      len = swprintf( name, ARRAY_SIZE(name), L"Software\\Wine\\Drivers\\%s\\devices\\%u,",
                      drvs.module_name, flow == eCapture );
 -    MultiByteToWideChar( CP_UNIXCP, 0, dev_name, -1, name + len, ARRAY_SIZE(name) - len );
@@ -135,38 +135,150 @@ index 8143208..f444233 100644
      if (!find_device_in_cache( guid )) add_device_to_cache( guid, dev_name, flow );
 +    LeaveCriticalSection(&g_dev_lock);
  }
- 
+
  static HRESULT MMDevPropStore_OpenPropKey(const GUID *guid, DWORD flow, HKEY *propkey)
+@@ -363,7 +420,7 @@ static HRESULT MMDevice_SetPropValue(const GUID *devguid, DWORD flow, REFPROPERT
+     }
+     RegCloseKey(regkey);
+     TRACE("Writing %s returned %lu\n", debugstr_w(buffer), ret);
+-    return hr;
++    return ret ? HRESULT_FROM_WIN32(ret) : hr;
+ }
+
+ static HRESULT set_driver_prop_value(GUID *id, const EDataFlow flow, const PROPERTYKEY *prop)
 @@ -399,7 +456,7 @@ static HRESULT set_driver_prop_value(GUID *id, const EDataFlow flow, const PROPE
          }
      }
- 
+
 -    if (FAILED(params.result))
 +    if (params.result != S_OK)
          CoTaskMemFree(params.buffer);
- 
+
      free(dev_name);
-@@ -683,15 +740,16 @@ HRESULT load_driver_devices(EDataFlow flow)
+@@ -441,7 +498,7 @@ static const WCHAR *find_product_name_override(const WCHAR *device_id)
+  * If GUID is null, a random guid will be assigned
+  * and the device will be created
+  */
+-static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DWORD state, BOOL setdefault)
++static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DWORD state)
+ {
+     HKEY key, root;
+     MMDevice *device, *cur = NULL;
+@@ -565,13 +622,6 @@ static MMDevice *MMDevice_Create(const WCHAR *name, GUID *id, EDataFlow flow, DW
+         RegCloseKey(key);
+     }
+
+-    if (setdefault)
+-    {
+-        if (flow == eRender)
+-            MMDevice_def_play = cur;
+-        else
+-            MMDevice_def_rec = cur;
+-    }
+     return cur;
+ }
+
+@@ -626,7 +676,7 @@ HRESULT load_devices_from_reg(void)
+             && pv.vt == VT_LPWSTR)
+         {
+             MMDevice_Create(pv.pwszVal, &guid, curflow,
+-                    DEVICE_STATE_NOTPRESENT, FALSE);
++                    DEVICE_STATE_NOTPRESENT);
+             CoTaskMemFree(pv.pwszVal);
+         }
+     } while (1);
+@@ -634,6 +684,8 @@ HRESULT load_devices_from_reg(void)
+     return S_OK;
+ }
+
++static void set_device_state(MMDevice *dev, DWORD state);
++
+ static HRESULT set_format(MMDevice *dev)
+ {
+     HRESULT hr;
+@@ -656,18 +708,20 @@ static HRESULT set_format(MMDevice *dev)
+     pv.vt = VT_BLOB;
+     pv.blob.cbSize = sizeof(WAVEFORMATEX) + fmt->cbSize;
+     pv.blob.pBlobData = (BYTE*)fmt;
+-    MMDevice_SetPropValue(&dev->devguid, dev->flow,
++    hr = MMDevice_SetPropValue(&dev->devguid, dev->flow,
+             &PKEY_AudioEngine_DeviceFormat, &pv);
+-    MMDevice_SetPropValue(&dev->devguid, dev->flow,
+-            &PKEY_AudioEngine_OEMFormat, &pv);
++    if (SUCCEEDED(hr))
++        hr = MMDevice_SetPropValue(&dev->devguid, dev->flow,
++                &PKEY_AudioEngine_OEMFormat, &pv);
+     CoTaskMemFree(fmt);
+
+-    return S_OK;
++    return hr;
+ }
+
+ HRESULT load_driver_devices(EDataFlow flow)
+ {
+     struct get_endpoint_ids_params params;
++    MMDevice **def = flow == eRender ? &MMDevice_def_play : &MMDevice_def_rec;
+     UINT i;
+
+     params.flow = flow;
+@@ -683,15 +737,18 @@ HRESULT load_driver_devices(EDataFlow flow)
          goto end;
- 
+
      for (i = 0; i < params.num; i++) {
 -        GUID guid;
 +        GUID guid = {0};
          MMDevice *dev;
          const WCHAR *name = (WCHAR *)((char *)params.endpoints + params.endpoints[i].name);
          const char *dev_name = (char *)params.endpoints + params.endpoints[i].device;
- 
+
          get_device_guid( flow, dev_name, &guid );
 +        if (IsEqualGUID(&guid, &GUID_NULL)) continue;
- 
-         dev = MMDevice_Create(name, &guid, flow, DEVICE_STATE_ACTIVE, params.default_idx == i);
+
+-        dev = MMDevice_Create(name, &guid, flow, DEVICE_STATE_ACTIVE, params.default_idx == i);
 -        set_format(dev);
-+        if (dev) set_format(dev);
++        dev = MMDevice_Create(name, &guid, flow, DEVICE_STATE_NOTPRESENT);
++        if (!dev || FAILED(set_format(dev))) continue;
++        set_device_state(dev, DEVICE_STATE_ACTIVE);
++        if (!*def || params.default_idx == i) *def = dev;
      }
- 
+
  end:
-@@ -883,7 +941,9 @@ static HRESULT WINAPI MMDevice_GetState(IMMDevice *iface, DWORD *state)
- 
+@@ -856,11 +913,20 @@ static HRESULT WINAPI MMDevice_OpenPropertyStore(IMMDevice *iface, DWORD access,
+     return MMDevPropStore_Create(This, access, ppv);
+ }
+
++static void format_device_id(const MMDevice *dev, WCHAR *str)
++{
++    const GUID *id = &dev->devguid;
++
++    wsprintfW(str, L"{0.0.%u.00000000}.{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
++              dev->flow, id->Data1, id->Data2, id->Data3,
++              id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3],
++              id->Data4[4], id->Data4[5], id->Data4[6], id->Data4[7]);
++}
++
+ static HRESULT WINAPI MMDevice_GetId(IMMDevice *iface, WCHAR **itemid)
+ {
+     MMDevice *This = impl_from_IMMDevice(iface);
+     WCHAR *str;
+-    GUID *id = &This->devguid;
+
+     TRACE("(%p)->(%p)\n", This, itemid);
+     if (!itemid)
+@@ -868,10 +934,7 @@ static HRESULT WINAPI MMDevice_GetId(IMMDevice *iface, WCHAR **itemid)
+     *itemid = str = CoTaskMemAlloc(56 * sizeof(WCHAR));
+     if (!str)
+         return E_OUTOFMEMORY;
+-    wsprintfW(str, L"{0.0.%u.00000000}.{%08X-%04X-%04X-%02X%02X-%02X%02X%02X%02X%02X%02X}",
+-              This->flow, id->Data1, id->Data2, id->Data3,
+-              id->Data4[0], id->Data4[1], id->Data4[2], id->Data4[3],
+-              id->Data4[4], id->Data4[5], id->Data4[6], id->Data4[7]);
++    format_device_id(This, str);
+     TRACE("returning %s\n", wine_dbgstr_w(str));
+     return S_OK;
+ }
+@@ -883,7 +946,9 @@ static HRESULT WINAPI MMDevice_GetState(IMMDevice *iface, DWORD *state)
+
      if (!state)
          return E_POINTER;
 +    EnterCriticalSection(&g_dev_lock);
@@ -174,18 +286,18 @@ index 8143208..f444233 100644
 +    LeaveCriticalSection(&g_dev_lock);
      return S_OK;
  }
- 
-@@ -956,7 +1016,8 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD
+
+@@ -956,7 +1021,8 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD
      This->ref = 1;
      This->devices = NULL;
      This->devices_count = 0;
 -    *ppv = &This->IMMDeviceCollection_iface;
 +
 +    EnterCriticalSection(&g_dev_lock);
- 
+
      LIST_FOR_EACH_ENTRY(cur, &device_list, MMDevice, entry)
      {
-@@ -968,7 +1029,11 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD
+@@ -968,7 +1034,11 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD
      {
          This->devices = malloc(This->devices_count * sizeof(IMMDevice *));
          if (!This->devices)
@@ -194,30 +306,22 @@ index 8143208..f444233 100644
 +            free(This);
              return E_OUTOFMEMORY;
 +        }
- 
+
          LIST_FOR_EACH_ENTRY(cur, &device_list, MMDevice, entry)
          {
-@@ -981,6 +1046,9 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD
+@@ -981,6 +1051,9 @@ static HRESULT MMDevCol_Create(IMMDeviceCollection **ppv, EDataFlow flow, DWORD
          }
      }
- 
+
 +    LeaveCriticalSection(&g_dev_lock);
 +
 +    *ppv = &This->IMMDeviceCollection_iface;
      return S_OK;
  }
- 
-@@ -1160,6 +1228,7 @@ static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *ifa
-     if(!drvs.module_name[0])
-         return E_NOTFOUND;
- 
-+
-     lstrcpyW(reg_key, drv_keyW);
-     lstrcatW(reg_key, L"\\");
-     lstrcatW(reg_key, drvs.module_name);
-@@ -1178,29 +1247,36 @@ static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *ifa
+
+@@ -1178,29 +1251,36 @@ static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *ifa
          }
- 
+
          if(role == eCommunications &&
 -                RegQueryValueExW(key, reg_vx_name, 0, NULL,
 -                    (BYTE*)def_id, &size) == ERROR_SUCCESS){
@@ -235,10 +339,10 @@ index 8143208..f444233 100644
 +                IMMDevice_Release(*device);
 +                *device = NULL;
              }
- 
+
              TRACE("Unable to find voice device %s\n", wine_dbgstr_w(def_id));
          }
- 
+
 -        if(RegQueryValueExW(key, reg_x_name, 0, NULL,
 -                    (BYTE*)def_id, &size) == ERROR_SUCCESS){
 +        size = sizeof(def_id);
@@ -256,12 +360,12 @@ index 8143208..f444233 100644
 +                IMMDevice_Release(*device);
 +                *device = NULL;
              }
- 
+
              TRACE("Unable to find device %s\n", wine_dbgstr_w(def_id));
-@@ -1209,14 +1285,17 @@ static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *ifa
+@@ -1209,14 +1289,17 @@ static HRESULT WINAPI MMDevEnum_GetDefaultAudioEndpoint(IMMDeviceEnumerator *ifa
          RegCloseKey(key);
      }
- 
+
 +    EnterCriticalSection(&g_dev_lock);
      if (flow == eRender)
 -        *device = &MMDevice_def_play->IMMDevice_iface;
@@ -272,89 +376,98 @@ index 8143208..f444233 100644
 +    if (*device)
 +        IMMDevice_AddRef(*device);
 +    LeaveCriticalSection(&g_dev_lock);
- 
+
      if (!*device)
          return E_NOTFOUND;
 -    IMMDevice_AddRef(*device);
      return S_OK;
  }
- 
-@@ -1231,6 +1310,7 @@ static HRESULT WINAPI MMDevEnum_GetDevice(IMMDeviceEnumerator *iface, const WCHA
+
+@@ -1231,27 +1314,21 @@ static HRESULT WINAPI MMDevEnum_GetDevice(IMMDeviceEnumerator *iface, const WCHA
      if(!name || !device)
          return E_POINTER;
- 
+
 +    EnterCriticalSection(&g_dev_lock);
      LIST_FOR_EACH_ENTRY(impl, &device_list, MMDevice, entry)
      {
-         HRESULT hr;
-@@ -1248,10 +1328,12 @@ static HRESULT WINAPI MMDevEnum_GetDevice(IMMDeviceEnumerator *iface, const WCHA
-             CoTaskMemFree(str);
+-        HRESULT hr;
+-        WCHAR *str;
+-        dev = &impl->IMMDevice_iface;
+-        hr = IMMDevice_GetId(dev, &str);
+-        if (FAILED(hr))
++        WCHAR str[56];
++        format_device_id(impl, str);
++        if (!lstrcmpW(str, name))
+         {
+-            WARN("GetId failed: %08lx\n", hr);
+-            continue;
+-        }
+-
+-        if (str && !lstrcmpW(str, name))
+-        {
+-            CoTaskMemFree(str);
++            dev = &impl->IMMDevice_iface;
              IMMDevice_AddRef(dev);
              *device = dev;
 +            LeaveCriticalSection(&g_dev_lock);
              return S_OK;
          }
-         CoTaskMemFree(str);
+-        CoTaskMemFree(str);
      }
 +    LeaveCriticalSection(&g_dev_lock);
      TRACE("Could not find device %s\n", debugstr_w(name));
      return E_INVALIDARG;
  }
-@@ -1263,6 +1345,7 @@ struct NotificationClientWrapper {
- 
+@@ -1263,6 +1340,8 @@ struct NotificationClientWrapper {
+
  static struct list g_notif_clients = LIST_INIT(g_notif_clients);
  static HANDLE g_notif_thread;
 +static HANDLE g_notif_wake;
- 
++static struct list *g_notif_next;
+
  static CRITICAL_SECTION g_notif_lock;
  static CRITICAL_SECTION_DEBUG g_notif_lock_debug =
-@@ -1276,86 +1359,324 @@ static CRITICAL_SECTION g_notif_lock = { &g_notif_lock_debug, -1, 0, 0, 0, 0 };
+@@ -1273,89 +1352,282 @@ static CRITICAL_SECTION_DEBUG g_notif_lock_debug =
+ };
+ static CRITICAL_SECTION g_notif_lock = { &g_notif_lock_debug, -1, 0, 0, 0, 0 };
+
++/* g_notif_lock is recursive. A callback may unregister itself or the next client. */
++static IMMNotificationClient *next_client(void)
++{
++    struct list *entry = g_notif_next;
++    if (!entry) return NULL;
++    g_notif_next = list_next(&g_notif_clients, entry);
++    return LIST_ENTRY(entry, struct NotificationClientWrapper, entry)->client;
++}
++
  static void notify_clients(EDataFlow flow, ERole role, const WCHAR *id)
  {
-     struct NotificationClientWrapper *wrapper;
+-    struct NotificationClientWrapper *wrapper;
+-    LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients,
+-            struct NotificationClientWrapper, entry)
+-        IMMNotificationClient_OnDefaultDeviceChanged(wrapper->client, flow,
+-                role, id);
++    IMMNotificationClient *client;
 +
-     LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients,
-             struct NotificationClientWrapper, entry)
-+    {
-         IMMNotificationClient_OnDefaultDeviceChanged(wrapper->client, flow,
-                 role, id);
-+    }
- 
++    g_notif_next = list_head(&g_notif_clients);
++    while ((client = next_client()))
++        IMMNotificationClient_OnDefaultDeviceChanged(client, flow, role, id);
+
      /* Windows 7 treats changes to eConsole as changes to eMultimedia */
      if(role == eConsole)
          notify_clients(flow, eMultimedia, id);
  }
- 
+
 -static BOOL notify_if_changed(EDataFlow flow, ERole role, HKEY key,
 -                              const WCHAR *val_name, WCHAR *old_val, IMMDevice *def_dev)
 +static void set_device_state(MMDevice *dev, DWORD state)
  {
 -    WCHAR new_val[64], *id;
+-    DWORD size;
+-    HRESULT hr;
 +    WCHAR guidstr[39];
 +    HKEY key;
-+
-+    StringFromGUID2(&dev->devguid, guidstr, ARRAY_SIZE(guidstr));
-+    if (RegCreateKeyExW(dev->flow == eRender ? key_render : key_capture, guidstr, 0, NULL, 0,
-+            KEY_WRITE | KEY_READ | KEY_WOW64_64KEY, NULL, &key, NULL) == ERROR_SUCCESS)
-+    {
-+        RegSetValueExW(key, L"DeviceState", 0, REG_DWORD, (const BYTE *)&state, sizeof(DWORD));
-+        RegCloseKey(key);
-+    }
-+    dev->state = state;
-+}
-+
-+/* Resolves the effective default endpoint id for (flow, role)
-+ * using the same override/fallback rules as MMDevEnum_GetDefaultAudioEndpoint. */
-+static void get_effective_default(EDataFlow flow, ERole role, HKEY key,
-+                                  WCHAR *out_id, size_t out_chars)
-+{
-+    const WCHAR *reg_x_name, *reg_vx_name;
-+    WCHAR def_id[256];
-     DWORD size;
-+    MMDevice *def;
-+    WCHAR *id;
-     HRESULT hr;
- 
+
 -    size = sizeof(new_val);
 -    if(RegQueryValueExW(key, val_name, 0, NULL,
 -                (BYTE*)new_val, &size) != ERROR_SUCCESS){
@@ -365,96 +478,41 @@ index 8143208..f444233 100644
 -                if(FAILED(hr)){
 -                    ERR("GetId failed: %08lx\n", hr);
 -                    return FALSE;
-+    out_id[0] = 0;
-+
-+    if (key)
-+    {
-+        if (flow == eRender)
-+        {
-+            reg_x_name = L"DefaultOutput";
-+            reg_vx_name = L"DefaultVoiceOutput";
-+        }
-+        else
-+        {
-+            reg_x_name = L"DefaultInput";
-+            reg_vx_name = L"DefaultVoiceInput";
-+        }
-+
-+        if (role == eCommunications)
-+        {
-+            size = sizeof(def_id);
-+            if (RegGetValueW(key, NULL, reg_vx_name, RRF_RT_REG_SZ, NULL,
-+                    def_id, &size) == ERROR_SUCCESS && def_id[0])
-+            {
-+                IMMDevice *dev;
-+                if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(&enumerator.IMMDeviceEnumerator_iface, def_id, &dev)))
-+                {
-+                    EnterCriticalSection(&g_dev_lock);
-+                    if (impl_from_IMMDevice(dev)->flow == flow &&
-+                            impl_from_IMMDevice(dev)->state == DEVICE_STATE_ACTIVE)
-+                    {
-+                        lstrcpynW(out_id, def_id, out_chars);
-+                        LeaveCriticalSection(&g_dev_lock);
-+                        IMMDevice_Release(dev);
-+                        return;
-+                    }
-+                    LeaveCriticalSection(&g_dev_lock);
-+                    IMMDevice_Release(dev);
-+                }
-+            }
-+        }
-+
-+        size = sizeof(def_id);
-+        if (RegGetValueW(key, NULL, reg_x_name, RRF_RT_REG_SZ, NULL,
-+                def_id, &size) == ERROR_SUCCESS && def_id[0])
-+        {
-+            IMMDevice *dev;
-+            if (SUCCEEDED(IMMDeviceEnumerator_GetDevice(&enumerator.IMMDeviceEnumerator_iface, def_id, &dev)))
-+            {
-+                EnterCriticalSection(&g_dev_lock);
-+                if (impl_from_IMMDevice(dev)->flow == flow &&
-+                        impl_from_IMMDevice(dev)->state == DEVICE_STATE_ACTIVE)
-+                {
-+                    lstrcpynW(out_id, def_id, out_chars);
-+                    LeaveCriticalSection(&g_dev_lock);
-+                    IMMDevice_Release(dev);
-+                    return;
-                 }
+-                }
 -            }else
 -                id = NULL;
-+                LeaveCriticalSection(&g_dev_lock);
-+                IMMDevice_Release(dev);
-+            }
-+        }
-+    }
-+
-+    EnterCriticalSection(&g_dev_lock);
-+    def = flow == eRender ? MMDevice_def_play : MMDevice_def_rec;
-+    if (def)
++    StringFromGUID2(&dev->devguid, guidstr, ARRAY_SIZE(guidstr));
++    if (RegCreateKeyExW(dev->flow == eRender ? key_render : key_capture, guidstr, 0, NULL, 0,
++            KEY_WRITE | KEY_READ | KEY_WOW64_64KEY, NULL, &key, NULL) == ERROR_SUCCESS)
 +    {
-+        hr = IMMDevice_GetId(&def->IMMDevice_iface, &id);
++        RegSetValueExW(key, L"DeviceState", 0, REG_DWORD, (const BYTE *)&state, sizeof(DWORD));
++        RegCloseKey(key);
 +    }
-+    else
-+    {
-+        id = NULL;
-+        hr = E_FAIL;
-+    }
-+    LeaveCriticalSection(&g_dev_lock);
-+
-+    if (SUCCEEDED(hr) && id)
-+    {
-+        lstrcpynW(out_id, id, out_chars);
-+        CoTaskMemFree(id);
-+    }
++    dev->state = state;
 +}
 +
-+/* Called with g_notif_lock held. Notifies clients whenever the effective default changes. */
-+static void sync_effective_default(EDataFlow flow, ERole role, HKEY key, WCHAR *last_id)
++static BOOL get_effective_default(EDataFlow flow, ERole role, WCHAR *id)
++{
++    IMMDevice *dev;
++    HRESULT hr = MMDevEnum_GetDefaultAudioEndpoint(&enumerator.IMMDeviceEnumerator_iface, flow, role, &dev);
++
++    if (hr == E_NOTFOUND)
++        id[0] = 0;
++    else if (FAILED(hr))
++        return FALSE;
++    else
++    {
++        format_device_id(impl_from_IMMDevice(dev), id);
++        IMMDevice_Release(dev);
++    }
++    return TRUE;
++}
++
++static void sync_effective_default(EDataFlow flow, ERole role, WCHAR *last_id)
 +{
 +    WCHAR cur_id[64];
 +
-+    get_effective_default(flow, role, key, cur_id, ARRAY_SIZE(cur_id));
-+    if (!lstrcmpW(last_id, cur_id))
++    if (!get_effective_default(flow, role, cur_id) || !lstrcmpW(last_id, cur_id))
 +        return;
 +
 +    lstrcpyW(last_id, cur_id);
@@ -473,13 +531,14 @@ index 8143208..f444233 100644
 +    BOOL *created_ok = NULL;
 +    GUID *guids = NULL;
 +    UINT i, n_created = 0;
-+
-+    if (!drvs.module_unixlib)
-+        return;
- 
+
 -            notify_clients(flow, role, id);
 -            old_val[0] = 0;
 -            CoTaskMemFree(id);
++    if (!drvs.module_unixlib)
++        return;
+
+-            return TRUE;
 +    params.flow = flow;
 +    params.size = 1024;
 +    params.endpoints = NULL;
@@ -495,16 +554,20 @@ index 8143208..f444233 100644
 +        {
 +            free(params.endpoints);
 +            return;
-+        }
+         }
 +    } while (params.result == HRESULT_FROM_WIN32(ERROR_INSUFFICIENT_BUFFER));
-+
+
+-        /* system default -> system default, noop */
+-        return FALSE;
 +    if (params.result != S_OK)
 +    {
 +        free(params.endpoints);
 +        return;
-+    }
- 
--            return TRUE;
+     }
+
+-    if(!lstrcmpW(old_val, new_val)){
+-        /* set by user -> same value */
+-        return FALSE;
 +    if (params.num)
 +    {
 +        guids = calloc(params.num, sizeof(*guids));
@@ -524,13 +587,16 @@ index 8143208..f444233 100644
 +            get_device_guid(flow, dev_name, &guids[i]);
 +            if (IsEqualGUID(&guids[i], &GUID_NULL))
 +                goto done;
-         }
-+    }
-+
++        }
+     }
+
+-    if(new_val[0] != 0){
+-        /* set by user -> different value */
+-        notify_clients(flow, role, new_val);
+-        memcpy(old_val, new_val, sizeof(new_val));
+-        return TRUE;
 +    EnterCriticalSection(&g_dev_lock);
- 
--        /* system default -> system default, noop */
--        return FALSE;
++
 +    /* Stage newly connected or reconnected endpoints as NOTPRESENT until set_format succeeds. */
 +    for (i = 0; i < params.num; i++)
 +    {
@@ -548,13 +614,12 @@ index 8143208..f444233 100644
 +        if (found && found->state == DEVICE_STATE_ACTIVE)
 +            continue;
 +        name = (WCHAR *)((char *)params.endpoints + params.endpoints[i].name);
-+        if ((found = MMDevice_Create(name, &guids[i], flow, DEVICE_STATE_NOTPRESENT, FALSE)))
-+            created_devs[n_created++] = found;
-     }
- 
--    if(!lstrcmpW(old_val, new_val)){
--        /* set by user -> same value */
--        return FALSE;
++        dev = MMDevice_Create(name, &guids[i], flow, DEVICE_STATE_NOTPRESENT);
++        if (!dev) continue;
++        if (!found) dev->notify_added = TRUE;
++        created_devs[n_created++] = dev;
++    }
++
 +    LeaveCriticalSection(&g_dev_lock);
 +
 +    for (i = 0; i < n_created; i++)
@@ -564,12 +629,13 @@ index 8143208..f444233 100644
 +        else
 +            WARN("set_format failed for %s\n", debugstr_w(created_devs[i]->drv_id));
      }
- 
--    if(new_val[0] != 0){
--        /* set by user -> different value */
--        notify_clients(flow, role, new_val);
--        memcpy(old_val, new_val, sizeof(new_val));
--        return TRUE;
+
+-    /* set by user -> system default */
+-    if(def_dev){
+-        hr = IMMDevice_GetId(def_dev, &id);
+-        if(FAILED(hr)){
+-            ERR("GetId failed: %08lx\n", hr);
+-            return FALSE;
 +    EnterCriticalSection(&g_dev_lock);
 +
 +    /* Deactivate endpoints for this flow that are no longer reported by the driver. */
@@ -587,16 +653,26 @@ index 8143208..f444233 100644
 +            }
 +        }
 +        if (!present)
++        {
 +            set_device_state(dev, DEVICE_STATE_NOTPRESENT);
++            dev->notify_state = TRUE;
+         }
+-    }else
+-        id = NULL;
 +    }
-+
+
+-    notify_clients(flow, role, id);
+-    old_val[0] = 0;
+-    CoTaskMemFree(id);
 +    for (i = 0; i < n_created; i++)
 +    {
 +        if (!created_ok[i])
 +            continue;
 +        set_device_state(created_devs[i], DEVICE_STATE_ACTIVE);
++        created_devs[i]->notify_state = TRUE;
 +    }
-+
+
+-    return TRUE;
 +    /* Point *def at the driver's default if active; otherwise keep *def only if still active,
 +     * falling back to any active endpoint for this flow or NULL when none remain. */
 +    if (params.default_idx < params.num)
@@ -617,14 +693,8 @@ index 8143208..f444233 100644
 +            TRACE("system default %s is now %s\n", flow == eRender ? "output" : "input",
 +                    debugstr_w(new_def->drv_id));
 +        }
-     }
- 
--    /* set by user -> system default */
--    if(def_dev){
--        hr = IMMDevice_GetId(def_dev, &id);
--        if(FAILED(hr)){
--            ERR("GetId failed: %08lx\n", hr);
--            return FALSE;
++    }
++
 +    if (!*def || (*def)->state != DEVICE_STATE_ACTIVE)
 +    {
 +        MMDevice *fallback = NULL;
@@ -635,27 +705,42 @@ index 8143208..f444233 100644
 +                fallback = dev;
 +                break;
 +            }
-         }
--    }else
--        id = NULL;
++        }
 +        *def = fallback;
 +        TRACE("system default %s is now %s\n", flow == eRender ? "output" : "input",
 +                fallback ? debugstr_w(fallback->drv_id) : "none");
 +    }
- 
--    notify_clients(flow, role, id);
--    old_val[0] = 0;
--    CoTaskMemFree(id);
++
 +    LeaveCriticalSection(&g_dev_lock);
- 
--    return TRUE;
++
++    /* Only this thread updates the list after startup. Call clients outside g_dev_lock. */
++    LIST_FOR_EACH_ENTRY(dev, &device_list, MMDevice, entry)
++    {
++        IMMNotificationClient *client;
++        WCHAR id[56];
++
++        if (!dev->notify_state) continue;
++        format_device_id(dev, id);
++        if (dev->notify_added)
++        {
++            g_notif_next = list_head(&g_notif_clients);
++            while ((client = next_client()))
++                IMMNotificationClient_OnDeviceAdded(client, id);
++            dev->notify_added = FALSE;
++        }
++        g_notif_next = list_head(&g_notif_clients);
++        while ((client = next_client()))
++            IMMNotificationClient_OnDeviceStateChanged(client, id, dev->state);
++        dev->notify_state = FALSE;
++    }
++
 +done:
 +    free(guids);
 +    free(created_devs);
 +    free(created_ok);
 +    free(params.endpoints);
  }
- 
+
  static DWORD WINAPI notif_thread_proc(void *user)
  {
 -    HKEY key;
@@ -666,10 +751,10 @@ index 8143208..f444233 100644
      WCHAR reg_key[256];
 -    WCHAR out_name[64], vout_name[64], in_name[64], vin_name[64];
 -    DWORD size;
-+    WCHAR eff_out[64], eff_vout[64], eff_in[64], eff_vin[64];
- 
++    WCHAR eff_out[64] = {0}, eff_vout[64] = {0}, eff_in[64] = {0}, eff_vin[64] = {0};
+
      SetThreadDescription(GetCurrentThread(), L"wine_mmdevapi_notification");
- 
+
 +    EnterCriticalSection(&g_notif_lock);
 +    wake = g_notif_wake;
 +    LeaveCriticalSection(&g_notif_lock);
@@ -677,7 +762,7 @@ index 8143208..f444233 100644
      lstrcpyW(reg_key, drv_keyW);
      lstrcatW(reg_key, L"\\");
      lstrcatW(reg_key, drvs.module_name);
-@@ -1363,53 +1684,75 @@ static DWORD WINAPI notif_thread_proc(void *user)
+@@ -1363,53 +1635,75 @@ static DWORD WINAPI notif_thread_proc(void *user)
      if(RegCreateKeyExW(HKEY_CURRENT_USER, reg_key, 0, NULL, 0,
                  MAXIMUM_ALLOWED, NULL, &key, NULL) != ERROR_SUCCESS){
          ERR("RegCreateKeyEx failed: %lu\n", GetLastError());
@@ -691,15 +776,15 @@ index 8143208..f444233 100644
 +    }else{
 +        reg_armed = TRUE;
      }
- 
+
 -    size = sizeof(out_name);
 -    if(RegQueryValueExW(key, L"DefaultOutput", 0, NULL, (BYTE*)out_name, &size) != ERROR_SUCCESS)
 -        out_name[0] = 0;
-+    get_effective_default(eRender, eConsole, key, eff_out, ARRAY_SIZE(eff_out));
-+    get_effective_default(eRender, eCommunications, key, eff_vout, ARRAY_SIZE(eff_vout));
-+    get_effective_default(eCapture, eConsole, key, eff_in, ARRAY_SIZE(eff_in));
-+    get_effective_default(eCapture, eCommunications, key, eff_vin, ARRAY_SIZE(eff_vin));
- 
++    get_effective_default(eRender, eConsole, eff_out);
++    get_effective_default(eRender, eCommunications, eff_vout);
++    get_effective_default(eCapture, eConsole, eff_in);
++    get_effective_default(eCapture, eCommunications, eff_vin);
+
 -    size = sizeof(vout_name);
 -    if(RegQueryValueExW(key, L"DefaultVoiceOutput", 0, NULL, (BYTE*)vout_name, &size) != ERROR_SUCCESS)
 -        vout_name[0] = 0;
@@ -708,14 +793,14 @@ index 8143208..f444233 100644
 +        n_handles = 1;
 +        if(reg_armed)
 +            handles[n_handles++] = changed;
- 
+
 -    size = sizeof(in_name);
 -    if(RegQueryValueExW(key, L"DefaultInput", 0, NULL, (BYTE*)in_name, &size) != ERROR_SUCCESS)
 -        in_name[0] = 0;
 +        EnterCriticalSection(&g_notif_lock);
 +        timeout = list_empty(&g_notif_clients) ? INFINITE : 1000;
 +        LeaveCriticalSection(&g_notif_lock);
- 
+
 -    size = sizeof(vin_name);
 -    if(RegQueryValueExW(key, L"DefaultVoiceInput", 0, NULL, (BYTE*)vin_name, &size) != ERROR_SUCCESS)
 -        vin_name[0] = 0;
@@ -726,7 +811,7 @@ index 8143208..f444233 100644
 +            ERR("WaitForMultipleObjects failed: %lu (%lu)\n", wait, GetLastError());
 +            break;
 +        }
- 
+
 -    while(1){
 -        if(RegNotifyChangeKeyValue(key, FALSE, REG_NOTIFY_CHANGE_LAST_SET,
 -                    NULL, FALSE) != ERROR_SUCCESS){
@@ -741,9 +826,9 @@ index 8143208..f444233 100644
 +                reg_armed = FALSE;
 +            }
          }
- 
+
          EnterCriticalSection(&g_notif_lock);
- 
+
 -        notify_if_changed(eRender, eConsole, key, L"DefaultOutput",
 -                out_name, &MMDevice_def_play->IMMDevice_iface);
 -        notify_if_changed(eRender, eCommunications, key, L"DefaultVoiceOutput",
@@ -757,20 +842,20 @@ index 8143208..f444233 100644
 +            refresh_system_default(eCapture);
 +        }
 +
-+        sync_effective_default(eRender, eConsole, key, eff_out);
-+        sync_effective_default(eRender, eCommunications, key, eff_vout);
-+        sync_effective_default(eCapture, eConsole, key, eff_in);
-+        sync_effective_default(eCapture, eCommunications, key, eff_vin);
- 
++        sync_effective_default(eRender, eConsole, eff_out);
++        sync_effective_default(eRender, eCommunications, eff_vout);
++        sync_effective_default(eCapture, eConsole, eff_in);
++        sync_effective_default(eCapture, eCommunications, eff_vin);
+
          LeaveCriticalSection(&g_notif_lock);
      }
- 
+
 -    RegCloseKey(key);
 +    if(changed)
 +        CloseHandle(changed);
 +    if(key)
 +        RegCloseKey(key);
- 
+
 -    g_notif_thread = NULL;
 +    EnterCriticalSection(&g_notif_lock);
 +    if(g_notif_thread){
@@ -778,25 +863,25 @@ index 8143208..f444233 100644
 +        g_notif_thread = NULL;
 +    }
 +    LeaveCriticalSection(&g_notif_lock);
- 
+
 -    return 0;
 +    return 1;
  }
- 
+
  static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEnumerator *iface, IMMNotificationClient *client)
-@@ -1422,7 +1765,7 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
+@@ -1422,7 +1716,7 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
      if(!client)
          return E_POINTER;
- 
+
 -    wrapper = malloc(sizeof(*wrapper));
 +    wrapper = calloc(1, sizeof(*wrapper));
      if(!wrapper)
          return E_OUTOFMEMORY;
- 
-@@ -1430,12 +1773,30 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
- 
+
+@@ -1430,12 +1724,30 @@ static HRESULT WINAPI MMDevEnum_RegisterEndpointNotificationCallback(IMMDeviceEn
+
      EnterCriticalSection(&g_notif_lock);
- 
+
 +    if(!g_notif_wake){
 +        g_notif_wake = CreateEventW(NULL, FALSE, FALSE, NULL);
 +        if(!g_notif_wake){
@@ -810,7 +895,7 @@ index 8143208..f444233 100644
 +
      list_add_tail(&g_notif_clients, &wrapper->entry);
 +    SetEvent(g_notif_wake);
- 
+
      if(!g_notif_thread){
          g_notif_thread = CreateThread(NULL, 0, notif_thread_proc, NULL, 0, NULL);
 -        if(!g_notif_thread)
@@ -824,5 +909,26 @@ index 8143208..f444233 100644
 +            return err ? HRESULT_FROM_WIN32(err) : E_FAIL;
 +        }
      }
- 
+
      LeaveCriticalSection(&g_notif_lock);
+@@ -1457,6 +1769,8 @@ static HRESULT WINAPI MMDevEnum_UnregisterEndpointNotificationCallback(IMMDevice
+
+     LIST_FOR_EACH_ENTRY(wrapper, &g_notif_clients, struct NotificationClientWrapper, entry){
+         if(wrapper->client == client){
++            if (g_notif_next == &wrapper->entry)
++                g_notif_next = list_next(&g_notif_clients, g_notif_next);
+             list_remove(&wrapper->entry);
+             free(wrapper);
+             LeaveCriticalSection(&g_notif_lock);
+diff --git a/dlls/mmdevapi/mmdevapi_private.h b/dlls/mmdevapi/mmdevapi_private.h
+index b475d81..b4dc449 100644
+--- a/dlls/mmdevapi/mmdevapi_private.h
++++ b/dlls/mmdevapi/mmdevapi_private.h
+@@ -108,6 +108,7 @@ typedef struct MMDevice {
+     DWORD state;
+     GUID devguid;
+     WCHAR *drv_id;
++    BOOL notify_added, notify_state;
+
+     struct list entry;
+ } MMDevice;
