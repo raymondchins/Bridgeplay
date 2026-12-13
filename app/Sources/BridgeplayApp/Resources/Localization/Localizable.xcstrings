@@ -4117,6 +4117,30 @@
         }
       }
     },
+    "Bridgeplay ARM64 can't run it yet. Pick a WineCX tool in Steam." : {
+      "comment" : "Run script notification body on the Bridgeplay ARM64 engine (Direct3D 12 game, or ENGINE=rosetta).",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay ARM64 non può ancora avviarlo. Scegli uno strumento WineCX in Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay ARM64 пока не может её запустить. Выберите в Steam инструмент WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay ARM64 暂时无法运行它。请在 Steam 中选择 WineCX 工具。"
+          }
+        }
+      }
+    },
     "Bridgeplay Components" : {
       "localizations" : {
         "it" : {
@@ -10925,6 +10949,30 @@
         }
       }
     },
+    "It doesn't run on the ARM64 engine yet." : {
+      "comment" : "Run script notification body when the Bridgeplay ARM64 engine hands a game a gamefix marks ENGINE=rosetta to WineCX. It = the game.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non funziona ancora con il motore ARM64."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Она пока не работает на движке ARM64."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它暂时无法在 ARM64 引擎上运行。"
+          }
+        }
+      }
+    },
     "It installs when you quit Bridgeplay, or you can restart now." : {
       "localizations" : {
         "it" : {
@@ -10989,6 +11037,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此游戏使用 %@，它在 Mac 上无法运行。联网游玩有封号风险。"
+          }
+        }
+      }
+    },
+    "Its anti-cheat can't run on the ARM64 engine." : {
+      "comment" : "Run script notification body when the Bridgeplay ARM64 engine hands a game with anti-cheat to WineCX. Its = the game's.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il suo anti-cheat non funziona con il motore ARM64."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Её античит не работает на движке ARM64."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "它的反作弊无法在 ARM64 引擎上运行。"
           }
         }
       }
@@ -21563,6 +21635,54 @@
         }
       }
     },
+    "The ARM64 engine can't run this game yet. Set up the WineCX engine in Bridgeplay, then launch the game again." : {
+      "comment" : "Run script alert on the Bridgeplay ARM64 engine when no WineCX tool is set up to take a game it can't run.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il motore ARM64 non può ancora avviare questo gioco. Configura il motore WineCX in Bridgeplay, poi avvia di nuovo il gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движок ARM64 пока не может запустить эту игру. Настройте движок WineCX в Bridgeplay и запустите игру снова."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 引擎暂时无法运行这个游戏。请在 Bridgeplay 中设置 WineCX 引擎，然后重新启动游戏。"
+          }
+        }
+      }
+    },
+    "The ARM64 engine has no DirectX 12 yet." : {
+      "comment" : "Run script notification body when the Bridgeplay ARM64 engine hands a DirectX 12 game to WineCX.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il motore ARM64 non supporta ancora DirectX 12."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В движке ARM64 пока нет DirectX 12."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 引擎暂不支持 DirectX 12。"
+          }
+        }
+      }
+    },
     "The Fonts folder in %@ is a link to another folder, so Bridgeplay didn't run Winetricks. Replace the link with a regular Fonts folder, then try again." : {
       "localizations" : {
         "it" : {
@@ -22586,6 +22706,54 @@
         }
       }
     },
+    "This game needs Rosetta" : {
+      "comment" : "Run script notification title: a game's conf says ENGINE=rosetta and it was started through FEX.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo gioco richiede Rosetta"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этой игре нужна Rosetta"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此游戏需要 Rosetta"
+          }
+        }
+      }
+    },
+    "This game runs on WineCX" : {
+      "comment" : "Run script notification title when the Bridgeplay ARM64 engine hands a game it can't run to WineCX.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo gioco usa WineCX"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Эта игра запускается на WineCX"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此游戏改用 WineCX 运行"
+          }
+        }
+      }
+    },
     "This game uses DirectX 12" : {
       "comment" : "Run script notification title.",
       "extractionState" : "manual",
@@ -22788,6 +22956,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此操作会将 Steam 恢复原状，但不会移除 Bridgeplay 使用的支持组件。"
+          }
+        }
+      }
+    },
+    "To use it, pick a WineCX tool in Steam." : {
+      "comment" : "Run script notification body: D3DMetal was asked for on Bridgeplay ARM64, which has none.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per usarlo, scegli uno strumento WineCX in Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Чтобы использовать его, выберите в Steam инструмент WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如需使用，请在 Steam 中选择 WineCX 工具。"
           }
         }
       }
@@ -23318,6 +23510,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新兼容工具"
+          }
+        }
+      }
+    },
+    "Update macOS, or pick a WineCX tool in Steam." : {
+      "comment" : "Run script alert body: Bridgeplay ARM64 needs macOS 26.5 or later.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna macOS oppure scegli uno strumento WineCX in Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновите macOS или выберите в Steam инструмент WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请更新 macOS，或在 Steam 中选择 WineCX 工具。"
           }
         }
       }
@@ -24422,6 +24638,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "WineCX 引擎"
+          }
+        }
+      }
+    },
+    "WineCX engine needed" : {
+      "comment" : "Run script alert title on the Bridgeplay ARM64 engine when no WineCX tool is set up to take a game it can't run.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serve il motore WineCX"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужен движок WineCX"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 WineCX 引擎"
           }
         }
       }

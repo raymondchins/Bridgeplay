@@ -169,6 +169,41 @@ done
 is "FEX settings reach the game" "FEX_MULTIBLOCK=0 FEX_X87REDUCEDPRECISION=0 " "$(printf %s "$fex_args" | sort | tr '\n' ' ')"
 unset -v FEX_X87REDUCEDPRECISION FEX_MULTIBLOCK
 
+echo "== Bridgeplay ARM64 next to CrossOver's FEX =="
+# shellcheck disable=SC2016 # match the literal lines
+detect=$(sed -n '/^wine_unix="\$CX_ROOT\/lib\/wine\/aarch64-unix"$/,/^export WINELOADER WINESERVER$/p' "$SRC")
+# shellcheck disable=SC2016 # match the literal lines
+addons=$(sed -n '/^np_addon_overrides=""$/,/^\[ -z "\$np_addon_overrides" \]/p' "$SRC")
+[ -n "$detect" ] && [ -n "$addons" ] || { echo "FAIL: the engine detection or add-on blocks were not found"; exit 1; }
+engine_at() { # engine_at DIR [x86]: a fake engine; x86 adds CrossOver's Rosetta half
+  mkdir -p "$1/lib/wine/aarch64-unix/wine.app/Contents/MacOS" "$1/bin" "$1/share/wine"
+  printf '#!/bin/sh\n' > "$1/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine"
+  chmod +x "$1/lib/wine/aarch64-unix/wine.app/Contents/MacOS/wine"
+  if [ "${2:-}" = x86 ]; then
+    mkdir -p "$1/lib/wine/x86_64-unix"
+    for f in wineserver-arm64 wineserver-x86 wineserver; do printf '#!/bin/sh\n' > "$1/bin/$f"; chmod +x "$1/bin/$f"; done
+  else
+    printf '#!/bin/sh\n' > "$1/bin/wineserver"; chmod +x "$1/bin/wineserver"
+  fi
+}
+# shellcheck disable=SC2016 # the inner sh expands them
+detected() { env -i PATH="$PATH" CX_ROOT="$1" np_flavor="${2:-fex}" detect="$detect" addons="$addons" \
+  ${3:+WINEDLLOVERRIDES="$3"} sh -ec 'eval "$detect"; eval "$addons"
+  printf "%s|%s|%s|%s|%s" "${wine_unix##*/}" "${WINESERVER#"$CX_ROOT"/}" "$np_arm64_engine" "$np_win64" "${WINEDLLOVERRIDES-unset}"'; }
+engine_at "$work/arm64"
+engine_at "$work/cx" x86
+is "Bridgeplay ARM64 runs arm64 Wine on its bin/wineserver" "aarch64-unix|bin/wineserver|1|aarch64-windows|mscoree=;mshtml=" "$(detected "$work/arm64")"
+is "CrossOver's FEX tool keeps wineserver-arm64 and x86_64 DLLs" "aarch64-unix|bin/wineserver-arm64|0|x86_64-windows|unset" "$(detected "$work/cx")"
+is "CrossOver's Rosetta tool is unchanged" "x86_64-unix|bin/wineserver|0|x86_64-windows|unset" "$(detected "$work/cx" rosetta)"
+mkdir -p "$work/arm64/share/wine/mono" "$work/arm64/share/wine/gecko"
+is "an engine with wine-mono and Gecko keeps mscoree and mshtml" "aarch64-unix|bin/wineserver|1|aarch64-windows|unset" "$(detected "$work/arm64")"
+rmdir "$work/arm64/share/wine/gecko"
+is "only the missing add-on is off, before the launch options" "aarch64-unix|bin/wineserver|1|aarch64-windows|mshtml=;mshtml=n" "$(detected "$work/arm64" fex "mshtml=n")"
+template=$(sed -n '/^in_template_env() {$/,/^}$/p' "$SRC")
+# shellcheck disable=SC2016 # match the literal text
+case "$template" in *'WINEDLLOVERRIDES="$np_addon_overrides"'*) ok "the prefix template's wineboot gets the add-on overrides" ;;
+  *) bad "the prefix template's wineboot gets the add-on overrides" "WINEDLLOVERRIDES in in_template_env" "$template" ;; esac
+
 echo "== the support folder and the BRIDGEPLAY_ names =="
 # shellcheck disable=SC2016 # Match the literal assignment.
 pick=$(sed -n '/^np_support="\$HOME\/Library\/Application Support\/bridgeplay"$/,/^fi$/p' "$SRC")

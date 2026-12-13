@@ -6,7 +6,7 @@ SRC="${1:-$(dirname "$0")/../feats/compat_run.sh}"
 
 extract() { sed -n "/^$1() {\$/,/^}\$/p" "$SRC"; }
 functions=""
-for name in prefix_machine last_wine_build note_other_build claim_prefix; do
+for name in prefix_machine last_wine_build engine_family_changed note_other_build claim_prefix; do
 	body=$(extract "$name")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -125,6 +125,21 @@ $(head -1 "$data/notproton-build")"
 is "the switch names the WineCX build the game ran on" "winecx-11.17
 WineCX 11.17" "$(sed -n 1,2p "$data/notproton-switch" 2>/dev/null)"
 
+# A switch between CrossOver FEX and Bridgeplay ARM64 is rebuilt, so nothing is laid on it.
+data=$(mktemp -d "$work/compatdata.XXXXXX")
+mkdir -p "$data/pfx/drive_c/windows/system32"
+dd if=/dev/zero bs=1 count=60 of="$data/pfx/drive_c/windows/system32/ntdll.dll" 2>/dev/null
+printf '\100\000\000\000PE\000\000\144\252' >> "$data/pfx/drive_c/windows/system32/ntdll.dll"
+printf '41303\nCrossOver 2026 11 11-ARM64 - FEX\n' > "$data/notproton-build"
+printf '41303\n' > "$data/notproton-healthy"
+(
+	STEAM_COMPAT_DATA_PATH=$data WINEPREFIX="$data/pfx" np_build=arm64fex-12.0 np_arm64_engine=1
+	wine_unix="$work/arm64/lib/wine/aarch64-unix" log="$data/log"
+	eval "$functions"
+	note_other_build
+) > /dev/null 2>&1
+is "a switch to Bridgeplay ARM64 is not tracked as a same-Wine switch" no "$([ -f "$data/notproton-switch" ] && echo yes || echo no)"
+
 echo "== alerts =="
 alert=$(extract show_alert)
 [ -n "$alert" ] || { echo "FAIL: show_alert not found in $SRC"; exit 1; }
@@ -162,6 +177,7 @@ $(extract prefix_machine)
 $(extract preview_name)
 $(extract running_name)
 $(extract tool_name)
+$(extract engine_family_changed)
 $(extract refuse_foreign_prefix)"
 arch_data="$work/arch/pfx/drive_c/windows/system32"
 mkdir -p "$arch_data"
@@ -170,7 +186,7 @@ dd if=/dev/zero bs=1 count=60 of="$arch_data/ntdll.dll" 2>/dev/null
 printf '\100\000\000\000PE\000\000\144\206' >> "$arch_data/ntdll.dll"
 arch_case() {
 	(
-		WINEPREFIX="$work/arch/pfx" wine_unix="$1" log=/dev/null np_display="CrossOver 2026 10 15-ARM64 - FEX" had_display="${2:-}"
+		WINEPREFIX="$work/arch/pfx" wine_unix="$1" log=/dev/null np_display="${3:-CrossOver 2026 10 15-ARM64 - FEX}" had_display="${2:-}"
 		# shellcheck disable=SC2329
 		rebuild_prefix() { printf 'rebuild: %s: %s\n' "$1" "$2"; }
 		eval "$arch_functions"
@@ -187,6 +203,39 @@ is "a tool name's own arch suffix is not repeated" 'rebuild: Prefix rebuild need
 
 Rebuild for CrossOver Preview 2026 10 15‑ARM64, running through FEX? Saves are kept.' "$(arch_case aarch64-unix 'CrossOver 2026 10 15-ARM64 - Rosetta')"
 is "a matching architecture needs no rebuild" "" "$(arch_case x86_64-unix)"
+is "Bridgeplay ARM64 rebuilds an x86_64 prefix, its (FEX) not repeated" 'rebuild: Prefix rebuild needed: Last used by WineCX 11.23 (msync, D3DMetal), running through Rosetta. A Rosetta prefix must be rebuilt for FEX.
+
+Rebuild for Bridgeplay ARM64, running through FEX? Saves are kept.' "$(arch_case aarch64-unix 'WineCX 11.23 (msync, D3DMetal)' 'Bridgeplay ARM64 (FEX)')"
+# An arm64 prefix: the machine word aa64.
+aa64_data="$work/aa64/pfx/drive_c/windows/system32"
+mkdir -p "$aa64_data"
+dd if=/dev/zero bs=1 count=60 of="$aa64_data/ntdll.dll" 2>/dev/null
+printf '\100\000\000\000PE\000\000\144\252' >> "$aa64_data/ntdll.dll"
+# Arguments: this build, 1 for Bridgeplay ARM64, the build that set up the prefix, its display.
+family_case() {
+	(
+		WINEPREFIX="$work/aa64/pfx" wine_unix=aarch64-unix log=/dev/null np_build="$1" np_arm64_engine="$2" \
+			had_build="$3" had_display="${4:-}"
+		np_display="CrossOver 2026 11 11-ARM64 - FEX"
+		[ "$2" = 0 ] || np_display="Bridgeplay ARM64 (FEX)"
+		# shellcheck disable=SC2329
+		rebuild_prefix() { printf 'rebuild: %s: %s\n' "$1" "$2"; }
+		eval "$arch_functions"
+		refuse_foreign_prefix
+	)
+}
+is "Bridgeplay ARM64 rebuilds a CrossOver FEX prefix of the same arch" 'rebuild: Prefix rebuild needed: Last used by CrossOver Preview 2026 11 11‑ARM64, running through FEX.
+
+Rebuild for Bridgeplay ARM64, running through FEX? Saves are kept.' "$(family_case arm64fex-12.0 1 41303 'CrossOver 2026 11 11-ARM64 - FEX')"
+is "CrossOver FEX rebuilds a Bridgeplay ARM64 prefix" 'rebuild: Prefix rebuild needed: Last used by Bridgeplay ARM64, running through FEX.
+
+Rebuild for CrossOver Preview 2026 11 11‑ARM64, running through FEX? Saves are kept.' "$(family_case 41303 0 arm64fex-12.0 'Bridgeplay ARM64 (FEX)')"
+is "a family switch without a display still asks" 'rebuild: Prefix rebuild needed: Rebuild for Bridgeplay ARM64, running through FEX? Saves are kept.' \
+	"$(family_case arm64fex-12.0 1 41303)"
+is "Bridgeplay ARM64 keeps its own prefix" "" "$(family_case arm64fex-12.0 1 arm64fex-12.0 'Bridgeplay ARM64 (FEX)')"
+is "a newer Bridgeplay ARM64 updates its older one in place" "" "$(family_case arm64fex-12.1 1 arm64fex-12.0 'Bridgeplay ARM64 (FEX)')"
+is "CrossOver FEX builds still share a prefix" "" "$(family_case 41303 0 41073 'CrossOver 2026 10 15-ARM64 - FEX')"
+is "a prefix with no known build runs as is" "" "$(family_case arm64fex-12.0 1 '')"
 rebuild="$(extract launch_step)
 $(extract alert_language)
 $(extract alert_text)
@@ -393,6 +442,9 @@ is "through Launch Services the status is open's" "unknown, quit within a minute
 illegal_log="$work/illegal.log"
 printf 'wine: Unhandled illegal instruction at address 00006FFFFFC3A2B1 (thread 0024), starting debugger...\n' > "$illegal_log"
 is "an illegal instruction is a crash" "failed, a crash within the first minute" "$(health "$illegal_log" 8 0 0)"
+noteb_log="$work/noteb.log"
+printf '014c:err:seh:crash_without_teb signal 11 on a thread without a TEB, pc 0x200097d82c4, address 0x0\n' > "$noteb_log"
+is "a crash on a thread without a TEB is a crash" "failed, a crash within the first minute" "$(health "$noteb_log" 13 0 0)"
 is "a long session Steam stopped is healthy" healthy "$(health "$clean_log" 600 1 143)"
 is "a short session Steam stopped says nothing" "unknown, stopped from Steam within a minute" "$(health "$clean_log" 5 1 143)"
 is "a missing log is healthy after a minute" healthy "$(health "$work/none.log" 90 0 0)"

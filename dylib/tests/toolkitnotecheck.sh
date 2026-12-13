@@ -66,5 +66,39 @@ rm -f "$engine/lib/notproton-backends/d3dmetal.enabled"
 is "no prefix folder known" "" "$(run STEAM_COMPAT_DATA_PATH=)"
 is "none of these marked the prefix" no "$([ -e "$mark" ] && echo yes || echo no)"
 
+echo "== Wine through FEX: Direct3D 12, D3DMetal and ENGINE=rosetta"
+fex=$(sed -n '/^fex_graphics_notice() {/,/^}/p' "$SRC")
+grep -q '^fex_graphics_notice "\$1"' "$SRC" || { echo "FAIL: fex_graphics_notice is never called in $SRC"; exit 1; }
+fex="$fex"'
+notify_user() { printf "%s|%s\n" "$1" "$2" >> "$notes"; }
+graphics_log() { echo "graphics: $*" >> "$log"; }
+imports_d3d12() { [ "$d3d12" = 1 ]; }'
+fex_mark="$prefix/bridgeplay-fex-noticed"
+fexrun() { # fexrun [VAR=value ...]: one launch on arm64 Wine, prints title|body
+  rm -f "$fex_mark"
+  : > "$work/log"
+  : > "$work/notes"
+  env log="$work/log" notes="$work/notes" STEAM_COMPAT_DATA_PATH="$prefix" np_build=arm64fex-12.0 \
+    verb=waitforexitandrun wine_unix="$engine/lib/wine/aarch64-unix" np_arm64_engine=1 np_dropped="" \
+    gamefix_engine="" d3d12=0 "$@" fex="$fex" sh -ec 'eval "$fex"; fex_graphics_notice game.exe'
+  cat "$work/notes"
+}
+is "Bridgeplay ARM64: a D3D12 game is sent to WineCX" \
+  "This game needs Direct3D 12|Bridgeplay ARM64 can't run it yet. Pick a WineCX tool in Steam." "$(fexrun d3d12=1)"
+is "the prefix and build are marked" arm64fex-12.0 "$(cat "$fex_mark")"
+is "CrossOver's FEX keeps its own Rosetta tool" \
+  "This game needs Direct3D 12|FEX can't run it. Pick this CrossOver's Rosetta tool in Steam." "$(fexrun d3d12=1 np_arm64_engine=0)"
+is "Bridgeplay ARM64: D3DMetal asked for" \
+  "D3DMetal is off on FEX|To use it, pick a WineCX tool in Steam." "$(fexrun np_dropped=CX_GRAPHICS_BACKEND=d3dmetal)"
+is "ENGINE=rosetta on Bridgeplay ARM64" \
+  "This game needs Rosetta|Bridgeplay ARM64 can't run it yet. Pick a WineCX tool in Steam." "$(fexrun gamefix_engine=rosetta)"
+logged "and the log names the conf" "conf says ENGINE=rosetta"
+is "ENGINE=rosetta on CrossOver's FEX" \
+  "This game needs Rosetta|FEX can't run it. Pick this CrossOver's Rosetta tool in Steam." "$(fexrun gamefix_engine=rosetta np_arm64_engine=0)"
+is "ENGINE=arm64 says nothing" "" "$(fexrun gamefix_engine=arm64)"
+is "ENGINE=rosetta on Rosetta Wine says nothing" "" "$(fexrun gamefix_engine=rosetta wine_unix="$engine/lib/wine/x86_64-unix")"
+is "a helper says nothing" "" "$(fexrun gamefix_engine=rosetta verb=run)"
+is "the save is still untouched" save "$(cat "$prefix/pfx/drive_c/users/steamuser/Saved Games/slot1.sav")"
+
 [ "$fails" -eq 0 ] || { echo "toolkitnotecheck: $fails failed"; exit 1; }
 echo "toolkitnotecheck: all passed"
