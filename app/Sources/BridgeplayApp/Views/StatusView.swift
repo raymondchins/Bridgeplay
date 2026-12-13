@@ -745,9 +745,14 @@ struct StatusView: View {
     private func engineSections(_ snapshot: StatusSnapshot) -> some View {
         let rows = status.crossOverRows
         let crossOvers = rows.filter { !$0.isFreeEngine }
-        let freeEngines = rows.filter(\.isFreeEngine)
+        // Bridgeplay ARM64 has its own row below.
+        let freeEngines = rows.filter { $0.isFreeEngine && FreeEngineArm64.release(build: $0.buildID) == nil }
         let tools = SupportedRunners.tools(for: snapshot.installedRunners)
         Section("Other Engines") {
+            if status.canOfferArm64 {
+                arm64Row
+                activityRow(for: FreeEngineArm64.current.build)
+            }
             ForEach(freeEngines.filter { FreeEngineWinecx.release(build: $0.buildID) == nil }) { row in
                 engineRow(row, snapshot: snapshot, tools: tools)
             }
@@ -887,6 +892,42 @@ struct StatusView: View {
         }
     }
 
+    private var arm64Row: some View {
+        let release = FreeEngineArm64.current
+        let state = status.arm64SetupState
+        let isDefault = switcher.defaultTool.map(EngineSwitch.isArm64) == true
+        let update = StatusAction(
+            label: String(localized: "Update & Set Up"),
+            help: FreeEngineArm64.isHosted ? String(localized: "Download Bridgeplay ARM64 and set it up.") : FreeEngineArm64.step,
+            isEnabled: status.canInstall
+        ) { Task { await status.installArm64Engine() } }
+        let remove = removeCopyAction(release.build, label: String(localized: "Remove\u{2026}"))
+        let action: StatusAction? = switch state {
+        case .missing:
+            StatusAction(label: String(localized: "Get"),
+                         help: FreeEngineArm64.isHosted ? String(localized: "Download Bridgeplay ARM64 and set it up.") : FreeEngineArm64.step,
+                         isEnabled: status.canInstall) { Task { await status.installArm64Engine() } }
+        case .outdated: update
+        case .current:
+            isDefault ? nil : StatusAction(
+                label: String(localized: "Make Default"),
+                isEnabled: status.canInstall && status.defaultWinecx != nil && !switcher.settingDefault
+            ) { switcher.confirmingDefault = .arm64 }
+        }
+        return StatusRow(
+            title: String(localized: "ARM64 engine"),
+            value: state == .missing
+                ? String(localized: "Play DirectX 11 games without Rosetta. DirectX 12 games switch to WineCX automatically.")
+                : isDefault ? String(localized: "Build \(SupportedRunners.displayVersion(forID: release.build)), Steam's default engine")
+                : String(localized: "Build \(SupportedRunners.displayVersion(forID: release.build))"),
+            tag: String(localized: "Experimental"),
+            tone: state == .current ? .ok : state == .outdated ? .warning : .neutral,
+            trailing: state == .missing ? release.archiveBytes.formatted(.byteCount(style: .file)) : nil,
+            action: action,
+            menu: state == .missing ? [] : [remove]
+        )
+    }
+
     private func engineRow(_ row: CrossOverRow, snapshot: StatusSnapshot, tools: [InstalledTool]) -> some View {
         let highlighted = status.highlightedRow == row.id
         let isCrossOver = !row.isFreeEngine
@@ -897,7 +938,7 @@ struct StatusView: View {
         let refresh = preview && status.freeEngineState(row.buildID) != .current
         let canChoose = row.copy == .ready && wine != nil && !active
         let choose = StatusAction(label: switcher.settingDefault ? String(localized: "Switching…") : String(localized: "Make Default"), isEnabled: status.canInstall && !switcher.settingDefault) {
-            switcher.confirmingDefault = DefaultEngineChoice(build: row.buildID)
+            switcher.confirmingDefault = .winecx(row.buildID)
         }
         let games = openPane.map { open in
             StatusAction(label: String(localized: "Open Games")) { open(.games) }

@@ -14,6 +14,18 @@ struct FreeEngineArm64Tests {
 
     private var build: RunnerBuild { FreeEngineArm64.current.runner }
 
+    @Test("A cloned ARM64 runner needs both original ntdll files even without detours")
+    func verifiesUnpatchedLibraries() throws {
+        let root = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: root) }
+        let dll = root.appending(path: "lib/wine/aarch64-windows/ntdll.dll")
+        try FileManager.default.createDirectory(at: dll.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("damaged".utf8).write(to: dll)
+        let failures = RunnerPatcher.verify(build: build, root: root, bridge: root)
+        #expect(failures.contains { $0.contains("aarch64-windows") && $0.contains("ntdll.dll") })
+        #expect(failures.contains { $0.contains("i386-windows") && $0.contains("ntdll.dll") })
+    }
+
     @Test("The release is a free, FEX-only build with the opt-in tool")
     func releaseShape() throws {
         let known = try #require(SupportedRunners.build(id: FreeEngineArm64.current.build))
@@ -89,6 +101,13 @@ struct FreeEngineArm64Tests {
         // Untouched by unpacking, so the restricted entitlement survives.
         try FreeEngineArm64.verifyLoader(root: install.crossOverRoot)
         #expect(RunnerPatcher.unixArches(in: install.crossOverRoot) == ["aarch64-unix"])
+        let info = install.crossOverRoot.appending(path: FreeEngineArm64.loaderBundle + "/Contents/Info.plist")
+        var data = try Data(contentsOf: info)
+        data.append(0x0a)
+        try data.write(to: info, options: .atomic)
+        #expect(FreeEngineArm64.layoutProblems(root: install.crossOverRoot).isEmpty)
+        #expect(!FreeEngineArm64.isInstalled(release, engines: engines))
+        #expect(!FreeEngineStatus.isCurrent(install))
     }
 
     @Test("An outdated engine is updated only once the archive is hosted")

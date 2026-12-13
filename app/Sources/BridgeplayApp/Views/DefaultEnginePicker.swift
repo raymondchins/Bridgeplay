@@ -11,6 +11,7 @@ struct DefaultEnginePicker: View {
     var body: some View {
         let tools = SupportedRunners.tools(for: status.snapshot?.installedRunners ?? [])
         let active = tools.first { $0.name == switcher.defaultTool }
+        let arm = active.map { EngineSwitch.isArm64($0.name) } == true
         let wine = FreeEngineWinecx.current
         let preview = active.map { FreeEngineWinecx.candidateToolNames.contains($0.name) } == true
         let recommended = active?.build == wine.build
@@ -25,9 +26,9 @@ struct DefaultEnginePicker: View {
 
         VStack(alignment: .leading, spacing: 12) {
             StatusRow(
-                title: title,
-                value: (preview ? previewAdvice : recommended ? wineAdvice : String(localized: "For games without their own choice in Steam.")).keepingLastWordsTogether,
-                tag: recommended ? FreeEngineWinecx.optimizedLabel : preview ? String(localized: "Experimental") : nil,
+                title: arm ? "ARM64" : title,
+                value: (preview ? previewAdvice : recommended ? wineAdvice : arm ? armAdvice : String(localized: "For games without their own choice in Steam.")).keepingLastWordsTogether,
+                tag: recommended ? FreeEngineWinecx.optimizedLabel : arm || preview ? String(localized: "Experimental") : nil,
                 tone: active == nil ? .neutral : .ok,
                 action: change
             )
@@ -47,6 +48,10 @@ struct DefaultEnginePicker: View {
 
     private var wineAdvice: String {
         String(localized: "Recommended for DirectX 11 and 12 games. Uses Rosetta.")
+    }
+
+    private var armAdvice: String {
+        String(localized: "Try ARM64 if a DirectX 11 game stutters on WineCX. It skips Rosetta, but some games run slower. DirectX 12 still uses WineCX.")
     }
 
     private var previewAdvice: String {

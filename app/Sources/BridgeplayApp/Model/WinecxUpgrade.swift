@@ -52,14 +52,17 @@ extension FreeEngineWinecx {
 }
 
 // Keep the exact release from the selection through confirmation and any retry.
-struct DefaultEngineChoice: Equatable, Sendable {
-    let build: String
+enum DefaultEngineChoice: Equatable, Sendable {
+    case arm64
+    case winecx(String)
 
     var release: WinecxRelease? {
+        guard case .winecx(let build) = self else { return nil }
         return FreeEngineWinecx.release(build: build)
     }
 
     var experimentalWine: Bool {
+        guard case .winecx(let build) = self else { return false }
         return FreeEngineWinecx.candidates.contains { $0.build == build }
     }
 }

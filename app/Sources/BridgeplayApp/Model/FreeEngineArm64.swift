@@ -96,7 +96,11 @@ enum FreeEngineArm64 {
     static func isInstalled(_ release: Arm64Release = current, engines: URL = SupportPaths.engines) -> Bool {
         let install = CrossOverSource.inspect(bundle: bundle(for: release, engines: engines))
         guard case .supported(let build) = install.support, build.id == release.build else { return false }
-        return layoutProblems(root: install.crossOverRoot, release: release).isEmpty
+        return isCurrent(root: install.crossOverRoot, release: release)
+    }
+
+    static func isCurrent(root: URL, release: Arm64Release) -> Bool {
+        layoutProblems(root: root, release: release).isEmpty && (try? verifyLoader(root: root)) != nil
     }
 
     // Pinned files that are absent or differ. The loader is identified by its hash already.

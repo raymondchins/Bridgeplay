@@ -9,11 +9,12 @@ struct ExplicitWinecxTests {
     private let older = "bridgeplay-proton-winecx"
 
     @Test func confirmationRetainsTheSelectedBuild() {
-        let selected = DefaultEngineChoice(build: "winecx-11.23")
+        let selected = DefaultEngineChoice.winecx("winecx-11.23")
         #expect(selected.experimentalWine)
         #expect(selected.release?.runner.tools.first?.name == candidate)
-        #expect(!DefaultEngineChoice(build: "winecx-11.17").experimentalWine)
-        #expect(DefaultEngineChoice(build: "missing").release == nil)
+        #expect(!DefaultEngineChoice.winecx("winecx-11.17").experimentalWine)
+        #expect(DefaultEngineChoice.winecx("missing").release == nil)
+        #expect(DefaultEngineChoice.arm64.release == nil)
     }
 
     @Test func exactInstalledReleaseOnly() throws {
@@ -33,7 +34,7 @@ struct ExplicitWinecxTests {
             #expect(choice(name, from: installed.filter { $0 != name }) == nil)
             #expect(choice(name, from: installed) == name)
         }
-        for name in ["bridgeplay-proton-winehq", "bridgeplay-proton-winecx-11.99"] {
+        for name in [FreeEngineArm64.toolName, "bridgeplay-proton-winecx-11.99"] {
             try FileManager.default.createDirectory(at: dir.appending(path: name), withIntermediateDirectories: false)
             #expect(choice(name, from: installed + [name]) == nil)
         }
@@ -56,6 +57,8 @@ struct ExplicitWinecxTests {
         try SteamDefaultTool.set(selected, in: file, backup: backup, explicitChoice: true) { false }
         #expect(try SteamDefaultTool.followSuccessors(
             installed: installed, in: file, compatTools: dir, steamRunning: { false }) == .unchanged)
+        #expect(try SteamDefaultTool.followRemovedArm64(
+            installed: installed, in: file, backup: backup, compatTools: dir, steamRunning: { false }) == .unchanged)
         #expect(try SteamDefaultTool.followCurrentWinecx(
             current: FreeEngineWinecx.currentTool, older: FreeEngineWinecx.olderTools,
             previous: FreeEngineWinecx.previousTool, installed: installed, in: file,

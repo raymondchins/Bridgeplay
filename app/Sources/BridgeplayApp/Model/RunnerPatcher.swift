@@ -77,14 +77,18 @@ enum RunnerPatcher {
         build: RunnerBuild, root: URL, bridge: URL = SupportPaths.bridge
     ) -> [String] {
         var wrong: [String] = []
+        let originals = FreeEngineArm64.release(build: build.id)?.files
         for arch in WineArch.allCases {
-            guard let expected = build.patchedNtdll[arch] else { continue }
-            let live = root.appending(path: "lib/wine/\(arch.rawValue)/ntdll.dll")
+            let path = "lib/wine/\(arch.rawValue)/ntdll.dll"
+            guard let expected = build.patchedNtdll[arch] ?? originals?[path] else { continue }
+            let live = root.appending(path: path)
             guard let actual = Digest.sha256IfPresent(live) else {
                 wrong.append(String(localized: "\(arch.rawValue)/ntdll.dll is missing"))
                 continue
             }
-            if actual != expected {
+            if actual != expected, build.patchedNtdll[arch] == nil {
+                wrong.append(String(localized: "\(arch.rawValue)/\(live.lastPathComponent) is out of date"))
+            } else if actual != expected {
                 wrong.append(String(localized: "\(arch.rawValue)/ntdll.dll is not the patched copy"))
             }
         }
