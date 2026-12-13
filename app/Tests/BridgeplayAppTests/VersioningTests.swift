@@ -53,11 +53,10 @@ struct ProductVersionTests {
         #expect(build >= 32)
     }
 
-    @Test("The display names the build and the NotProton release")
+    @Test("The display names the version and the build")
     func display() {
-        #expect(ProductVersion.display(short: "2.0.0", build: "32", upstream: "1.2.0")
-            == "Bridgeplay 2.0.0 (32) · based on NotProton 1.2.0")
-        #expect(ProductVersion.display(short: "0.1.0-dev", build: nil, upstream: nil) == "Bridgeplay 0.1.0-dev")
+        #expect(ProductVersion.display(short: "2.0.0", build: "32") == "Bridgeplay 2.0.0 (32)")
+        #expect(ProductVersion.display(short: "0.1.0-dev", build: nil) == "Bridgeplay 0.1.0-dev")
     }
 
     // The committed version is a plain X.Y.Z. A beta label like 0.7.3-beta.1 is stamped into the
@@ -72,8 +71,7 @@ struct ProductVersionTests {
 
     @Test("A stamped beta label shows in the display, with the build it carries")
     func betaLabelDisplays() {
-        #expect(ProductVersion.display(short: "0.7.3-beta.1", build: "50", upstream: "1.2.0")
-            == "Bridgeplay 0.7.3-beta.1 (50) · based on NotProton 1.2.0")
+        #expect(ProductVersion.display(short: "0.7.3-beta.1", build: "50") == "Bridgeplay 0.7.3-beta.1 (50)")
     }
 
     @Test("A missing, empty or unreadable channel means stable")

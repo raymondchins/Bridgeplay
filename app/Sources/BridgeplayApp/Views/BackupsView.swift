@@ -19,7 +19,6 @@ struct BackupsView: View {
                 table
             }
         }
-        .navigationTitle("Prefix Backups")
         .navigationSubtitle(summary)
         .safeAreaInset(edge: .bottom) {
             if let failed = model.report {

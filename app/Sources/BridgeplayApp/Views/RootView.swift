@@ -6,7 +6,6 @@ enum Pane: String, CaseIterable, Identifiable, Hashable {
     case games
     case gameDefaults
     case controllers
-    case prefixes
     case guide
 
     var id: String { rawValue }
@@ -22,7 +21,6 @@ enum Pane: String, CaseIterable, Identifiable, Hashable {
         case .games: String(localized: "Games")
         case .controllers: String(localized: "Controllers")
         case .gameDefaults: String(localized: "Game Defaults")
-        case .prefixes: String(localized: "Prefixes")
         case .guide: String(localized: "Guide")
         }
     }
@@ -33,7 +31,6 @@ enum Pane: String, CaseIterable, Identifiable, Hashable {
         case .games: "square.grid.2x2"
         case .controllers: "gamecontroller"
         case .gameDefaults: "slider.horizontal.3"
-        case .prefixes: "externaldrive"
         case .guide: "book"
         }
     }
@@ -141,10 +138,9 @@ struct RootView: View {
             Group {
                 switch pane {
                 case .status: StatusView(openPane: { pane = $0 })
-                case .games: GamesView()
+                case .games: GamesPane(tab: prefixes.pendingConfirmation == nil ? .installed : .storage)
                 case .controllers: ControllersView()
                 case .gameDefaults: GameDefaultsView()
-                case .prefixes: PrefixesPane()
                 case .guide: GuideView()
                 }
             }
@@ -179,7 +175,6 @@ struct RootView: View {
         VStack(alignment: .leading, spacing: 6) {
             // One credit per line, each short enough not to wrap in the sidebar
             VStack(alignment: .leading, spacing: 2) {
-                Text("Fork of [NotProton](https://github.com/NotProtonNot/NotProton)")
                 Text("Wine by [CodeWeavers](https://www.codeweavers.com)")
                 Text("Game Porting Toolkit by Apple")
             }

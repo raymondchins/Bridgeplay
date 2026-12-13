@@ -6,10 +6,11 @@ import Testing
 @Suite("Page shortcuts")
 struct PaneShortcutTests {
 
-    @Test("⌘1 to ⌘6 follow the sidebar's order")
+    @Test("⌘1 to ⌘5 follow the sidebar's order")
     func followSidebar() {
-        #expect(Pane.allCases == [.status, .games, .gameDefaults, .controllers, .prefixes, .guide])
-        #expect(Pane.allCases.map(\.shortcut.character) == ["1", "2", "3", "4", "5", "6"])
+        #expect(Pane.allCases == [.status, .games, .gameDefaults, .controllers, .guide])
+        #expect(Pane.allCases.map(\.shortcut.character) == ["1", "2", "3", "4", "5"])
+        #expect(GamesPane.Tab.allCases == [.installed, .storage, .backups])
     }
 
     @Test("The View menu builds its shortcuts from the sidebar's pages")

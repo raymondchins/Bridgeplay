@@ -29,13 +29,12 @@ enum ProductVersion {
         return Channel(rawValue: text.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()) ?? .stable
     }
 
-    static var display: String { display(short: short, build: build, upstream: upstream) }
+    static var display: String { display(short: short, build: build) }
 
-    // "Bridgeplay 2.0.0 (32) · based on NotProton 1.2.0"
-    static func display(short: String, build: String?, upstream: String?) -> String {
+    // "Bridgeplay 2.0.0 (32)". The NotProton release is credited in the About panel.
+    static func display(short: String, build: String?) -> String {
         var text = "Bridgeplay \(short)"
         if let build { text += " (\(build))" }
-        if let upstream { text += " · based on NotProton \(upstream)" }
         return text
     }
 

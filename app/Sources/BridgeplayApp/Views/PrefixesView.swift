@@ -27,7 +27,6 @@ struct PrefixesView: View {
                 table
             }
         }
-        .navigationTitle("Prefixes")
         .safeAreaInset(edge: .bottom) {
             if let failed = model.report {
                 report(
