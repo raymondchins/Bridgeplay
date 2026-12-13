@@ -287,7 +287,7 @@ struct SetupAssistantTests {
     func brokenConfig() throws {
         let steam = FakeSteam(here: true)
         let error = #expect(throws: StepFailure.self) { try makeDefault(steam, config: "\"InstallConfigStore\"\n{\n}\n") }
-        #expect(error?.detail.contains("no InstallConfigStore") == true)
+        #expect(error?.detail == SteamDefaultTool.missingSection)
         #expect(!steam.askedToQuit)
     }
 

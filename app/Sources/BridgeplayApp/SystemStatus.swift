@@ -783,7 +783,13 @@ final class SystemStatus {
         }
     }
 
-    static let arm64DefaultStep = String(localized: "Make ARM64 Steam's default")
+    nonisolated static let arm64DefaultStep = String(localized: "Make ARM64 Steam's default")
+
+    nonisolated static func requireArm64Integration(_ steam: SteamDeployment) throws {
+        guard case .installed(version: .some) = steam else {
+            throw StepFailure(step: arm64DefaultStep, detail: String(localized: "Install Bridgeplay into Steam."))
+        }
+    }
 
     // Makes Bridgeplay ARM64 or WineCX Steam's default compatibility tool, for games without a
     // choice of their own. ARM64 is set up first when it is missing or outdated, and needs a
@@ -799,7 +805,8 @@ final class SystemStatus {
             await requestInstall()
             guard case .installed? = snapshot?.steam else { return }
         }
-        let step = arm64 ? Self.arm64DefaultStep : SetupAssistant.defaultStep
+        let step = arm64 ? Self.arm64DefaultStep : SetupAssistant.winecxDefaultStep(choice.release ?? FreeEngineWinecx.current)
+        let version = AppVersion.bundled
         let needsEngine = arm64 && arm64SetupState != .current
         await perform(from: step, retryAfterStoppingLeftovers: {
             await self.setDefaultEngine(choice)
@@ -807,6 +814,7 @@ final class SystemStatus {
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             try await requireInstallableContent(step: step)
+            if arm64 { try Self.requireArm64Integration(SteamBundle.deployment(bundledVersion: version)) }
             // Checked before the download too: ARM64 hands the games it can't run to WineCX.
             if needsEngine {
                 _ = try await Task.detached(priority: .userInitiated) { try Self.winecxDefault(step: step, choice: choice) }.value
@@ -822,8 +830,11 @@ final class SystemStatus {
                 if arm64 && !CompatToolList.arm64Ready(tools: CompatToolList.installed()) {
                     throw StepFailure(step: step, detail: String(localized: "The ARM64 engine is not set up. Get it, then try again."))
                 }
-                try SetupAssistant.makeDefault(tool, stop: { try SteamBundle.stopClient(step: step) },
-                                               write: { try SteamDefaultTool.set($0, explicitChoice: !arm64) })
+                try SetupAssistant.makeDefault(tool, step: step, explicitChoice: true,
+                                               stop: { try SteamBundle.stopClient(step: step) }) {
+                    if arm64 { try Self.requireArm64Integration(SteamBundle.deployment(bundledVersion: version)) }
+                    try SteamDefaultTool.set($0, explicitChoice: true)
+                }
                 return tool
             }.value
             AppLog.note("default tool: Steam's default is \(tool)")
@@ -1359,6 +1370,7 @@ final class SystemStatus {
         }.value
         await EngineSwitcher.shared.refreshConfig()
         snapshot = captured
+        EngineNudge.settle(captured.recentLaunches)
         AppLog.note(captured)
         if !captured.installContent.blocksInstallation { CJKFonts.fetchIfNeeded() }
         await refreshSigningIdentity()
@@ -1434,6 +1446,7 @@ final class SystemStatus {
         snapshot?.health = health
         snapshot?.steamRunningHere = runningHere
         snapshot?.recentLaunches = launches
+        EngineNudge.settle(launches)
         // A game uninstalled in Steam while Bridgeplay was in the background
         await refreshLeftoverPrefixes()
     }

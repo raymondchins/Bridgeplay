@@ -1105,11 +1105,13 @@ struct StatusView: View {
     }
 
     private func removeCopyAction(_ build: String, label: String) -> StatusAction {
-        StatusAction(
+        let isDefault = FreeEngineWinecx.release(build: build)?.runner.tools.contains(where: { $0.name == switcher.defaultTool }) == true
+        return StatusAction(
             label: label,
             role: .destructive,
-            help: String(localized: "Delete Bridgeplay's copy of this build."),
-            isEnabled: status.canInstall && FreeEngineWinecx.release(build: build)?.runner.tools.contains(where: { $0.name == switcher.defaultTool }) != true
+            help: isDefault ? String(localized: "Choose another default engine before removing this version.")
+                : String(localized: "Delete Bridgeplay's copy of this build."),
+            isEnabled: status.canInstall && !isDefault
         ) {
             status.requestBuildRemoval(build)
         }

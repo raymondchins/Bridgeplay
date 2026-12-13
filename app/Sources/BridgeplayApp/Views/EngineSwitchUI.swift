@@ -15,6 +15,10 @@ final class EngineSwitcher {
         let title: String
         let tool: String?
         var id: String { "\(appID):\(tool ?? "default")" }
+
+        func allowed(in platforms: SteamPlatforms?) -> Bool {
+            tool == nil || SteamPlatforms.allowsTool(appID, in: platforms)
+        }
     }
 
     // Steam's config.vdf, the queue and Steam's platform lists, read on refresh().
@@ -32,21 +36,34 @@ final class EngineSwitcher {
     private(set) var failure: String?
     private(set) var isQuitting = false
     private(set) var quitBlocked = false
+    @ObservationIgnored private var refreshID = 0
+    @ObservationIgnored private var configID = 0
 
     @discardableResult
     func checkQueue() async -> Bool {
-        let wrote = await Task.detached(priority: .utility) { EngineSwitch.applyQueueIfSteamClosed() }.value
-        // The background agent may have applied the queue before this process checked it.
-        if wrote || waitsForSteam { await refresh() }
+        let (wrote, changed, entries) = await Task.detached(priority: .utility) {
+            let before = EngineSwitch.entries()
+            let wrote = EngineSwitch.applyQueueIfSteamClosed()
+            let after = EngineSwitch.entries()
+            return (wrote, before != after, after)
+        }.value
+        // Reconciliation can drop a written choice without writing config.vdf.
+        if wrote || changed || waitsForSteam || entries.mapValues(\.tool) != pending || EngineSwitch.waits(entries) {
+            await refresh()
+        }
         return wrote
     }
 
     func refresh() async {
+        refreshID += 1
+        configID += 1
+        let (generation, configGeneration) = (refreshID, configID)
         let (config, pending, facts, platforms) = await Task.detached(priority: .utility) {
             (try? String(contentsOf: SteamDefaultTool.config, encoding: .utf8), EngineSwitch.entries(), GameFacts.load(),
              SteamPlatforms.read())
         }.value
-        self.config = config
+        guard generation == refreshID else { return }
+        if configGeneration == configID { self.config = config }
         self.pending = pending.mapValues(\.tool)
         self.facts = facts
         self.platforms = platforms
@@ -59,10 +76,15 @@ final class EngineSwitcher {
     var defaultTool: String? { config.flatMap { SteamDefaultTool.current(in: $0)?.name } }
 
     // Only config.vdf, for a page that shows the default and nothing per game.
-    func refreshConfig() async {
-        config = await Task.detached(priority: .utility) {
+    func refreshConfig(read: @Sendable () async -> String? = {
+        await Task.detached(priority: .utility) {
             try? String(contentsOf: SteamDefaultTool.config, encoding: .utf8)
         }.value
+    }) async {
+        configID += 1
+        let generation = configID
+        let result = await read()
+        if generation == configID { config = result }
     }
 
     func setDefault(_ choice: DefaultEngineChoice, status: SystemStatus) async {
@@ -84,6 +106,10 @@ final class EngineSwitcher {
         EngineSwitch.currentTool(appID: appID, config: config, pending: pending)
     }
 
+    func selectedTool(_ appID: String) -> String? {
+        pending[appID] ?? config.flatMap { SteamDefaultTool.current(in: $0, key: appID)?.name }
+    }
+
     // The first switch of a game to ARM64 asks first; anything else switches straight away.
     func request(_ tool: String, appID: String, title: String) {
         if EngineSwitch.isArm64(tool), !memory.confirmed.contains(appID) {
@@ -95,23 +121,20 @@ final class EngineSwitcher {
 
     func perform(_ request: Request) async {
         failure = nil
-        // Never a Windows tool for a game with a Mac version: checked again here, and once more
-        // before the queue is written to config.vdf.
-        guard allowsTool(request.appID) else {
-            AppLog.note("game tools: \(request.appID) -> \(request.tool ?? "default") refused, not Windows-only in Steam's app info")
-            failure = String(localized: "\(request.title) may have a Mac version in Steam, so its compatibility tool stays as it is.")
-            return
-        }
         let previous = currentTool(request.appID)
-        // Queued first, so a choice made while setup holds the lock is written on the next check.
-        // The queue has its own lock, so neither this nor a check writing it elsewhere loses a choice.
+        let refused = String(localized: "\(request.title) may have a Mac version in Steam, so its compatibility tool stays as it is.")
         let error = await Task.detached(priority: .userInitiated) { () -> String? in
             do {
-                try EngineSwitch.enqueue(request.tool, for: request.appID)
-                guard let lock = try? DeploymentContent.acquireInstallationLock() else { return nil }
+                let needsLists = request.tool != nil && !SteamPlatforms.isShortcut(request.appID)
+                let platforms = needsLists ? SteamPlatforms.read() : nil
+                guard request.allowed(in: platforms) else { return refused }
+                guard let lock = try? DeploymentContent.acquireInstallationLock() else {
+                    try EngineSwitch.enqueue(request.tool, for: request.appID)
+                    return nil
+                }
                 defer { lock.release() }
-                try EngineSwitch.applyQueue()
-                return nil
+                let outcome = try EngineSwitch.choose(request.tool, for: request.appID)
+                return outcome == .rejected ? refused : nil
             } catch {
                 return error.localizedDescription
             }
@@ -276,8 +299,7 @@ struct RunWithMenu: View {
     let switcher: EngineSwitcher
 
     var body: some View {
-        let selected = switcher.pending[game.appID]
-            ?? switcher.config.flatMap { SteamDefaultTool.current(in: $0, key: game.appID)?.name }
+        let selected = switcher.selectedTool(game.appID)
         let options = EngineSwitch.options(tools: tools, current: selected,
                                            facts: switcher.facts[game.appID])
         Menu(String(localized: "Run With")) {

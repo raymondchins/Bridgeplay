@@ -200,8 +200,7 @@ enum FreeEngineArm64 {
     ) throws -> CrossOverInstall {
         let fm = FileManager.default
         let target = bundle(for: release, engines: engines)
-        let staging = engines.appending(path: ".\(release.bundleName).new", directoryHint: .isDirectory)
-        try? fm.removeItem(at: staging)
+        let staging = engines.appending(path: ".\(release.bundleName).\(UUID().uuidString)", directoryHint: .isDirectory)
         try fm.createDirectory(at: staging, withIntermediateDirectories: true)
         defer { try? fm.removeItem(at: staging) }
 
@@ -248,11 +247,18 @@ enum FreeEngineArm64 {
                 "The unpacked Wine loader is not the \(release.build) build Bridgeplay was made for."))
         }
 
-        try fm.createDirectory(at: engines, withIntermediateDirectories: true)
-        if fm.fileExists(atPath: target.path(percentEncoded: false)) {
-            try fm.removeItem(at: target)
-        }
-        try fm.moveItem(at: shaped, to: target)
+        try publish(shaped, to: target)
         return CrossOverSource.inspect(bundle: target)
+    }
+
+    static func publish(_ shaped: URL, to target: URL) throws {
+        // Only a successful exchange puts the previous engine under staging for cleanup.
+        let path = target.path(percentEncoded: false)
+        guard FileManager.default.fileExists(atPath: path) else {
+            return try FileManager.default.moveItem(at: shaped, to: target)
+        }
+        guard renamex_np(shaped.path(percentEncoded: false), path, UInt32(RENAME_SWAP)) == 0 else {
+            throw POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)
+        }
     }
 }

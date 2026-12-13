@@ -201,8 +201,18 @@ struct LastLaunchTests {
             + "=== aborted during prefix arch check (exit 1) before launch ===\n"
         let failed = "=== bridgeplay run Wed Oct 22 10:30:00 WIB 2026 ===\ntime: x\nverb=run\n"
             + "=== aborted during runner check (exit 1) before launch ===\n"
-        let now = Date()
-        #expect(LastLaunch.fromLog(game + deferred, modified: now)?.verdict != .aborted)
+        let start = GameSession.startDate("Wed Oct 21 20:00:00 WIB 2026")!
+        let now = start.addingTimeInterval(52000)
+        let legacy = LastLaunch.fromLog(game + deferred, modified: now)
+        #expect(legacy?.verdict == .ok)
+        #expect(legacy?.seconds == nil)
+        let quick = game + "=== session health: unknown after 12s, quit within a minute ===\n"
+        let retained = LastLaunch.fromLog(quick + deferred, modified: now)
+        #expect(retained?.verdict == .quitEarly)
+        #expect(retained?.seconds == 12)
+        #expect(retained?.ended == start.addingTimeInterval(12))
+        let normal = game + "=== exit summary: exit status 0 after 27 min, the game quit normally ===\n"
+        #expect(LastLaunch.fromLog(normal + deferred, modified: now)?.seconds == 1620)
         #expect(LastLaunch.fromLog(deferred, modified: now) == nil)
         #expect(LastLaunch.fromLog(game + failed, modified: now)?.verdict == .aborted)
     }

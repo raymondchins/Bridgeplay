@@ -9,6 +9,14 @@ import Testing
 @Suite("Run activity")
 struct RunActivityTests {
 
+    @Test func arm64RequiresCurrentSteamIntegration() throws {
+        for state: SteamDeployment in [.steamMissing, .notInstalled, .foreign(insert: "other"),
+                                      .outdated(deployed: "1", bundled: "2"), .installed(version: nil)] {
+            #expect(throws: StepFailure.self) { try SystemStatus.requireArm64Integration(state) }
+        }
+        try SystemStatus.requireArm64Integration(.installed(version: "2"))
+    }
+
     @Test("A run reports its progress")
     func reportsProgress() {
         let status = SystemStatus()

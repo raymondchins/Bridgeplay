@@ -341,6 +341,8 @@ struct EngineSwitchTests {
         #expect(card() == .tryArm64(percent: 30))
         #expect(card(installed: false) == .getEngine(percent: 30))
         #expect(card(verdict: .crashed) == nil)
+        #expect(card(verdict: .untracked) == nil)
+        #expect(card(verdict: .stoppedFromSteam) == nil)
         #expect(card(engine: "27.0.0.41303-fex") == nil)
         #expect(EngineNudge.card(appID: "1", lastEngine: "winecx-11.17", verdict: .ok,
                                  facts: GameFacts(api: "D3D12", arm64FasterPercent: 30),
@@ -376,6 +378,8 @@ struct EngineSwitchTests {
         #expect(EngineNudge.card(appID: "1", lastEngine: arm, verdict: .ok, facts: nil,
                                  engineInstalled: true, memory: memory) == nil)
         #expect(EngineNudge.settled(memory, appID: "1", lastEngine: arm, verdict: .crashed) == memory)
+        #expect(EngineNudge.settled(memory, appID: "1", lastEngine: arm, verdict: .untracked) == memory)
+        #expect(EngineNudge.settled(memory, appID: "1", lastEngine: arm, verdict: .stoppedFromSteam) == memory)
         #expect(EngineNudge.settled(memory, appID: "1", lastEngine: arm, verdict: .ok).switched.isEmpty)
     }
 }

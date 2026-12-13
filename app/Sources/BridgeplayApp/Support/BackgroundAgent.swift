@@ -9,6 +9,13 @@ import Foundation
 // updated. Then it decides with BackgroundCheck and either posts a notification or runs
 // `--install-into-steam`, which takes the install lock and refuses a running Steam itself.
 enum BackgroundAgent {
+    // Give setup time to release the lock without polling indefinitely for missing Steam metadata.
+    static func queueRetryDelay(attempt: Int, pending: [String: EngineSwitch.Pending]) -> TimeInterval? {
+        let delays: [TimeInterval] = [15, 60, 300]
+        guard delays.indices.contains(attempt), EngineSwitch.waits(pending) else { return nil }
+        return delays[attempt]
+    }
+
     static let flag = InstallerService.backgroundCheckFlag
     // launchd's KeepAlive starts it again after this, with the updated executable.
     static let restartStatus: Int32 = 75
@@ -72,6 +79,7 @@ enum BackgroundAgent {
         private var inUse: AppInUseLock?
         private var lastSkip: BackgroundCheck.Skip?
         private var postFailures = 0
+        private var queueRetries = 0
         private let ownBuild = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String
         private let defaults = UserDefaults.standard
 
@@ -120,7 +128,17 @@ enum BackgroundAgent {
             let version = AppVersion.bundled
             let seen = SteamPatchKeeper.capture(bundledVersion: version)
             // Games' "Run With" choices made while Steam ran (EngineSwitch).
-            if !seen.steamRunning { EngineSwitch.applyQueueIfSteamClosed() }
+            if !seen.steamRunning {
+                EngineSwitch.applyQueueIfSteamClosed()
+                if let delay = BackgroundAgent.queueRetryDelay(attempt: queueRetries, pending: EngineSwitch.entries()) {
+                    queueRetries += 1
+                    look(after: delay)
+                } else {
+                    queueRetries = 0
+                }
+            } else {
+                queueRetries = 0
+            }
             let steamBuild = SteamHealthStore.installedSteamBuild(package: BackgroundAgent.steamPackage)
             let deployed = SteamBundle.deployedVersion(at: SupportPaths.deployedVersion)
             var failed = defaults.bool(forKey: BackgroundCheck.lastTryFailedKey)

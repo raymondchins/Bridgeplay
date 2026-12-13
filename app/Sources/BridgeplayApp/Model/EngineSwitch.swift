@@ -396,7 +396,7 @@ enum EngineNudge: Equatable {
             return verdict.failed && memory.switched[appID] != nil ? .switchBack : nil
         }
         guard let lastEngine, FreeEngine.family(ofBuild: lastEngine) == FreeEngine.families["winecx"],
-              !verdict.failed, !memory.answered.contains(appID),
+              verdict == .ok, !memory.answered.contains(appID),
               let percent = facts?.arm64FasterPercent, EngineSwitch.reason(FreeEngineArm64.toolName, facts: facts) == nil
         else { return nil }
         return engineInstalled ? .tryArm64(percent: percent) : .getEngine(percent: percent)
@@ -404,10 +404,22 @@ enum EngineNudge: Equatable {
 
     // A launch on ARM64 that worked ends the first-launch watch.
     static func settled(_ memory: Memory, appID: String, lastEngine: String?, verdict: LaunchVerdict) -> Memory {
-        guard let lastEngine, FreeEngineArm64.release(build: lastEngine) != nil, !verdict.failed else { return memory }
+        guard verdict == .ok, let lastEngine, FreeEngineArm64.release(build: lastEngine) != nil else { return memory }
         var next = memory
         next.switched[appID] = nil
         next.switchedAt?[appID] = nil
         return next
+    }
+
+    @MainActor
+    static func settle(_ launches: [LastLaunch], defaults: UserDefaults = .standard) {
+        let before = memory(defaults)
+        var next = before
+        for launch in launches where launch.verdict == .ok {
+            let id = launch.prefix.appID
+            guard next.switched[id] != nil, launch.ended > (next.switchedAt?[id] ?? .distantPast) else { continue }
+            next = settled(next, appID: id, lastEngine: launch.engine, verdict: launch.verdict)
+        }
+        if next != before { save(next, defaults) }
     }
 }

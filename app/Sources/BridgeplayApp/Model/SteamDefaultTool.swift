@@ -68,8 +68,10 @@ enum SteamDefaultTool {
         explicitChoice: Bool = false,
         steamRunning: () -> Bool = { SteamBundle.isRunningForThisUser }
     ) throws {
-        guard !steamRunning() else { throw SteamRunning() }
+        let running = steamRunning()
+        guard !running || explicitChoice else { throw SteamRunning() }
         let (text, result) = try planned(tool, in: file)
+        guard !running || result == text else { throw SteamRunning() }
         guard result != text || explicitChoice else { return }
         // A default that is already one of ours is not the user's, so the backup taken when
         // Bridgeplay first replaced theirs is kept.
@@ -98,6 +100,7 @@ enum SteamDefaultTool {
         if !keepBackup {
             try write(Backup(previous: previous), to: backup)
         }
+        guard !steamRunning() else { throw SteamRunning() }
         try result.write(to: file, atomically: true, encoding: .utf8)
         recordApplied(tool, backup: backup)
     }

@@ -176,7 +176,7 @@ Files are in `app/Sources/BridgeplayApp/Views/` unless a path is given.
 | On or off | `Toggle`, `.switch`, `.labelsHidden()` | Native, accent when on | `StatusView.swift`, `GameDefaultsView.swift` |
 | A number in a range | `Slider` | Native; min and max labels in `fg3`; whole numbers by rounding, not `step:` | `GameDefaultsView.swift` |
 | One of several | `Picker` menu | Value tinted `fg` | `GameDefaultsView.swift` |
-| State or setting | `StatusRow` in a grouped `Form` | 8 pt dot, title, value, one control | `StatusView.swift` |
+| State or setting | `StatusRow` in a grouped `Form` | 8 pt dot, title with optional tag, value, one control. Dismissible rows also show a close button. | `StatusView.swift` |
 | The same in a wizard | `SetupCard` + `WizardRow` | Badge 24 × 24; padding 16 × 13; hairline inset 54 | `BridgeplayUI/SetupCard.swift`, `SetupAssistantView.swift` |
 | A fact | `HeroChip` | 6 pt dot in violet, blue, pink; 12 medium on `chipFill`, `chipLine` border; VoiceOver reads a hero's chips as one line | `StatusHero.swift` |
 | Known progress | `GradientProgress` · `DownloadStrip` | 4 pt, with a count or bytes | `SetupAssistantView.swift`, `DownloadStrip.swift` |

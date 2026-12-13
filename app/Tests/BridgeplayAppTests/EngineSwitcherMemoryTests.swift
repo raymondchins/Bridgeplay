@@ -27,5 +27,11 @@ struct EngineSwitcherMemoryTests {
         #expect(saved.relevantLaunches([launch(-1, .ok)]).isEmpty)
         let failure = launch(3, .crashed)
         #expect(saved.relevantLaunches([failure, launch(1, .ok)]) == [failure])
+        EngineNudge.settle([launch(2, .untracked), launch(1, .stoppedFromSteam), launch(-1, .ok)], defaults: defaults)
+        #expect(EngineNudge.memory(defaults) == saved)
+        EngineNudge.settle([failure, launch(1, .ok)], defaults: defaults)
+        let settled = EngineNudge.memory(defaults)
+        #expect(settled.switched == ["3": "old"])
+        #expect(settled.switchedAt?["1"] == nil)
     }
 }

@@ -24,7 +24,7 @@ struct LastLaunchSection: View {
             }
         }
         .engineSwitchDialog()
-        .task(id: launches) { await settle() }
+        .task(id: launches) { await switcher.refresh() }
     }
 
     // At most one card per game, newest launch first, only on Macs the engine runs on.
@@ -38,20 +38,6 @@ struct LastLaunchSection: View {
                                                memory: switcher.memory)
             else { return nil }
             return (launch, nudge)
-        }
-    }
-
-    // A game that has launched fine on ARM64 needs no way back any more.
-    private func settle() async {
-        await switcher.refresh()
-        var memory = EngineNudge.memory()
-        let before = memory
-        for launch in memory.relevantLaunches(launches) {
-            memory = EngineNudge.settled(memory, appID: launch.prefix.appID, lastEngine: launch.engine, verdict: launch.verdict)
-        }
-        if memory != before {
-            EngineNudge.save(memory)
-            await switcher.refresh()
         }
     }
 
@@ -86,7 +72,9 @@ struct LastLaunchSection: View {
                     ? StatusAction(label: String(localized: "Try ARM64")) {
                         switcher.request(FreeEngineArm64.toolName, appID: game.appID, title: game.title)
                     }
-                    : StatusAction(label: String(localized: "Get ARM64 Engine"), isEnabled: status.canInstall) {
+                    : StatusAction(label: String(localized: "Get ARM64 Engine"),
+                                   help: status.canInstall ? nil : String(localized: "Bridgeplay is busy. Try again in a moment."),
+                                   isEnabled: status.canInstall) {
                         Task { await status.installArm64Engine() }
                     }
             )

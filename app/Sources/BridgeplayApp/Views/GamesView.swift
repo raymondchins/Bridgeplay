@@ -234,9 +234,10 @@ struct GamesView: View {
     private func actions(for game: InstalledGame) -> some View {
         let target = prefix(of: game)
         Button("Play") { play(game) }
-        // Only for a game Steam lists as Windows-only: a native Mac game stays native.
-        if !prefixes.tools.isEmpty, switcher.allowsTool(game.appID) {
-            RunWithMenu(game: game, tools: prefixes.tools, switcher: switcher)
+        // An existing override can always be removed, even for a native Mac game.
+        let tools = switcher.allowsTool(game.appID) ? prefixes.tools : []
+        if !tools.isEmpty || switcher.selectedTool(game.appID) != nil {
+            RunWithMenu(game: game, tools: tools, switcher: switcher)
         }
         Divider()
         Menu("Open Log") {

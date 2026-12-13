@@ -209,7 +209,7 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
         guard let modified = modificationDate(log), let text = PrefixLog.text(of: log),
               let outcome = fromLog(text, modified: modified) else { return nil }
         return LastLaunch(prefix: prefix, verdict: outcome.verdict, seconds: outcome.seconds,
-                          ended: modified, hasPrefix: hasPrefix)
+                          ended: outcome.ended, hasPrefix: hasPrefix)
     }
 
     // The game's last run in a run log: from its last "=== bridgeplay run" header to the end.
@@ -239,22 +239,25 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
 
     // The last run block of a run log, sorted into a verdict. A block with neither an exit
     // line nor a stop before launch is a game still running, or a log cut short: no verdict.
-    static func fromLog(_ log: String, modified: Date) -> (verdict: LaunchVerdict, seconds: Int?)? {
+    static func fromLog(_ log: String, modified: Date) -> (verdict: LaunchVerdict, seconds: Int?, ended: Date)? {
         guard let found = lastRun(in: log) else { return nil }
         let block = Substring(droppingDeferredRebuilds(found))
         guard !block.isEmpty else { return nil }
 
         if let session = GameSession.last(in: String(block), modified: modified) {
-            return (verdict(exited: session.exitStatus, seconds: session.seconds,
-                            stoppedBySteam: session.stoppedBySteam, block: block), session.seconds)
+            let retained = block.utf8.count != found.utf8.count
+            let seconds = retained ? GameSession.recordedSeconds(in: block) : session.seconds
+            let ended = retained ? session.started?.addingTimeInterval(TimeInterval(seconds ?? 0)) ?? modified : modified
+            return (verdict(exited: session.exitStatus, seconds: seconds,
+                            stoppedBySteam: session.stoppedBySteam, block: block), seconds, ended)
         }
-        if block.contains("=== not launched: kernel anti-cheat") { return (.antiCheat, nil) }
-        if block.contains("=== Rosetta 2 is not installed") { return (.rosettaMissing, nil) }
+        if block.contains("=== not launched: kernel anti-cheat") { return (.antiCheat, nil, modified) }
+        if block.contains("=== Rosetta 2 is not installed") { return (.rosettaMissing, nil, modified) }
         if block.contains("=== runner is missing ") || block.contains("behind this compatibility tool is not set up") {
-            return (.engineMissing, nil)
+            return (.engineMissing, nil, modified)
         }
-        if block.contains("=== Wine through FEX did not start") { return (.engineUnsupported, nil) }
-        if block.contains("=== aborted during ") { return (.aborted, nil) }
+        if block.contains("=== Wine through FEX did not start") { return (.engineUnsupported, nil, modified) }
+        if block.contains("=== aborted during ") { return (.aborted, nil, modified) }
         return nil
     }
 

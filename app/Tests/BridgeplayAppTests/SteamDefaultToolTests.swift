@@ -5,6 +5,7 @@ import Testing
 
 @Suite("Steam default compatibility tool")
 struct SteamDefaultToolTests {
+    private static let winecx = "bridgeplay-proton-winecx-11.17"
 
     private static let head = """
         "InstallConfigStore"
@@ -89,6 +90,34 @@ struct SteamDefaultToolTests {
         }
         #expect(try read(f.config) == Self.config(Self.entry("GE-Proton9-1")))
         #expect(!FileManager.default.fileExists(atPath: f.backup.path))
+    }
+
+    @Test func normalWriteRechecksSteam() throws {
+        let original = Self.config(Self.entry("GE-Proton9-1"))
+        let f = try files(original)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        var checks = 0
+        #expect(throws: SteamDefaultTool.SteamRunning.self) {
+            try SteamDefaultTool.set(Self.winecx, in: f.config, backup: f.backup) {
+                checks += 1
+                return checks > 1
+            }
+        }
+        #expect(try read(f.config) == original)
+    }
+
+    @Test func explicitSameDefaultRecordsChoiceWithoutQuittingSteam() throws {
+        let original = Self.config(Self.entry(Self.winecx))
+        let f = try files(original)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        try SetupAssistant.makeDefault(Self.winecx, explicitChoice: true,
+            needsChange: { try SteamDefaultTool.needsChange(to: $0, in: f.config) },
+            steamOpen: { true }, runningBuild: { "busy" },
+            stop: { Issue.record("Unexpected Steam quit"); return false }) {
+            try SteamDefaultTool.set($0, in: f.config, backup: f.backup, explicitChoice: true) { true }
+        }
+        #expect(SteamDefaultTool.readBackup(f.backup)?.explicitChoice == true)
+        #expect(try read(f.config) == original)
     }
 
     @Test("The user's own default is backed up and comes back on restore")
