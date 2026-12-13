@@ -22,6 +22,14 @@ struct GameSession: Equatable, Sendable {
         return match.2 == "s" ? value : value * 60
     }
 
+    // The runner timestamps include setup, but the health summary measures only gameplay.
+    static func exitOffset(in block: Substring, seconds: Int?) -> TimeInterval {
+        if let exit = block.firstMatch(of: /\ntime: game exited at (\d{1,9}(?:\.\d{1,3})?)s(?:\n|$)/),
+           let offset = TimeInterval(exit.1) { return offset }
+        let start = block.firstMatch(of: /\ntime: game start at (\d{1,9}(?:\.\d{1,3})?)s(?:\n|$)/)
+        return (start.flatMap { TimeInterval($0.1) } ?? 0) + TimeInterval(seconds ?? 0)
+    }
+
     static func last(in log: String, modified: Date) -> GameSession? {
         let headers = ["=== bridgeplay run ", "=== notproton run "]
         let starts = headers.compactMap { header -> String.Index? in

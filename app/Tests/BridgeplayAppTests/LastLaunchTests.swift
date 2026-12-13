@@ -211,6 +211,13 @@ struct LastLaunchTests {
         #expect(retained?.verdict == .quitEarly)
         #expect(retained?.seconds == 12)
         #expect(retained?.ended == start.addingTimeInterval(12))
+        let setup = "time: game start at 120.000s\n"
+        let delayed = quick.replacingOccurrences(of: "=== game exited", with: setup + "=== game exited")
+        let timed = LastLaunch.fromLog(delayed + "time: game exited at 132.375s\n" + deferred, modified: now)
+        #expect(timed?.seconds == 12)
+        #expect(timed?.verdict == .quitEarly)
+        #expect(timed?.ended == start.addingTimeInterval(132.375))
+        #expect(LastLaunch.fromLog(delayed + deferred, modified: now)?.ended == start.addingTimeInterval(132))
         let normal = game + "=== exit summary: exit status 0 after 27 min, the game quit normally ===\n"
         #expect(LastLaunch.fromLog(normal + deferred, modified: now)?.seconds == 1620)
         #expect(LastLaunch.fromLog(deferred, modified: now) == nil)

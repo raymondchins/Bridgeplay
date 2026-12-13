@@ -247,7 +247,7 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
         if let session = GameSession.last(in: String(block), modified: modified) {
             let retained = block.utf8.count != found.utf8.count
             let seconds = retained ? GameSession.recordedSeconds(in: block) : session.seconds
-            let ended = retained ? session.started?.addingTimeInterval(TimeInterval(seconds ?? 0)) ?? modified : modified
+            let ended = retained ? session.started?.addingTimeInterval(GameSession.exitOffset(in: block, seconds: seconds)) ?? modified : modified
             return (verdict(exited: session.exitStatus, seconds: seconds,
                             stoppedBySteam: session.stoppedBySteam, block: block), seconds, ended)
         }
