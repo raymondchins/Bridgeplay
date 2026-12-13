@@ -101,7 +101,7 @@ if [ -z "$highest" ]; then
 	echo "==> highest build online: $highest"
 fi
 base_build=$build
-if [ -n "$highest" ] && [ "$highest" -gt "$base_build" ]; then
+if [ "$highest" -gt "$base_build" ]; then
 	base_build=$highest
 fi
 next_build=$((base_build + 1))

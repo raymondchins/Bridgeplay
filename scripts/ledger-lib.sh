@@ -37,6 +37,29 @@ is_app_release_tag() {
 	return 1
 }
 
+# release_remote: sets remote and remote_url to the remote whose URL is github.com/$slug (slug
+# set by the caller), or BRIDGEPLAY_LEDGER_REMOTE_URL exactly (tests). Never by name.
+# shellcheck disable=SC2034,SC2154 # the caller sets slug and reads remote and remote_url
+release_remote() {
+	_want=$(printf '%s' "${BRIDGEPLAY_LEDGER_REMOTE_URL:-}" | tr '[:upper:]' '[:lower:]')
+	_lslug=$(printf '%s' "$slug" | tr '[:upper:]' '[:lower:]')
+	for _r in $(git remote); do
+		_url=$(git remote get-url "$_r" | tr '[:upper:]' '[:lower:]')
+		if [ -n "$_want" ]; then
+			[ "$_url" = "$_want" ] || continue
+		else
+			case $_url in
+				*github.com[:/]"$_lslug"|*github.com[:/]"$_lslug".git|*github.com[:/]"$_lslug"/) ;;
+				*) continue ;;
+			esac
+		fi
+		remote=$_r
+		remote_url=$(git remote get-url "$_r")
+		return 0
+	done
+	return 1
+}
+
 # ledger_lines: a release body on stdin; prints the v1 block's `key: value` lines.
 # Returns 1 with no block, 2 when the block is malformed, 3 when it is not v1.
 ledger_lines() {

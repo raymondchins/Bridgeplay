@@ -172,15 +172,15 @@ work=$(mktemp -d "${TMPDIR:-/tmp}/bridgeplay-release.XXXXXX")
 
 [ "$mode" = rebuild ] || [ -z "$(git status --porcelain --untracked-files=no)" ] || check "the tree has uncommitted changes"
 head=$(git rev-parse HEAD)
-upstream=$(sed -n 's/^#define NOTPROTON_VERSION "\(.*\)"$/\1/p' dylib/version.h)
+upstream=$(header_string dylib/version.h NOTPROTON_VERSION)
 tab=$(printf '\t')
 
 if [ "$mode" = stable ]; then
 	git fetch -q "$remote"
 	[ "$head" = "$(git rev-parse "$remote/main")" ] || check "HEAD is not $remote/main; push first"
 
-	version=$(sed -n 's/^#define BRIDGEPLAY_VERSION "\(.*\)"$/\1/p' dylib/version.h)
-	build=$(sed -n 's/^#define BRIDGEPLAY_BUILD \([0-9][0-9]*\)$/\1/p' dylib/version.h)
+	version=$(header_string dylib/version.h BRIDGEPLAY_VERSION)
+	build=$(header_number dylib/version.h BRIDGEPLAY_BUILD)
 	[ -n "$version" ] && [ -n "$build" ] || die "dylib/version.h has no BRIDGEPLAY_VERSION/BRIDGEPLAY_BUILD"
 	tag="v$version"
 	zip_url="https://github.com/$slug/releases/download/$tag/Bridgeplay.zip"
