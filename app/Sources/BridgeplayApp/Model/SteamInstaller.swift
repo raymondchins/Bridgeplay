@@ -80,6 +80,25 @@ enum SteamInstaller {
         }
     }
 
+    // Under the installation lock, prepare the engine before stopping Steam.
+    // Replace the clone only after the final Steam and game checks in run().
+    static func prepareArm64Update(
+        runners: URL = SupportPaths.runners, engines: URL = SupportPaths.engines,
+        preflight: () throws -> Void = {
+            guard !DeploymentContent.current(version: AppVersion.bundled).blocksInstallation else {
+                throw StepFailure(step: step, detail: String(localized: "A newer Bridgeplay build is installed. Use that build to update or repair the installed files."))
+            }
+            try RunnerInstaller.refuseIfBusy(step: step)
+        },
+        progress: @escaping @Sendable (String) -> Void
+    ) async throws -> CrossOverInstall? {
+        guard FreeEngineArm64.isSupportedHere,
+              RunnerInstaller.hasClone(forBuild: FreeEngineArm64.current.build, runners: runners),
+              !FreeEngineArm64.runnerIsCurrent(in: runners) else { return nil }
+        try preflight()
+        return try await FreeEngineArm64.prepare(engines: engines, progress: progress)
+    }
+
     static func run(
         payload suppliedPayload: InstallPayload.Located? = nil,
         bridgePayload suppliedBridge: BridgePayload.Located? = nil,
@@ -95,6 +114,7 @@ enum SteamInstaller {
         backups: URL = SupportPaths.backups,
         compatTools: URL = SupportPaths.Steam.compatTools,
         holdingInstallationLock: Bool = false,
+        arm64Update: CrossOverInstall? = nil,
         lockFolder: URL = SupportPaths.applicationSupport,
         modifications: SteamModifications = .shared,
         runnerIsRunning: @Sendable (URL) -> Bool = { RunnerInstaller.isRunning(from: $0) },
@@ -173,7 +193,11 @@ enum SteamInstaller {
         try refuseRunningRunners()
         let builds = RunnerStore.installedBuilds(in: runners)
         for build in builds {
-            try verifyRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners))
+            if let arm64Update, build.id == FreeEngineArm64.current.build {
+                try verifyRunner(build, arm64Update.crossOverRoot)
+            } else {
+                try verifyRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners))
+            }
         }
         var sealWarning: String?
         let identity = signingIdentity()
@@ -218,6 +242,13 @@ enum SteamInstaller {
             }
 
             try checkForNewLaunch(beforeWrites: true)
+            if let arm64Update, builds.contains(where: { $0.id == FreeEngineArm64.current.build }) {
+                let replacement = try RunnerInstaller.clone(from: arm64Update, replacingExisting: true, runners: runners) {
+                    runnerIsRunning($0) || launchingBuild(compatTools) != nil || !steamClosed()
+                }
+                try verifyRunner(replacement, SupportPaths.clonedRoot(forBuild: replacement.id, runners: runners))
+                try checkForNewLaunch()
+            }
             _ = try CompatToolList.sync(runners: runners, bridge: bridge,
                                        file: support.appending(path: "tools"), compatTools: compatTools)
 

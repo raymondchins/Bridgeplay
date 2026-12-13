@@ -201,8 +201,14 @@ enum EngineSwitch {
         return try body()
     }
 
-    private static func installedArm64Ready() -> Bool {
-        CompatToolList.arm64Ready(tools: CompatToolList.installed())
+    static func installedArm64Ready() -> Bool {
+        availableTools().contains { $0.name == FreeEngineArm64.toolName }
+    }
+
+    static func availableTools(runners: URL = SupportPaths.runners, file: URL = SupportPaths.toolList) -> [InstalledTool] {
+        let tools = CompatToolList.installed(runners: runners, file: file)
+        if CompatToolList.arm64Ready(tools: tools, file: file), FreeEngineArm64.runnerIsCurrent(in: runners) { return tools }
+        return tools.filter { !isArm64($0.name) }
     }
 
     static func enqueue(

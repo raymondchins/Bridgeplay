@@ -111,6 +111,7 @@ struct SteamInstallerTests {
         running: Bool = false,
         unattended: Bool = false,
         recordBuild: Bool = true,
+        arm64Update: CrossOverInstall? = nil,
         refusedResets: [String] = [],
         runnerIsRunning: (@Sendable (URL) -> Bool)? = nil,
         launchingBuild: (URL) -> String? = { _ in nil },
@@ -136,13 +137,18 @@ struct SteamInstallerTests {
             deployedVersion: fixture.deployedVersion,
             backups: fixture.backups,
             compatTools: fixture.work.appending(path: "compatibilitytools.d"),
+            arm64Update: arm64Update,
             lockFolder: fixture.work,
             modifications: fixture.modifications,
             runnerIsRunning: runnerIsRunning ?? { _ in running },
             runnerProcesses: runnerProcesses,
             launchingBuild: launchingBuild,
             verifyRunner: verifyRunner,
-            patchRunner: { _, _, _ in },
+            patchRunner: { build, root, bridge in
+                guard arm64Update != nil else { return }
+                _ = try NtdllPatcher.stage(build: build, runnerRoot: root, bridge: bridge)
+                _ = try RunnerPatcher.install(build: build, root: root, bridge: bridge)
+            },
             stopClient: stopClient ?? { _, onStopping in
                 calls.stop()
                 if stopped { onStopping() }
@@ -1764,6 +1770,60 @@ struct SteamInstallerTests {
         #expect(error.detail.contains("wineserver") && error.detail.contains("notepad.exe"))
         #expect(error.detail.contains("98.0.0.1") && error.detail.contains("99.0.0.2"))
         #expect(calls.stops == 0)
+    }
+
+    @Test("Steam setup leaves FEX uninstalled unless the user opted in")
+    func freshSteamWithoutFEX() async throws {
+        let work = try scratchDirectory("install-no-fex")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let engines = work.appending(path: "engines")
+        let update = try await SteamInstaller.prepareArm64Update(runners: work.appending(path: "runners"), engines: engines,
+            preflight: { Issue.record("Unexpected ARM64 setup") }) { _ in }
+        #expect(update == nil)
+        #expect(!FileManager.default.fileExists(atPath: engines.path))
+    }
+
+    @Test("Steam update replaces a stale FEX runner from the signed engine before patching",
+          .enabled(if: FreeEngineArm64.isSupportedHere && ProcessInfo.processInfo.environment[FreeEngineArm64.archiveVariable] != nil))
+    func updatesStaleFEX() async throws {
+        let work = try scratchDirectory("install-stale-fex")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        let runners = fixture.support.appending(path: "runners")
+        let engines = fixture.support.appending(path: "engines")
+        let release = FreeEngineArm64.current
+        let root = SupportPaths.clonedRoot(forBuild: release.build, runners: runners)
+        let loader = root.appending(path: FreeEngineArm64.loaderBundle + "/Contents/MacOS/wine")
+        try FileManager.default.createDirectory(at: loader.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("old local FEX".utf8).write(to: loader)
+        let file = fixture.support.appending(path: "tools")
+        try CompatToolList.contents(SupportedRunners.tools(for: [release.runner])).write(to: file, atomically: true, encoding: .utf8)
+        #expect(!EngineSwitch.availableTools(runners: runners, file: file).contains { $0.name == FreeEngineArm64.toolName })
+        #expect(!FreeEngineArm64.runnerIsCurrent(in: runners))
+        let update = try await SteamInstaller.prepareArm64Update(runners: runners, engines: engines, preflight: {}) { _ in }
+        let source = try #require(update)
+        #expect(source.support == .supported(release.runner))
+        #expect(throws: SteamInstaller.ClientStarted.self) {
+            try install(fixture, arm64Update: source, verifyRunner: RunnerInstaller.verifyClone, steamClosed: { false })
+        }
+        #expect(try Data(contentsOf: loader) == Data("old local FEX".utf8))
+        _ = try install(fixture, arm64Update: source, verifyRunner: RunnerInstaller.verifyClone)
+        let repeated = try await SteamInstaller.prepareArm64Update(runners: runners, engines: engines, preflight: {}) { _ in }
+        #expect(repeated == nil)
+        #expect(Digest.sha256IfPresent(loader) == release.runner.loaderSHA256)
+        #expect(FreeEngineArm64.isCurrent(root: root, release: release))
+        let tools = EngineSwitch.availableTools(runners: runners, file: file)
+        let options = EngineSwitch.options(tools: tools, current: nil, facts: nil)
+        let option = try #require(options.first { $0.id == FreeEngineArm64.toolName })
+        #expect(option.disabledReason == nil)
+        let config = work.appending(path: "config.vdf")
+        let queue = work.appending(path: "queue")
+        try EngineSwitchTests.config.write(to: config, atomically: true, encoding: .utf8)
+        try EngineSwitch.enqueue(option.id, for: "374320", queue: queue) { tools.contains { $0.name == option.id } }
+        #expect(try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false }, platforms: { EngineSwitchTests.platforms }))
+        let text = try String(contentsOf: config, encoding: .utf8)
+        #expect(EngineSwitch.currentTool(appID: "374320", config: text, pending: [:]) == option.id)
+        #expect(EngineSwitch.currentTool(appID: "500", config: text, pending: [:]) == "bridgeplay-proton-winecx-11.17")
     }
 
     @Test("A recognized runner folder with invalid binaries is refused before deployment")

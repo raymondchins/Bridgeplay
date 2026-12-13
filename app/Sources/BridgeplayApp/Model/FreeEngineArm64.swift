@@ -89,6 +89,12 @@ enum FreeEngineArm64 {
 
     static var downloads: URL { FreeEngine.downloads }
 
+    static func runnerIsCurrent(in runners: URL = SupportPaths.runners) -> Bool {
+        let root = SupportPaths.clonedRoot(forBuild: current.build, runners: runners)
+        return (try? RunnerInstaller.verifyClone(build: current.runner, root: root)) != nil
+            && isCurrent(root: root, release: current)
+    }
+
     static func bundle(for release: Arm64Release = current, engines: URL = SupportPaths.engines) -> URL {
         engines.appending(path: release.bundleName, directoryHint: .isDirectory)
     }
@@ -145,6 +151,13 @@ enum FreeEngineArm64 {
             case .unpacking: String(localized: "Unpacking Bridgeplay ARM64")
             }
         }
+    }
+
+    static func prepare(engines: URL = SupportPaths.engines, progress: @escaping @Sendable (String) -> Void) async throws -> CrossOverInstall {
+        if isInstalled(engines: engines) {
+            return CrossOverSource.inspect(bundle: bundle(engines: engines))
+        }
+        return try await install(engines: engines) { progress($0.label) }
     }
 
     // A local archive comes from the argument or archiveVariable; without one the archive is
