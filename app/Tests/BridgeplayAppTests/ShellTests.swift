@@ -133,4 +133,16 @@ struct ShellTests {
         #expect(Shell.processIsRunning(named: "anything", pgrep: pgrep) == false)
         #expect(Shell.processIsRunning(named: "anything", pgrep: absentPath()) == false)
     }
+
+    // Before a config.vdf write, only a clean "none found" lets the write go ahead.
+    @Test("The strict check counts a pgrep that fails or can't run as running")
+    func strictCheckFailsClosed() throws {
+        for (body, running) in [("exit 1", false), ("exit 0", true), ("exit 2", true), ("exit 3", true)] {
+            let (pgrep, dir) = try stubPgrep(body: body)
+            defer { try? FileManager.default.removeItem(at: dir) }
+            #expect(Shell.processMayBeRunning(named: "anything", pgrep: pgrep) == running, "\(body)")
+        }
+        #expect(Shell.processMayBeRunning(named: "anything", pgrep: absentPath()))
+        #expect(Shell.processMayBeRunning(named: "WindowServer") == false)
+    }
 }

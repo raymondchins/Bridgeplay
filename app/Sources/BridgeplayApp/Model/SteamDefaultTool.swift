@@ -30,6 +30,7 @@ enum SteamDefaultTool {
         var previous: Mapping?
         var applied: String? = nil
         var moving: String? = nil
+        var explicitChoice: Bool? = nil
     }
 
     static func readBackup(_ backup: URL = backup) -> Backup? {
@@ -52,6 +53,7 @@ enum SteamDefaultTool {
         var saved = readBackup(backup) ?? Backup(previous: nil)
         saved.applied = tool
         saved.moving = movingFrom
+        saved.explicitChoice = nil
         try write(saved, to: backup)
     }
 
@@ -63,15 +65,37 @@ enum SteamDefaultTool {
 
     static func set(
         _ tool: String, in file: URL = config, backup: URL = backup,
+        explicitChoice: Bool = false,
         steamRunning: () -> Bool = { SteamBundle.isRunningForThisUser }
     ) throws {
         guard !steamRunning() else { throw SteamRunning() }
         let (text, result) = try planned(tool, in: file)
-        guard result != text else { return }
+        guard result != text || explicitChoice else { return }
         // A default that is already one of ours is not the user's, so the backup taken when
         // Bridgeplay first replaced theirs is kept.
         let previous = current(in: text)
-        if previous.map({ !ToolName.isOurs($0.name) }) ?? true {
+        let keepBackup = previous.map { ToolName.isOurs($0.name) } ?? false
+        if explicitChoice {
+            // Choosing the existing default still opts it out of future upgrades.
+            let record: Data?
+            do {
+                record = try Data(contentsOf: backup)
+            } catch CocoaError.fileReadNoSuchFile {
+                record = nil
+            }
+            let original = keepBackup ? try record.flatMap { try JSONDecoder().decode(Backup.self, from: $0).previous } : previous
+            try write(Backup(previous: original, applied: tool, explicitChoice: true), to: backup)
+            guard result != text else { return }
+            do {
+                guard !steamRunning() else { throw SteamRunning() }
+                try result.write(to: file, atomically: true, encoding: .utf8)
+            } catch {
+                putBack(record, at: backup)
+                throw error
+            }
+            return
+        }
+        if !keepBackup {
             try write(Backup(previous: previous), to: backup)
         }
         try result.write(to: file, atomically: true, encoding: .utf8)
@@ -248,13 +272,7 @@ enum SteamDefaultTool {
         steamRunning: () -> Bool = { SteamBundle.isRunningForThisUser }
     ) throws -> FollowResult {
         guard !steamRunning() else { return .steamRunning }
-        func toolExists(_ name: String) -> Bool {
-            guard !name.contains("/") else { return false }
-            var isDirectory: ObjCBool = false
-            return FileManager.default.fileExists(
-                atPath: compatTools.appending(path: name).path(percentEncoded: false), isDirectory: &isDirectory
-            ) && isDirectory.boolValue
-        }
+        func toolExists(_ name: String) -> Bool { toolFolderExists(name, in: compatTools) }
         let candidates = installed.filter(toolExists)
         guard !candidates.isEmpty else { return .unchanged }
         let text: String
@@ -282,6 +300,7 @@ enum SteamDefaultTool {
         _ text: String, from older: Set<String>, previous: String?, to current: String, backup: Backup?
     ) -> String? {
         guard let mapping = self.current(in: text), older.contains(mapping.name), let backup,
+              backup.explicitChoice != true,
               mapping.name == (backup.applied ?? previous)
                 || (backup.applied == current && backup.moving == mapping.name)
         else { return nil }
@@ -300,11 +319,8 @@ enum SteamDefaultTool {
         compatTools: URL = SupportPaths.Steam.compatTools,
         steamRunning: () -> Bool = { SteamBundle.isRunningForThisUser }
     ) throws -> FollowResult {
-        guard let current, !older.contains(current), installed.contains(current) else { return .unchanged }
-        var isDirectory: ObjCBool = false
-        guard !current.contains("/"), FileManager.default.fileExists(
-            atPath: compatTools.appending(path: current).path(percentEncoded: false), isDirectory: &isDirectory
-        ), isDirectory.boolValue else { return .unchanged }
+        guard let current, !older.contains(current), installed.contains(current),
+              toolFolderExists(current, in: compatTools) else { return .unchanged }
         guard !steamRunning() else { return .steamRunning }
         let text: String
         do {
@@ -356,6 +372,32 @@ enum SteamDefaultTool {
         return .updated
     }
 
+    // The WineCX tools Steam's default goes to, the current release's first.
+    static var winecxTools: [String] { FreeEngineWinecx.upgradePath.compactMap { $0.runner.tools.first?.name } }
+
+    // Only an explicit choice can include a candidate. Never substitute another release.
+    static func explicitWinecxTool(
+        _ name: String, installed: [String], compatTools: URL = SupportPaths.Steam.compatTools
+    ) -> String? {
+        guard winecxTools.contains(name) || FreeEngineWinecx.candidateToolNames.contains(name) else { return nil }
+        return winecxTool([name], installed: installed, compatTools: compatTools)
+    }
+
+    // The first of `winecx` that is installed and has its folder in compatibilitytools.d.
+    static func winecxTool(
+        _ winecx: [String] = winecxTools, installed: [String], compatTools: URL = SupportPaths.Steam.compatTools
+    ) -> String? {
+        winecx.first { installed.contains($0) && toolFolderExists($0, in: compatTools) }
+    }
+
+    private static func toolFolderExists(_ name: String, in compatTools: URL) -> Bool {
+        guard !name.contains("/") else { return false }
+        var isDirectory: ObjCBool = false
+        return FileManager.default.fileExists(
+            atPath: compatTools.appending(path: name).path(percentEncoded: false), isDirectory: &isDirectory
+        ) && isDirectory.boolValue
+    }
+
     // Restores the backup file as it was before a move that did not happen.
     private static func putBack(_ record: Data?, at backup: URL) {
         do {
@@ -375,10 +417,10 @@ enum SteamDefaultTool {
         replacingDefault(text, with: Mapping(name: tool))
     }
 
-    // The "0" entry under CompatToolMapping, if there is one.
-    static func current(in text: String) -> Mapping? {
+    // The "0" entry under CompatToolMapping, or a game's own entry by its appid, if there is one.
+    static func current(in text: String, key: String = "0") -> Mapping? {
         let lines = text.components(separatedBy: "\n")
-        guard let (zero, close) = defaultEntry(lines) else { return nil }
+        guard let (zero, close) = defaultEntry(lines, key: key) else { return nil }
         var fields: [String: String] = [:]
         for line in lines[zero + 1 ..< close] {
             guard let (key, value, _) = BrandMigration.keyValue(line) else { continue }
@@ -388,15 +430,15 @@ enum SteamDefaultTool {
         return Mapping(name: name, config: fields["config"] ?? "", priority: fields["priority"] ?? globalPriority)
     }
 
-    // Sets the "0" entry to mapping, or removes it when mapping is nil. nil when the file has
-    // no place for it.
-    static func replacingDefault(_ text: String, with mapping: Mapping?) -> String? {
+    // Sets the "0" entry (or a game's, by appid) to mapping, or removes it when mapping is nil.
+    // nil when the file has no place for it.
+    static func replacingDefault(_ text: String, with mapping: Mapping?, key: String = "0") -> String? {
         var lines = text.components(separatedBy: "\n")
 
         if let section = keyLine(lines, "CompatToolMapping", from: 0) {
             guard let open = openBrace(lines, after: section), closeBrace(lines, open: open) != nil else { return nil }
-            let replacement = mapping.map { entry($0, depth: indent(lines[section]) + 1) } ?? []
-            if let (zero, zeroClose) = defaultEntry(lines) {
+            let replacement = mapping.map { entry($0, key: key, depth: indent(lines[section]) + 1) } ?? []
+            if let (zero, zeroClose) = defaultEntry(lines, key: key) {
                 lines.replaceSubrange(zero ... zeroClose, with: replacement)
             } else {
                 lines.insert(contentsOf: replacement, at: open + 1)
@@ -411,28 +453,28 @@ enum SteamDefaultTool {
         else { return nil }
         let depth = indent(lines[steam]) + 1
         let tabs = String(repeating: "\t", count: depth)
-        let block = ["\(tabs)\"CompatToolMapping\"", "\(tabs){"] + entry(mapping, depth: depth + 1) + ["\(tabs)}"]
+        let block = ["\(tabs)\"CompatToolMapping\"", "\(tabs){"] + entry(mapping, key: key, depth: depth + 1) + ["\(tabs)}"]
         lines.insert(contentsOf: block, at: open + 1)
         return lines.joined(separator: "\n")
     }
 
-    // The "0" key line and its closing brace, directly under CompatToolMapping.
-    private static func defaultEntry(_ lines: [String]) -> (Int, Int)? {
+    // The "0" (or `key`) line and its closing brace, directly under CompatToolMapping.
+    private static func defaultEntry(_ lines: [String], key: String = "0") -> (Int, Int)? {
         guard let mapping = keyLine(lines, "CompatToolMapping", from: 0),
               let open = openBrace(lines, after: mapping), let close = closeBrace(lines, open: open)
         else { return nil }
         let entryDepth = indent(lines[mapping]) + 1
         guard let zero = (open + 1 ..< close).first(where: {
-            indent(lines[$0]) == entryDepth && BrandMigration.quotedKey(lines[$0]) == "0"
+            indent(lines[$0]) == entryDepth && BrandMigration.quotedKey(lines[$0]) == key
         }), let zeroOpen = openBrace(lines, after: zero), let zeroClose = closeBrace(lines, open: zeroOpen)
         else { return nil }
         return (zero, zeroClose)
     }
 
-    private static func entry(_ mapping: Mapping, depth: Int) -> [String] {
+    private static func entry(_ mapping: Mapping, key: String, depth: Int) -> [String] {
         let tabs = String(repeating: "\t", count: depth)
         return [
-            "\(tabs)\"0\"",
+            "\(tabs)\"\(key)\"",
             "\(tabs){",
             "\(tabs)\t\"name\"\t\t\"\(mapping.name)\"",
             "\(tabs)\t\"config\"\t\t\"\(mapping.config)\"",

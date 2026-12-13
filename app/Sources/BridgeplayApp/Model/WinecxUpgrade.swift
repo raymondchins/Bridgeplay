@@ -33,6 +33,12 @@ enum WinecxUpgrade {
 extension FreeEngineWinecx {
     static var currentTool: String? { current.runner.tools.first?.name }
 
+    static func defaultRelease(installed: [String]) -> WinecxRelease? {
+        upgradePath.first { release in
+            release.runner.tools.first.map { installed.contains($0.name) } == true
+        }
+    }
+
     // The tool of the release that was current before this one.
     static var previousTool: String? {
         upgradePath.first { $0.build != current.build }?.runner.tools.first?.name
@@ -42,5 +48,18 @@ extension FreeEngineWinecx {
     // the user set to it stays.
     static var olderTools: Set<String> {
         Set(upgradePath.filter { $0.build != current.build }.flatMap { $0.runner.tools.map(\.name) })
+    }
+}
+
+// Keep the exact release from the selection through confirmation and any retry.
+struct DefaultEngineChoice: Equatable, Sendable {
+    let build: String
+
+    var release: WinecxRelease? {
+        return FreeEngineWinecx.release(build: build)
+    }
+
+    var experimentalWine: Bool {
+        return FreeEngineWinecx.candidates.contains { $0.build == build }
     }
 }

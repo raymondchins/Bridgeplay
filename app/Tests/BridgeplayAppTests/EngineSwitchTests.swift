@@ -1,0 +1,232 @@
+import Foundation
+import Testing
+
+@testable import BridgeplayApp
+
+@Suite("Per-game engine choices")
+struct EngineSwitchTests {
+
+    static let config = """
+    "InstallConfigStore"
+    {
+    \t"Software"
+    \t{
+    \t\t"Valve"
+    \t\t{
+    \t\t\t"Steam"
+    \t\t\t{
+    \t\t\t\t"CompatToolMapping"
+    \t\t\t\t{
+    \t\t\t\t\t"0"
+    \t\t\t\t\t{
+    \t\t\t\t\t\t"name"\t\t"bridgeplay-proton-winecx-11.17"
+    \t\t\t\t\t\t"config"\t\t""
+    \t\t\t\t\t\t"priority"\t\t"75"
+    \t\t\t\t\t}
+    \t\t\t\t}
+    \t\t\t}
+    \t\t}
+    \t}
+    }
+    """
+
+    private let winecx = InstalledTool(
+        tool: CompatTool(name: "bridgeplay-proton-winecx-11.17", flavor: .rosetta, display: "WineCX 11.17 (msync, D3DMetal)"),
+        build: "winecx-11.17")
+
+    private func makeDirectory() throws -> URL {
+        let url = FileManager.default.temporaryDirectory.appending(path: "np-switch-\(UUID().uuidString)")
+        try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+        return url
+    }
+
+    // Steam's lists for the tests: 374320 and 500 Windows-only, 620 on both, 730 nowhere known.
+    static let platforms = SteamPlatforms(mac: ["620"], windows: ["374320", "500", "620"])
+
+    @Test("While Steam runs a choice is queued and config.vdf stays as it was; once closed it is written")
+    func queuesWhileSteamRuns() throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = dir.appending(path: "config.vdf")
+        let queue = dir.appending(path: "pending.json")
+        try Self.config.write(to: config, atomically: true, encoding: .utf8)
+        let lists = { Self.platforms }
+
+        let outcome = try EngineSwitch.choose("bridgeplay-proton-winecx-11.23", for: "374320", config: config, queue: queue,
+                                              steamRunning: { true }, platforms: lists)
+        #expect(outcome == .queued)
+        #expect(try String(contentsOf: config, encoding: .utf8) == Self.config)
+        #expect(EngineSwitch.queued(queue) == ["374320": .some("bridgeplay-proton-winecx-11.23")])
+        #expect(EngineSwitch.waits(EngineSwitch.entries(queue)))
+        #expect(EngineSwitch.currentTool(appID: "374320", config: Self.config, pending: EngineSwitch.queued(queue))
+            == "bridgeplay-proton-winecx-11.23")
+        #expect(try !EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { true }, platforms: lists))
+
+        #expect(try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false }, platforms: lists))
+        let written = try String(contentsOf: config, encoding: .utf8)
+        #expect(SteamDefaultTool.current(in: written, key: "374320")
+            == SteamDefaultTool.Mapping(name: "bridgeplay-proton-winecx-11.23", priority: "250"))
+        #expect(SteamDefaultTool.current(in: written)?.name == "bridgeplay-proton-winecx-11.17")
+        // Written, so nothing waits for Steam; kept until Steam has rewritten config.vdf.
+        #expect(!EngineSwitch.waits(EngineSwitch.entries(queue)))
+        #expect(EngineSwitch.entries(queue)["374320"]?.written == Digest.sha256(of: Data(written.utf8)))
+        #expect(EngineSwitch.games(using: ["bridgeplay-proton-winecx-11.23"], config: written, pending: [:]) == ["374320"])
+
+        // Clearing the choice gives the game Steam's default again.
+        #expect(try EngineSwitch.choose(nil, for: "374320", config: config, queue: queue, steamRunning: { false },
+                                        platforms: lists) == .applied)
+        let cleared = try String(contentsOf: config, encoding: .utf8)
+        #expect(SteamDefaultTool.current(in: cleared, key: "374320") == nil)
+        #expect(EngineSwitch.currentTool(appID: "374320", config: cleared, pending: [:]) == "bridgeplay-proton-winecx-11.17")
+    }
+
+    @Test("A tool is only ever offered or written for a game Steam lists as Windows-only, or a shortcut")
+    func nativeMacGamesStayNative() throws {
+        let lists = try #require(SteamPlatforms.parse("mac=620,1\nwindows=374320,500,620\n"))
+        #expect(lists == SteamPlatforms(mac: ["620", "1"], windows: ["374320", "500", "620"]))
+        #expect(SteamPlatforms.parse("appinfo: cannot parse") == nil)
+        #expect(SteamPlatforms.parse("mac=\nwindows=\n") == SteamPlatforms())
+        #expect(SteamPlatforms.allowsTool("374320", in: lists))
+        #expect(!SteamPlatforms.allowsTool("620", in: lists))
+        #expect(!SteamPlatforms.allowsTool("1", in: lists))
+        #expect(!SteamPlatforms.allowsTool("730", in: lists))
+        #expect(!SteamPlatforms.allowsTool("374320", in: nil))
+        let shortcut = String(0x8000_0001 as UInt32)
+        #expect(SteamPlatforms.allowsTool(shortcut, in: nil))
+
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = dir.appending(path: "config.vdf")
+        let queue = dir.appending(path: "pending.json")
+        let mapped = try #require(SteamDefaultTool.replacingDefault(
+            Self.config, with: SteamDefaultTool.Mapping(name: winecx.name, priority: "250"), key: "620"))
+        try mapped.write(to: config, atomically: true, encoding: .utf8)
+        for appID in ["620", "730", "374320", shortcut] { try EngineSwitch.enqueue("bridgeplay-proton-winecx-11.23", for: appID, queue: queue) }
+
+        // Without Steam's lists only the shortcut is written; the others wait.
+        #expect(try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false }, platforms: { nil }))
+        var text = try String(contentsOf: config, encoding: .utf8)
+        #expect(SteamDefaultTool.current(in: text, key: shortcut)?.name == "bridgeplay-proton-winecx-11.23")
+        #expect(SteamDefaultTool.current(in: text, key: "374320") == nil)
+        #expect(Set(EngineSwitch.entries(queue).filter { $0.value.written == nil }.keys) == ["620", "730", "374320"])
+
+        // With them: the Mac game and the unknown one are dropped and never written.
+        #expect(try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false }, platforms: { lists }))
+        text = try String(contentsOf: config, encoding: .utf8)
+        #expect(SteamDefaultTool.current(in: text, key: "374320")?.name == "bridgeplay-proton-winecx-11.23")
+        #expect(SteamDefaultTool.current(in: text, key: "620")?.name == winecx.name)
+        #expect(SteamDefaultTool.current(in: text, key: "730") == nil)
+        #expect(Set(EngineSwitch.entries(queue).keys) == ["374320", shortcut])
+
+        // Taking a tool away is always allowed: the Mac game gets Steam's own choice back.
+        #expect(try EngineSwitch.choose(nil, for: "620", config: config, queue: queue, steamRunning: { false },
+                                        platforms: { lists }) == .applied)
+        #expect(SteamDefaultTool.current(in: try String(contentsOf: config, encoding: .utf8), key: "620") == nil)
+
+        // The helper as scripts/np-test-game.sh runs it; missing or failing, nothing is known.
+        let helper = dir.appending(path: "appinfo")
+        try "#!/bin/sh\n[ \"$2\" = --platforms ] || exit 2\nprintf 'mac=620\\nwindows=374320,620\\n'\n"
+            .write(to: helper, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: helper.path(percentEncoded: false))
+        #expect(SteamPlatforms.read(helper: helper, appinfo: dir) == SteamPlatforms(mac: ["620"], windows: ["374320", "620"]))
+        #expect(SteamPlatforms.read(helper: dir.appending(path: "absent"), appinfo: dir) == nil)
+        try "#!/bin/sh\nexit 1\n".write(to: helper, atomically: true, encoding: .utf8)
+        #expect(SteamPlatforms.read(helper: helper, appinfo: dir) == nil)
+    }
+
+    @Test("No choice is lost: enqueues from many threads all land, and a check writing the queue holds them off")
+    func queueIsSerialized() throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = dir.appending(path: "config.vdf")
+        let queue = dir.appending(path: "pending.json")
+        try Self.config.write(to: config, atomically: true, encoding: .utf8)
+
+        DispatchQueue.concurrentPerform(iterations: 40) { index in
+            try? EngineSwitch.enqueue("bridgeplay-proton-winecx-11.23", for: String(1000 + index), queue: queue)
+        }
+        #expect(EngineSwitch.entries(queue).count == 40)
+
+        // A choice made while a check writes the queue waits for it, then is kept.
+        let added = DispatchSemaphore(value: 0)
+        var seenDuring: EngineSwitch.Pending?
+        var calls = 0
+        let lists = SteamPlatforms(windows: Set((0..<40).map { String(1000 + $0) } + ["777"]))
+        #expect(try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: {
+            calls += 1
+            if calls == 1 {
+                Thread.detachNewThread {
+                    try? EngineSwitch.enqueue("bridgeplay-proton-winecx-11.23", for: "777", queue: queue)
+                    added.signal()
+                }
+                Thread.sleep(forTimeInterval: 0.3)
+                seenDuring = EngineSwitch.entries(queue)["777"]
+            }
+            return false
+        }, platforms: { lists }))
+        added.wait()
+        #expect(seenDuring == nil)
+        let after = EngineSwitch.entries(queue)
+        #expect(after["777"] == EngineSwitch.Pending(tool: "bridgeplay-proton-winecx-11.23"))
+        #expect(after.filter { $0.value.written != nil }.count == 40)
+    }
+
+    @Test("A choice stays until Steam has rewritten config.vdf, and is written again if Steam put the old entry back")
+    func survivesSteamRestartRace() throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let config = dir.appending(path: "config.vdf")
+        let queue = dir.appending(path: "pending.json")
+        try Self.config.write(to: config, atomically: true, encoding: .utf8)
+        let lists = { Self.platforms }
+        func apply() throws -> Bool {
+            try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false }, platforms: lists)
+        }
+        func mapping(_ appID: String) throws -> String? {
+            SteamDefaultTool.current(in: try String(contentsOf: config, encoding: .utf8), key: appID)?.name
+        }
+
+        #expect(try EngineSwitch.choose("bridgeplay-proton-winecx-11.23", for: "374320", config: config, queue: queue,
+                                        steamRunning: { false }, platforms: lists) == .applied)
+        // Nothing has rewritten the file yet: the choice waits, and nothing is written.
+        #expect(try !apply())
+        #expect(EngineSwitch.entries(queue)["374320"]?.before == nil)
+
+        // A Steam that loaded the old file quits and writes it back.
+        try Self.config.write(to: config, atomically: true, encoding: .utf8)
+        #expect(try apply())
+        #expect(try mapping("374320") == "bridgeplay-proton-winecx-11.23")
+        #expect(EngineSwitch.entries(queue)["374320"] != nil)
+
+        // A Steam started after the write quits with the choice in place: settled.
+        try (String(contentsOf: config, encoding: .utf8) + "\n").write(to: config, atomically: true, encoding: .utf8)
+        #expect(try !apply())
+        #expect(EngineSwitch.entries(queue).isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: queue.path(percentEncoded: false)))
+
+        // A tool picked in Steam since the write wins: the choice is dropped, not written over it.
+        #expect(try EngineSwitch.choose("bridgeplay-proton-winecx-11.23", for: "500", config: config, queue: queue,
+                                        steamRunning: { false }, platforms: lists) == .applied)
+        let picked = try #require(SteamDefaultTool.replacingDefault(
+            String(contentsOf: config, encoding: .utf8), with: SteamDefaultTool.Mapping(name: winecx.name, priority: "250"), key: "500"))
+        try picked.write(to: config, atomically: true, encoding: .utf8)
+        #expect(try !apply())
+        #expect(try mapping("500") == winecx.name)
+        #expect(EngineSwitch.entries(queue).isEmpty)
+
+        // A replay must recheck platform support if the game now has a native version.
+        try Self.config.write(to: config, atomically: true, encoding: .utf8)
+        try EngineSwitch.choose(winecx.name, for: "374320", config: config, queue: queue,
+                                steamRunning: { false }, platforms: lists)
+        try Self.config.write(to: config, atomically: true, encoding: .utf8)
+        #expect(try !EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false },
+                                             platforms: { SteamPlatforms(mac: ["374320"], windows: ["374320"]) }))
+        #expect(try mapping("374320") == nil)
+        #expect(EngineSwitch.entries(queue).isEmpty)
+
+        // A queue from before `written` reads as choices not yet written.
+        try Data(#"{"374320": "bridgeplay-proton-winecx-11.23", "1": null}"#.utf8).write(to: queue)
+        #expect(EngineSwitch.entries(queue) == ["374320": EngineSwitch.Pending(tool: "bridgeplay-proton-winecx-11.23"),
+                                                "1": EngineSwitch.Pending(tool: nil)])
+    }
+}
