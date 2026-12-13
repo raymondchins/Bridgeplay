@@ -302,6 +302,17 @@ has "the player is told" "It doesn't run on the ARM64 engine yet." "$(noticed)"
 launch run "$work/helper.exe"
 is "its helpers go too" called "$(called "$cx")"
 
+echo "== a launcher with a delay-loaded DX12 game"
+new_game plain
+pe_fixture "$game/Polaris.exe" d3d11
+mkdir -p "$support/gamefixes-default"
+cp "$(dirname "$SRC")/../../gamefixes/1778820.conf" "$support/gamefixes-default/4242.conf"
+launch run "$work/helper.exe"
+is "Tekken 8 setup uses WineCX before the first launch" called "$(called "$cx")"
+launch waitforexitandrun "$game/game.exe"
+is "Tekken 8 stays on WineCX despite its normal D3D11 import" called "$(called "$cx")"
+no_prefix "no ARM64 prefix is created for Tekken 8"
+
 echo "== games ARM64 can run stay"
 new_game plain
 launch waitforexitandrun "$game/game.exe"
