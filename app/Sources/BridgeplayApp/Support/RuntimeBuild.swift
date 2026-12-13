@@ -33,12 +33,20 @@ enum RuntimeBuild {
                 throw StepFailure(step: flag, detail: "Missing or mismatched input: \(url.path)")
             }
         }
-        let staging = output.deletingLastPathComponent().appending(path: ".runtime-\(UUID().uuidString)")
+        try stage(at: output) { staging in
+            try FreeEngineWinecx.unpack(archive, renderer: renderer, release: release,
+                                        engines: staging, gptkRoots: []).crossOverRoot
+        }
+    }
+
+    static func stage(at output: URL, unpack: (URL) throws -> URL) throws {
+        let fm = FileManager.default
+        let parent = output.deletingLastPathComponent()
+        try fm.createDirectory(at: parent, withIntermediateDirectories: true)
+        let staging = parent.appending(path: ".runtime-\(UUID().uuidString)")
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }
-        let install = try FreeEngineWinecx.unpack(archive, renderer: renderer, release: release,
-                                                engines: staging, gptkRoots: [])
-        let problems = FreeEngineWinecx.layoutProblems(root: install.crossOverRoot, release: release)
+        let problems = try FreeEngineWinecx.layoutProblems(root: unpack(staging))
         guard problems.isEmpty else {
             throw StepFailure(step: flag, detail: "Invalid runtime files: \(problems.joined(separator: ", "))")
         }
