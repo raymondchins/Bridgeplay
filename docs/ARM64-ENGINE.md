@@ -6,10 +6,14 @@ Direct3D 10 and 11. Steam shows it as "Bridgeplay ARM64 (FEX)" (compat tool
 `bridgeplay-proton-silicon`, engine build `arm64fex-12.0`). It runs next to the WineCX engine;
 games stay on WineCX unless picked per game or ARM64 is made the default.
 
-App setup requires both the ARM64 launcher and installer changes. Set
-`BRIDGEPLAY_ARM64_ENGINE_ARCHIVE` to the local path of the exact archive pinned in the app.
-After rebuilding, verify the loader
-signature and update the app pins from the new manifest before testing.
+On Apple Silicon with macOS 27 or later, open **Status → Other Engines** and set up
+**ARM64 engine**. Bridgeplay downloads the [signed engine](https://github.com/raymondchins/Bridgeplay/releases/tag/arm64-engine-12.0-r1)
+and verifies its SHA-256. To try it for one game, right-click the game in **Games** and
+choose **Run With**. Keep WineCX installed for games that need it.
+
+For offline setup, point `BRIDGEPLAY_ARM64_ENGINE_ARCHIVE` at the same archive.
+After rebuilding, verify the loader signature and update the app pins from the new
+manifest before testing.
 
 ## What's in it
 

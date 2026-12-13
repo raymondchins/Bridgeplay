@@ -32,28 +32,28 @@ enum FreeEngineArm64 {
     static let toolName = "bridgeplay-proton-silicon"
     static let loaderBundle = "lib/wine/aarch64-unix/wine.app"
     static let teamIdentifier = "AF38EA29BA"
-    // A local engine-build archive, for testing before it is hosted. Still checked against the pin.
+    // Local builds must pass the same checks as downloads.
     static let archiveVariable = "BRIDGEPLAY_ARM64_ENGINE_ARCHIVE"
 
     // Pins from engine-manifest.json's app_pins (scripts/build-arm64-engine.sh).
     static let current = Arm64Release(
         build: "arm64fex-12.0",
         archive: "bridgeplay-arm64-engine-12.0.tar.xz",
-        sha256: "652622bfcfaad29ef76b3f5b0eca26d6006c4d2229bc90b701105b2ce01e11f5",
-        bases: [],
+        sha256: "14eaf6f6fb5df376fdf869587fa4a9b0371da834cf1b89a0a42cde8e65c1050e",
+        bases: [URL(string: "https://github.com/raymondchins/Bridgeplay/releases/download/arm64-engine-12.0-r1/")!],
         bundleName: "Bridgeplay ARM64.app",
         files: [
-            "lib/wine/aarch64-windows/libarm64ecfex.dll": "3a93f9c0ac640748eb38347f912c371234b6e941f96c276123737c5d45920d6b",
-            "lib/wine/aarch64-windows/xtajit64.dll": "3a93f9c0ac640748eb38347f912c371234b6e941f96c276123737c5d45920d6b",
-            "lib/wine/aarch64-unix/winemetal.so": "56ce5ccba551123a24590e50347ab8b6a91b0a0818085110a89ff8e033ac6806",
-            "lib/wine/aarch64-windows/ntdll.dll": "05555a44307d428bc4f9d1d1c8551dfe8065f68d7a681801740e59a2a92dad33",
-            "lib/wine/i386-windows/ntdll.dll": "ba7f4e7b5cffb1065501de346d271df265551220a0a019ec7430ebf5fe57afe5",
+            "lib/wine/aarch64-windows/libarm64ecfex.dll": "32a3b117e917cb31659ac74280da5d0aa311d2c8b0886593abc0a3ac270f15cb",
+            "lib/wine/aarch64-windows/xtajit64.dll": "32a3b117e917cb31659ac74280da5d0aa311d2c8b0886593abc0a3ac270f15cb",
+            "lib/wine/aarch64-unix/winemetal.so": "38265e74a5d83d1195ad6f80e73601bb3502784cdaacf7ff6011c905722c529d",
+            "lib/wine/aarch64-windows/ntdll.dll": "29161ca5d13150fe4312daeb22761afb00e005c3bc1a5528bff8d43d18358d4a",
+            "lib/wine/i386-windows/ntdll.dll": "59fb4d14501655d7d1d802522952577b696a1858058dd17b6fa99df616c1095c",
         ],
         runner: RunnerBuild(
             bundleVersion: "arm64fex-12.0",
             releaseVersion: "Bridgeplay ARM64 12.0",
             flavor: nil,
-            loaderSHA256: "8e2a60a7ea38b2642c1b6286460a049cca2dff78f06f496c2972df87d27aa497",
+            loaderSHA256: "624e08cda6d1f91840b80693aa948d11c489f964a1ab64d8276bd6487e5a02ea",
             // The lsteamclient detour is built into this ntdll from source (ntdll-patch/arm64/), so
             // NtdllPatcher has nothing to do; its ntdll.dll files are pinned in files above.
             cleanNtdll: [:],
@@ -63,7 +63,7 @@ enum FreeEngineArm64 {
             ],
             isFree: true
         ),
-        archiveBytes: 230_630_084
+        archiveBytes: 230_285_948
     )
     static let releases = [current]
     static let toolNames = Set(releases.flatMap { $0.runner.tools.map(\.name) })
@@ -153,6 +153,7 @@ enum FreeEngineArm64 {
         _ release: Arm64Release = current,
         archive local: URL? = ProcessInfo.processInfo.environment[archiveVariable].map { URL(filePath: $0) },
         engines: URL = SupportPaths.engines,
+        downloads: URL = FreeEngineArm64.downloads,
         report: @escaping @Sendable (Phase) -> Void = { _ in }
     ) async throws -> CrossOverInstall {
         // unpack checks the pin, on its own copy.

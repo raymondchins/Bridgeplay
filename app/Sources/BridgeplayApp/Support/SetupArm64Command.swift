@@ -3,7 +3,7 @@ import Foundation
 // Sets up the opt-in Bridgeplay ARM64 (FEX) engine for scripts: unpacks the pinned archive,
 // clones the runner and lists its tool for Steam. Steam's default tool and every prefix stay
 // as they are. `--archive <path>` (or BRIDGEPLAY_ARM64_ENGINE_ARCHIVE) installs a local copy,
-// still checked against the pin; the archive is not hosted yet. Steam must be closed.
+// checked against the same pin as the public download. Steam must be closed.
 enum SetupArm64Command {
     static let flag = "--setup-arm64"
     static let archiveFlag = "--archive"

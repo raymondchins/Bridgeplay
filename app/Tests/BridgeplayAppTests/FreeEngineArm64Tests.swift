@@ -14,6 +14,22 @@ struct FreeEngineArm64Tests {
 
     private var build: RunnerBuild { FreeEngineArm64.current.runner }
 
+    @Test("The public ARM64 archive installs only on request on a fresh Mac")
+    func publicArchive() async throws {
+        let release = FreeEngineArm64.current
+        #expect(FreeEngineArm64.isHosted)
+        let plan = SystemStatus.updatePlan(steam: .installed(version: "3.0.1"), hasRunner: true,
+                                           winecx: .current, winehq: .current, arm64: .missing)
+        #expect(plan.isEmpty)
+        guard ProcessInfo.processInfo.environment["BRIDGEPLAY_LIVE_DOWNLOAD"] == "1",
+              FreeEngineArm64.isSupportedHere else { return }
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let install = try await FreeEngineArm64.install(archive: nil, engines: dir, downloads: dir)
+        #expect(FreeEngineArm64.isInstalled(release, engines: dir))
+        try FreeEngineArm64.verifyLoader(root: install.crossOverRoot)
+    }
+
     @Test("A cloned ARM64 runner needs both original ntdll files even without detours")
     func verifiesUnpatchedLibraries() throws {
         let root = try makeDirectory()
