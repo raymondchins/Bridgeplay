@@ -179,12 +179,27 @@ struct DefaultEngineDialog: ViewModifier {
     @Environment(SystemStatus.self) private var status
     @Bindable var switcher = EngineSwitcher.shared
 
+    private var introducesArm64: Bool {
+        switcher.confirmingDefault == .arm64 && Arm64Intro.shouldShow(
+            supported: status.canOfferArm64, hasRunner: status.defaultWinecx != nil,
+            defaultTool: switcher.defaultTool, shownBuild: UserDefaults.standard.string(forKey: Arm64Intro.shownKey))
+    }
+
     func body(content: Content) -> some View {
-        content.confirmationDialog(
+        content.sheet(isPresented: Binding(
+            get: { introducesArm64 },
+            set: { if !$0 { switcher.confirmingDefault = nil } }
+        )) {
+            Arm64IntroSheet {
+                switcher.confirmingDefault = nil
+                Task { await switcher.setDefault(.arm64, status: status) }
+            }
+        }
+        .confirmationDialog(
             switcher.confirmingDefault == .arm64
                 ? String(localized: "Make ARM64 the default engine?")
                 : String(localized: "Make \(switcher.confirmingDefault?.release?.runner.releaseVersion ?? "WineCX") the default engine?"),
-            isPresented: Binding(get: { switcher.confirmingDefault != nil },
+            isPresented: Binding(get: { switcher.confirmingDefault != nil && !introducesArm64 },
                                  set: { if !$0 { switcher.confirmingDefault = nil } }),
             titleVisibility: .visible,
             presenting: switcher.confirmingDefault
