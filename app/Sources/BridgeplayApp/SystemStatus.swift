@@ -1359,6 +1359,7 @@ final class SystemStatus {
         let captured = await Task.detached(priority: .userInitiated) {
             StatusSnapshot.capture(bundledVersion: version)
         }.value
+        await EngineSwitcher.shared.refreshConfig()
         snapshot = captured
         AppLog.note(captured)
         if !captured.installContent.blocksInstallation { CJKFonts.fetchIfNeeded() }

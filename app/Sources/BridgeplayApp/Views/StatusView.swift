@@ -318,8 +318,10 @@ struct StatusView: View {
                     + String(localized: " Bridgeplay can be deployed, but the CrossOver compatibility tool cannot be installed without a valid license.")
             )
         }
-        .task { if status.snapshot == nil { await status.refresh() } }
-        .task(id: status.snapshot?.installedRunners.map(\.id)) { await switcher.refreshConfig() }
+        .task {
+            if status.snapshot == nil { await status.refresh() }
+            else { await switcher.refreshConfig() }
+        }
         .confirmationDialog(
             CrossOverLicense.notActivatedTitle,
             isPresented: asking(.toolUnlicensed),
