@@ -158,6 +158,8 @@ pkg-config = '$TOOLS/pkg-config'
 EOF
 
 stamp_of() {
+  # GLib builds proxy-libintl in-tree, so it shares GLib's stamp.
+  if [ "$1" = glib ]; then set -- "$@" "$(pin proxy-libintl 4)"; fi
   printf '%s\n' "$(pin "$1" 4)" "$MACOSX_DEPLOYMENT_TARGET" "${@:2}" | shasum -a 256 | cut -d' ' -f1
 }
 built() { [ "$(cat "$BUILD/.$1.done" 2>/dev/null)" = "$(stamp_of "$@")" ]; }

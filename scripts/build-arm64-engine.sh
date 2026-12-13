@@ -89,19 +89,26 @@ GECKO_SRC_SHA256=bf31b6619570ce289f07298bdd670081635cd12104010050f06c16e44ccd153
 MACOS_FLOOR=27.0
 
 # ── Arguments and paths ─────────────────────────────────────────────────
-SIGN=1 NOTARIZE=0 CLEAN=0
+SIGN=1 NOTARIZE=0 CLEAN=0 PACKAGED=0
 for arg in "$@"; do
   case $arg in
     --unsigned) SIGN=0 ;;
     --notarize) NOTARIZE=1 ;;
     --clean) CLEAN=1 ;;
-    *) echo "usage: $0 [--unsigned] [--notarize] [--clean]" >&2; exit 2 ;;
+    --from-source) PACKAGED=1 ;;
+    *) echo "usage: $0 [--unsigned] [--notarize] [--clean] [--from-source]" >&2; exit 2 ;;
   esac
 done
 [ "$SIGN" = 1 ] || [ "$NOTARIZE" = 0 ] || { echo "--notarize needs signing" >&2; exit 2; }
 
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 WORK=${ARM64_ENGINE_WORK:-$HOME/bridgeplay-arm64-engine}
+if [ "$PACKAGED" = 1 ]; then
+  [ -f "$REPO/wine-patches.txt" ] || { echo "Run --from-source from the extracted source archive" >&2; exit 1; }
+  mkdir -p "$WORK"
+  WORK=$(mktemp -d "$WORK/rebuild.XXXXXXXX")
+  echo "Rebuilding in $WORK"
+fi
 OUT=${ARM64_ENGINE_OUT:-$WORK/out}
 CACHE=${ARM64_ENGINE_CACHE:-}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
@@ -152,7 +159,16 @@ cached() {
 
 # fetch <name> <url> <sha256>: the verified download in DL.
 fetch() {
-  local name=$1 url=$2 want=$3 dest=$DL/$1 from
+  local name=$1 url=$2 want=$3 dest=$DL/$1 from group
+  if [ "$PACKAGED" = 1 ]; then
+    for group in libraries addons homebrew; do
+      from=$REPO/$group/$name
+      [ -f "$from" ] || continue
+      cp "$from" "$dest"
+      [ "$(sha256 "$dest")" = "$want" ] || die "$group/$name does not match its pin"
+      return 0
+    done
+  fi
   if [ -f "$dest" ] && [ "$(sha256 "$dest")" = "$want" ]; then return 0; fi
   from=$(cached "$name")
   if [ -n "$from" ] && [ "$(sha256 "$from")" = "$want" ]; then
@@ -169,6 +185,12 @@ fetch() {
 # copied from the cache when a clone there is at the commit, cloned otherwise.
 checkout() {
   local dir=$SRC/$1 repo=$2 commit=$3 c submodule_status
+  if [ "$PACKAGED" = 1 ]; then
+    c=$1
+    if [ "$c" = FEX ]; then c=fex; fi
+    cp -R "$REPO/$c" "$dir"
+    return
+  fi
   shift 3
   if [ ! -e "$dir/.git" ]; then
     for c in "$@"; do
@@ -222,7 +244,11 @@ DXMT=$BUILD/dxmt
 rm -rf "$DXMT" && mkdir -p "$DXMT"
 tar -xzf "$DL/$DXMT_TARBALL" -C "$DXMT" --strip-components 1
 # The release tarball carries no licence; this URL names the release commit.
-[ -s "$DL/dxmt-LICENSE" ] || curl -fsSL --retry 3 -o "$DL/dxmt-LICENSE" "$DXMT_LICENSE_URL"
+if [ "$PACKAGED" = 1 ]; then
+  cp "$REPO/dxmt/LICENSE" "$DL/dxmt-LICENSE"
+else
+  [ -s "$DL/dxmt-LICENSE" ] || curl -fsSL --retry 3 -o "$DL/dxmt-LICENSE" "$DXMT_LICENSE_URL"
+fi
 
 checkout wine "$WINE_REPO" "$WINE_COMMIT" wine src
 # Not built here (the release binaries above are), only packed into the source archive.
@@ -245,7 +271,7 @@ while IFS=$'\t' read -r _ _ p; do wine_patches+=("$p"); done < <(
 wine_configure_patches=""
 for p in "${wine_patches[@]}"; do
   step "applying ${p#"$REPO"/}"
-  git -C "$SRC/wine" apply --whitespace=nowarn "$p" || die "${p#"$REPO"/} does not apply to Wine"
+  GIT_CEILING_DIRECTORIES="$SRC" git -C "$SRC/wine" apply --whitespace=nowarn "$p" || die "${p#"$REPO"/} does not apply to Wine"
   # Configure only reruns when its arguments change; a patch to it is one of them.
   if grep -qE '^\+\+\+ b/(configure|configure\.ac|aclocal\.m4)$' "$p"; then
     wine_configure_patches="$wine_configure_patches $(sha256 "$p")"
@@ -353,7 +379,9 @@ media_args=()
 if [ -n "$MEDIA" ]; then
   step "building the media stack (scripts/build-arm64-media.sh)"
   mkdir -p "$MEDIA"
-  JOBS=$JOBS REPO=$REPO ARM64_ENGINE_CACHE=$CACHE bash "$MEDIA_SCRIPT" "$MEDIA" \
+  media_cache=$CACHE
+  if [ "$PACKAGED" = 1 ]; then media_cache=$REPO/media; fi
+  JOBS=$JOBS REPO=$REPO ARM64_ENGINE_CACHE=$media_cache bash "$MEDIA_SCRIPT" "$MEDIA" \
     || die "scripts/build-arm64-media.sh failed"
   for f in wine-configure.args root source SOURCES.txt; do
     [ -e "$MEDIA/$f" ] || die "scripts/build-arm64-media.sh left no $f in $MEDIA"
@@ -729,6 +757,10 @@ rm -rf "$SS" && mkdir -p "$SB/scripts" "$SB/winemac-patch" "$SB/homebrew" \
 # archive_tree <checkout> <commit> <dir in SB> [skip glob]: the commit and its submodules.
 archive_tree() {
   local dir=$1 commit=$2 dest=$3 skip=${4:-} sub sha
+  if [ "$PACKAGED" = 1 ]; then
+    cp -R "$REPO/$dest" "$SB/$dest"
+    return
+  fi
   git -C "$dir" archive --prefix="$dest/" "$commit" | tar -x -C "$SB"
   while read -r sub sha; do
     # shellcheck disable=SC2053 # skip is a glob
@@ -807,8 +839,11 @@ if [ -n "$MEDIA" ]; then
   { echo "  media/     The media stack, built by scripts/build-arm64-media.sh:"; cat "$MEDIA/SOURCES.txt"; echo; } >> "$SB/SOURCES.txt"
 fi
 cat >> "$SB/SOURCES.txt" <<EOF
-  scripts/   Run scripts/build-arm64-engine.sh from the extracted source directory.
-             It calls scripts/sign-arm64-loader.sh unless you pass --unsigned.
+  scripts/   Run scripts/build-arm64-engine.sh --from-source --unsigned from this directory.
+             It builds copies of wine/ and fex/ with local edits, then repacks the supplied
+             trees. Commit IDs identify their upstream bases. Edit Wine before patching.
+             DXMT, Mono and Gecko still use pinned release binaries. Those binaries and
+             llvm-mingw need a download or ARM64_ENGINE_CACHE. Homebrew kegs are required.
              The toolchain is llvm-mingw $LLVM_MINGW_VERSION
              ($LLVM_MINGW_URL, sha256 $LLVM_MINGW_SHA256). Its build recipe follows
              Mach9 (zlib): $MACH9_REPO at $MACH9_COMMIT.

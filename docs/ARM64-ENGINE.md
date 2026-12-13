@@ -79,6 +79,13 @@ root as `FreeEngineArm64` pins them.
 
 ## Build
 
+From the extracted source archive, run `scripts/build-arm64-engine.sh --from-source --unsigned`.
+Each run prints its fresh work directory. Edit `wine/` or `fex/` before running it. Patches
+apply to a copy. The build reads the packaged library, media and add-on source tarballs.
+It still uses Homebrew and pinned binaries for DXMT, Mono, Gecko and llvm-mingw. Cache those
+downloads in `ARM64_ENGINE_CACHE` or allow network access. Editing `dxmt/` alone does not
+recompile the DXMT release binaries.
+
 On an Apple Silicon Mac with Xcode 27, Homebrew `bison`, `cmake`, `ninja`, `freetype`, `xz`:
 
 ```sh
