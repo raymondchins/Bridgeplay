@@ -19,7 +19,7 @@ public enum InstallerLog {
             try? manager.moveItem(at: url, to: previous)
         }
         let stamp = ISO8601DateFormatter().string(from: Date())
-        guard let data = "\(stamp) \(redact(message))\n".data(using: .utf8) else { return }
+        let data = Data("\(stamp) \(redact(message))\n".utf8)
         if let handle = try? FileHandle(forWritingTo: url) {
             defer { try? handle.close() }
             _ = try? handle.seekToEnd()

@@ -141,7 +141,7 @@ struct InstallerView: View {
                 row(tr("Location"), value: model.destination.path, icon: "folder")
                 if let total = model.total {
                     SetupHairline()
-                    row(tr("Download"), value: bytes(total), icon: "network")
+                    row(tr("Download"), value: ByteCountFormatter.string(fromByteCount: total, countStyle: .file), icon: "network")
                 }
             }
             Text(model.components == nil
@@ -239,9 +239,5 @@ struct InstallerView: View {
             default: EmptyView()
             }
         }
-    }
-
-    private func bytes(_ value: Int64) -> String {
-        ByteCountFormatter.string(fromByteCount: value, countStyle: .file)
     }
 }

@@ -7,14 +7,12 @@ struct InstallerLaunch {
     @MainActor
     static func main() {
         if InstallerCleanup.runIfRequested() { return }
-        if let index = CommandLine.arguments.firstIndex(of: "--icon"),
-           CommandLine.arguments.indices.contains(index + 1) {
-            InstallerScreenshot.icon(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+        if let path = InstallerModel.argument(after: "--icon") {
+            InstallerScreenshot.icon(to: URL(fileURLWithPath: path))
             return
         }
-        if let index = CommandLine.arguments.firstIndex(of: "--screenshot"),
-           CommandLine.arguments.indices.contains(index + 1) {
-            InstallerScreenshot.render(to: URL(fileURLWithPath: CommandLine.arguments[index + 1]))
+        if let path = InstallerModel.argument(after: "--screenshot") {
+            InstallerScreenshot.render(to: URL(fileURLWithPath: path))
             return
         }
         BridgeplayInstallerApp.main()

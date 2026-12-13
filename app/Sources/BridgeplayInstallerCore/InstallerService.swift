@@ -206,9 +206,7 @@ public struct InstallerService: Sendable {
         if compareVersions(current, release.minimumOS) == .orderedAscending {
             throw InstallerError.unsupportedSystem(minimum: release.minimumOS)
         }
-        #if arch(arm64)
-        // Supported hardware for Bridgeplay.
-        #else
+        #if !arch(arm64)
         throw InstallerError.unsupportedSystem(minimum: "Apple silicon")
         #endif
     }
@@ -221,19 +219,13 @@ public struct InstallerService: Sendable {
         guard lstat(url.path, &status) == 0, (status.st_mode & S_IFMT) == S_IFDIR else {
             throw InstallerError.invalidInstallation("The app bundle is not a regular directory.")
         }
-        let infoURL = url.appending(path: "Contents/Info.plist")
-        let info: [String: Any]
+        let plist: Any
         do {
-            let data = try Data(contentsOf: infoURL)
-            guard let plist = try PropertyListSerialization.propertyList(from: data, format: nil) as? [String: Any] else {
-                throw InstallerError.invalidInstallation("Its Info.plist is malformed.")
-            }
-            info = plist
-        } catch let error as InstallerError {
-            throw error
+            plist = try PropertyListSerialization.propertyList(from: Data(contentsOf: url.appending(path: "Contents/Info.plist")), format: nil)
         } catch {
             throw InstallerError.invalidInstallation(error.localizedDescription)
         }
+        guard let info = plist as? [String: Any] else { throw InstallerError.invalidInstallation("Its Info.plist is malformed.") }
         guard let identifier = info["CFBundleIdentifier"] as? String,
               let version = info["CFBundleShortVersionString"] as? String,
               let buildText = info["CFBundleVersion"] as? String,

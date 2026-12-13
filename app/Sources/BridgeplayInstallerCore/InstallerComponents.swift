@@ -23,7 +23,7 @@ public struct InstallerComponents: Sendable, Equatable {
     var archiveURL = Self.archiveURL
 
     public init(signatureFile text: String) throws {
-        try self.init(signatureFile: text, verificationKey: Data(base64Encoded: InstallerRelease.encodedSigningKey)!)
+        try self.init(signatureFile: text, verificationKey: InstallerRelease.signingKey)
     }
 
     init(signatureFile text: String, verificationKey: Data) throws {
@@ -181,7 +181,7 @@ public struct InstallerComponents: Sendable, Equatable {
 
     /// GPTK ships unmodified: D3DMetal.framework and every other Mach-O file must carry Apple's
     /// own signature, the check scripts/package-installer.sh makes before packaging.
-    static func verifyAppleSigned(gptk: URL, check: (URL) -> Bool = { appleSigned($0) }) throws {
+    static func verifyAppleSigned(gptk: URL, check: (URL) -> Bool) throws {
         let fail = { (path: String) in InstallerError.componentsFailure("\(path) is not signed by Apple.") }
         let framework = gptk.appending(path: "external/D3DMetal.framework")
         guard check(framework) else { throw fail("D3DMetal.framework") }
