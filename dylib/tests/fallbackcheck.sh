@@ -225,6 +225,17 @@ new_game plain
 pe_fixture "$game/_CommonRedist/DirectX/dxsetup.exe" d3d12
 launch run "$work/legacycompat/iscriptevaluator.exe"
 is "a redistributable importing d3d12.dll decides nothing" "" "$(called "$cx")"
+new_game d3d12
+mkdir -p "$work/Support"
+mv "$game" "$work/Support/Game"
+game="$work/Support/Game"
+launch run "$work/helper.exe"
+is "a Support volume does not hide game imports" called "$(called "$cx")"
+new_game d3d11
+launch waitforexitandrun "$game/game.exe"
+pe_fixture "$game/game.exe" d3d12
+launch run "$work/helper.exe"
+is "a game update overrides the old ARM64 marker" called "$(called "$cx")"
 
 echo "== a launcher of a D3D12 game goes to WineCX"
 new_game plain
@@ -236,11 +247,16 @@ is "the decision is kept" d3d12 "$(cat "$compat/bridgeplay-arm64-fallback" 2>/de
 no_prefix "no ARM64 prefix"
 new_game d3d11
 pe_fixture "$game/game-dx12.exe" d3d12
+launch run "$work/helper.exe"
+is "a mixed install can set up on ARM64 before first launch" 0 "$rc"
 launch waitforexitandrun "$game/game.exe"
 is "a D3D11 exe beside a D3D12 one stays on ARM64" "" "$(called "$cx")"
 has "and goes on" "=== stayed on ARM64 ===" "$(log)"
 launch run "$work/helper.exe"
 is "its helper follows the D3D11 launch" 0 "$rc"
+launch waitforexitandrun "$game/game-dx12.exe"
+launch run "$work/helper.exe"
+is "a mixed install remembers an explicit D3D12 launch" called "$(called "$cx")"
 
 new_game plain
 mkdir -p "$support/gamefixes-default"

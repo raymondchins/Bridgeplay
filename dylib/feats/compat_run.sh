@@ -4614,17 +4614,27 @@ fallback_tool() {
 # prefix, so no ARM64 prefix is made for it: a conf's ENGINE=rosetta, kernel anti-cheat, and a
 # game that imports d3d12.dll, unless the launch options force a backend this engine has. The
 # WineCX run script gets the verb, the arguments and the environment this one started with.
-# Steam's helpers (run) have no game exe to read, so they follow the game's last launch.
-# Steam's install scripts (verb run) start before Steam names the game's exe, so one of the
-# game's own exes importing d3d12.dll decides for them: they then run where the game will,
-# and no prefix is rebuilt twice.
-install_dir_imports_d3d12() {
+# Steam starts helpers before naming the game exe. Recheck imports after updates and use
+# the last launch only to break ties between DX11 and DX12 editions. Prefer ARM64 initially.
+install_dir_imports_d3d12() (
   [ -d "${STEAM_COMPAT_INSTALL_PATH:-}" ] || return 1
-  find "$STEAM_COMPAT_INSTALL_PATH" -maxdepth 4 -type f -iname '*.exe' 2>/dev/null \
+  CDPATH='' cd "$STEAM_COMPAT_INSTALL_PATH" || return 1
+  find . -maxdepth 4 -type f -iname '*.exe' 2>/dev/null \
     | grep -Eiv '/(_?commonredist|redist|directx|dotnet|vcredist|installers?|support)/|unins|setup|crash' \
     | head -n 16 \
-    | { while IFS= read -r fb_pe; do ! pe_imports_d3d12 "$fb_pe" || exit 0; done; exit 1; }
-}
+    | {
+      fb_dx12=0
+      while IFS= read -r fb_pe; do
+        if pe_imports_d3d12 "$fb_pe"; then
+          [ "$verb" = run ] && [ "$fb_last" != d3d12 ] || exit 0
+          fb_dx12=1
+        elif [ "$verb" = run ] && [ "$fb_last" != d3d12 ] && pe_imports_d3d12 "$fb_pe" d3d11.dll; then
+          exit 1
+        fi
+      done
+      [ "$fb_dx12" = 1 ]
+    }
+)
 
 arm64_fallback() {
   [ "$np_arm64_engine" = 1 ] && [ -n "$STEAM_COMPAT_DATA_PATH" ] || return 0
@@ -4655,9 +4665,9 @@ arm64_fallback() {
     elif ! pe_imports_d3d12 "${fb_exe:-$1}" d3d11.dll && install_dir_imports_d3d12; then
       fb_code=d3d12 fb_why="the game starts through a launcher, and an exe of the game imports d3d12.dll"
     fi
-  elif [ "$fb_last" = d3d12 ]; then
+  elif [ "$fb_last" = d3d12 ] && [ ! -d "${STEAM_COMPAT_INSTALL_PATH:-}" ]; then
     fb_code=d3d12 fb_why="the game's last launch imports d3d12.dll and this engine has no Direct3D 12"
-  elif [ "$fb_last" != arm64 ] && install_dir_imports_d3d12; then
+  elif install_dir_imports_d3d12; then
     fb_code=d3d12 fb_why="an exe of the game imports d3d12.dll and this engine has no Direct3D 12"
   fi
   if [ "$verb" = waitforexitandrun ]; then
