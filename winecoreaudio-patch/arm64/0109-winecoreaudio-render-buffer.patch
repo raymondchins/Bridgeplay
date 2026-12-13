@@ -4,8 +4,9 @@ What: output streams ask CoreAudio for a device buffer of half Wine's 10 ms peri
 creation and when 0108 moves a stream to another device, bounded by the device's range.
 unix_get_endpoint_ids returns S_FALSE when a device could not be read, so mmdevapi (0110)
 keeps its cached endpoints instead of dropping them. If neither output starts during a
-move, invalidate the stream and reject creation if the move happened during setup. A rejected buffer request leaves
-the old output running. Streams following the default apply volume in the render callback
+move, invalidate the stream and reject creation if the move happened during setup.
+If the destination rejects the buffer request, continue with its current size.
+Streams following the default apply volume in the render callback
 so switching devices preserves gain without writing hardware volume. Capture is unchanged.
 Why: with a device buffer as long as the period, a render callback regularly asks for more
 frames than the client has written and ca_render_cb pads with silence, heard as crackling.
@@ -15,7 +16,7 @@ with the NotProton comment prefix changed to Bridgeplay's.
 Against: athei/wine af7a71d (Wine 12.0-rc1), after ntdll-patch/arm64/steamclient.patch, 0108. Licence: LGPL-2.1-or-later (Wine's).
 
 diff --git a/dlls/winecoreaudio.drv/coreaudio.c b/dlls/winecoreaudio.drv/coreaudio.c
-index fbc551b..24dac88 100644
+index fbc551b..3e39c9e 100644
 --- a/dlls/winecoreaudio.drv/coreaudio.c
 +++ b/dlls/winecoreaudio.drv/coreaudio.c
 @@ -109,6 +109,9 @@ struct coreaudio_stream
@@ -211,9 +212,8 @@ index fbc551b..24dac88 100644
 
      if(SUCCEEDED(get_device_period_frame_range(dev_id, eRender, &min_frames, &max_frames)))
          period_frames = max(min_frames, min(period_frames, max_frames));
--    set_device_period_frame_size(dev_id, eRender, period_frames);
 +    TRACE("requesting %u hardware frames for a %u-frame Wine period\n", period_frames, stream->period_frames);
-+    if(FAILED(set_device_period_frame_size(dev_id, eRender, period_frames))) return;
+     set_device_period_frame_size(dev_id, eRender, period_frames);
 
      if(!(unit = get_audiounit(eRender, dev_id))) return;
      if(FAILED(ca_setup_audiounit(dev_id, eRender, stream->share, unit, stream->fmt,

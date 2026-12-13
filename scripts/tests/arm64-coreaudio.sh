@@ -1,7 +1,14 @@
 #!/bin/sh
 # sh scripts/tests/arm64-coreaudio.sh PATCHED_WINE_SOURCE CONFIGURED_WINE_BUILD
 set -eu
+skip() { echo "arm64-coreaudio: skipped ($1)"; exit 0; }
+[ "$#" -eq 2 ] || skip "need patched Wine source and configured build"
+[ "$(uname -s)" = Darwin ] || skip "requires macOS"
+command -v clang >/dev/null || skip "missing clang"
 src=$1/dlls/winecoreaudio.drv/coreaudio.c
+for file in "$src" "$1/include/windef.h" "$2/include/config.h" "$2/include/mmdeviceapi.h" "$2/include/audioclient.h"; do
+    [ -f "$file" ] || skip "missing $file"
+done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 {
@@ -9,12 +16,19 @@ trap 'rm -rf "$tmp"' EXIT
     cat <<'EOF'
 #include <assert.h>
 #define capture_resample(s) abort()
-static int reads, switch_after, starts, failures, buffers, disposed, stops, reject;
+static int reads, switch_after, starts, failures, buffers, disposed, stops, reject, requests;
 #define get_default_render_device() (++reads > switch_after ? 2 : 1)
 #define dev_id_from_device(...) 1
 #define device_has_channels(...) TRUE
 #define get_device_period_frame_range(d,f,l,h) (*(l)=64, *(h)=512, S_OK)
-#define set_device_period_frame_size(d,f,n) (assert((n)==240), (d)==2 && reject ? E_FAIL : S_OK)
+static HRESULT request_frames(AudioDeviceID device, unsigned int frames)
+{
+    assert(frames==240);
+    if(device==1) return S_OK;
+    ++requests;
+    return reject ? E_FAIL : S_OK;
+}
+#define set_device_period_frame_size(d,f,n) request_frames(d,n)
 #define AudioObjectSetPropertyData(...) (abort(), noErr)
 #define get_audiounit(f,d) ((AudioUnit)(uintptr_t)(d))
 #define ca_setup_audiounit(d,f,s,u,fmt,desc,m,c) (*(m)=(AudioUnit)(uintptr_t)((d)+2), *(desc)=(AudioStreamBasicDescription){0}, S_OK)
@@ -39,7 +53,7 @@ EOF
             /^static UINT32 get_current_padding_nolock(/,/^static void unix_timer_loop(/{ /^static void unix_timer_loop(/!p; }
             /^static NTSTATUS unix_set_volumes(/,/^}/p' "$src"
     cat <<'EOF'
-int main(void)
+static void test_moves(void)
 {
     WAVEFORMATEX fmt = {.wFormatTag=WAVE_FORMAT_PCM, .wBitsPerSample=16, .nSamplesPerSec=48000, .nChannels=2, .nBlockAlign=4};
     default_follow_queue = dispatch_get_main_queue();
@@ -49,7 +63,7 @@ int main(void)
             UINT32 channels = 0, padding;
             struct create_stream_params create = {.flow=eRender, .share=AUDCLNT_SHAREMODE_SHARED,
                 .duration=200000, .period=100000, .fmt=&fmt, .stream=&handle, .channel_count=&channels};
-            reads = starts = disposed = 0;
+            reads = starts = disposed = requests = 0;
             unix_create_stream(&create);
             if(switch_after==1 && failures==2){
                 assert(create.result==AUDCLNT_E_DEVICE_INVALIDATED && !handle && !channels);
@@ -65,12 +79,9 @@ int main(void)
                     unix_set_volumes(&set);
                     volumes[1] = session[0] = 1;
                     stream->playing = TRUE;
-                    reject = 1;
                     stops = 0;
                     default_render_device_changed();
-                    assert(stream->dev_id==1 && stream->playing && !stops && starts==1 && !disposed);
-                    reject = 0;
-                    default_render_device_changed();
+                    assert(stops==(failures ? 2 : 1) && stream->playing==(failures<2));
                     if(failures<2){
                         struct { UInt32 count; AudioBuffer buffers[2]; } data = {.count=2};
                         float left, right;
@@ -114,9 +125,13 @@ int main(void)
                 }
                 unix_release_stream(&release);
             }
-            assert(starts==(failures ? 3 : 2) && disposed==30 && !buffers && list_empty(&default_follow_streams));
+            assert(requests==1 && starts==(failures ? 3 : 2) && disposed==30 && !buffers && list_empty(&default_follow_streams));
         }
     }
+}
+int main(void)
+{
+    for(reject=0; reject<=1; ++reject) test_moves();
 }
 EOF
 } > "$tmp/test.c"
