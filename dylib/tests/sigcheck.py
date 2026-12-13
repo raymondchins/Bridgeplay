@@ -37,7 +37,7 @@ for db in dbs:
         print("%s: unused %s" % (rel, name))
         status = 1
 
-    if not missing and have == set(wanted):
+    if have == set(wanted):
         print("%s: %d signatures, all referenced" % (rel, len(have)))
 
 sys.exit(status)

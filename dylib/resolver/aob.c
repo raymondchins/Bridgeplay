@@ -1,5 +1,5 @@
-// Pattern scanner for the offline checkers. Anchorcheck uses this to cross-check what
-// the anchors resolved to.
+// Pattern scanner. The resolver finds byte-pattern signatures with it, and falls back to it
+// when an anchor does not resolve; anchorcheck cross-checks the anchors with it.
 
 #include "aob.h"
 #include "../util/log.h"

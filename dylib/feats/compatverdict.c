@@ -117,7 +117,7 @@ static void put(out_t *o, const char *s, size_t n) {
 
 static void puts_(out_t *o, const char *s) { put(o, s, strlen(s)); }
 
-char *np_compatverdict_from(const char *text, size_t len) {
+static char *np_compatverdict_from(const char *text, size_t len) {
     const char *end = text + len, *nl = memchr(text, '\n', len);
     size_t head_len = nl ? (size_t)(nl - text) : len;
     field_t h[3];

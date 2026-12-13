@@ -8,6 +8,7 @@
 #include "../util/file.h"
 
 #include <dirent.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1560,19 +1561,24 @@ static void fx_read(const char *path, fx_set_t *set, int native) {
     fclose(f);
 }
 
-static int fx_json_set(char *buf, size_t cap, size_t *len, const fx_set_t *set) {
-    int n = snprintf(buf + *len, cap - *len, "{");
-    if (n < 0 || (size_t)n >= cap - *len) return 0;
-    *len += (size_t)n;
-    for (size_t i = 0; i < set->n; i++) {
-        n = snprintf(buf + *len, cap - *len, "%s\"%s\":\"%s\"", i ? "," : "", set->p[i].key, set->p[i].val);
-        if (n < 0 || (size_t)n >= cap - *len) return 0;
-        *len += (size_t)n;
-    }
-    n = snprintf(buf + *len, cap - *len, "}");
+// Appends to buf at *len; 0 when it does not fit.
+__attribute__((format(printf, 4, 5)))
+static int fx_cat(char *buf, size_t cap, size_t *len, const char *fmt, ...) {
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(buf + *len, cap - *len, fmt, ap);
+    va_end(ap);
     if (n < 0 || (size_t)n >= cap - *len) return 0;
     *len += (size_t)n;
     return 1;
+}
+
+static int fx_json_set(char *buf, size_t cap, size_t *len, const fx_set_t *set) {
+    if (!fx_cat(buf, cap, len, "{")) return 0;
+    for (size_t i = 0; i < set->n; i++) {
+        if (!fx_cat(buf, cap, len, "%s\"%s\":\"%s\"", i ? "," : "", set->p[i].key, set->p[i].val)) return 0;
+    }
+    return fx_cat(buf, cap, len, "}");
 }
 
 // A JSON string, for values that can hold any character (the home directory).
@@ -1608,9 +1614,7 @@ static int fx_appid(const char *name, char *out, size_t cap) {
 static int fx_json_apps(char *buf, size_t cap, size_t *len, const char *root,
                         const char *const *dirs, int ndirs, int native) {
     char path[768];
-    int n = snprintf(buf + *len, cap - *len, "{");
-    if (n < 0 || (size_t)n >= cap - *len) return 0;
-    *len += (size_t)n;
+    if (!fx_cat(buf, cap, len, "{")) return 0;
     char seen[64][16];
     size_t nseen = 0;
     for (int d = 0; d < ndirs; d++) {
@@ -1635,16 +1639,11 @@ static int fx_json_apps(char *buf, size_t cap, size_t *len, const char *root,
             fx_read(path, &app, native);
         }
         if (!app.n) continue;
-        n = snprintf(buf + *len, cap - *len, "%s\"%s\":", first ? "" : ",", seen[i]);
-        if (n < 0 || (size_t)n >= cap - *len) return 0;
-        *len += (size_t)n;
+        if (!fx_cat(buf, cap, len, "%s\"%s\":", first ? "" : ",", seen[i])) return 0;
         first = 0;
         if (!fx_json_set(buf, cap, len, &app)) return 0;
     }
-    n = snprintf(buf + *len, cap - *len, "}");
-    if (n < 0 || (size_t)n >= cap - *len) return 0;
-    *len += (size_t)n;
-    return 1;
+    return fx_cat(buf, cap, len, "}");
 }
 
 static int fx_build(char *buf, size_t cap) {
@@ -1656,9 +1655,7 @@ static int fx_build(char *buf, size_t cap) {
     // Steam's chunks end in "//# sourceMappingURL=..." with no newline after it, so the
     // assignment starts a line of its own or the browser reads it as part of that comment.
     size_t len = 0;
-    int n = snprintf(buf, cap, "\n;globalThis.MSCXFx={\"g\":");
-    if (n < 0 || (size_t)n >= cap) return 0;
-    len = (size_t)n;
+    if (!fx_cat(buf, cap, &len, "\n;globalThis.MSCXFx={\"g\":")) return 0;
 
     // Every game: Bridgeplay's shipped defaults, then the user's Game Defaults over them.
     fx_set_t global = {0};
@@ -1669,9 +1666,7 @@ static int fx_build(char *buf, size_t cap) {
     if (!fx_json_set(buf, cap, &len, &global)) return 0;
 
     // Per-app: the shipped file first, the user's second, as the run script reads them.
-    n = snprintf(buf + len, cap - len, ",\"a\":");
-    if (n < 0 || (size_t)n >= cap - len) return 0;
-    len += (size_t)n;
+    if (!fx_cat(buf, cap, &len, ",\"a\":")) return 0;
     const char *dirs[2] = { "gamefixes-default", "gamefixes" };
     if (!fx_json_apps(buf, cap, &len, root, dirs, 2, 0)) return 0;
 
@@ -1679,9 +1674,7 @@ static int fx_build(char *buf, size_t cap) {
     // arch, description, tab separated), and so does a CrossOver build whose runner has the
     // .notproton-msync marker the app writes, which the run script reads from the same
     // place. "" stands for the default tool.
-    n = snprintf(buf + len, cap - len, ",\"e\":{");
-    if (n < 0 || (size_t)n >= cap - len) return 0;
-    len += (size_t)n;
+    if (!fx_cat(buf, cap, &len, ",\"e\":{")) return 0;
     snprintf(path, sizeof(path), "%s/tools", root);
     FILE *tools = fopen(path, "r");
     int first = 1;
@@ -1705,15 +1698,11 @@ static int fx_build(char *buf, size_t cap) {
                 *build_end = '\t';
             }
             int fallback = g_fallback_tool[0] && strcmp(line, g_fallback_tool) == 0;
-            n = snprintf(buf + len, cap - len, "%s\"%s\":{\"WINEMSYNC\":\"%s\"}",
-                         first ? "" : ",", line, ms);
-            if (n < 0 || (size_t)n >= cap - len) { fclose(tools); return 0; }
-            len += (size_t)n;
+            if (!fx_cat(buf, cap, &len, "%s\"%s\":{\"WINEMSYNC\":\"%s\"}",
+                        first ? "" : ",", line, ms)) { fclose(tools); return 0; }
             first = 0;
             if (fallback) {
-                n = snprintf(buf + len, cap - len, ",\"\":{\"WINEMSYNC\":\"%s\"}", ms);
-                if (n < 0 || (size_t)n >= cap - len) { fclose(tools); return 0; }
-                len += (size_t)n;
+                if (!fx_cat(buf, cap, &len, ",\"\":{\"WINEMSYNC\":\"%s\"}", ms)) { fclose(tools); return 0; }
             }
         }
         fclose(tools);
@@ -1721,32 +1710,22 @@ static int fx_build(char *buf, size_t cap) {
 
     // The run script reads controllers directly unless the launch options say otherwise, and
     // overlay-shim keeps the UI sharp and falls back on fast motion unless told not to.
-    n = snprintf(buf + len, cap - len, "},\"d\":{\"BRIDGEPLAY_RAW_CONTROLLERS\":\"1\","
-                 "\"BRIDGEPLAY_FRAMEGEN_UI\":\"1\",\"BRIDGEPLAY_FRAMEGEN_FALLBACK\":\"1\"}");
-    if (n < 0 || (size_t)n >= cap - len) return 0;
-    len += (size_t)n;
+    if (!fx_cat(buf, cap, &len, "},\"d\":{\"BRIDGEPLAY_RAW_CONTROLLERS\":\"1\","
+                "\"BRIDGEPLAY_FRAMEGEN_UI\":\"1\",\"BRIDGEPLAY_FRAMEGEN_FALLBACK\":\"1\"}")) return 0;
 
     // Native games: np-native's own confs, and the home its launcher path is written under.
-    n = snprintf(buf + len, cap - len, ",\"ng\":");
-    if (n < 0 || (size_t)n >= cap - len) return 0;
-    len += (size_t)n;
+    if (!fx_cat(buf, cap, &len, ",\"ng\":")) return 0;
     fx_set_t native = {0};
     snprintf(path, sizeof(path), "%s/gamefixes/native-default.conf", root);
     fx_read(path, &native, 1);
     if (!fx_json_set(buf, cap, &len, &native)) return 0;
-    n = snprintf(buf + len, cap - len, ",\"na\":");
-    if (n < 0 || (size_t)n >= cap - len) return 0;
-    len += (size_t)n;
+    if (!fx_cat(buf, cap, &len, ",\"na\":")) return 0;
     const char *ndirs[1] = { "gamefixes/native" };
     if (!fx_json_apps(buf, cap, &len, root, ndirs, 1, 1)) return 0;
-    n = snprintf(buf + len, cap - len, ",\"h\":");
-    if (n < 0 || (size_t)n >= cap - len) return 0;
-    len += (size_t)n;
+    if (!fx_cat(buf, cap, &len, ",\"h\":")) return 0;
     if (!fx_json_str(buf, cap, &len, home)) return 0;
     // The frame rate limit slider's top: the fastest display's refresh rate now.
-    n = snprintf(buf + len, cap - len, ",\"fm\":%d};", np_display_max_hz());
-    if (n < 0 || (size_t)n >= cap - len) return 0;
-    return 1;
+    return fx_cat(buf, cap, &len, ",\"fm\":%d};", np_display_max_hz());
 }
 
 static _Thread_local size_t g_last_gates_live, g_last_gates_total;

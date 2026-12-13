@@ -819,14 +819,14 @@ static void rebuild_route_cases(void) {
         if (i == 1) stub_rebuilding = 1;
         if (i == 2) stub_state.running = 1;
         if (i == 3) stub_state.app[0] = '\0';
-        int rc = rebuild_prefix(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
+        int rc = start_rebuild(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
         check(rc == RESULT_OK && strcmp(answer(), refusals[i].want) == 0, refusals[i].why);
         check(spawned_count == 0, "a refused rebuild starts nothing");
         check(!exists("notproton-rebuild"), "a refused rebuild writes no progress");
     }
 
     ready_to_rebuild();
-    int rc = backup_and_rebuild_prefix(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
+    int rc = start_rebuild(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
     check(rc == RESULT_OK && strcmp(answer(), "{\"started\":true}") == 0, "a rebuild starts");
     char log[PATH_MAX];
     snprintf(log, sizeof log, "%s/bridgeplay-run.log", scratch);
@@ -844,7 +844,7 @@ static void rebuild_route_cases(void) {
     snprintf(lock_path, sizeof lock_path, "%s/.notproton-rebuild.lock", scratch);
     put("keep", "untouched");
     symlink(victim, status_path);
-    rebuild_prefix(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
+    start_rebuild(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
     struct stat info;
     check(spawned_count == 0 && stat(victim, &info) == 0 && info.st_size == 9,
           "a symlinked status neither truncates its target nor starts a rebuild");
@@ -852,24 +852,24 @@ static void rebuild_route_cases(void) {
     int claim = open(lock_path, O_RDWR);
     if (claim < 0 || flock(claim, LOCK_EX | LOCK_NB) != 0) abort();
     put("notproton-rebuild", "copy\n4242\n");
-    rebuild_prefix(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
+    start_rebuild(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
     check(spawned_count == 0 && strcmp(answer(), "{\"error\":\"busy\"}") == 0,
           "the actual rebuild lock refuses a launch even when the state snapshot is stale");
     close(claim);
 
     ready_to_rebuild();
-    rebuild_prefix(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
+    start_rebuild(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
     check(spawned_count == 10 && strcmp(spawned[9], "keep-backup") == 0,
           "a plain rebuild from a page still keeps the original");
 
     ready_to_rebuild();
     spawn_result = 1;
-    rebuild_prefix(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
+    start_rebuild(build_request(REQ_HAS_APPID, 480), (uintptr_t)response_buf);
     check(strcmp(answer(), "{\"error\":\"spawn\"}") == 0, "a rebuild that cannot start says so");
     check(!exists("notproton-rebuild"), "a rebuild that cannot start leaves no progress behind");
 
     ready_to_rebuild();
-    rc = rebuild_prefix(build_request(0, 0), (uintptr_t)response_buf);
+    rc = start_rebuild(build_request(0, 0), (uintptr_t)response_buf);
     check(rc == RESULT_FAIL && spawned_count == 0, "a request with no appid starts nothing");
 
     ready_to_rebuild();

@@ -188,19 +188,13 @@ static void *render(void *bytes, size_t len, int side) {
 static void *np_icon_render(const char *const *path_slot, int side) {
     const char *path = path_slot ? *path_slot : NULL;
 
-    if (side <= 0 || side > NP_ICON_MAX_SIDE || !path || !runtime_ready())
-        return g_render_orig ? g_render_orig(path_slot, side) : NULL;
-
-    size_t len   = 0;
-    void  *bytes = ico_copy_for_path(path, &len);
-    if (!bytes)
-        return g_render_orig ? g_render_orig(path_slot, side) : NULL;
-
-    void *rep = render(bytes, len, side);
-    if (!rep)
-        return g_render_orig ? g_render_orig(path_slot, side) : NULL;
-
-    return rep;
+    if (side > 0 && side <= NP_ICON_MAX_SIDE && path && runtime_ready()) {
+        size_t len   = 0;
+        void  *bytes = ico_copy_for_path(path, &len);
+        void  *rep   = bytes ? render(bytes, len, side) : NULL;
+        if (rep) return rep;
+    }
+    return g_render_orig ? g_render_orig(path_slot, side) : NULL;
 }
 
 static np_patch_entry_t g_hooks[] = {
