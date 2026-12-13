@@ -43,6 +43,49 @@ struct EngineSwitchTests {
         return url
     }
 
+    @Test("Game mappings allow fields before name and respect queued overrides")
+    func reorderedMapping() {
+        let config = """
+        "CompatToolMapping"
+        {
+            "0"
+            {
+                "name" "old"
+            }
+            "374320"
+            {
+                "config" ""
+                "priority" "250"
+                "name" "old"
+            }
+        }
+        "123"
+        {
+            "name" "old"
+        }
+        """
+        #expect(EngineSwitch.games(using: ["old"], config: config, pending: [:]) == ["374320"])
+        #expect(EngineSwitch.games(using: ["old"], config: config, pending: ["374320": nil, "42": "old"]) == ["42"])
+    }
+
+    @Test("Failure to remove a settled queue reaches the caller")
+    func queueRemovalFailure() throws {
+        let directory = try makeDirectory()
+        let manager = FileManager.default
+        defer {
+            try? manager.setAttributes([.posixPermissions: 0o700], ofItemAtPath: directory.path)
+            try? manager.removeItem(at: directory)
+        }
+        let config = directory.appending(path: "config.vdf")
+        let queue = directory.appending(path: "queue.json")
+        try Self.config.write(to: config, atomically: true, encoding: .utf8)
+        try EngineSwitch.enqueue(nil, for: "374320", queue: queue)
+        try manager.setAttributes([.posixPermissions: 0o500], ofItemAtPath: directory.path)
+        #expect(throws: CocoaError.self) {
+            try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false })
+        }
+    }
+
     @Test("The maintainers' list gives the API, anti-cheat and the ARM64 gain")
     func parsesFacts() {
         let data = Data("""

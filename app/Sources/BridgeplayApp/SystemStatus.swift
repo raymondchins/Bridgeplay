@@ -386,38 +386,59 @@ final class SystemStatus {
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             try await requireUnblockedContent()
-            let (changed, follow) = try await Task.detached(priority: .userInitiated) {
-                () throws -> (Bool, SteamDefaultTool.FollowResult?) in
+            let changed = try await Task.detached(priority: .userInitiated) {
+                if let release = FreeEngineArm64.release(build: build) {
+                    return try Self.withUnusedArm64Engine(release) {
+                        let changed = try RunnerInstaller.removeClone(forBuild: build)
+                        let bundle = FreeEngineArm64.bundle(for: release)
+                        if FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) {
+                            try FileManager.default.removeItem(at: bundle)
+                        }
+                        return changed
+                    }
+                }
                 if let release = FreeEngineWinecx.release(build: build),
                    FileManager.default.fileExists(atPath: SteamDefaultTool.config.path),
                    let current = SteamDefaultTool.current(in: try String(contentsOf: SteamDefaultTool.config, encoding: .utf8)),
                    release.runner.tools.contains(where: { $0.name == current.name }) {
                     throw StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
                 }
-                let changed = try RunnerInstaller.removeClone(forBuild: build)
-                guard FreeEngineArm64.release(build: build) != nil else { return (changed, nil) }
-                try Self.removeArm64Engine(build)
-                // A default left on it goes back to WineCX now, or once Steam quits.
-                return (changed, Self.followDefaultTool())
+                return try RunnerInstaller.removeClone(forBuild: build)
             }.value
-            if let follow { defaultToolRetryPending = follow.needsRetry }
             let removed = String(localized: "Removed build \(SupportedRunners.displayVersion(forID: build)).")
             return changed && SteamBundle.isRunning ? "\(removed) \(Self.toolsRestartHint)" : removed
         }
     }
 
-    // Bridgeplay ARM64 has no CrossOver to come back from: its engine goes with its runner, and
-    // games set to its tool go back to Steam's default (queued while Steam runs).
-    nonisolated static func removeArm64Engine(_ build: String) throws {
-        guard let release = FreeEngineArm64.release(build: build) else { return }
-        let bundle = FreeEngineArm64.bundle(for: release)
-        if FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) {
-            try FileManager.default.removeItem(at: bundle)
-        }
-        let config = try? String(contentsOf: SteamDefaultTool.config, encoding: .utf8)
-        let tools = Set(release.runner.tools.map(\.name))
-        for appID in EngineSwitch.games(using: tools, config: config, pending: EngineSwitch.queued()) {
-            try EngineSwitch.choose(nil, for: appID)
+    // Choices can be queued even while the caller holds the installation lock.
+    nonisolated static func withUnusedArm64Engine(
+        _ release: Arm64Release, config: URL = SteamDefaultTool.config, queue: URL = EngineSwitch.queueFile,
+        remove: () throws -> Bool
+    ) throws -> Bool {
+        try EngineSwitch.withQueueLock(queue) {
+            let text = try String(contentsOf: config, encoding: .utf8)
+            let tools = Set(release.runner.tools.map(\.name))
+            let inUse = StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
+            // An unrecognized default layout cannot prove the engine is unused.
+            if let current = SteamDefaultTool.current(in: text) {
+                guard !tools.contains(current.name) else { throw inUse }
+            } else if tools.contains(where: { text.contains("\"\($0)\"") }) {
+                throw inUse
+            }
+            // A queued switch away does not release a mapping still active in Steam.
+            guard SteamDefaultTool.updated(text, tool: "") != nil,
+                  EngineSwitch.games(using: tools, config: text, pending: [:]).isEmpty else { throw inUse }
+
+            // The display reader treats an unreadable queue as empty. Only a missing file is safe here.
+            do {
+                let data = try Data(contentsOf: queue)
+                guard let choices = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw inUse }
+                for choice in choices.values {
+                    let tool = (choice as? [String: Any])?["tool"] ?? choice
+                    guard tool is NSNull || (tool as? String).map({ !tools.contains($0) }) == true else { throw inUse }
+                }
+            } catch CocoaError.fileReadNoSuchFile {}
+            return try remove()
         }
     }
 

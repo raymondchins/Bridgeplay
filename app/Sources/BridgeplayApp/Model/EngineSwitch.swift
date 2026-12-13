@@ -171,7 +171,8 @@ enum EngineSwitch {
 
     private static func save(_ pending: [String: Pending], to file: URL) throws {
         if pending.isEmpty {
-            try? FileManager.default.removeItem(at: file)
+            do { try FileManager.default.removeItem(at: file) }
+            catch let error as CocoaError where error.code == .fileNoSuchFile { return }
             return
         }
         let object = pending.mapValues { choice in
@@ -312,10 +313,23 @@ enum EngineSwitch {
     static func games(using tools: Set<String>, config: String?, pending: [String: String?]) -> [String] {
         var ids = Set(pending.compactMap { $0.value.map { tools.contains($0) } == true ? $0.key : nil })
         let lines = (config ?? "").components(separatedBy: "\n")
-        for (index, line) in lines.enumerated() {
-            guard let (key, value, _) = BrandMigration.keyValue(line), key.lowercased() == "name", tools.contains(value),
-                  index >= 2, let appID = BrandMigration.quotedKey(lines[index - 2]), appID != "0",
-                  appID.allSatisfy(\.isNumber), pending[appID] == nil else { continue }
+        guard let header = lines.firstIndex(where: { BrandMigration.quotedKey($0)?.lowercased() == "compattoolmapping" }),
+              header + 1 < lines.count, lines[header + 1].trimmingCharacters(in: .whitespaces) == "{"
+        else { return ids.sorted() }
+        var depth = 1
+        var game: String?
+        for line in lines[(header + 2)...] {
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            if trimmed == "{" { depth += 1; continue }
+            if trimmed == "}" {
+                depth -= 1
+                if depth == 0 { break }
+                continue
+            }
+            if depth == 1 { game = BrandMigration.quotedKey(line) }
+            guard depth == 2, let appID = game, appID != "0", UInt32(appID) != nil, pending[appID] == nil,
+                  let (key, value, _) = BrandMigration.keyValue(line), key.lowercased() == "name", tools.contains(value)
+            else { continue }
             ids.insert(appID)
         }
         return ids.sorted()

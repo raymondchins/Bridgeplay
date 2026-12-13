@@ -31,6 +31,7 @@ final class EngineSwitcher {
     private(set) var waitsForSteam = false
     private(set) var failure: String?
     private(set) var isQuitting = false
+    private(set) var quitBlocked = false
 
     func refresh() async {
         let (config, pending, facts, platforms) = await Task.detached(priority: .utility) {
@@ -42,6 +43,7 @@ final class EngineSwitcher {
         self.facts = facts
         self.platforms = platforms
         waitsForSteam = EngineSwitch.waits(pending)
+        if !waitsForSteam { quitBlocked = false }
         memory = EngineNudge.memory()
     }
 
@@ -93,14 +95,6 @@ final class EngineSwitcher {
             return
         }
         let previous = currentTool(request.appID)
-        var memory = EngineNudge.memory()
-        if request.tool.map(EngineSwitch.isArm64) == true {
-            memory.confirmed.insert(request.appID)
-            memory.answered.insert(request.appID)
-            if let previous, !EngineSwitch.isArm64(previous) { memory.switched[request.appID] = previous }
-        } else {
-            memory.switched[request.appID] = nil
-        }
         // Queued first, so a choice made while setup holds the lock is written on the next check.
         // The queue has its own lock, so neither this nor a check writing it elsewhere loses a choice.
         let error = await Task.detached(priority: .userInitiated) { () -> String? in
@@ -115,9 +109,25 @@ final class EngineSwitcher {
             }
         }.value
         AppLog.note("game tools: \(request.appID) -> \(request.tool ?? "default")\(error.map { ", failed: \($0)" } ?? "")")
-        if error == nil { EngineNudge.save(memory) }
+        if error == nil {
+            Self.recordSwitch(request, previous: previous)
+            memory = EngineNudge.memory()
+        }
         failure = error
         await refresh()
+    }
+
+    // Merge after the await so another game's answer or switch survives.
+    static func recordSwitch(_ request: Request, previous: String?, defaults: UserDefaults = .standard) {
+        var memory = EngineNudge.memory(defaults)
+        if request.tool.map(EngineSwitch.isArm64) == true {
+            memory.confirmed.insert(request.appID)
+            memory.answered.insert(request.appID)
+            if let previous, !EngineSwitch.isArm64(previous) { memory.switched[request.appID] = previous }
+        } else {
+            memory.switched[request.appID] = nil
+        }
+        EngineNudge.save(memory, defaults)
     }
 
     func notNow(_ appID: String) {
@@ -134,17 +144,20 @@ final class EngineSwitcher {
     }
 
     func quitSteamNow() async {
+        guard !isQuitting else { return }
         isQuitting = true
         failure = nil
-        let error = await Task.detached(priority: .userInitiated) { () -> String? in
+        let (blocked, error) = await Task.detached(priority: .userInitiated) { () -> (Bool, String?) in
+            guard RunnerInstaller.activity() == nil, !WineServer.isRunning() else { return (true, nil) }
             do {
                 _ = try SteamBundle.stopClient(step: SteamDefaultTool.step)
                 EngineSwitch.applyQueueIfSteamClosed()
-                return nil
+                return (false, nil)
             } catch {
-                return error.localizedDescription
+                return (false, error.localizedDescription)
             }
         }.value
+        quitBlocked = blocked
         failure = error
         isQuitting = false
         await refresh()
@@ -179,12 +192,27 @@ struct DefaultEngineDialog: ViewModifier {
     @Environment(SystemStatus.self) private var status
     @Bindable var switcher = EngineSwitcher.shared
 
+    private var introducesArm64: Bool {
+        switcher.confirmingDefault == .arm64 && Arm64Intro.shouldShow(
+            supported: status.canOfferArm64, hasRunner: status.defaultWinecx != nil,
+            defaultTool: switcher.defaultTool, shownBuild: UserDefaults.standard.string(forKey: Arm64Intro.shownKey))
+    }
+
     func body(content: Content) -> some View {
-        content.confirmationDialog(
+        content.sheet(isPresented: Binding(
+            get: { introducesArm64 },
+            set: { if !$0 { switcher.confirmingDefault = nil } }
+        )) {
+            Arm64IntroSheet {
+                switcher.confirmingDefault = nil
+                Task { await switcher.setDefault(.arm64, status: status) }
+            }
+        }
+        .confirmationDialog(
             switcher.confirmingDefault == .arm64
                 ? String(localized: "Make ARM64 the default engine?")
                 : String(localized: "Make \(switcher.confirmingDefault?.release?.runner.releaseVersion ?? "WineCX") the default engine?"),
-            isPresented: Binding(get: { switcher.confirmingDefault != nil },
+            isPresented: Binding(get: { switcher.confirmingDefault != nil && !introducesArm64 },
                                  set: { if !$0 { switcher.confirmingDefault = nil } }),
             titleVisibility: .visible,
             presenting: switcher.confirmingDefault
@@ -262,7 +290,7 @@ struct EngineSwitchBar: View {
         } else if switcher.waitsForSteam {
             StatusRow(
                 title: String(localized: "Run With"),
-                value: String(localized: "Applies when Steam closes"),
+                value: switcher.quitBlocked ? String(localized: "Quit your game first.") : String(localized: "Applies when Steam closes"),
                 tone: .info,
                 action: StatusAction(label: String(localized: "Quit Steam Now"), isEnabled: !switcher.isQuitting) {
                     Task { await switcher.quitSteamNow() }

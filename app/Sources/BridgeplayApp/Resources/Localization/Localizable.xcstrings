@@ -333,6 +333,28 @@
         }
       }
     },
+    "%@ didn't start on the ARM64 engine." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ non si è avviato con il motore ARM64."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось запустить %@ на движке ARM64."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 未能在 ARM64 引擎上启动。"
+          }
+        }
+      }
+    },
     "%@ does not appear to have a prefix to back up." : {
       "localizations" : {
         "it" : {
@@ -1057,6 +1079,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 指定了未声明的软件包 %@。已声明：%@。"
+          }
+        }
+      }
+    },
+    "%@ ran %lld%% faster on the ARM64 engine in our tests." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nei nostri test %1$@ è stato più veloce del %2$lld%% con il motore ARM64."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В наших тестах %1$@ на движке ARM64 работает на %2$lld%% быстрее."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在我们的测试中，%1$@ 在 ARM64 引擎上快了 %2$lld%%。"
           }
         }
       }
@@ -2126,6 +2170,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仍有游戏或 Wine 工具正在使用构建版本 %@。请先退出。"
+          }
+        }
+      }
+    },
+    "A game's first launch on ARM64 sets up a new prefix. Saves are kept, and the old prefix stays in Backups." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il primo avvio di un gioco con ARM64 crea un nuovo prefisso. I salvataggi vengono mantenuti e il vecchio prefisso resta nei backup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При первом запуске игры на ARM64 создаётся новый префикс. Сохранения остаются, а старый префикс остаётся в резервных копиях."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏首次在 ARM64 上启动时会创建新的游戏容器。存档会保留，旧的游戏容器会留在备份中。"
           }
         }
       }
@@ -3230,6 +3296,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "反作弊需要 Windows。"
+          }
+        }
+      }
+    },
+    "Any game can go back with Run With, and the Status page switches the default back." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ogni gioco può tornare indietro con Avvia con, e la pagina Stato ripristina il predefinito."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Любую игру можно вернуть через меню «Запускать с помощью», а на странице «Статус» можно вернуть движок по умолчанию."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何游戏都可以通过“运行方式”切换回来，也可以在“状态”页面改回默认引擎。"
           }
         }
       }
@@ -4839,6 +4927,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bridgeplay 正忙，暂时不会重启。退出时会安装更新。"
+          }
+        }
+      }
+    },
+    "Bridgeplay is busy. Try again in a moment." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay è occupato. Riprova tra poco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay занят. Повторите попытку чуть позже."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay 正忙，请稍后再试。"
           }
         }
       }
@@ -7785,6 +7895,28 @@
         }
       }
     },
+    "DirectX 12 and anti-cheat games keep running on WineCX on their own." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I giochi DirectX 12 e con anti-cheat continuano automaticamente a usare WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игры с DirectX 12 и с античитом сами продолжают работать на WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DirectX 12 游戏和带反作弊的游戏会自动继续使用 WineCX。"
+          }
+        }
+      }
+    },
     "Do not run. Their anti-cheat needs a Windows driver." : {
       "localizations" : {
         "it" : {
@@ -8707,6 +8839,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "实验性功能。可能导致部分 Mac 卡死。"
+          }
+        }
+      }
+    },
+    "Experimental: some older 32-bit games can run slower than on WineCX, and some games use more CPU." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sperimentale: alcuni giochi a 32 bit più vecchi possono andare più lenti che con WineCX, e alcuni giochi usano più CPU."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экспериментальная функция: некоторые старые 32-битные игры могут работать медленнее, чем на WineCX, а некоторые игры сильнее нагружают процессор."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实验性功能：部分较旧的 32 位游戏可能比在 WineCX 上更慢，部分游戏会占用更多 CPU。"
           }
         }
       }
@@ -9883,6 +10037,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "获取"
+          }
+        }
+      }
+    },
+    "Get ARM64 Engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ottieni il motore ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Получить движок ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取 ARM64 引擎"
           }
         }
       }
@@ -18110,6 +18286,28 @@
         }
       }
     },
+    "Run DirectX 11 games without Rosetta" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gioca ai titoli DirectX 11 senza Rosetta"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игры на DirectX 11 без Rosetta"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无需 Rosetta 运行 DirectX 11 游戏"
+          }
+        }
+      }
+    },
     "Run Program…" : {
       "localizations" : {
         "it" : {
@@ -20791,6 +20989,28 @@
         }
       }
     },
+    "Steam quits to make the change." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam si chiude per applicare la modifica."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam закроется, чтобы применить изменение."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 会退出以应用此更改。"
+          }
+        }
+      }
+    },
     "Steam restored to its original state." : {
       "localizations" : {
         "it" : {
@@ -21823,6 +22043,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "切换"
+          }
+        }
+      }
+    },
+    "Switch Back" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Torna al motore precedente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернуть прежний движок"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切回原引擎"
           }
         }
       }
@@ -22955,6 +23197,28 @@
         }
       }
     },
+    "The new ARM64 engine runs Wine, DXMT and Metal natively on Apple silicon. FEX translates only the game's own code." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il nuovo motore ARM64 esegue Wine, DXMT e Metal in modo nativo su Apple silicon. FEX traduce solo il codice del gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новый движок ARM64 запускает Wine, DXMT и Metal нативно на Apple silicon. FEX переводит только код самой игры."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新的 ARM64 引擎在 Apple 芯片上原生运行 Wine、DXMT 和 Metal，FEX 只转译游戏本身的代码。"
+          }
+        }
+      }
+    },
     "The new Bridgeplay folders already had files with these names, so nothing was overwritten." : {
       "localizations" : {
         "it" : {
@@ -23846,6 +24110,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在这台 Mac 上信任 Bridgeplay"
+          }
+        }
+      }
+    },
+    "Try ARM64" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prova ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Попробовать ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "试试 ARM64"
           }
         }
       }
@@ -24970,6 +25256,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "什么起了作用？可选，公开。"
+          }
+        }
+      }
+    },
+    "What stays the same" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cosa non cambia"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что не меняется"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持不变的部分"
           }
         }
       }
