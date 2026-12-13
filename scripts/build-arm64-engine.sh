@@ -139,7 +139,23 @@ LOCK=${ARM64_ENGINE_LOCK:-}
 lock_take() {
   [ -n "$LOCK" ] || return 0
   step "waiting for $LOCK"
-  until mkdir "$LOCK" 2>/dev/null; do sleep 5; done
+  python3 -I - "$LOCK" <<'PY' || return 1
+import os, stat, sys, time
+
+path = sys.argv[1]
+while True:
+    try:
+        os.mkdir(path)
+        break
+    except FileExistsError:
+        try:
+            mode = os.lstat(path).st_mode
+        except FileNotFoundError:
+            continue  # The previous owner just released it.
+        if not stat.S_ISDIR(mode):
+            raise
+        time.sleep(5)
+PY
   trap 'rmdir "$LOCK" 2>/dev/null || true' EXIT
 }
 lock_drop() {

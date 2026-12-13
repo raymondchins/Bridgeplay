@@ -4,6 +4,25 @@ set -euo pipefail
 script=$(dirname "$0")/../build-arm64-engine.sh
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
+locks=$(sed -n '/^lock_take() {$/,/^}$/p; /^lock_drop() {$/,/^}$/p; /^step() /p; /^die() /p' "$script")
+(
+  eval "$locks"
+  LOCK=$tmp/lock
+  lock_take
+  test -d "$LOCK"
+  lock_drop
+  test ! -e "$LOCK"
+)
+# A missing parent and a regular file both need an immediate error, never a wait.
+touch "$tmp/file"
+python3 -I - "$locks" "$tmp/missing/lock" "$tmp/file" <<'PY'
+import subprocess, sys
+for path in sys.argv[2:]:
+    result = subprocess.run(["bash", "-c", sys.argv[1] + '\nLOCK=$1; lock_take', "test", path],
+                            capture_output=True, text=True, timeout=4)
+    assert result.returncode and path in result.stderr, result
+PY
+
 archive=$tmp/engine source_archive=$tmp/source manifest=$tmp/manifest
 publish=$(sed -n '/^python3 -I - .*archive.*manifest/,/^PY$/p' "$script")
 for path in "$archive" "$source_archive" "$manifest"; do echo old > "$path"; done
