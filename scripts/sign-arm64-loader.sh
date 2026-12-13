@@ -34,7 +34,7 @@ identity=${BRIDGEPLAY_SIGN_IDENTITY:-"Developer ID Application: Raymond Chin (AF
 profile=${BRIDGEPLAY_LOADER_PROFILE:-}
 [ -f "$profile" ] || die "set BRIDGEPLAY_LOADER_PROFILE to the loader's .provisionprofile"
 notary=${BRIDGEPLAY_NOTARY_PROFILE:-bridgeplay-notary}
-security find-identity -v -p codesigning | grep -qF "\"$identity\"" || die "no signing identity \"$identity\""
+security find-identity -v -p codesigning | grep -F "\"$identity\"" >/dev/null || die "no signing identity \"$identity\""
 
 work=$(mktemp -d)
 trap 'rm -rf "$work"' EXIT

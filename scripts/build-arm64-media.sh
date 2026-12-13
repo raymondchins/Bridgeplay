@@ -364,7 +364,10 @@ for f in "$EXT"/*.dylib "$EXT"/gstreamer-1.0/*.dylib; do
       *) echo "  ${f#"$ROOT"/} links $dep"; bad=1 ;;
     esac
   done < <(otool -L "$f" | tail -n +3 | awk '{print $1}')
-  otool -l "$f" | grep -q 'cmd LC_RPATH' && { echo "  ${f#"$ROOT"/} has an rpath"; bad=1; }
+  load_commands=$(otool -l "$f")
+  case $load_commands in
+    *'cmd LC_RPATH'*) echo "  ${f#"$ROOT"/} has an rpath"; bad=1 ;;
+  esac
 done
 [ "$bad" = 0 ] || die "root/ is not self-contained"
 
