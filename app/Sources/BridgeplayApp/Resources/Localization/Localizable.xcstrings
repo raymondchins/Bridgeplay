@@ -533,6 +533,28 @@
         }
       }
     },
+    "%@ is Steam's default engine." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è il motore predefinito di Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ теперь используется в Steam по умолчанию."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 是 Steam 的默认引擎。"
+          }
+        }
+      }
+    },
     "%@ is already listed." : {
       "localizations" : {
         "it" : {
@@ -5350,6 +5372,28 @@
         }
       }
     },
+    "Change Engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia motore"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сменить движок"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更换引擎"
+          }
+        }
+      }
+    },
     "Changes apply the next time a game starts. Per-game settings in Steam win." : {
       "localizations" : {
         "it" : {
@@ -5700,6 +5744,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择要在“%@”中运行的 Windows 程序。"
+          }
+        }
+      }
+    },
+    "Choose another default engine before removing this version." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli un altro motore predefinito prima di rimuovere questa versione."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перед удалением этой версии выберите другой движок по умолчанию."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先选择其他默认引擎，再移除此版本。"
           }
         }
       }
@@ -7279,28 +7345,6 @@
         }
       }
     },
-    "Default Compatibility Tool" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Strumento di compatibilità predefinito"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Инструмент совместимости по умолчанию"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "默认兼容性工具"
-          }
-        }
-      }
-    },
     "Default Engine" : {
       "localizations" : {
         "it" : {
@@ -8337,28 +8381,6 @@
         }
       }
     },
-    "Engines" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Motori"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Движки"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "引擎"
-          }
-        }
-      }
-    },
     "Enjoying Bridgeplay?" : {
       "localizations" : {
         "it" : {
@@ -8487,6 +8509,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此页面上的每项设置都会恢复为 Bridgeplay 的默认值。"
+          }
+        }
+      }
+    },
+    "Experimental" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sperimentale"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экспериментальный"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实验性"
           }
         }
       }
@@ -8935,6 +8979,28 @@
         }
       }
     },
+    "For games without their own choice in Steam." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per i giochi senza una scelta propria in Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для игр без собственного выбора в Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于在 Steam 中没有单独设置的游戏。"
+          }
+        }
+      }
+    },
     "For one game: Steam Properties › Bridgeplay." : {
       "localizations" : {
         "it" : {
@@ -9173,28 +9239,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "游戏时显示帧率和 GPU 信息。"
-          }
-        }
-      }
-    },
-    "Free Wine Engine" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Motore Wine gratuito"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Бесплатный движок Wine"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "免费 Wine 引擎"
           }
         }
       }
@@ -10305,6 +10349,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已忽略：%@"
+          }
+        }
+      }
+    },
+    "In Games, right-click a game and choose Run With. Your default stays the same." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Giochi, fai clic destro su un gioco e scegli Avvia con. Il motore predefinito non cambia."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В разделе «Игры» нажмите на игру правой кнопкой мыши и выберите «Запускать с помощью». Движок по умолчанию не изменится."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“游戏”中右键点按游戏，然后选择“运行方式”。默认引擎不会改变。"
           }
         }
       }
@@ -11901,24 +11967,90 @@
         }
       }
     },
-    "Make WineCX Steam's default" : {
+    "Make %@ Steam's default" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Imposta WineCX come predefinito di Steam"
+            "value" : "Imposta %@ come predefinito di Steam"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сделать WineCX инструментом Steam по умолчанию"
+            "value" : "Сделать %@ движком Steam по умолчанию"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将 WineCX 设为 Steam 的默认引擎"
+            "value" : "将 %@ 设为 Steam 默认引擎"
+          }
+        }
+      }
+    },
+    "Make %@ the default engine?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impostare %@ come motore predefinito?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать %@ движком по умолчанию?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 %@ 设为默认引擎？"
+          }
+        }
+      }
+    },
+    "Make Default" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rendi predefinito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать основным"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设为默认"
+          }
+        }
+      }
+    },
+    "Make WineCX Default" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imposta WineCX come predefinito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать WineCX основным"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 WineCX 设为默认"
           }
         }
       }
@@ -13159,28 +13291,6 @@
         }
       }
     },
-    "None set up yet. Choose one below." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nessuno ancora configurato. Scegline uno qui sotto."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пока ничего не настроено. Выберите вариант ниже."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尚未设置。请从下方选择一个。"
-          }
-        }
-      }
-    },
     "Not Now" : {
       "localizations" : {
         "it" : {
@@ -13888,6 +13998,28 @@
         }
       }
     },
+    "Open Games" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri Giochi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть «Игры»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开“游戏”"
+          }
+        }
+      }
+    },
     "Open Input Monitoring" : {
       "localizations" : {
         "it" : {
@@ -14131,6 +14263,28 @@
         }
       }
     },
+    "Optimized by Bridgeplay" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ottimizzato da Bridgeplay"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оптимизировано Bridgeplay"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 Bridgeplay 优化"
+          }
+        }
+      }
+    },
     "Optional. Needed for DirectX 12." : {
       "localizations" : {
         "it" : {
@@ -14171,6 +14325,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "或从 Apple 下载"
+          }
+        }
+      }
+    },
+    "Other Engines" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altri motori"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другие движки"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他引擎"
           }
         }
       }
@@ -15860,6 +16036,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已重建 %lld 个游戏容器。请确认存档正常，再删除备份。"
+          }
+        }
+      }
+    },
+    "Recommended" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consigliato"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рекомендуется"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推荐"
+          }
+        }
+      }
+    },
+    "Recommended for DirectX 11 and 12 games. Uses Rosetta." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consigliato per i giochi DirectX 11 e 12. Usa Rosetta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рекомендуется для игр с DirectX 11 и 12. Использует Rosetta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推荐用于 DirectX 11 和 12 游戏。需要 Rosetta。"
           }
         }
       }
@@ -18186,6 +18406,28 @@
         }
       }
     },
+    "Set up %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настроить %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置 %@"
+          }
+        }
+      }
+    },
     "Set up Bridgeplay" : {
       "localizations" : {
         "it" : {
@@ -18252,24 +18494,24 @@
         }
       }
     },
-    "Set up the WineCX engine" : {
+    "Set up the WineCX engine first." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configura il motore WineCX"
+            "value" : "Configura prima il motore WineCX."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Настроить движок WineCX"
+            "value" : "Сначала настройте движок WineCX."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置 WineCX 引擎"
+            "value" : "请先设置 WineCX 引擎。"
           }
         }
       }
@@ -20441,6 +20683,50 @@
         }
       }
     },
+    "Steam will quit to apply this change. Games with their own engine selection keep it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam si chiuderà per applicare la modifica. I giochi con un motore specifico continueranno a usarlo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для применения изменений Steam закроется. Игры с отдельно выбранным движком продолжат его использовать."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 将退出以应用更改。已单独选择引擎的游戏将保留原设置。"
+          }
+        }
+      }
+    },
+    "Steam's default engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motore predefinito di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движок Steam по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 的默认引擎"
+          }
+        }
+      }
+    },
     "Steam's installed dylib does not match this account's build record. Finish or repair its installation with the Bridgeplay app that last installed it." : {
       "localizations" : {
         "it" : {
@@ -21185,6 +21471,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "切换到了 DXVK"
+          }
+        }
+      }
+    },
+    "Switching…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambio in corso…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключение…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在切换…"
           }
         }
       }
@@ -22858,6 +23166,28 @@
         }
       }
     },
+    "This version is experimental. Some games may run slower or fail to start. You can switch back in Status." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa versione è sperimentale. Alcuni giochi potrebbero rallentare o non avviarsi. Puoi tornare alla versione precedente in Stato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это экспериментальная версия. Некоторые игры могут работать медленнее или не запускаться. Вернуться к прежней версии можно в разделе «Статус»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本为实验版。部分游戏可能运行较慢或无法启动。你可以在“状态”中切回之前的版本。"
+          }
+        }
+      }
+    },
     "This version of Bridgeplay has newer files for Steam." : {
       "localizations" : {
         "it" : {
@@ -23120,6 +23450,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重试"
+          }
+        }
+      }
+    },
+    "Try one game first" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prova prima con un gioco"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала попробуйте в одной игре"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先试一款游戏"
           }
         }
       }
@@ -24336,28 +24688,6 @@
         }
       }
     },
-    "Wine Engine" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Motore Wine"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Движок Wine"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wine 引擎"
-          }
-        }
-      }
-    },
     "Wine Log" : {
       "localizations" : {
         "it" : {
@@ -24488,28 +24818,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Wine 语法。"
-          }
-        }
-      }
-    },
-    "WineCX Engine" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Motore WineCX"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Движок WineCX"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "WineCX 引擎"
           }
         }
       }

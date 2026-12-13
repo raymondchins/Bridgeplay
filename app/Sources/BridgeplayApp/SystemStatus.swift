@@ -141,6 +141,7 @@ final class SystemStatus {
     var snapshot: StatusSnapshot?
     var isRefreshing = false
     var activity: String?
+    private(set) var installingEngineBuild: String?
     var outcome: String?
     private(set) var highlightedRow: String?
     @ObservationIgnored private var highlightReset: Task<Void, Never>?
@@ -207,6 +208,7 @@ final class SystemStatus {
     func endRun() {
         generation += 1
         activity = nil
+        installingEngineBuild = nil
         DownloadMeter.shared.clear()
         AppLog.note("run end\(failure == nil ? "" : " (failed)")")
     }
@@ -382,7 +384,13 @@ final class SystemStatus {
             defer { lock.release() }
             try await requireUnblockedContent()
             let changed = try await Task.detached(priority: .userInitiated) {
-                try RunnerInstaller.removeClone(forBuild: build)
+                if let release = FreeEngineWinecx.release(build: build),
+                   FileManager.default.fileExists(atPath: SteamDefaultTool.config.path),
+                   let current = SteamDefaultTool.current(in: try String(contentsOf: SteamDefaultTool.config, encoding: .utf8)),
+                   release.runner.tools.contains(where: { $0.name == current.name }) {
+                    throw StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
+                }
+                return try RunnerInstaller.removeClone(forBuild: build)
             }.value
             let removed = String(localized: "Removed build \(SupportedRunners.displayVersion(forID: build)).")
             return changed && SteamBundle.isRunning ? "\(removed) \(Self.toolsRestartHint)" : removed
@@ -575,6 +583,7 @@ final class SystemStatus {
     // lastRunError) when the caller is about to try again.
     func perform(
         from first: String,
+        engineBuild: String? = nil,
         holdBack: (Error) -> Bool = { _ in false },
         retryAfterStoppingLeftovers retry: (@MainActor () async -> Void)? = nil,
         _ body: (_ progress: @escaping @Sendable (String) -> Void) async throws -> String?
@@ -590,6 +599,7 @@ final class SystemStatus {
         clearFailure()
         outcome = nil
         lastRunError = nil
+        installingEngineBuild = engineBuild
         let run = beginRun(first)
         defer { endRun() }
 
@@ -636,6 +646,10 @@ final class SystemStatus {
         }
     }
 
+    var defaultWinecx: WinecxRelease? {
+        FreeEngineWinecx.defaultRelease(installed: SupportedRunners.tools(for: snapshot?.installedRunners ?? []).map(\.name))
+    }
+
     func freeEngineState(_ build: String) -> FreeEngineState {
         guard let snapshot else { return .missing }
         return FreeEngineStatus.state(
@@ -646,7 +660,7 @@ final class SystemStatus {
     // so no CrossOver install or license is needed.
     func installFreeEngine() async {
         guard canInstall else { return }
-        await perform(from: FreeEngine.step, retryAfterStoppingLeftovers: { await self.installFreeEngine() }) { progress in
+        await perform(from: FreeEngine.step, engineBuild: FreeEngine.current.build, retryAfterStoppingLeftovers: { await self.installFreeEngine() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             try await requireInstallableContent(step: FreeEngine.step)
@@ -660,17 +674,38 @@ final class SystemStatus {
 
     // The same for WineCX. The engine links a Game Porting Toolkit while it is unpacked,
     // and the runner is cloned from it afterwards, so the copy carries the same links.
-    func installWinecxEngine() async {
+    func installWinecxEngine(_ release: WinecxRelease = FreeEngineWinecx.current) async {
         guard canInstall else { return }
-        await perform(from: FreeEngineWinecx.step, retryAfterStoppingLeftovers: { await self.installWinecxEngine() }) { progress in
+        await perform(from: FreeEngineWinecx.step, engineBuild: release.build, retryAfterStoppingLeftovers: { await self.installWinecxEngine(release) }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             try await requireInstallableContent(step: FreeEngineWinecx.step)
-            let install = try await FreeEngineWinecx.install { progress($0.label) }
+            let install = try await FreeEngineWinecx.install(release) { progress($0.label) }
             let result = try await Task.detached(priority: .userInitiated) {
                 try RunnerSetup.run(from: install, replacingExisting: true) { progress($0.label) }
             }.value
+            if release.build != FreeEngineWinecx.current.build {
+                return String(localized: "\(release.runner.releaseVersion) is set up beside the current WineCX; Steam's default compatibility tool is unchanged.")
+            }
             return await runnerOutcome(result)
+        }
+    }
+
+    func setDefaultEngine(_ choice: DefaultEngineChoice) async {
+        guard canInstall else { return }
+        let step = SetupAssistant.defaultStep
+        await perform(from: step, retryAfterStoppingLeftovers: { await self.setDefaultEngine(choice) }) { _ in
+            let lock = try DeploymentContent.acquireInstallationLock()
+            defer { lock.release() }
+            try await requireInstallableContent(step: step)
+            try await Task.detached(priority: .userInitiated) {
+                guard let name = choice.release?.runner.tools.first?.name,
+                      let tool = SteamDefaultTool.explicitWinecxTool(name, installed: CompatToolList.installed().map(\.name)) else {
+                    throw StepFailure(step: step, detail: String(localized: "Set up the WineCX engine first."))
+                }
+                try SetupAssistant.makeDefault(tool, write: { try SteamDefaultTool.set($0, explicitChoice: true) })
+            }.value
+            return String(localized: "\(choice.release?.runner.releaseVersion ?? "WineCX") is Steam's default engine.")
         }
     }
 

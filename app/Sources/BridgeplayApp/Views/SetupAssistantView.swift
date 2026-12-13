@@ -441,7 +441,9 @@ struct SetupAssistantView: View {
         SetupCard {
             checked(0, StatusRow(title: String(localized: "Bridgeplay"), value: String(localized: "Installed in Steam."), tone: .ok))
             SetupHairline()
-            checked(1, StatusRow(title: String(localized: "WineCX Engine"), value: String(localized: "Default for Windows games."), tone: .ok))
+            checked(1, StatusRow(title: FreeEngineWinecx.current.runner.releaseVersion,
+                      value: String(localized: "Default for Windows games."), tone: .ok,
+                      detail: FreeEngineWinecx.optimizedLabel))
             SetupHairline()
             checked(2, StatusRow(title: String(localized: "Game Porting Toolkit"),
                       value: model.toolkitPlan.doneValue,

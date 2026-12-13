@@ -10,6 +10,9 @@ final class EngineSwitcher {
     private(set) var config: String?
     private(set) var pending: [String: String?] = [:]
     private(set) var platforms: SteamPlatforms?
+    var confirmingDefault: DefaultEngineChoice?
+    private(set) var settingDefault = false
+    private(set) var defaultFailure: String?
     // A choice waits for Steam to close.
     private(set) var waitsForSteam = false
     private(set) var failure: String?
@@ -28,6 +31,23 @@ final class EngineSwitcher {
 
     // Steam's default compatibility tool, for games without a choice of their own.
     var defaultTool: String? { config.flatMap { SteamDefaultTool.current(in: $0)?.name } }
+
+    // Only config.vdf, for a page that shows the default and nothing per game.
+    func refreshConfig() async {
+        config = await Task.detached(priority: .utility) {
+            try? String(contentsOf: SteamDefaultTool.config, encoding: .utf8)
+        }.value
+    }
+
+    func setDefault(_ choice: DefaultEngineChoice, status: SystemStatus) async {
+        settingDefault = true
+        defaultFailure = nil
+        let before = status.failureCount
+        await status.setDefaultEngine(choice)
+        defaultFailure = status.failureCount != before ? status.failure : nil
+        settingDefault = false
+        await refresh()
+    }
 
     // Steam lists the game for Windows only, or it is a non-Steam shortcut (SteamPlatforms).
     func allowsTool(_ appID: String) -> Bool {
@@ -102,6 +122,40 @@ struct RunWithMenu: View {
             .labelsHidden()
         }
     }
+}
+
+struct DefaultEngineDialog: ViewModifier {
+    @Environment(SystemStatus.self) private var status
+    @Bindable var switcher = EngineSwitcher.shared
+
+    func body(content: Content) -> some View {
+        content.confirmationDialog(
+            String(localized: "Make \(switcher.confirmingDefault?.release?.runner.releaseVersion ?? "WineCX") the default engine?"),
+            isPresented: Binding(get: { switcher.confirmingDefault != nil },
+                                 set: { if !$0 { switcher.confirmingDefault = nil } }),
+            titleVisibility: .visible,
+            presenting: switcher.confirmingDefault
+        ) { choice in
+            Button(String(localized: "Make WineCX Default")) {
+                switcher.confirmingDefault = nil
+                Task { await switcher.setDefault(choice, status: status) }
+            }
+            .keyboardShortcut(.defaultAction)
+            Button("Cancel", role: .cancel) { switcher.confirmingDefault = nil }
+        } message: { choice in
+            Text(message(choice).keepingLastWordsTogether)
+        }
+    }
+
+    private func message(_ choice: DefaultEngineChoice) -> String {
+        let notice = String(localized: "Steam will quit to apply this change. Games with their own engine selection keep it.")
+        guard choice.experimentalWine else { return notice }
+        return String(localized: "This version is experimental. Some games may run slower or fail to start. You can switch back in Status.") + " " + notice
+    }
+}
+
+extension View {
+    func defaultEngineDialog() -> some View { modifier(DefaultEngineDialog()) }
 }
 
 // Shown while a choice waits for Steam, or when one failed.
