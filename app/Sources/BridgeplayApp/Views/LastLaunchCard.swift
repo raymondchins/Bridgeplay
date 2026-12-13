@@ -31,7 +31,7 @@ struct LastLaunchSection: View {
     private var engineCards: [(launch: LastLaunch, nudge: EngineNudge)] {
         guard status.canOfferArm64 else { return [] }
         var seen = Set<String>()
-        let installed = status.freeEngineState(FreeEngineArm64.current.build) != .missing
+        let installed = status.arm64SetupState == .current
         return launches.compactMap { launch in
             guard seen.insert(launch.prefix.appID).inserted, switcher.allowsTool(launch.prefix.appID),
                   let nudge = EngineNudge.card(appID: launch.prefix.appID, lastEngine: launch.engine, verdict: launch.verdict,

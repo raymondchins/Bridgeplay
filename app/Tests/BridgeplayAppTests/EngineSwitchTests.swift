@@ -43,6 +43,17 @@ struct EngineSwitchTests {
         return url
     }
 
+    @Test("ARM64 requires both the runner and its registered tool")
+    func arm64Readiness() throws {
+        let dir = try makeDirectory()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let file = dir.appending(path: "tools")
+        #expect(!CompatToolList.arm64Ready(tools: [arm64], file: file))
+        try CompatToolList.contents([winecx, arm64]).write(to: file, atomically: true, encoding: .utf8)
+        #expect(!CompatToolList.arm64Ready(tools: [winecx], file: file))
+        #expect(CompatToolList.arm64Ready(tools: [arm64], file: file))
+    }
+
     @Test("Game mappings allow fields before name and respect queued overrides")
     func reorderedMapping() {
         let config = """

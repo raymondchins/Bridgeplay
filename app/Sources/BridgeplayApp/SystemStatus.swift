@@ -39,6 +39,7 @@ struct StatusSnapshot: Sendable {
     var runner: RunnerState
     var payload: PayloadState
     var installedRunners: [RunnerBuild] = []
+    var arm64Ready = false
     var orphanedRunners: [String] = []
     var damagedRunners: [String] = []
     var installContent: DeploymentContent.Status = .unchecked
@@ -76,6 +77,7 @@ struct StatusSnapshot: Sendable {
             runner: runner,
             payload: PayloadInspector.inspect(builds: installed),
             installedRunners: installed,
+            arm64Ready: CompatToolList.arm64Ready(tools: SupportedRunners.tools(for: installed)),
             orphanedRunners: RunnerStore.orphanedClones(),
             damagedRunners: RunnerStore.damagedClones(),
             installContent: DeploymentContent.current(version: bundledVersion),
@@ -753,13 +755,29 @@ final class SystemStatus {
             || freeEngineState(FreeEngineArm64.current.build) != .missing)
     }
 
+    var arm64SetupState: FreeEngineState {
+        let state = freeEngineState(FreeEngineArm64.current.build)
+        return state == .current && snapshot?.arm64Ready != true ? .outdated : state
+    }
+
+    nonisolated private static func prepareArm64(progress: @escaping @Sendable (String) -> Void) async throws -> CrossOverInstall {
+        try await Task.detached(priority: .userInitiated) {
+            if FreeEngineArm64.isInstalled() {
+                let install = CrossOverSource.inspect(bundle: FreeEngineArm64.bundle())
+                try FreeEngineArm64.verifyLoader(root: install.crossOverRoot)
+                return install
+            }
+            return try await FreeEngineArm64.install { progress($0.label) }
+        }.value
+    }
+
     func installArm64Engine() async {
         guard canInstall else { return }
         await perform(from: FreeEngineArm64.step, engineBuild: FreeEngineArm64.current.build, retryAfterStoppingLeftovers: { await self.installArm64Engine() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             try await requireInstallableContent(step: FreeEngineArm64.step)
-            let install = try await FreeEngineArm64.install { progress($0.label) }
+            let install = try await Self.prepareArm64(progress: progress)
             let result = try await Task.detached(priority: .userInitiated) {
                 try RunnerSetup.run(from: install, replacingExisting: true) { progress($0.label) }
             }.value
@@ -784,7 +802,7 @@ final class SystemStatus {
             guard case .installed? = snapshot?.steam else { return }
         }
         let step = arm64 ? Self.arm64DefaultStep : SetupAssistant.defaultStep
-        let needsEngine = arm64 && freeEngineState(FreeEngineArm64.current.build) != .current
+        let needsEngine = arm64 && arm64SetupState != .current
         await perform(from: step, retryAfterStoppingLeftovers: {
             await self.setDefaultEngine(choice)
         }) { progress in
@@ -794,7 +812,7 @@ final class SystemStatus {
             // Checked before the download too: ARM64 hands the games it can't run to WineCX.
             if needsEngine {
                 _ = try await Task.detached(priority: .userInitiated) { try Self.winecxDefault(step: step, choice: choice) }.value
-                let install = try await FreeEngineArm64.install { progress($0.label) }
+                let install = try await Self.prepareArm64(progress: progress)
                 _ = try await Task.detached(priority: .userInitiated) {
                     try RunnerSetup.run(from: install, replacingExisting: true) { progress($0.label) }
                 }.value
@@ -803,7 +821,7 @@ final class SystemStatus {
             let tool = try await Task.detached(priority: .userInitiated) { () throws -> String in
                 let winecx = try Self.winecxDefault(step: step, choice: choice)
                 let tool = arm64 ? FreeEngineArm64.toolName : winecx
-                if arm64 && !CompatToolList.installed().contains(where: { $0.name == tool }) {
+                if arm64 && !CompatToolList.arm64Ready(tools: CompatToolList.installed()) {
                     throw StepFailure(step: step, detail: String(localized: "The ARM64 engine is not set up. Get it, then try again."))
                 }
                 try SetupAssistant.makeDefault(tool, stop: { try SteamBundle.stopClient(step: step) },

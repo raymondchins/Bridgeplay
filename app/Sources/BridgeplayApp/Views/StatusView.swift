@@ -894,7 +894,7 @@ struct StatusView: View {
 
     private var arm64Row: some View {
         let release = FreeEngineArm64.current
-        let state = status.freeEngineState(release.build)
+        let state = status.arm64SetupState
         let isDefault = switcher.defaultTool.map(EngineSwitch.isArm64) == true
         let update = StatusAction(
             label: String(localized: "Update & Set Up"),

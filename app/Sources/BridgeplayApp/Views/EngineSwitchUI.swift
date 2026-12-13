@@ -99,6 +99,10 @@ final class EngineSwitcher {
         // The queue has its own lock, so neither this nor a check writing it elsewhere loses a choice.
         let error = await Task.detached(priority: .userInitiated) { () -> String? in
             do {
+                if request.tool == FreeEngineArm64.toolName,
+                   !CompatToolList.arm64Ready(tools: CompatToolList.installed()) {
+                    return String(localized: "The ARM64 engine is not set up. Get it, then try again.")
+                }
                 try EngineSwitch.enqueue(request.tool, for: request.appID)
                 guard let lock = try? DeploymentContent.acquireInstallationLock() else { return nil }
                 defer { lock.release() }
