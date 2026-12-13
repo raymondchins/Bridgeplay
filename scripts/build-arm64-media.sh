@@ -20,7 +20,7 @@
 # Everything is built with the prefix /opt/bridgeplay-arm64-media and installed with DESTDIR
 # into <out-dir>/work, so no build path is compiled in. GStreamer finds its plugins next to
 # libgstreamer-1.0 (dladdr), so lib/external/gstreamer-1.0 needs no environment variable.
-# A second run with the same pins reuses the finished parts.
+# A second run with the same pins, deployment target and options reuses the finished parts.
 #
 # Env: ARM64_ENGINE_CACHE  a directory holding the tarballs below (directly, or in cache/ or
 #                          any one subdirectory) to copy instead of downloading; also its
@@ -157,8 +157,9 @@ cat > "$WORK/native.ini" <<EOF
 pkg-config = '$TOOLS/pkg-config'
 EOF
 
-# done_stamp <name> <config...>: true when <name> was built and staged with this config.
-stamp_of() { printf '%s\n' "$(pin "$1" 4)" "${@:2}" | shasum -a 256 | cut -d' ' -f1; }
+stamp_of() {
+  printf '%s\n' "$(pin "$1" 4)" "$MACOSX_DEPLOYMENT_TARGET" "${@:2}" | shasum -a 256 | cut -d' ' -f1
+}
 built() { [ "$(cat "$BUILD/.$1.done" 2>/dev/null)" = "$(stamp_of "$@")" ]; }
 mark() { stamp_of "$@" > "$BUILD/.$1.done"; }
 
