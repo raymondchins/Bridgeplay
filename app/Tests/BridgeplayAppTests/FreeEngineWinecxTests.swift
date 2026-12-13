@@ -108,7 +108,8 @@ struct FreeEngineWinecxTests {
     @Test("Both free engines stay separate builds with their own loaders and tools")
     func coexistsWithWineHQ() throws {
         let free = SupportedRunners.all.filter(\.isFree)
-        #expect(Set(free.map(\.id)) == Set([FreeEngine.current.build] + FreeEngineWinecx.releases.map(\.build)))
+        #expect(Set(free.map(\.id)) == Set([FreeEngine.current.build] + FreeEngineWinecx.releases.map(\.build)
+            + FreeEngineArm64.releases.map(\.build)))
         #expect(Set(free.map(\.loaderSHA256)).count == free.count)
         #expect(Set(free.flatMap(\.tools).map(\.name)).count == free.flatMap(\.tools).count)
         #expect(Set(FreeEngineWinecx.releases.map(\.bundleName) + [FreeEngine.current.bundleName]).count

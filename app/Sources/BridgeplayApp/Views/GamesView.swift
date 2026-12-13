@@ -12,6 +12,7 @@ struct GamesView: View {
     @State private var selection: InstalledGame.ID?
     @State private var search = ""
     @State private var sortOrder = [KeyPathComparator(\GameRow.lastLaunch, order: .reverse)]
+    private var switcher: EngineSwitcher { .shared }
 
     var body: some View {
         Group {
@@ -40,6 +41,8 @@ struct GamesView: View {
                     },
                     menu: ErrorReport.actions(failed.message, in: "Games")
                 ))
+            } else if switcher.failure != nil || switcher.waitsForSteam {
+                EngineSwitchBar(switcher: switcher).padding(10).frame(maxWidth: .infinity, alignment: .leading).background(.bar)
             } else if let outcome = prefixes.outcome {
                 bar(StatusRow(title: String(localized: "Done"), value: outcome, tone: .ok))
             }
@@ -68,6 +71,7 @@ struct GamesView: View {
         .onChange(of: selection) { followSelection() }
         .onChange(of: games.games) { followSelection() }
         .prefixDialogs()
+        .engineSwitchDialog()
     }
 
     private func followSelection() {
@@ -77,6 +81,7 @@ struct GamesView: View {
     private func refresh() async {
         await games.load()
         await prefixes.load()
+        await switcher.refresh()
     }
 
     private var selected: InstalledGame? {
@@ -228,6 +233,11 @@ struct GamesView: View {
     private func actions(for game: InstalledGame) -> some View {
         let target = prefix(of: game)
         Button("Play") { play(game) }
+        // An existing override can always be removed, even for a native Mac game.
+        let tools = switcher.allowsTool(game.appID) ? prefixes.tools : []
+        if !tools.isEmpty || switcher.selectedTool(game.appID) != nil {
+            RunWithMenu(game: game, tools: tools, switcher: switcher)
+        }
         Divider()
         Menu("Open Log") {
             ForEach(PrefixLog.allCases, id: \.self) { log in

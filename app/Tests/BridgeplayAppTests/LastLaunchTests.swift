@@ -192,6 +192,38 @@ struct LastLaunchTests {
         #expect(PrefixTools.lastRunFile(for: prefix, folder: out) == nil)
     }
 
+    @Test("A helper that stops only to leave a prefix rebuild to the game is no failed launch")
+    func deferredRebuildIsNoLaunch() {
+        let game = "=== bridgeplay run Wed Oct 21 20:00:00 WIB 2026 ===\ntime: x\nverb=waitforexitandrun\n"
+            + "=== game exited status=0, killing wine prefix ===\n"
+        let deferred = "=== bridgeplay run Wed Oct 22 10:29:08 WIB 2026 ===\ntime: x\nverb=run\n"
+            + "=== prefix ntdll is 8664 and this compatibility tool wants aa64, rebuild the prefix in Bridgeplay ===\n"
+            + "=== aborted during prefix arch check (exit 1) before launch ===\n"
+        let failed = "=== bridgeplay run Wed Oct 22 10:30:00 WIB 2026 ===\ntime: x\nverb=run\n"
+            + "=== aborted during runner check (exit 1) before launch ===\n"
+        let start = GameSession.startDate("Wed Oct 21 20:00:00 WIB 2026")!
+        let now = start.addingTimeInterval(52000)
+        let legacy = LastLaunch.fromLog(game + deferred, modified: now)
+        #expect(legacy?.verdict == .ok)
+        #expect(legacy?.seconds == nil)
+        let quick = game + "=== session health: unknown after 12s, quit within a minute ===\n"
+        let retained = LastLaunch.fromLog(quick + deferred, modified: now)
+        #expect(retained?.verdict == .quitEarly)
+        #expect(retained?.seconds == 12)
+        #expect(retained?.ended == start.addingTimeInterval(12))
+        let setup = "time: game start at 120.000s\n"
+        let delayed = quick.replacingOccurrences(of: "=== game exited", with: setup + "=== game exited")
+        let timed = LastLaunch.fromLog(delayed + "time: game exited at 132.375s\n" + deferred, modified: now)
+        #expect(timed?.seconds == 12)
+        #expect(timed?.verdict == .quitEarly)
+        #expect(timed?.ended == start.addingTimeInterval(132.375))
+        #expect(LastLaunch.fromLog(delayed + deferred, modified: now)?.ended == start.addingTimeInterval(132))
+        let normal = game + "=== exit summary: exit status 0 after 27 min, the game quit normally ===\n"
+        #expect(LastLaunch.fromLog(normal + deferred, modified: now)?.seconds == 1620)
+        #expect(LastLaunch.fromLog(deferred, modified: now) == nil)
+        #expect(LastLaunch.fromLog(game + failed, modified: now)?.verdict == .aborted)
+    }
+
     @Test("The last run skips a Steam helper's block and keeps older logs without a verb")
     func lastRunSkipsHelpers() {
         let game = "=== bridgeplay run Wed Oct 21 20:00:00 WIB 2026 ===\ntime: x\nverb=waitforexitandrun\nstep\n"

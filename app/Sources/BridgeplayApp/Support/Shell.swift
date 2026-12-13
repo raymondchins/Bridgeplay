@@ -176,4 +176,13 @@ enum Shell {
         else { return false }
         return result.succeeded
     }
+
+    // This account's process, for a check before writing a file it rewrites: anything but
+    // pgrep's own "none found" (status 1), a pgrep that can't run or time out included, counts
+    // as running.
+    static func processMayBeRunning(named name: String, pgrep: String = "/usr/bin/pgrep") -> Bool {
+        guard let result = try? run(pgrep, ["-x", "-U", String(getuid()), name], timeout: .seconds(10))
+        else { return true }
+        return result.status != 1 || result.timedOut
+    }
 }

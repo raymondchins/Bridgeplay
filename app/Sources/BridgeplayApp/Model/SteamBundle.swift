@@ -40,6 +40,11 @@ enum SteamBundle {
         Shell.processIsRunning(named: "steam_osx")
     }
 
+    // The same, but a failed check counts as running (Shell.processMayBeRunning).
+    static var mayBeRunningForThisUser: Bool {
+        Shell.processMayBeRunning(named: "steam_osx")
+    }
+
     static func deployment(
         bundledVersion: String,
         app: URL = SupportPaths.Steam.app,

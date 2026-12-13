@@ -53,6 +53,8 @@ struct StatusRow: View {
 
     let title: String
     var value: String?
+    // A small label beside the title, such as "Experimental".
+    var tag: String?
 
     var tone: StatusTone?
     var detail: String?
@@ -61,6 +63,8 @@ struct StatusRow: View {
     var action: StatusAction?
     var menu: [StatusAction] = []
     var toggle: Binding<Bool>?
+    // An × at the end of the row, for an action that only closes it (Hide).
+    var dismiss: StatusAction?
 
     var body: some View {
         HStack(alignment: .center, spacing: 0) {
@@ -78,9 +82,20 @@ struct StatusRow: View {
                 }
 
                 VStack(alignment: .leading, spacing: 2) {
-                    Text(title)
-                        .font(BP.sans(13, .semibold))
-                        .tracking(-0.1)
+                    HStack(spacing: 6) {
+                        Text(title)
+                            .font(BP.sans(13, .semibold))
+                            .tracking(-0.1)
+                        if let tag {
+                            Text(tag)
+                                .font(BP.sans(11, .medium))
+                                .foregroundStyle(BP.fg2)
+                                .padding(.horizontal, 6)
+                                .padding(.vertical, 1)
+                                .background(BP.chipFill, in: Capsule())
+                                .overlay(Capsule().strokeBorder(BP.chipLine, lineWidth: 1))
+                        }
+                    }
                     if let value {
                         Text(value)
                             .font(BP.sans(12))
@@ -96,7 +111,7 @@ struct StatusRow: View {
                 }
             }
 
-            if secondaryAction != nil || action != nil || !menu.isEmpty || toggle != nil || trailing != nil {
+            if secondaryAction != nil || action != nil || !menu.isEmpty || toggle != nil || trailing != nil || dismiss != nil {
                 Spacer(minLength: 12)
             }
             if let trailing {
@@ -140,12 +155,22 @@ struct StatusRow: View {
                 .accessibilityLabel("More actions, \(title)")
                 .padding(.leading, action == nil ? 0 : 8)
             }
+            if let dismiss {
+                Button(dismiss.label, systemImage: "xmark", action: dismiss.perform)
+                    .labelStyle(.iconOnly)
+                    .buttonStyle(.plain)
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(BP.fg3)
+                    .help(dismiss.label)
+                    .accessibilityLabel("\(dismiss.label), \(title)")
+                    .padding(.leading, action == nil && menu.isEmpty ? 0 : 12)
+            }
         }
         .accessibilityElement(children: .combine)
         .padding(.vertical, 2)
         .contentShape(Rectangle())
         .contextMenu {
-            menuItems([action, secondaryAction].compactMap { $0 } + menu, hidingUnavailable: true)
+            menuItems([action, secondaryAction].compactMap { $0 } + menu + [dismiss].compactMap { $0 }, hidingUnavailable: true)
         }
     }
 
@@ -172,7 +197,9 @@ struct StatusRow: View {
 }
 
 struct StatusView: View {
+    @State private var managingEngines = false
     @Environment(SystemStatus.self) private var status
+    private var switcher: EngineSwitcher { .shared }
     var openPane: ((Pane) -> Void)?
     // Two of the Game Defaults (GameDefaults), read when the page opens; the switches write them straight away.
 
@@ -291,7 +318,10 @@ struct StatusView: View {
                     + String(localized: " Bridgeplay can be deployed, but the CrossOver compatibility tool cannot be installed without a valid license.")
             )
         }
-        .task { if status.snapshot == nil { await status.refresh() } }
+        .task {
+            if status.snapshot == nil { await status.refresh() }
+            else { await switcher.refreshConfig() }
+        }
         .confirmationDialog(
             CrossOverLicense.notActivatedTitle,
             isPresented: asking(.toolUnlicensed),
@@ -301,6 +331,7 @@ struct StatusView: View {
         } message: {
             Text(CrossOverLicense.notActivatedAdvice)
         }
+        .defaultEngineDialog()
     }
 
     private func asking(_ confirmation: SystemStatus.Confirmation) -> Binding<Bool> {
@@ -321,6 +352,21 @@ struct StatusView: View {
                     guard let row else { return }
                     withAnimation { proxy.scrollTo(row, anchor: .center) }
                 }
+        }
+    }
+
+    @ViewBuilder
+    private func activityRow(for build: String? = nil) -> some View {
+        if status.installingEngineBuild == build, let activity = status.activity {
+            if DownloadMeter.shared.fraction != nil {
+                DownloadStrip()
+            } else {
+                HStack(spacing: 10) {
+                    ProgressView().controlSize(.small)
+                    Text(DownloadMeter.shared.title ?? activity)
+                        .foregroundStyle(.secondary)
+                }
+            }
         }
     }
 
@@ -352,14 +398,26 @@ struct StatusView: View {
                 StatusRow(title: String(localized: "Template cleanup incomplete"), value: failure, tone: .warning)
             }
 
-            if let activity = status.activity {
-                HStack(spacing: 10) {
-                    ProgressView()
-                        .controlSize(.small)
-                    Text(DownloadMeter.shared.title ?? activity)
-                        .foregroundStyle(.secondary)
+            activityRow()
+
+            let showEngines = managingEngines
+                || status.installingEngineBuild != nil || status.highlightedRow != nil
+            Section("Default Engine") {
+                if !snapshot.installedRunners.isEmpty {
+                    DefaultEnginePicker(expanded: $managingEngines, openGames: openPane.map { open in { open(.games) } })
                 }
-                DownloadStrip()
+                if showEngines || status.freeEngineState(FreeEngineWinecx.current.build) != .current
+                    || status.defaultWinecx == nil {
+                    winecxRows(snapshot)
+                }
+                if snapshot.installedRunners.isEmpty {
+                    Button(managingEngines ? String(localized: "Done") : String(localized: "Other Engines")) {
+                        managingEngines.toggle()
+                    }
+                }
+            }
+            if showEngines {
+                engineSections(snapshot)
             }
 
             LastLaunchSection(launches: snapshot.recentLaunches, openPane: openPane)
@@ -375,7 +433,7 @@ struct StatusView: View {
                     ) { Task { await status.chooseSteam() } }
                 )
                 steamRow(snapshot.steam, payload: snapshot.payload)
-                if snapshot.steamRunning {
+                if snapshot.steamRunning && !HeroState.make(snapshot).ready {
                     StatusRow(
                         title: String(localized: "Steam is running"),
                         value: String(localized: "Close Steam before continuing."),
@@ -404,12 +462,9 @@ struct StatusView: View {
 
             BetaUpdatesSection()
 
-            Section {
-                crossOverSection(snapshot)
-            } header: {
-                Text("Engines")
+            Section("Graphics") {
+                graphicsRows(snapshot)
             }
-
             componentsSection(snapshot.payload)
 
             dangerSection
@@ -689,20 +744,26 @@ struct StatusView: View {
     }
 
     @ViewBuilder
-    private func crossOverSection(_ snapshot: StatusSnapshot) -> some View {
+    private func engineSections(_ snapshot: StatusSnapshot) -> some View {
         let rows = status.crossOverRows
         let crossOvers = rows.filter { !$0.isFreeEngine }
-        let freeEngines = rows.filter(\.isFreeEngine)
+        // Bridgeplay ARM64 has its own row below.
+        let freeEngines = rows.filter { $0.isFreeEngine && FreeEngineArm64.release(build: $0.buildID) == nil }
         let tools = SupportedRunners.tools(for: snapshot.installedRunners)
-        if rows.isEmpty {
-            StatusRow(
-                title: String(localized: "Wine Engine"),
-                value: String(localized: "None set up yet. Choose one below."),
-                tone: .bad
-            )
+        Section("Other Engines") {
+            if status.canOfferArm64 {
+                arm64Row
+                activityRow(for: FreeEngineArm64.current.build)
+            }
+            ForEach(freeEngines.filter { FreeEngineWinecx.release(build: $0.buildID) == nil }) { row in
+                engineRow(row, snapshot: snapshot, tools: tools)
+            }
+            otherEngines(snapshot, rows: crossOvers, tools: tools)
         }
-        // CrossOver comes first, with a faint wash. It is a separate purchase, so the row
-        // says so and its button only adds a copy the user already has.
+    }
+
+    @ViewBuilder
+    private func otherEngines(_ snapshot: StatusSnapshot, rows crossOvers: [CrossOverRow], tools: [InstalledTool]) -> some View {
         if crossOvers.isEmpty {
             StatusRow(
                 title: String(localized: "CrossOver"),
@@ -717,29 +778,41 @@ struct StatusView: View {
             engineRow(row, snapshot: snapshot, tools: tools)
         }
         let winehq = status.freeEngineState(FreeEngine.current.build)
-        if winehq != .current {
+        if Self.offersWineHQSetup(state: winehq, hasRunner: tools.contains { $0.build == FreeEngine.current.build }) {
             let outdated = winehq == .outdated
             StatusRow(
-                title: String(localized: "Free Wine Engine"),
+                title: "WineHQ",
                 value: outdated
                     ? String(localized: "Needs \(FreeEngine.current.renderer.name) for fast Direct3D 11.")
                     : String(localized: "\(FreeEngine.current.bundleName.replacingOccurrences(of: ".app", with: "")) with \(FreeEngine.current.renderer.name), no CrossOver license needed."),
                 tone: outdated ? .warning : .neutral,
                 action: StatusAction(
                     label: outdated ? String(localized: "Update & Set Up") : String(localized: "Download & Set Up"),
-                    isProminent: rows.isEmpty,
+                    isProminent: false,
                     help: String(localized: "Download WineHQ and set it up."),
                     isEnabled: status.canInstall
                 ) { Task { await status.installFreeEngine() } }
             )
         }
+        activityRow(for: FreeEngine.current.build)
+    }
+
+    nonisolated static func offersWineHQSetup(state: FreeEngineState, hasRunner: Bool) -> Bool {
+        state == .outdated || (state == .missing && hasRunner)
+    }
+
+    @ViewBuilder
+    private func winecxRows(_ snapshot: StatusSnapshot) -> some View {
+        let rows = status.crossOverRows
+        let tools = SupportedRunners.tools(for: snapshot.installedRunners)
         let winecx = status.freeEngineState(FreeEngineWinecx.current.build)
+        let releases = FreeEngineWinecx.visibleReleases(installedBuilds: Set(rows.map(\.buildID)))
         if winecx == .missing, let offer = WinecxUpgrade.offer(snapshot) {
             // An older release is set up: it keeps running until this one is laid out.
             let new = StatusHero.engineName(offer.to)
             let old = StatusHero.engineName(offer.from)
             StatusRow(
-                title: String(localized: "WineCX Engine"),
+                title: String(localized: "Update to \(new)"),
                 value: String(localized: "\(new) is available. Games keep \(old) until you update."),
                 tone: .warning,
                 action: StatusAction(
@@ -751,17 +824,28 @@ struct StatusView: View {
         } else if winecx != .current {
             let outdated = winecx == .outdated
             StatusRow(
-                title: String(localized: "WineCX Engine"),
+                title: FreeEngineWinecx.current.runner.releaseVersion,
                 value: String(localized: "\(FreeEngineWinecx.current.runner.releaseVersion) with msync and D3DMetal, no CrossOver license needed."),
                 tone: outdated ? .warning : .neutral,
                 action: StatusAction(
                     label: outdated ? String(localized: "Update & Set Up") : String(localized: "Download & Set Up"),
-                    isProminent: rows.isEmpty,
+                    isProminent: true,
                     help: String(localized: "Download WineCX and set it up."),
                     isEnabled: status.canInstall
                 ) { Task { await status.installWinecxEngine() } }
             )
         }
+        ForEach(releases, id: \.build) { release in
+            if let row = rows.first(where: { $0.buildID == release.build }),
+               release.build != FreeEngineWinecx.current.build || winecx == .current {
+                engineRow(row, snapshot: snapshot, tools: tools)
+            }
+            activityRow(for: release.build)
+        }
+    }
+
+    @ViewBuilder
+    private func graphicsRows(_ snapshot: StatusSnapshot) -> some View {
         if let source = snapshot.gptkSource {
             StatusRow(
                 title: "Game Porting Toolkit",
@@ -795,9 +879,6 @@ struct StatusView: View {
                 ) { Task { await status.rescanGameportingToolkit() } }
             )
         }
-        ForEach(freeEngines) { row in
-            engineRow(row, snapshot: snapshot, tools: tools)
-        }
         if case .ready = snapshot.runner, !snapshot.payload.missing(origin: .patched).isEmpty {
             StatusRow(
                 title: String(localized: "Compatibility Tool"),
@@ -813,16 +894,78 @@ struct StatusView: View {
         }
     }
 
+    private var arm64Row: some View {
+        let release = FreeEngineArm64.current
+        let state = status.arm64SetupState
+        let isDefault = switcher.defaultTool.map(EngineSwitch.isArm64) == true
+        let update = StatusAction(
+            label: String(localized: "Update & Set Up"),
+            help: FreeEngineArm64.isHosted ? String(localized: "Download Bridgeplay ARM64 and set it up.") : FreeEngineArm64.step,
+            isEnabled: status.canInstall
+        ) { Task { await status.installArm64Engine() } }
+        let remove = removeCopyAction(release.build, label: String(localized: "Remove\u{2026}"))
+        let action: StatusAction? = switch state {
+        case .missing:
+            StatusAction(label: String(localized: "Get"),
+                         help: FreeEngineArm64.isHosted ? String(localized: "Download Bridgeplay ARM64 and set it up.") : FreeEngineArm64.step,
+                         isEnabled: status.canInstall) { Task { await status.installArm64Engine() } }
+        case .outdated: update
+        case .current:
+            isDefault ? nil : StatusAction(
+                label: String(localized: "Make Default"),
+                isEnabled: status.canInstall && status.defaultWinecx != nil && !switcher.settingDefault
+            ) { switcher.confirmingDefault = .arm64 }
+        }
+        return StatusRow(
+            title: String(localized: "ARM64 engine"),
+            value: state == .missing
+                ? String(localized: "Play DirectX 11 games without Rosetta. DirectX 12 games switch to WineCX automatically.")
+                : isDefault ? String(localized: "Build \(SupportedRunners.displayVersion(forID: release.build)), Steam's default engine")
+                : String(localized: "Build \(SupportedRunners.displayVersion(forID: release.build))"),
+            tag: String(localized: "Experimental"),
+            tone: state == .current ? .ok : state == .outdated ? .warning : .neutral,
+            trailing: state == .missing ? release.archiveBytes.formatted(.byteCount(style: .file)) : nil,
+            action: action,
+            menu: state == .missing ? [] : [remove]
+        )
+    }
+
     private func engineRow(_ row: CrossOverRow, snapshot: StatusSnapshot, tools: [InstalledTool]) -> some View {
         let highlighted = status.highlightedRow == row.id
         let isCrossOver = !row.isFreeEngine
+        let wine = FreeEngineWinecx.release(build: row.buildID)
+        let active = tools.contains { $0.build == row.buildID && $0.name == switcher.defaultTool }
+        let preview = FreeEngineWinecx.candidates.contains { $0.build == row.buildID }
+        let recommended = row.buildID == FreeEngineWinecx.current.build
+        let refresh = preview && status.freeEngineState(row.buildID) != .current
+        let canChoose = row.copy == .ready && wine != nil && !active
+        let choose = StatusAction(label: switcher.settingDefault ? String(localized: "Switching…") : String(localized: "Make Default"), isEnabled: status.canInstall && !switcher.settingDefault) {
+            switcher.confirmingDefault = .winecx(row.buildID)
+        }
+        let games = openPane.map { open in
+            StatusAction(label: String(localized: "Open Games")) { open(.games) }
+        }
+        let action: StatusAction?
+        if refresh, let wine {
+            action = StatusAction(label: String(localized: "Update & Set Up"), isEnabled: status.canInstall) {
+                Task { await status.installWinecxEngine(wine) }
+            }
+        } else {
+            action = crossOverAction(row, prominent: snapshot.runner == .none)
+        }
         return StatusRow(
-            title: row.title,
-            value: crossOverValue(row),
-            tone: crossOverTone(row),
-            detail: crossOverDetail(row, tools: tools),
-            trailing: row.copy == .ready ? buildSize(row.buildID) : nil,
-            action: crossOverAction(row, prominent: snapshot.runner == .none),
+            title: wine?.runner.releaseVersion ?? row.title,
+            value: wine != nil && row.copy == .ready
+                ? (active ? String(localized: "Steam's default engine") : String(localized: "Installed"))
+                : crossOverValue(row),
+            tag: preview ? String(localized: "Experimental") : recommended ? String(localized: "Recommended") : nil,
+            tone: refresh ? .warning : crossOverTone(row),
+            detail: wine != nil && row.copy == .ready
+                ? (recommended ? FreeEngineWinecx.optimizedLabel : nil)
+                : crossOverDetail(row, tools: tools),
+            trailing: row.copy == .ready && !preview ? buildSize(row.buildID) : nil,
+            secondaryAction: refresh ? (canChoose ? choose : nil) : (preview && row.copy == .ready ? games : nil),
+            action: canChoose && !refresh ? choose : action,
             menu: crossOverMenu(row)
         )
         // The app's folder shows on hover rather than as a line on the row.
@@ -962,11 +1105,13 @@ struct StatusView: View {
     }
 
     private func removeCopyAction(_ build: String, label: String) -> StatusAction {
-        StatusAction(
+        let isDefault = FreeEngineWinecx.release(build: build)?.runner.tools.contains(where: { $0.name == switcher.defaultTool }) == true
+        return StatusAction(
             label: label,
             role: .destructive,
-            help: String(localized: "Delete Bridgeplay's copy of this build."),
-            isEnabled: status.canInstall
+            help: isDefault ? String(localized: "Choose another default engine before removing this version.")
+                : String(localized: "Delete Bridgeplay's copy of this build."),
+            isEnabled: status.canInstall && !isDefault
         ) {
             status.requestBuildRemoval(build)
         }

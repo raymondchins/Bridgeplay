@@ -85,13 +85,17 @@ final class SetupAssistant {
     var metalHUD = GameDefaults.isOn(.metalHUD)
     var highResolution = GameDefaults.isOn(.highResolution)
 
-    nonisolated static let defaultStep = String(localized: "Make WineCX Steam's default")
+    nonisolated static let defaultStep = winecxDefaultStep(FreeEngineWinecx.current)
+
+    nonisolated static func winecxDefaultStep(_ release: WinecxRelease) -> String {
+        String(localized: "Make \(release.runner.releaseVersion) Steam's default")
+    }
 
     static let plannedTasks = [
         // Everything Set Up downloads comes first, while Steam is still open.
         SetupTask(id: "download", title: String(localized: "Download the files")),
         SetupTask(id: "steam", title: String(localized: "Add Bridgeplay to Steam")),
-        SetupTask(id: "engine", title: String(localized: "Set up the WineCX engine")),
+        SetupTask(id: "engine", title: String(localized: "Set up \(FreeEngineWinecx.current.runner.releaseVersion)")),
         SetupTask(id: "default", title: defaultStep),
     ]
 
@@ -566,16 +570,21 @@ final class SetupAssistant {
     // replace. A Steam open in another account does not write this account's config.vdf.
     nonisolated static func makeDefault(
         _ tool: String,
+        step: String = defaultStep,
+        explicitChoice: Bool = false,
         needsChange: (String) throws -> Bool = { try SteamDefaultTool.needsChange(to: $0) },
         steamOpen: () -> Bool = { SteamBundle.isRunningForThisUser },
         runningBuild: () -> String? = { RunnerInstaller.runningBuild() },
         stop: () throws -> Bool = { try SteamBundle.stopClient(step: defaultStep) },
         write: (String) throws -> Void = { try SteamDefaultTool.set($0) }
     ) throws {
-        guard try needsChange(tool) else { return }
+        guard try needsChange(tool) else {
+            if explicitChoice { try write(tool) }
+            return
+        }
         // Quitting Steam can take a running game with it.
         if steamOpen(), let build = runningBuild() {
-            throw StepFailure(step: defaultStep,
+            throw StepFailure(step: step,
                               detail: String(localized: "A game or Wine tool is still running on build \(build). Quit it first."))
         }
         do {

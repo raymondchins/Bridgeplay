@@ -41,6 +41,18 @@ struct BridgeplayApp: App {
                     PlayReports.shared.scan()
                     Task { await StarPrompt.shared.check() }
                 }
+                // A "Run With" choice queued while Steam ran is written once Steam quits, not at the next timer tick.
+                .onReceive(NSWorkspace.shared.notificationCenter.publisher(for: NSWorkspace.didTerminateApplicationNotification)) { note in
+                    guard (note.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication)?
+                        .bundleIdentifier == SteamRepair.valveIdentifier else { return }
+                    Task {
+                        // Steam's helpers can outlive steam_osx for a moment.
+                        for _ in 0..<3 {
+                            try? await Task.sleep(for: .seconds(2))
+                            if await EngineSwitcher.shared.checkQueue() { return }
+                        }
+                    }
+                }
                 .task {
                     PlayReports.shared.scan()
                     await StarPrompt.shared.check()

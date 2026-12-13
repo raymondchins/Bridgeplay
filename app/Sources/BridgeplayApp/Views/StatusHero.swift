@@ -97,10 +97,16 @@ struct StatusHero: View {
 
     private var chips: [String] {
         var chips: [String] = []
-        let engines = snapshot.currentFreeEngines
-        let preferred = engines.contains(FreeEngineWinecx.current.build) ? FreeEngineWinecx.current.build : engines.sorted().last
-        if let preferred { chips.append(Self.engineName(preferred)) }
-        chips.append(snapshot.gptkSource == nil ? "DXMT" : "D3DMetal")
+        if let name = EngineSwitcher.shared.defaultTool,
+           let tool = SupportedRunners.tools(for: snapshot.installedRunners).first(where: { $0.name == name }) {
+            if EngineSwitch.isArm64(name) {
+                chips += ["ARM64", "DXMT"]
+            } else if let wine = FreeEngineWinecx.release(build: tool.build) {
+                chips += [wine.runner.releaseVersion, snapshot.gptkSource == nil ? "DXMT" : "D3DMetal"]
+            } else {
+                chips.append(Self.engineName(tool.build))
+            }
+        }
         if snapshot.steamRunning { chips.append(String(localized: "Steam running")) }
         if snapshot.health.mode != nil, snapshot.health.health?.channel == "publicbeta" {
             chips.append(String(localized: "Steam Beta"))

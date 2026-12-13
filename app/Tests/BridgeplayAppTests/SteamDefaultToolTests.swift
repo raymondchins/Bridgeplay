@@ -5,6 +5,7 @@ import Testing
 
 @Suite("Steam default compatibility tool")
 struct SteamDefaultToolTests {
+    private static let winecx = "bridgeplay-proton-winecx-11.17"
 
     private static let head = """
         "InstallConfigStore"
@@ -89,6 +90,34 @@ struct SteamDefaultToolTests {
         }
         #expect(try read(f.config) == Self.config(Self.entry("GE-Proton9-1")))
         #expect(!FileManager.default.fileExists(atPath: f.backup.path))
+    }
+
+    @Test func normalWriteRechecksSteam() throws {
+        let original = Self.config(Self.entry("GE-Proton9-1"))
+        let f = try files(original)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        var checks = 0
+        #expect(throws: SteamDefaultTool.SteamRunning.self) {
+            try SteamDefaultTool.set(Self.winecx, in: f.config, backup: f.backup) {
+                checks += 1
+                return checks > 1
+            }
+        }
+        #expect(try read(f.config) == original)
+    }
+
+    @Test func explicitSameDefaultRecordsChoiceWithoutQuittingSteam() throws {
+        let original = Self.config(Self.entry(Self.winecx))
+        let f = try files(original)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        try SetupAssistant.makeDefault(Self.winecx, explicitChoice: true,
+            needsChange: { try SteamDefaultTool.needsChange(to: $0, in: f.config) },
+            steamOpen: { true }, runningBuild: { "busy" },
+            stop: { Issue.record("Unexpected Steam quit"); return false }) {
+            try SteamDefaultTool.set($0, in: f.config, backup: f.backup, explicitChoice: true) { true }
+        }
+        #expect(SteamDefaultTool.readBackup(f.backup)?.explicitChoice == true)
+        #expect(try read(f.config) == original)
     }
 
     @Test("The user's own default is backed up and comes back on restore")
@@ -177,8 +206,7 @@ struct SteamGameEntriesTests {
 
     @Test("Leaves the file untouched when nothing matches, and refuses while Steam runs")
     func fileHandling() throws {
-        let dir = FileManager.default.temporaryDirectory.appending(path: "bp-gameentries-\(UUID().uuidString)")
-        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        let dir = try scratchDirectory("gameentries")
         defer { try? FileManager.default.removeItem(at: dir) }
         let file = dir.appending(path: "config.vdf")
         let other = Self.vdf([Self.game("20", "proton_9")])
@@ -327,5 +355,97 @@ struct SteamDefaultToolFollowTests {
         try Data([0xFF]).write(to: file)
         #expect(throws: (any Error).self) { try follow() }
         #expect(SteamDefaultTool.FollowResult.failed.needsRetry)
+    }
+
+    // MARK: Bridgeplay ARM64 as the default
+
+    private static let arm64 = FreeEngineArm64.toolName
+    private static let winecx = "bridgeplay-proton-winecx-11.17"
+    private static let previousWinecx = "bridgeplay-proton-winecx"
+
+    private func arm64Files(_ text: String, folders: [String]) throws -> (dir: URL, config: URL, backup: URL, tools: URL) {
+        let dir = try scratchDirectory("default-arm64")
+        let tools = dir.appending(path: "compatibilitytools.d")
+        for name in folders {
+            try FileManager.default.createDirectory(at: tools.appending(path: name), withIntermediateDirectories: true)
+        }
+        let config = dir.appending(path: "config.vdf")
+        try text.write(to: config, atomically: true, encoding: .utf8)
+        return (dir, config, dir.appending(path: "backups/steam-default-tool.json"), tools)
+    }
+
+    @Test("The default goes to ARM64 and back to WineCX, and restore still puts back the user's own")
+    func arm64AndBack() throws {
+        let original = vdf([("0", "GE-Proton9-1"), ("10", "proton_9")])
+        let f = try arm64Files(original, folders: [])
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+
+        try SteamDefaultTool.set(Self.winecx, in: f.config, backup: f.backup, steamRunning: { false })
+        try SteamDefaultTool.set(Self.arm64, in: f.config, backup: f.backup, steamRunning: { false })
+        #expect(try String(contentsOf: f.config, encoding: .utf8) == vdf([("0", Self.arm64), ("10", "proton_9")]))
+        #expect(SteamDefaultTool.readBackup(f.backup)?.applied == Self.arm64)
+        try SteamDefaultTool.set(Self.winecx, in: f.config, backup: f.backup, steamRunning: { false })
+        #expect(try String(contentsOf: f.config, encoding: .utf8) == vdf([("0", Self.winecx), ("10", "proton_9")]))
+
+        try SteamDefaultTool.set(Self.arm64, in: f.config, backup: f.backup, steamRunning: { false })
+        #expect(try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false }))
+        #expect(try String(contentsOf: f.config, encoding: .utf8) == original)
+    }
+
+    @Test("Following engine updates leaves an ARM64 default alone, installed or not")
+    func followingLeavesArm64() throws {
+        let text = vdf([("0", Self.arm64), ("10", Self.previousWinecx)])
+        for installed in [[Self.arm64, Self.winecx, Self.previousWinecx], [Self.winecx, Self.previousWinecx]] {
+            let f = try arm64Files(text, folders: installed)
+            defer { try? FileManager.default.removeItem(at: f.dir) }
+            var saved = SteamDefaultTool.Backup(previous: nil)
+            saved.applied = Self.arm64
+            try FileManager.default.createDirectory(at: f.backup.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try JSONEncoder().encode(saved).write(to: f.backup)
+
+            #expect(try SteamDefaultTool.followSuccessors(
+                installed: installed, in: f.config, compatTools: f.tools, steamRunning: { false }) == .unchanged)
+            #expect(try SteamDefaultTool.followCurrentWinecx(
+                current: Self.winecx, older: [Self.previousWinecx], previous: Self.previousWinecx, installed: installed,
+                in: f.config, backup: f.backup, compatTools: f.tools, steamRunning: { false }) == .unchanged)
+            #expect(try String(contentsOf: f.config, encoding: .utf8) == text)
+        }
+    }
+
+    @Test("A default on a removed ARM64 engine goes back to WineCX, once Steam is closed")
+    func removedArm64() throws {
+        let text = vdf([("0", Self.arm64), ("10", Self.arm64)])
+        let f = try arm64Files(text, folders: [Self.winecx, Self.previousWinecx])
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let winecx = [Self.winecx, Self.previousWinecx]
+        func follow(_ installed: [String], winecx: [String] = winecx, running: Bool = false) throws -> SteamDefaultTool.FollowResult {
+            try SteamDefaultTool.followRemovedArm64(
+                installed: installed, winecx: winecx, in: f.config, backup: f.backup, compatTools: f.tools,
+                steamRunning: { running })
+        }
+
+        #expect(try follow([Self.arm64, Self.winecx]) == .unchanged)
+        #expect(try follow([]) == .unchanged)
+        #expect(try follow([Self.winecx], running: true) == .steamRunning)
+        #expect(try String(contentsOf: f.config, encoding: .utf8) == text)
+
+        #expect(try follow([Self.winecx, Self.previousWinecx]) == .updated)
+        // The default only: a game set to ARM64 by hand is EngineSwitch's to clear.
+        #expect(try String(contentsOf: f.config, encoding: .utf8) == vdf([("0", Self.winecx), ("10", Self.arm64)]))
+        #expect(SteamDefaultTool.readBackup(f.backup)?.applied == Self.winecx)
+        #expect(try follow([Self.winecx]) == .unchanged)
+    }
+
+    @Test("Back to WineCX means the newest release that is set up, with its tool folder")
+    func removedArm64PicksInstalledWinecx() throws {
+        let f = try arm64Files(vdf([("0", Self.arm64)]), folders: [Self.previousWinecx])
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        #expect(SteamDefaultTool.winecxTool([Self.winecx, Self.previousWinecx], installed: [Self.winecx, Self.previousWinecx],
+                                            compatTools: f.tools) == Self.previousWinecx)
+        #expect(try SteamDefaultTool.followRemovedArm64(
+            installed: [Self.winecx, Self.previousWinecx], winecx: [Self.winecx, Self.previousWinecx],
+            in: f.config, backup: f.backup, compatTools: f.tools, steamRunning: { false }) == .updated)
+        #expect(try String(contentsOf: f.config, encoding: .utf8) == vdf([("0", Self.previousWinecx)]))
+        #expect(SteamDefaultTool.winecxTools.first == FreeEngineWinecx.currentTool)
     }
 }

@@ -80,7 +80,9 @@ enum RunnerInstaller {
         let target = SupportPaths.runnerRoot(forBuild: build, runners: runners)
         let path = target.path(percentEncoded: false)
 
-        guard FileManager.default.fileExists(atPath: path) else {
+        var info = stat()
+        let present = lstat(path, &info) == 0
+        guard present || (errno == ENOENT && FreeEngineArm64.release(build: build) != nil) else {
             throw StepFailure(step: removeStep, detail: String(localized: "Build \(build) is not set up."))
         }
         guard !running(target) else {
@@ -93,17 +95,17 @@ enum RunnerInstaller {
         let fm = FileManager.default
         let trash = target.deletingLastPathComponent().appending(path: ".\(target.lastPathComponent).removing")
         removeLeftoverRemovals(runners: runners)
-        try WriteRefused.catching(path) { try fm.moveItem(at: target, to: trash) }
+        if present { try WriteRefused.catching(path) { try fm.moveItem(at: target, to: trash) } }
         let changed: Bool
         do {
             changed = try CompatToolList.sync(
                 runners: runners, bridge: bridge, file: toolList, compatTools: compatTools
             )
         } catch {
-            try? fm.moveItem(at: trash, to: target)
+            if present { try? fm.moveItem(at: trash, to: target) }
             throw error
         }
-        try WriteRefused.catching(trash) { try fm.removeItem(at: trash) }
+        if present { try WriteRefused.catching(trash) { try fm.removeItem(at: trash) } }
         let failures = removeStalePrefixTemplates(runners: runners, libraries: libraries)
         if !failures.isEmpty {
             throw StepFailure(step: removeStep, detail: failures.map(\.detail).joined(separator: "\n"))

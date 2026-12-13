@@ -38,7 +38,8 @@ enum RunnerPatcher {
         build: RunnerBuild, root: URL, bridge: URL = SupportPaths.bridge
     ) throws -> Outcome {
         var outcome = Outcome()
-        outcome.ntdll = try installNtdll(build: build, root: root, bridge: bridge)
+        outcome.ntdll = try installNtdll(build: build, root: root, bridge: bridge,
+                                         arm64: FreeEngineArm64.release(build: build.id))
         outcome.builtins = try installBuiltins(root: root, bridge: bridge)
         outcome.loaders = try grantLoaderEntitlement(root: root)
         outcome.msync = markMsync(build: build, root: root)
@@ -77,14 +78,18 @@ enum RunnerPatcher {
         build: RunnerBuild, root: URL, bridge: URL = SupportPaths.bridge
     ) -> [String] {
         var wrong: [String] = []
+        let originals = FreeEngineArm64.release(build: build.id)?.files
         for arch in WineArch.allCases {
-            guard let expected = build.patchedNtdll[arch] else { continue }
-            let live = root.appending(path: "lib/wine/\(arch.rawValue)/ntdll.dll")
+            let path = "lib/wine/\(arch.rawValue)/ntdll.dll"
+            guard let expected = build.patchedNtdll[arch] ?? originals?[path] else { continue }
+            let live = root.appending(path: path)
             guard let actual = Digest.sha256IfPresent(live) else {
                 wrong.append(String(localized: "\(arch.rawValue)/ntdll.dll is missing"))
                 continue
             }
-            if actual != expected {
+            if actual != expected, build.patchedNtdll[arch] == nil {
+                wrong.append(String(localized: "\(arch.rawValue)/\(live.lastPathComponent) is out of date"))
+            } else if actual != expected {
                 wrong.append(String(localized: "\(arch.rawValue)/ntdll.dll is not the patched copy"))
             }
         }
@@ -117,12 +122,27 @@ enum RunnerPatcher {
         return wrong
     }
 
-    private static func installNtdll(
-        build: RunnerBuild, root: URL, bridge: URL
+    static func installNtdll(
+        build: RunnerBuild, root: URL, bridge: URL, arm64: Arm64Release?, engines: URL = SupportPaths.engines
     ) throws -> [WineArch] {
         var installed: [WineArch] = []
 
         for arch in WineArch.allCases {
+            let path = "lib/wine/\(arch.rawValue)/ntdll.dll"
+            let live = root.appending(path: path)
+            // ARM64 ships its detour in the engine, so there is no staged patch or clean backup.
+            if let arm64, let pin = arm64.files[path], build.patchedNtdll[arch] == nil {
+                if Digest.sha256IfPresent(live) == pin { continue }
+                let bundle = FreeEngineArm64.bundle(for: arm64, engines: engines)
+                let source = SupportPaths.crossOverRoot(inBundle: bundle).appending(path: path)
+                let bytes = try Data(contentsOf: source)
+                guard Digest.sha256(of: bytes) == pin else {
+                    throw StepFailure(step: step, detail: String(localized: "\(arch.rawValue)/\(live.lastPathComponent) is out of date"))
+                }
+                try atomicReplace(live, with: bytes, step: step)
+                installed.append(arch)
+                continue
+            }
             guard let expected = build.patchedNtdll[arch] else { continue }
             let staged = NtdllPatcher.stagedCopy(of: arch, build: build.id, in: bridge)
 
@@ -133,7 +153,6 @@ enum RunnerPatcher {
                 )
             }
 
-            let live = root.appending(path: "lib/wine/\(arch.rawValue)/ntdll.dll")
             if Digest.sha256IfPresent(live) == expected { continue }
 
             try keepClean(live)
@@ -245,7 +264,6 @@ enum RunnerPatcher {
             )
         }
 
-
         guard entitlements(of: loader)?.contains(dyldEntitlement) == true else {
             throw StepFailure(
                 step: step,
@@ -254,17 +272,14 @@ enum RunnerPatcher {
         }
     }
 
+    // The app bundle holding the loader, or the loader itself.
     private static func signingTarget(for loader: URL) -> URL {
-        enclosingBundle(of: loader) ?? loader
-    }
-
-    private static func enclosingBundle(of loader: URL) -> URL? {
         var candidate = loader.deletingLastPathComponent()
         while candidate.pathComponents.count > 1 {
             if candidate.pathExtension == "app" { return candidate }
             candidate = candidate.deletingLastPathComponent()
         }
-        return nil
+        return loader
     }
 
     // WineHQ's loader is ad hoc signed without the hardened runtime, so dyld already
@@ -322,5 +337,4 @@ enum RunnerPatcher {
             "-p", backup.path(percentEncoded: false), file.path(percentEncoded: false),
         ])
     }
-
 }

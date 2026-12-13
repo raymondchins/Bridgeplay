@@ -2,7 +2,7 @@ import Foundation
 
 // The last game session in a prefix's bridgeplay-run.log. compat_run.sh starts each run
 // with "=== bridgeplay run <date> ===" and ends a game with "=== game exited status=N";
-// the log is only written to while the game runs, so its modification date is the end.
+// a later Steam helper can also append to the log.
 struct GameSession: Equatable, Sendable {
     let id: String
     let started: Date?
@@ -14,6 +14,21 @@ struct GameSession: Equatable, Sendable {
     var byHand = false
 
     var seconds: Int? { started.map { max(0, Int(ended.timeIntervalSince($0))) } }
+
+    // A deferred helper owns the file date. Use the game's own timing, if recorded.
+    static func recordedSeconds(in block: Substring) -> Int? {
+        guard let match = block.firstMatch(of: /\n=== (?:session health: \w+|exit summary: exit status \d+) after (\d{1,9})(s| min)[, ]/),
+              let value = Int(match.1) else { return nil }
+        return match.2 == "s" ? value : value * 60
+    }
+
+    // The runner timestamps include setup, but the health summary measures only gameplay.
+    static func exitOffset(in block: Substring, seconds: Int?) -> TimeInterval {
+        if let exit = block.firstMatch(of: /\ntime: game exited at (\d{1,9}(?:\.\d{1,3})?)s(?:\n|$)/),
+           let offset = TimeInterval(exit.1) { return offset }
+        let start = block.firstMatch(of: /\ntime: game start at (\d{1,9}(?:\.\d{1,3})?)s(?:\n|$)/)
+        return (start.flatMap { TimeInterval($0.1) } ?? 0) + TimeInterval(seconds ?? 0)
+    }
 
     static func last(in log: String, modified: Date) -> GameSession? {
         let headers = ["=== bridgeplay run ", "=== notproton run "]

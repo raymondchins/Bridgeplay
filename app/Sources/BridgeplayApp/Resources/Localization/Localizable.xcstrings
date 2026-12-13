@@ -333,6 +333,28 @@
         }
       }
     },
+    "%@ didn't start on the ARM64 engine." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ non si è avviato con il motore ARM64."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось запустить %@ на движке ARM64."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 未能在 ARM64 引擎上启动。"
+          }
+        }
+      }
+    },
     "%@ does not appear to have a prefix to back up." : {
       "localizations" : {
         "it" : {
@@ -351,6 +373,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 似乎没有可备份的游戏容器。"
+          }
+        }
+      }
+    },
+    "%@ does not match its pins: %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le somme di controllo dei seguenti file in %1$@ non corrispondono a quelle previste: %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В архиве %@ контрольные суммы следующих файлов не совпадают с ожидаемыми: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 中以下文件的校验和与预期不符：%@。"
           }
         }
       }
@@ -487,6 +531,28 @@
         }
       }
     },
+    "%@ has no %@ laid out like CrossOver." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ non contiene un bundle %2$@ con la struttura di CrossOver."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В архиве %@ нет пакета %@ со структурой CrossOver."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 中没有采用 CrossOver 目录结构的 %@。"
+          }
+        }
+      }
+    },
     "%@ has no prefix at %@." : {
       "localizations" : {
         "it" : {
@@ -529,6 +595,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 不支持符号链接。请将游戏移至 APFS 上的库。"
+          }
+        }
+      }
+    },
+    "%@ is Steam's default engine." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ è il motore predefinito di Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ теперь используется в Steam по умолчанию."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 是 Steam 的默认引擎。"
           }
         }
       }
@@ -797,6 +885,28 @@
         }
       }
     },
+    "%@ is not hosted yet. Set %@ to a local copy." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ non è ancora disponibile per il download. Imposta %2$@ sul percorso di una copia locale."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ пока недоступен для скачивания. Укажите путь к локальной копии в переменной %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 尚未开放下载。请将 %@ 设为本地副本的路径。"
+          }
+        }
+      }
+    },
     "%@ is not signed by Valve. Expected TeamIdentifier=%@." : {
       "localizations" : {
         "it" : {
@@ -859,6 +969,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 不是 Steam 应用包。预期 Identifier=%@。"
+          }
+        }
+      }
+    },
+    "%@ is not the pinned %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ non corrisponde alla versione prevista di %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Контрольная сумма %@ не совпадает с ожидаемой для %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 与指定的 %@ 不符。"
           }
         }
       }
@@ -995,6 +1127,28 @@
         }
       }
     },
+    "%@ may have a Mac version in Steam, so its compatibility tool stays as it is." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ potrebbe avere una versione per Mac su Steam, quindi il suo strumento di compatibilità resta com'è."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У %@ может быть версия для Mac в Steam, поэтому инструмент совместимости остаётся прежним."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 在 Steam 中可能有 Mac 版本，因此其兼容工具保持不变。"
+          }
+        }
+      }
+    },
     "%@ names the package %@, which is not declared. Declared: %@." : {
       "localizations" : {
         "it" : {
@@ -1013,6 +1167,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 指定了未声明的软件包 %@。已声明：%@。"
+          }
+        }
+      }
+    },
+    "%@ ran %lld%% faster on the ARM64 engine in our tests." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Nei nostri test %1$@ è stato più veloce del %2$lld%% con il motore ARM64."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В наших тестах %1$@ на движке ARM64 работает на %2$lld%% быстрее."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在我们的测试中，%1$@ 在 ARM64 引擎上快了 %2$lld%%。"
           }
         }
       }
@@ -2086,6 +2262,28 @@
         }
       }
     },
+    "A game's first launch on ARM64 sets up a new prefix. Saves are kept, and the old prefix stays in Backups." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il primo avvio di un gioco con ARM64 crea un nuovo prefisso. I salvataggi vengono mantenuti e il vecchio prefisso resta nei backup."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При первом запуске игры на ARM64 создаётся новый префикс. Сохранения остаются, а старый префикс остаётся в резервных копиях."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏首次在 ARM64 上启动时会创建新的游戏容器。存档会保留，旧的游戏容器会留在备份中。"
+          }
+        }
+      }
+    },
     "A header field" : {
       "localizations" : {
         "it" : {
@@ -2236,6 +2434,72 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 GitHub 上点个星标，能帮更多人发现它。"
+          }
+        }
+      }
+    },
+    "ARM64 (Experimental)" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 (sperimentale)"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 (экспериментальный)"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64（实验性）"
+          }
+        }
+      }
+    },
+    "ARM64 engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motore ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движок ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 引擎"
+          }
+        }
+      }
+    },
+    "ARM64 is Steam's default engine. Games it can't run go to WineCX." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 è il motore predefinito di Steam. I giochi che non può avviare passano a WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 — движок Steam по умолчанию. Игры, которые он не может запустить, переходят на WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 现在是 Steam 的默认引擎。它无法运行的游戏会交给 WineCX。"
           }
         }
       }
@@ -3124,6 +3388,28 @@
         }
       }
     },
+    "Any game can go back with Run With, and the Status page switches the default back." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ogni gioco può tornare indietro con Avvia con, e la pagina Stato ripristina il predefinito."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Любую игру можно вернуть через меню «Запускать с помощью», а на странице «Статус» можно вернуть движок по умолчанию."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "任何游戏都可以通过“运行方式”切换回来，也可以在“状态”页面改回默认引擎。"
+          }
+        }
+      }
+    },
     "App %@" : {
       "localizations" : {
         "it" : {
@@ -3274,6 +3560,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apple 为 DirectX 11 和 12 游戏提供的工具包。"
+          }
+        }
+      }
+    },
+    "Applies when Steam closes" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Si applica alla chiusura di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Применится после закрытия Steam"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 关闭后生效"
           }
         }
       }
@@ -4493,6 +4801,28 @@
         }
       }
     },
+    "Bridgeplay downloads the engine first (%@)." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay scarica prima il motore (%@)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала Bridgeplay скачает движок (%@)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay 会先下载引擎（%@）。"
+          }
+        }
+      }
+    },
     "Bridgeplay files still in Steam:" : {
       "localizations" : {
         "it" : {
@@ -4709,6 +5039,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bridgeplay 正忙，暂时不会重启。退出时会安装更新。"
+          }
+        }
+      }
+    },
+    "Bridgeplay is busy. Try again in a moment." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay è occupato. Riprova tra poco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay занят. Повторите попытку чуть позже."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay 正忙，请稍后再试。"
           }
         }
       }
@@ -5197,6 +5549,28 @@
         }
       }
     },
+    "Build %@, Steam's default engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Build %@, motore predefinito di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сборка %@, движок Steam по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "构建版本 %@，Steam 的默认引擎"
+          }
+        }
+      }
+    },
     "Built on [NotProton](https://github.com/NotProtonNot/NotProton) and CodeWeavers' Wine.\nSupport Wine: [buy CrossOver](https://www.codeweavers.com/crossover)." : {
       "localizations" : {
         "it" : {
@@ -5326,6 +5700,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "取消"
+          }
+        }
+      }
+    },
+    "Change Engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia motore"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сменить движок"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更换引擎"
           }
         }
       }
@@ -5680,6 +6076,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "选择要在“%@”中运行的 Windows 程序。"
+          }
+        }
+      }
+    },
+    "Choose another default engine before removing this version." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scegli un altro motore predefinito prima di rimuovere questa versione."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Перед удалением этой версии выберите другой движок по умолчанию."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先选择其他默认引擎，再移除此版本。"
           }
         }
       }
@@ -6830,6 +7248,50 @@
         }
       }
     },
+    "Could not find InstallConfigStore > Software > Valve > Steam in config.vdf." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile trovare InstallConfigStore > Software > Valve > Steam in config.vdf."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В файле config.vdf не найден раздел InstallConfigStore > Software > Valve > Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 config.vdf 中找不到 InstallConfigStore > Software > Valve > Steam。"
+          }
+        }
+      }
+    },
+    "Could not lock %@: %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile bloccare %1$@: %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось заблокировать %@: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法锁定 %@：%@。"
+          }
+        }
+      }
+    },
     "Could not lock the installation at %@: %@." : {
       "localizations" : {
         "it" : {
@@ -7259,24 +7721,24 @@
         }
       }
     },
-    "Default Compatibility Tool" : {
+    "Default Engine" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Strumento di compatibilità predefinito"
+            "value" : "Motore predefinito"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Инструмент совместимости по умолчанию"
+            "value" : "Движок по умолчанию"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "默认兼容性工具"
+            "value" : "默认引擎"
           }
         }
       }
@@ -7589,6 +8051,28 @@
         }
       }
     },
+    "DirectX 12 and anti-cheat games keep running on WineCX on their own." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I giochi DirectX 12 e con anti-cheat continuano automaticamente a usare WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игры с DirectX 12 и с античитом сами продолжают работать на WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DirectX 12 游戏和带反作弊的游戏会自动继续使用 WineCX。"
+          }
+        }
+      }
+    },
     "Do not run. Their anti-cheat needs a Windows driver." : {
       "localizations" : {
         "it" : {
@@ -7785,6 +8269,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "下载并设置"
+          }
+        }
+      }
+    },
+    "Download Bridgeplay ARM64 and set it up." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Scarica Bridgeplay ARM64 e configuralo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Скачать Bridgeplay ARM64 и настроить его."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下载 Bridgeplay ARM64 并完成设置。"
           }
         }
       }
@@ -8295,28 +8801,6 @@
         }
       }
     },
-    "Engines" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Motori"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Движки"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "引擎"
-          }
-        }
-      }
-    },
     "Enjoying Bridgeplay?" : {
       "localizations" : {
         "it" : {
@@ -8449,6 +8933,28 @@
         }
       }
     },
+    "Experimental" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sperimentale"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экспериментальный"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实验性"
+          }
+        }
+      }
+    },
     "Experimental. Adds input lag." : {
       "localizations" : {
         "it" : {
@@ -8489,6 +8995,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "实验性功能。可能导致部分 Mac 卡死。"
+          }
+        }
+      }
+    },
+    "Experimental: some older 32-bit games can run slower than on WineCX, and some games use more CPU." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Sperimentale: alcuni giochi a 32 bit più vecchi possono andare più lenti che con WineCX, e alcuni giochi usano più CPU."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Экспериментальная функция: некоторые старые 32-битные игры могут работать медленнее, чем на WineCX, а некоторые игры сильнее нагружают процессор."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "实验性功能：部分较旧的 32 位游戏可能比在 WineCX 上更慢，部分游戏会占用更多 CPU。"
           }
         }
       }
@@ -8893,6 +9421,28 @@
         }
       }
     },
+    "For games without their own choice in Steam." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Per i giochi senza una scelta propria in Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для игр без собственного выбора в Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "用于在 Steam 中没有单独设置的游戏。"
+          }
+        }
+      }
+    },
     "For one game: Steam Properties › Bridgeplay." : {
       "localizations" : {
         "it" : {
@@ -9109,28 +9659,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "游戏时显示帧率和 GPU 信息。"
-          }
-        }
-      }
-    },
-    "Free Wine Engine" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Motore Wine gratuito"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Бесплатный движок Wine"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "免费 Wine 引擎"
           }
         }
       }
@@ -9645,6 +10173,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "常规"
+          }
+        }
+      }
+    },
+    "Get" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ottieni"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Получить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取"
+          }
+        }
+      }
+    },
+    "Get ARM64 Engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ottieni il motore ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Получить движок ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "获取 ARM64 引擎"
           }
         }
       }
@@ -10265,6 +10837,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已忽略：%@"
+          }
+        }
+      }
+    },
+    "In Games, right-click a game and choose Run With. Your default stays the same." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Giochi, fai clic destro su un gioco e scegli Avvia con. Il motore predefinito non cambia."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В разделе «Игры» нажмите на игру правой кнопкой мыши и выберите «Запускать с помощью». Движок по умолчанию не изменится."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在“游戏”中右键点按游戏，然后选择“运行方式”。默认引擎不会改变。"
           }
         }
       }
@@ -11063,6 +11657,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "此游戏使用 %@，它在 Mac 上无法运行。联网游玩有封号风险。"
+          }
+        }
+      }
+    },
+    "Its anti-cheat doesn't run on Wine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il suo anti-cheat non funziona con Wine"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Античит этой игры не работает в Wine"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其反作弊无法在 Wine 中运行"
           }
         }
       }
@@ -11909,24 +12525,156 @@
         }
       }
     },
-    "Make WineCX Steam's default" : {
+    "Make %@ Steam's default" : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Imposta WineCX come predefinito di Steam"
+            "value" : "Imposta %@ come predefinito di Steam"
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Сделать WineCX инструментом Steam по умолчанию"
+            "value" : "Сделать %@ движком Steam по умолчанию"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "将 WineCX 设为 Steam 的默认引擎"
+            "value" : "将 %@ 设为 Steam 默认引擎"
+          }
+        }
+      }
+    },
+    "Make %@ the default engine?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impostare %@ come motore predefinito?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать %@ движком по умолчанию?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 %@ 设为默认引擎？"
+          }
+        }
+      }
+    },
+    "Make ARM64 Default" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imposta ARM64 come predefinito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать ARM64 основным"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 ARM64 设为默认"
+          }
+        }
+      }
+    },
+    "Make ARM64 Steam's default" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imposta ARM64 come predefinito di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать ARM64 движком Steam по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 ARM64 设为 Steam 的默认引擎"
+          }
+        }
+      }
+    },
+    "Make ARM64 the default engine?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impostare ARM64 come motore predefinito?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать ARM64 движком по умолчанию?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要将 ARM64 设为默认引擎吗？"
+          }
+        }
+      }
+    },
+    "Make Default" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rendi predefinito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать основным"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设为默认"
+          }
+        }
+      }
+    },
+    "Make WineCX Default" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imposta WineCX come predefinito"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сделать WineCX основным"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "将 WineCX 设为默认"
           }
         }
       }
@@ -12681,6 +13429,28 @@
         }
       }
     },
+    "Needs DirectX 12, which the ARM64 engine doesn't have yet" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Richiede DirectX 12, che il motore ARM64 non supporta ancora"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужен DirectX 12, которого в движке ARM64 пока нет"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 DirectX 12，ARM64 引擎暂不支持"
+          }
+        }
+      }
+    },
     "Needs Rosetta, which isn't installed." : {
       "localizations" : {
         "it" : {
@@ -12787,6 +13557,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "从未使用"
+          }
+        }
+      }
+    },
+    "New games, and games without their own choice in Steam, run on the ARM64 engine without Rosetta. DirectX 12 and anti-cheat games keep running on WineCX on their own. A game's first launch on ARM64 sets up a new Windows folder, and its saves are kept. Any game can go back with Run With. Steam quits to make the change." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I nuovi giochi, e quelli senza una scelta propria in Steam, usano il motore ARM64 senza Rosetta. I giochi DirectX 12 e con anti-cheat continuano automaticamente a usare WineCX. Il primo avvio di un gioco con ARM64 crea una nuova cartella Windows e i salvataggi vengono mantenuti. Ogni gioco può tornare indietro con Avvia con. Steam si chiude per applicare la modifica."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новые игры и игры без собственного выбора в Steam запускаются на движке ARM64 без Rosetta. Игры с DirectX 12 и с античитом сами продолжают работать на WineCX. При первом запуске игры на ARM64 создаётся новая папка Windows, сохранения остаются. Любую игру можно вернуть через меню «Запускать с помощью». Steam закроется, чтобы применить изменение."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新游戏以及在 Steam 中没有单独设置的游戏将使用 ARM64 引擎运行，无需 Rosetta。DirectX 12 游戏和带反作弊的游戏会自动继续使用 WineCX。游戏首次在 ARM64 上启动时会创建新的 Windows 文件夹，存档会保留。任何游戏都可以通过“运行方式”切换回来。Steam 会退出以应用此更改。"
           }
         }
       }
@@ -13163,28 +13955,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "无"
-          }
-        }
-      }
-    },
-    "None set up yet. Choose one below." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Nessuno ancora configurato. Scegline uno qui sotto."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Пока ничего не настроено. Выберите вариант ниже."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "尚未设置。请从下方选择一个。"
           }
         }
       }
@@ -13896,6 +14666,28 @@
         }
       }
     },
+    "Open Games" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Apri Giochi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Открыть «Игры»"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "打开“游戏”"
+          }
+        }
+      }
+    },
     "Open Input Monitoring" : {
       "localizations" : {
         "it" : {
@@ -14139,6 +14931,28 @@
         }
       }
     },
+    "Optimized by Bridgeplay" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ottimizzato da Bridgeplay"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оптимизировано Bridgeplay"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "由 Bridgeplay 优化"
+          }
+        }
+      }
+    },
     "Optional. Needed for DirectX 12." : {
       "localizations" : {
         "it" : {
@@ -14179,6 +14993,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "或从 Apple 下载"
+          }
+        }
+      }
+    },
+    "Other Engines" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Altri motori"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Другие движки"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "其他引擎"
           }
         }
       }
@@ -14643,6 +15479,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "开始游戏"
+          }
+        }
+      }
+    },
+    "Play DirectX 11 games without Rosetta. DirectX 12 games switch to WineCX automatically." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gioca ai titoli DirectX 11 senza Rosetta. I giochi DirectX 12 passano automaticamente a WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игры DirectX 11 работают без Rosetta. Для игр DirectX 12 автоматически включается WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "DirectX 11 游戏无需 Rosetta 即可运行。DirectX 12 游戏会自动切换到 WineCX。"
           }
         }
       }
@@ -15183,6 +16041,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "画质"
+          }
+        }
+      }
+    },
+    "Quit Steam Now" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Chiudi Steam ora"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Закрыть Steam сейчас"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "立即退出 Steam"
           }
         }
       }
@@ -15824,6 +16704,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已重建 %lld 个游戏容器。请确认存档正常，再删除备份。"
+          }
+        }
+      }
+    },
+    "Recommended" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consigliato"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рекомендуется"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推荐"
+          }
+        }
+      }
+    },
+    "Recommended for DirectX 11 and 12 games. Uses Rosetta." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Consigliato per i giochi DirectX 11 e 12. Usa Rosetta."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Рекомендуется для игр с DirectX 11 и 12. Использует Rosetta."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "推荐用于 DirectX 11 和 12 游戏。需要 Rosetta。"
           }
         }
       }
@@ -17524,6 +18448,50 @@
         }
       }
     },
+    "Run %@ on the ARM64 engine?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avviare %@ con il motore ARM64?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запустить %@ на движке ARM64?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要用 ARM64 引擎运行 %@ 吗？"
+          }
+        }
+      }
+    },
+    "Run DirectX 11 games without Rosetta" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Gioca ai titoli DirectX 11 senza Rosetta"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игры на DirectX 11 без Rosetta"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无需 Rosetta 运行 DirectX 11 游戏"
+          }
+        }
+      }
+    },
     "Run Program…" : {
       "localizations" : {
         "it" : {
@@ -17586,6 +18554,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "运行 Winetricks"
+          }
+        }
+      }
+    },
+    "Run With" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avvia con"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Запускать с помощью"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "运行方式"
           }
         }
       }
@@ -18128,6 +19118,28 @@
         }
       }
     },
+    "Set up %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настроить %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置 %@"
+          }
+        }
+      }
+    },
     "Set up Bridgeplay" : {
       "localizations" : {
         "it" : {
@@ -18146,6 +19158,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置 Bridgeplay"
+          }
+        }
+      }
+    },
+    "Set up Bridgeplay ARM64 engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura il motore Bridgeplay ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройка движка Bridgeplay ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置 Bridgeplay ARM64 引擎"
           }
         }
       }
@@ -18194,24 +19228,46 @@
         }
       }
     },
-    "Set up the WineCX engine" : {
+    "Set up the WineCX engine first." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Configura il motore WineCX"
+            "value" : "Configura prima il motore WineCX."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Настроить движок WineCX"
+            "value" : "Сначала настройте движок WineCX."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "设置 WineCX 引擎"
+            "value" : "请先设置 WineCX 引擎。"
+          }
+        }
+      }
+    },
+    "Set up the WineCX engine first. Games the ARM64 engine can't run go to it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura prima il motore WineCX. I giochi che il motore ARM64 non può avviare passano a WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала настройте движок WineCX. Игры, которые движок ARM64 не может запустить, переходят на него."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先设置 WineCX 引擎。ARM64 引擎无法运行的游戏会交给它运行。"
           }
         }
       }
@@ -20139,6 +21195,28 @@
         }
       }
     },
+    "Steam quits to make the change." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam si chiude per applicare la modifica."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam закроется, чтобы применить изменение."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 会退出以应用此更改。"
+          }
+        }
+      }
+    },
     "Steam restored to its original state." : {
       "localizations" : {
         "it" : {
@@ -20379,6 +21457,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Steam 未能安装。%@"
+          }
+        }
+      }
+    },
+    "Steam will quit to apply this change. Games with their own engine selection keep it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam si chiuderà per applicare la modifica. I giochi con un motore specifico continueranno a usarlo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Для применения изменений Steam закроется. Игры с отдельно выбранным движком продолжат его использовать."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 将退出以应用更改。已单独选择引擎的游戏将保留原设置。"
+          }
+        }
+      }
+    },
+    "Steam's default engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Motore predefinito di Steam"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движок Steam по умолчанию"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam 的默认引擎"
           }
         }
       }
@@ -21131,6 +22253,50 @@
         }
       }
     },
+    "Switch" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambia"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключить"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切换"
+          }
+        }
+      }
+    },
+    "Switch Back" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Torna al motore precedente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вернуть прежний движок"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "切回原引擎"
+          }
+        }
+      }
+    },
     "Switched to DXVK" : {
       "localizations" : {
         "it" : {
@@ -21149,6 +22315,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "切换到了 DXVK"
+          }
+        }
+      }
+    },
+    "Switching…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cambio in corso…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Переключение…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在切换…"
           }
         }
       }
@@ -21637,6 +22825,28 @@
         }
       }
     },
+    "The ARM64 engine is not set up. Get it, then try again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il motore ARM64 non è configurato. Ottienilo, poi riprova."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Движок ARM64 не настроен. Получите его и повторите попытку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ARM64 引擎尚未设置。请先获取它，然后重试。"
+          }
+        }
+      }
+    },
     "The Fonts folder in %@ is a link to another folder, so Bridgeplay didn't run Winetricks. Replace the link with a regular Fonts folder, then try again." : {
       "localizations" : {
         "it" : {
@@ -21989,6 +23199,72 @@
         }
       }
     },
+    "The engine's Wine loader has a broken signature. Download the engine again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La firma del loader Wine del motore non è valida. Scarica di nuovo il motore."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подпись загрузчика Wine в составе движка недействительна. Скачайте движок заново."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎的 Wine 加载器签名无效。请重新下载引擎。"
+          }
+        }
+      }
+    },
+    "The engine's Wine loader is not signed by Bridgeplay. Download the engine again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il loader Wine del motore non è firmato da Bridgeplay. Scarica di nuovo il motore."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузчик Wine в составе движка не подписан Bridgeplay. Скачайте движок заново."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎的 Wine 加载器未经 Bridgeplay 签名。请重新下载引擎。"
+          }
+        }
+      }
+    },
+    "The engine's Wine loader lacks the cross-architecture entitlement. Download the engine again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il loader Wine del motore non ha l’autorizzazione per l’esecuzione su architetture diverse. Scarica di nuovo il motore."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У загрузчика Wine в составе движка нет разрешения на запуск кода другой архитектуры. Скачайте движок заново."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎的 Wine 加载器缺少跨架构运行权限。请重新下载引擎。"
+          }
+        }
+      }
+    },
     "The first launch may take a few minutes and show a black screen." : {
       "comment" : "Run script notification.",
       "extractionState" : "manual",
@@ -22009,6 +23285,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "首次启动可能需要几分钟，期间可能黑屏。"
+          }
+        }
+      }
+    },
+    "The first launch sets up a new Windows folder for this game and may ask you to confirm. It takes about a minute. Your current folder and saves are kept, and you can switch back any time." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il primo avvio crea una nuova cartella Windows per questo gioco e potrebbe chiederti di confermare. Richiede circa un minuto. La cartella attuale e i salvataggi vengono mantenuti e puoi tornare indietro in qualsiasi momento."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "При первом запуске для этой игры создаётся новая папка Windows, и вас могут попросить это подтвердить. Это занимает около минуты. Текущая папка и сохранения останутся, и вы сможете вернуться в любой момент."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "首次启动会为此游戏创建新的 Windows 文件夹，可能会请你确认。大约需要一分钟。当前文件夹和存档都会保留，你随时可以切换回来。"
           }
         }
       }
@@ -22193,6 +23491,28 @@
         }
       }
     },
+    "The new ARM64 engine runs Wine, DXMT and Metal natively on Apple silicon. FEX translates only the game's own code." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il nuovo motore ARM64 esegue Wine, DXMT e Metal in modo nativo su Apple silicon. FEX traduce solo il codice del gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Новый движок ARM64 запускает Wine, DXMT и Metal нативно на Apple silicon. FEX переводит только код самой игры."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新的 ARM64 引擎在 Apple 芯片上原生运行 Wine、DXMT 和 Metal，FEX 只转译游戏本身的代码。"
+          }
+        }
+      }
+    },
     "The new Bridgeplay folders already had files with these names, so nothing was overwritten." : {
       "localizations" : {
         "it" : {
@@ -22346,6 +23666,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不支持试用版。"
+          }
+        }
+      }
+    },
+    "The unpacked Wine loader is not the %@ build Bridgeplay was made for." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il loader Wine estratto non corrisponde alla build %@ per cui è stato progettato Bridgeplay."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Распакованный загрузчик Wine не соответствует сборке %@, для которой создан Bridgeplay."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解压出的 Wine 加载器与 Bridgeplay 所需的 %@ 版本不符。"
           }
         }
       }
@@ -22918,6 +24260,28 @@
         }
       }
     },
+    "This version is experimental. Some games may run slower or fail to start. You can switch back in Status." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questa versione è sperimentale. Alcuni giochi potrebbero rallentare o non avviarsi. Puoi tornare alla versione precedente in Stato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Это экспериментальная версия. Некоторые игры могут работать медленнее или не запускаться. Вернуться к прежней версии можно в разделе «Статус»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此版本为实验版。部分游戏可能运行较慢或无法启动。你可以在“状态”中切回之前的版本。"
+          }
+        }
+      }
+    },
     "This version of Bridgeplay has newer files for Steam." : {
       "localizations" : {
         "it" : {
@@ -23186,6 +24550,50 @@
         }
       }
     },
+    "Try ARM64" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prova ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Попробовать ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "试试 ARM64"
+          }
+        }
+      }
+    },
+    "Try ARM64 if a DirectX 11 game stutters on WineCX. It skips Rosetta, but some games run slower. DirectX 12 still uses WineCX." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Se un gioco DirectX 11 va a scatti con WineCX, prova ARM64. Non usa Rosetta, ma alcuni giochi sono più lenti. I giochi DirectX 12 usano ancora WineCX."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Если игра с DirectX 11 тормозит в WineCX, попробуйте ARM64. Rosetta не нужна, но некоторые игры работают медленнее. Игры с DirectX 12 по-прежнему используют WineCX."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果 DirectX 11 游戏在 WineCX 下卡顿，可以试试 ARM64。它不需要 Rosetta，但部分游戏可能会变慢。DirectX 12 游戏仍使用 WineCX。"
+          }
+        }
+      }
+    },
     "Try Again" : {
       "localizations" : {
         "it" : {
@@ -23204,6 +24612,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "重试"
+          }
+        }
+      }
+    },
+    "Try one game first" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Prova prima con un gioco"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала попробуйте в одной игре"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "先试一款游戏"
           }
         }
       }
@@ -23402,6 +24832,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在解包"
+          }
+        }
+      }
+    },
+    "Unpacking %@ failed. %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estrazione di %1$@ non riuscita. %2$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось распаковать %@. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解压 %@ 失败。%@"
+          }
+        }
+      }
+    },
+    "Unpacking Bridgeplay ARM64" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estrazione di Bridgeplay ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Распаковка Bridgeplay ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在解压 Bridgeplay ARM64"
           }
         }
       }
@@ -24290,6 +25764,28 @@
         }
       }
     },
+    "What stays the same" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Cosa non cambia"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Что не меняется"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "保持不变的部分"
+          }
+        }
+      }
+    },
     "What went wrong? Optional, public." : {
       "localizations" : {
         "it" : {
@@ -24378,28 +25874,6 @@
         }
       }
     },
-    "Which engine runs the game. Default is Bridgeplay's own: WineCX 11.17 with msync and D3DMetal. WineHQ 11.15 is there for games that want DXMT or DXVK. Pick a Proton build only if you know it runs on a Mac." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Quale motore esegue il gioco. Quello predefinito è di Bridgeplay: WineCX 11.17 con msync e D3DMetal. WineHQ 11.15 serve ai giochi che vogliono DXMT o DXVK. Scegli una build di Proton solo se sai che gira su Mac."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Какой движок запускает игру. По умолчанию собственный движок Bridgeplay: WineCX 11.17 с msync и D3DMetal. WineHQ 11.15 нужен для игр, которым требуется DXMT или DXVK. Выбирайте сборку Proton, только если точно знаете, что она работает на Mac."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "由哪个引擎运行游戏。默认是 Bridgeplay 自带的：WineCX 11.17，配合 msync 和 D3DMetal。WineHQ 11.15 供需要 DXMT 或 DXVK 的游戏使用。只有确定某个 Proton 版本能在 Mac 上运行时才选它。"
-          }
-        }
-      }
-    },
     "Windows games install and start from your Steam library like Mac games. Each game's Bridgeplay settings are in Steam, on its Properties page, and every one is explained below." : {
       "localizations" : {
         "it" : {
@@ -24462,28 +25936,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Wine 配置"
-          }
-        }
-      }
-    },
-    "Wine Engine" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Motore Wine"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Движок Wine"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Wine 引擎"
           }
         }
       }
@@ -24622,24 +26074,24 @@
         }
       }
     },
-    "WineCX Engine" : {
+    "WineCX supports D3DMetal, DXMT and DXVK. To try a different engine for one game, right-click it in Games and choose Run With." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Motore WineCX"
+            "value" : "WineCX supporta D3DMetal, DXMT e DXVK. Per provare un altro motore per un solo gioco, fai clic destro sul gioco in Giochi e scegli Avvia con."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Движок WineCX"
+            "value" : "WineCX поддерживает D3DMetal, DXMT и DXVK. Чтобы попробовать другой движок для одной игры, нажмите на неё правой кнопкой мыши в разделе «Игры» и выберите «Запускать с помощью»."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "WineCX 引擎"
+            "value" : "WineCX 支持 D3DMetal、DXMT 和 DXVK。若只想为一款游戏试用其他引擎，请在“游戏”中右键点按该游戏，然后选择“运行方式”。"
           }
         }
       }

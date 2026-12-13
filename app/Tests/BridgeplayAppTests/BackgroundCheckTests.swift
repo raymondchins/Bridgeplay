@@ -6,6 +6,13 @@ import Testing
 
 @Suite("Checking Steam in the background")
 struct BackgroundCheckTests {
+    @Test func retryOnlyUnwrittenChoicesWithBoundedBackoff() {
+        let pending = ["42": EngineSwitch.Pending(tool: nil)]
+        #expect((0...3).compactMap { BackgroundAgent.queueRetryDelay(attempt: $0, pending: pending) } == [15, 60, 300])
+        #expect(BackgroundAgent.queueRetryDelay(attempt: 0, pending: [:]) == nil)
+        #expect(BackgroundAgent.queueRetryDelay(attempt: 0, pending: ["42": .init(tool: nil, written: "stamp")]) == nil)
+    }
+
 
     private static let version = "4.0.90"
     private static let steamBuild = "1795567705"
