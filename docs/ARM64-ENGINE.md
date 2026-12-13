@@ -6,8 +6,9 @@ Direct3D 10 and 11. Steam shows it as "Bridgeplay ARM64 (FEX)" (compat tool
 `bridgeplay-proton-silicon`, engine build `arm64fex-12.0`). It runs next to the WineCX engine;
 games stay on WineCX unless picked per game or ARM64 is made the default.
 
-This experimental engine requires a local archive. Use `BRIDGEPLAY_ARM64_ENGINE_ARCHIVE`
-to point setup at the exact file pinned in the app. After rebuilding, verify the loader
+App setup requires both the ARM64 launcher and installer changes. Set
+`BRIDGEPLAY_ARM64_ENGINE_ARCHIVE` to the local path of the exact archive pinned in the app.
+After rebuilding, verify the loader
 signature and update the app pins from the new manifest before testing.
 
 ## What's in it
@@ -115,7 +116,7 @@ so does any other `*.patch` name in an `arm64/` folder, so none is skipped. A pa
 `configure.ac` must carry the regenerated `configure`, and one to `server/protocol.def` the
 generated files, as Wine's own commits do; a patch to `configure` makes the next build
 reconfigure. Each applied patch's sha256 is in the manifest under `pins.wine.patches`; the
-source archive has them by folder in `patches/wine/` with `patches/wine/ORDER`.
+source archive lists their paths in application order in `wine-patches.txt`.
 
 ### Media stack
 
@@ -177,9 +178,12 @@ to publish on the same release as the engine (sha256 and size in the manifest as
 commit with its submodules (without the three `External/fex-*-bins` test-binary repositories),
 DXMT at `ca4f7fb` with its submodules, the FreeType, libpng and Brotli release tarballs the
 Homebrew bottles were built from, the GnuTLS, libtasn1, Nettle, GMP and SDL release tarballs
-(`libraries/`), the wine-mono and Gecko source packages (`addons/`), the media stack's release
-tarballs and script (`media/`), the patches, and `build-arm64-engine.sh`. Its `SOURCES.txt`
-maps each part to the binaries.
+(`libraries/`), the wine-mono and Gecko source packages (`addons/`) and, for builds with media,
+the media stack's release tarballs (`media/`). Its `SOURCES.txt` maps each part to the binaries.
+
+From the extracted source directory, run the [build command](#build). The archive keeps
+the build and signing scripts in `scripts/`, Wine patches in `*-patch/arm64/` and SDL2 patches
+in `winemac-patch/`. Builds with media also include `scripts/build-arm64-media.sh`.
 
 ## Media
 

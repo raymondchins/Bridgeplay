@@ -724,7 +724,7 @@ archive_sha=$(sha256 "$archive")
 step "writing $SOURCE_NAME.tar.xz"
 SS=$WORK/source-stage
 SB=$SS/$SOURCE_NAME
-rm -rf "$SS" && mkdir -p "$SB/patches/wine" "$SB/patches/sdl2" "$SB/homebrew" \
+rm -rf "$SS" && mkdir -p "$SB/scripts" "$SB/winemac-patch" "$SB/homebrew" \
   "$SB/libraries" "$SB/addons"
 # archive_tree <checkout> <commit> <dir in SB> [skip glob]: the commit and its submodules.
 archive_tree() {
@@ -740,16 +740,16 @@ archive_tree "$SRC/wine" "$WINE_COMMIT" wine
 # FEX's test-binary submodules hold only prebuilt x86 test programs, nothing that is built.
 archive_tree "$SRC/FEX" "$FEX_COMMIT" fex 'External/fex-*-bins'
 archive_tree "$SRC/dxmt" "$DXMT_COMMIT" dxmt
-# Wine's patches by folder, with each folder's README and the order they were applied in.
+# Keep the paths the build script resolves from the parent of scripts/.
 for p in "${wine_patches[@]}"; do
   rel=${p#"$REPO"/}
-  d=$SB/patches/wine/${rel%%/*}
+  d=$SB/${rel%/*}
   mkdir -p "$d"
   cp "$p" "$d/"
   [ ! -f "$(dirname "$p")/README.md" ] || cp "$(dirname "$p")/README.md" "$d/"
-  echo "${rel%%/*}/$(basename "$p")" >> "$SB/patches/wine/ORDER"
+  printf '%s\n' "$rel" >> "$SB/wine-patches.txt"
 done
-for p in $SDL2_PATCHES; do cp "$REPO/winemac-patch/$p.patch" "$SB/patches/sdl2/"; done
+for p in $SDL2_PATCHES; do cp "$REPO/winemac-patch/$p.patch" "$SB/winemac-patch/"; done
 for t in "gmp-$GMP_VERSION.tar.xz" "libtasn1-$LIBTASN1_VERSION.tar.gz" "nettle-$NETTLE_VERSION.tar.gz" \
   "gnutls-$GNUTLS_VERSION.tar.xz" \
   "SDL2-$SDL2_VERSION.tar.gz"; do
@@ -759,9 +759,9 @@ cp "$DL/wine-mono-$MONO_VERSION-src.tar.xz" "$DL/wine-gecko-$GECKO_VERSION-src.t
 if [ -n "$MEDIA" ]; then
   mkdir -p "$SB/media"
   cp -R "$MEDIA/source/." "$SB/media/"
-  cp "$MEDIA_SCRIPT" "$SB/"
+  cp "$MEDIA_SCRIPT" "$SB/scripts/"
 fi
-cp "$REPO/scripts/build-arm64-engine.sh" "$SB/"
+cp "$REPO/scripts/build-arm64-engine.sh" "$REPO/scripts/sign-arm64-loader.sh" "$SB/scripts/"
 homebrew_lines=""
 for kv in $bundled_kegs; do
   keg=${kv%%:*} version=${kv#*:}
@@ -780,8 +780,7 @@ Corresponding source of the Bridgeplay ARM64 engine $ENGINE_BUILD ($ARCHIVE_NAME
 sha256 $archive_sha).
 
   wine/      Wine, LGPL-2.1-or-later: $WINE_REPO at $WINE_COMMIT.
-             Built with the patches in patches/wine/ applied (git apply) in the order
-             patches/wine/ORDER lists.
+             wine-patches.txt lists the paths from the archive root in git apply order.
   fex/       FEX, MIT: $FEX_REPO at $FEX_COMMIT, with its submodules at the commits it
              records (minus External/fex-*-bins, prebuilt x86 test programs).
   dxmt/      DXMT, LGPL-2.1-or-later: $DXMT_REPO at $DXMT_COMMIT with its submodules,
@@ -794,7 +793,7 @@ sha256 $archive_sha).
              gnutls-$GNUTLS_VERSION.tar.xz: GnuTLS, LGPL-2.1-or-later (its included libunistring
                too), $GNUTLS_URL, sha256 $GNUTLS_SHA256
              SDL2-$SDL2_VERSION.tar.gz: SDL, zlib, $SDL2_URL, sha256 $SDL2_SHA256,
-               built with patches/sdl2/*.patch applied (patch -p1) in this order: $SDL2_PATCHES
+               built with winemac-patch/sdl2-*.patch applied (patch -p1) in this order: $SDL2_PATCHES
   addons/    The source packages of wine-mono $MONO_VERSION (share/wine/mono, from
              $MONO_URL/$MONO_TARBALL, sha256 $MONO_SHA256) and Wine Gecko
              $GECKO_VERSION (share/wine/gecko, from $GECKO_URL/wine-gecko-$GECKO_VERSION-{x86,x86_64}.tar.xz,
@@ -805,11 +804,12 @@ sha256 $archive_sha).
 $homebrew_lines
 EOF
 if [ -n "$MEDIA" ]; then
-  { echo "  media/     The media stack, built by build-arm64-media.sh:"; cat "$MEDIA/SOURCES.txt"; echo; } >> "$SB/SOURCES.txt"
+  { echo "  media/     The media stack, built by scripts/build-arm64-media.sh:"; cat "$MEDIA/SOURCES.txt"; echo; } >> "$SB/SOURCES.txt"
 fi
 cat >> "$SB/SOURCES.txt" <<EOF
-  build-arm64-engine.sh  the script that applied the patches and built the engine, with
-             every pin above; the toolchain is llvm-mingw $LLVM_MINGW_VERSION
+  scripts/   Run scripts/build-arm64-engine.sh from the extracted source directory.
+             It calls scripts/sign-arm64-loader.sh unless you pass --unsigned.
+             The toolchain is llvm-mingw $LLVM_MINGW_VERSION
              ($LLVM_MINGW_URL, sha256 $LLVM_MINGW_SHA256). Its build recipe follows
              Mach9 (zlib): $MACH9_REPO at $MACH9_COMMIT.
 
