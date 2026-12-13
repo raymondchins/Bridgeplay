@@ -86,20 +86,15 @@ static int open_dir(struct txn *t)
     return t->dir < 0 ? fail(t->name) : FOUND;
 }
 
-static int sync_rename(int from_dir, const char *from, int to_dir, const char *to, unsigned flags)
-{
-    return renameatx_np(from_dir, from, to_dir, to, flags);
-}
-
 // Puts FROM at TO. Without RENAME_SWAP (HFS+), TO goes to ASIDE first; the journal finishes it.
 static int place(int from_dir, const char *from, int to_dir, const char *to, int aside_dir, const char *aside,
                  int to_exists)
 {
-    if (!to_exists) return sync_rename(from_dir, from, to_dir, to, RENAME_EXCL);
-    if (sync_rename(from_dir, from, to_dir, to, RENAME_SWAP) == 0) return 0;
+    if (!to_exists) return renameatx_np(from_dir, from, to_dir, to, RENAME_EXCL);
+    if (renameatx_np(from_dir, from, to_dir, to, RENAME_SWAP) == 0) return 0;
     if (errno != ENOTSUP) return -1;
-    if (sync_rename(to_dir, to, aside_dir, aside, RENAME_EXCL) != 0) return -1;
-    return sync_rename(from_dir, from, to_dir, to, RENAME_EXCL);
+    if (renameatx_np(to_dir, to, aside_dir, aside, RENAME_EXCL) != 0) return -1;
+    return renameatx_np(from_dir, from, to_dir, to, RENAME_EXCL);
 }
 
 // T is named for its target, .TARGET.replace-UID, so a journal can only act on that target.
@@ -178,7 +173,7 @@ static int discard(struct txn *t)
     // Someone else's files are inside. Keep them under a name nothing reads again.
     char kept[NAME_MAX + 1];
     snprintf(kept, sizeof kept, "%.200s.kept-%08x", t->name, arc4random());
-    return sync_rename(t->parent, t->name, t->parent, kept, RENAME_EXCL) == 0 ? 0 : fail("keep aside");
+    return renameatx_np(t->parent, t->name, t->parent, kept, RENAME_EXCL) == 0 ? 0 : fail("keep aside");
 }
 
 // Best effort: the target already holds the new tree, so a failure here only loses the backup.
@@ -218,9 +213,9 @@ static int roll(struct txn *t, const struct journal *j)
         // Stopped between the two renames of the fallback. Without T/old the target was
         // removed on purpose, so nothing comes back.
         if (has_new) {
-            if (sync_rename(t->dir, "new", t->parent, j->target, RENAME_EXCL) != 0) return fail(j->target);
+            if (renameatx_np(t->dir, "new", t->parent, j->target, RENAME_EXCL) != 0) return fail(j->target);
             committed = 1;
-        } else if (sync_rename(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0) {
+        } else if (renameatx_np(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0) {
             return fail(j->target);
         }
     }
@@ -273,7 +268,7 @@ static int commit(struct txn *t, const char *target, const char *keep)
     int fd = openat(t->dir, "journal.tmp", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0 || write(fd, text, (size_t)len) != len || fsync(fd) != 0) return fail("journal");
     close(fd);
-    if (sync_rename(t->dir, "journal.tmp", t->dir, "journal", RENAME_EXCL) != 0) return fail("journal");
+    if (renameatx_np(t->dir, "journal.tmp", t->dir, "journal", RENAME_EXCL) != 0) return fail("journal");
     fsync(t->dir);
     return roll(t, &j);
 }

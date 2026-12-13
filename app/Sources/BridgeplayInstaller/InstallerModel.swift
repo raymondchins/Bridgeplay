@@ -40,17 +40,19 @@ final class InstallerModel {
     var destination: URL { service.destination }
     private(set) var cleanupSource: InstallerCleanup.Source?
 
-    static var previewArgument: String? {
+    static var previewArgument: String? { argument(after: "--preview") }
+
+    /// The value that follows `flag` on the command line.
+    static func argument(after flag: String) -> String? {
         let args = CommandLine.arguments
-        guard let index = args.firstIndex(of: "--preview"), args.indices.contains(index + 1) else { return nil }
+        guard let index = args.firstIndex(of: flag), args.indices.contains(index + 1) else { return nil }
         return args[index + 1]
     }
 
     private static var destinationArgument: URL {
         #if DEBUG
-        let args = CommandLine.arguments
-        if let index = args.firstIndex(of: "--test-destination"), args.indices.contains(index + 1) {
-            let value = URL(fileURLWithPath: args[index + 1]).standardizedFileURL
+        if let path = argument(after: "--test-destination") {
+            let value = URL(fileURLWithPath: path).standardizedFileURL
             let temp = FileManager.default.temporaryDirectory.resolvingSymlinksInPath().path
             if value.lastPathComponent == "Bridgeplay.app",
                value.deletingLastPathComponent().resolvingSymlinksInPath().path.hasPrefix(temp + "/") { return value }
@@ -110,13 +112,9 @@ final class InstallerModel {
             isCurrent = state.isCurrent
             total = (state.isCurrent ? 0 : fetched.archiveLength) + (components?.length ?? 0)
             InstallerLog.write("Release \(fetched.shortVersion), installed \(state.installedVersion ?? "none"), components \(components == nil ? "present" : "needed")")
-            switch state {
-            case .notInstalled: installedVersion = nil; stage = .review
-            case .updateAvailable(_, let current, _): installedVersion = current; stage = .review
-            case .upToDate(_, let current):
-                installedVersion = current; version = current
-                stage = components == nil ? .done : .review
-            }
+            installedVersion = state.installedVersion
+            if case .upToDate(_, let current) = state { version = current }
+            stage = isCurrent && components == nil ? .done : .review
         } catch is CancellationError {
             stage = .review
         } catch { fail(error) }
@@ -219,8 +217,7 @@ final class InstallerModel {
         guard preview == nil, stage == .done, !finishing else { return }
         finishing = true
         if openBridgeplay {
-            let config = NSWorkspace.OpenConfiguration()
-            NSWorkspace.shared.openApplication(at: destination, configuration: config) { _, error in
+            NSWorkspace.shared.openApplication(at: destination, configuration: NSWorkspace.OpenConfiguration()) { _, error in
                 Task { @MainActor in
                     if let error { self.failure = error.localizedDescription; self.finishing = false }
                     else { self.finishCleanup() }

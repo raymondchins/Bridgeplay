@@ -64,7 +64,7 @@ public struct InstallerRelease: Sendable, Equatable {
             archiveURL: archiveURL,
             archiveLength: archiveLength,
             signature: signature,
-            verificationKey: Data(base64Encoded: Self.encodedSigningKey)!
+            verificationKey: Self.signingKey
         )
     }
 
@@ -101,9 +101,9 @@ public struct InstallerRelease: Sendable, Equatable {
         guard appcast.count <= 256_000,
               !sourceText.localizedCaseInsensitiveContains("<!DOCTYPE"),
               !sourceText.localizedCaseInsensitiveContains("<!ENTITY"),
-              parser.parse(), let attributes = reader.enclosure,
-              let buildText = reader.build, let shortVersion = reader.shortVersion,
-              let minimumOS = reader.minimumOS, reader.hardwareRequirements == "arm64" else {
+              parser.parse(), let item = reader.stable, let attributes = item.enclosure,
+              let buildText = item.build, let shortVersion = item.shortVersion,
+              let minimumOS = item.minimumOS, item.hardwareRequirements == "arm64" else {
             throw InstallerError.invalidRelease
         }
 
@@ -216,17 +216,11 @@ public struct InstallerRelease: Sendable, Equatable {
 
     static let maximumArchiveLength: Int64 = 1_073_741_824
 
-    static let encodedSigningKey = "KrO6vVqAJozBSnfrLuyhBU/Kfhg8klI8ftl7CQ2sV98="
+    static let signingKey = Data(base64Encoded: "KrO6vVqAJozBSnfrLuyhBU/Kfhg8klI8ftl7CQ2sV98=")!
 
     static func verify(_ data: Data, signature: Data, publicKey: Data) throws {
-        do {
-            let key = try Curve25519.Signing.PublicKey(rawRepresentation: publicKey)
-            guard key.isValidSignature(signature, for: data) else { throw InstallerError.signatureMismatch }
-        } catch let error as InstallerError {
-            throw error
-        } catch {
-            throw InstallerError.invalidRelease
-        }
+        guard let key = try? Curve25519.Signing.PublicKey(rawRepresentation: publicKey) else { throw InstallerError.invalidRelease }
+        guard key.isValidSignature(signature, for: data) else { throw InstallerError.signatureMismatch }
     }
 
     static func isReleaseArchive(_ url: URL) -> Bool {
@@ -256,14 +250,13 @@ public struct InstallerRelease: Sendable, Equatable {
         let components = text.split(separator: ".", omittingEmptySubsequences: false)
         return (2...3).contains(components.count)
             && components.allSatisfy {
-                !$0.isEmpty && UInt64($0) != nil
-                    && $0.utf8.allSatisfy { (48...57).contains($0) }
+                UInt64($0) != nil && $0.utf8.allSatisfy { (48...57).contains($0) }
             }
     }
 }
 
 private final class AppcastReader: NSObject, XMLParserDelegate {
-    private struct Item {
+    struct Item {
         var enclosure: [String: String]?
         var build: String?
         var shortVersion: String?
@@ -274,16 +267,10 @@ private final class AppcastReader: NSObject, XMLParserDelegate {
 
     /// The first item without a sparkle:channel. An item in any channel is skipped, whatever
     /// its value: the stable feed carries none, so one that appears is not for this installer.
-    private var stable: Item?
+    private(set) var stable: Item?
     private var current: Item?
     private var capturedElement: String?
     private var capturedText = ""
-
-    var enclosure: [String: String]? { stable?.enclosure }
-    var build: String? { stable?.build }
-    var shortVersion: String? { stable?.shortVersion }
-    var minimumOS: String? { stable?.minimumOS }
-    var hardwareRequirements: String? { stable?.hardwareRequirements }
 
     func parser(
         _ parser: XMLParser,
@@ -292,7 +279,7 @@ private final class AppcastReader: NSObject, XMLParserDelegate {
         qualifiedName qName: String?,
         attributes attributeDict: [String: String] = [:]
     ) {
-        // Once the stable item is found, later items are not read (as before).
+        // Once the stable item is found, later items are not read.
         guard stable == nil else { return }
         if elementName == "item", current == nil {
             current = Item()
