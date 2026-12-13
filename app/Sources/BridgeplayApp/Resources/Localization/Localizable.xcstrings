@@ -8913,28 +8913,6 @@
         }
       }
     },
-    "Fork of [NotProton](https://github.com/NotProtonNot/NotProton)" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Fork di [NotProton](https://github.com/NotProtonNot/NotProton)"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Форк [NotProton](https://github.com/NotProtonNot/NotProton)"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "[NotProton](https://github.com/NotProtonNot/NotProton) 的分支"
-          }
-        }
-      }
-    },
     "Found. Set it up in Status." : {
       "localizations" : {
         "it" : {
@@ -14635,28 +14613,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "游戏容器"
-          }
-        }
-      }
-    },
-    "Prefix Backups" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Backup prefissi"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Копии префиксов"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "容器备份"
           }
         }
       }
@@ -21009,6 +20965,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在停止…"
+          }
+        }
+      }
+    },
+    "Storage" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Spazio"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Хранилище"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存储空间"
           }
         }
       }

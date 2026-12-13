@@ -26,7 +26,7 @@ struct LastLaunchSection: View {
             menu.insert(StatusAction(label: String(localized: "Rebuild Prefix\u{2026}"), isEnabled: !prefixes.isBusy) {
                 Task {
                     await prefixes.askRebuild(launch.prefix)
-                    openPane?(.prefixes)
+                    openPane?(.games)
                 }
             }, at: 0)
         }

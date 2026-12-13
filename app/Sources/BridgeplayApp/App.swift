@@ -95,7 +95,6 @@ struct BridgeplayApp: App {
                 Task {
                     switch pane {
                     case .status, .guide, .gameDefaults, .controllers: await status.refresh()
-                    case .prefixes: await prefixes.load()
                     case .games:
                         await games.load()
                         await prefixes.load()
@@ -103,7 +102,7 @@ struct BridgeplayApp: App {
                 }
             }
             .keyboardShortcut("r", modifiers: .command)
-            .disabled(pane == .status || pane == .guide || pane == .gameDefaults || pane == .controllers ? !status.isIdle : prefixes.isLoading || games.isLoading)
+            .disabled(pane == .games ? prefixes.isLoading || games.isLoading : !status.isIdle)
 
             Divider()
         }

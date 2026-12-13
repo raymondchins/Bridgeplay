@@ -28,7 +28,6 @@ struct GamesView: View {
                 table
             }
         }
-        .navigationTitle("Games")
         .searchable(text: $search, placement: .toolbar)
         .safeAreaInset(edge: .bottom) {
             if let failed = prefixes.report {
