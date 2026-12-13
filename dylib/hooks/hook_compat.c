@@ -50,25 +50,10 @@ static bool hook_CCompatManager_BIsEnabled(void *self, uint32_t appid) {
     return orig(self, appid);
 }
 
-void np_hooks_compat_set_helpers(uintptr_t yld_register_tool,
-                                 uintptr_t get_valid_platforms,
-                                 uintptr_t find_tool_for_target_app,
-                                 uintptr_t set_compat_tool_mapping,
-                                 uintptr_t find_mapping,
-                                 uintptr_t get_wildcard_mapping) {
-    np_compat_set_register_fn(yld_register_tool);
-    np_compat_set_valid_platforms_fn(get_valid_platforms);
-    np_compat_set_find_tool_fn(find_tool_for_target_app);
-    np_compat_set_mapping_fn(set_compat_tool_mapping);
-    np_compat_set_app_mapping_fn(find_mapping);
-    np_compat_set_wildcard_fn(get_wildcard_mapping);
-}
-
 static void *orig_FindToolForTargetApp = NULL;
 typedef void *(*fn_FindToolForTargetApp)(void *self, uint32_t appid);
 
-// An unmapped windows-only app resolves to no tool ("Install on Windows").
-// Those are defaulted to CrossOver for quality UX.
+// Steam may miss a Windows-only app even when it has a global default.
 static void *hook_FindToolForTargetApp(void *self, uint32_t appid) {
     fn_FindToolForTargetApp orig = (fn_FindToolForTargetApp)orig_FindToolForTargetApp;
     if (!orig) {
@@ -88,6 +73,11 @@ static void *hook_FindToolForTargetApp(void *self, uint32_t appid) {
 
     if (!np_compat_would_force(self, appid))
         return NULL;
+
+    // An explicit global choice can include tools excluded from automatic fallback.
+    void *dflt = orig(self, 0);
+    if (dflt)
+        return dflt;
 
     void *crossover = np_compat_registered_tool(self);
     if (crossover)
@@ -221,7 +211,6 @@ static void instrument_oslist_override_gate(void *address, void *ctx_) {
     NP_LOG("instrument_oslist_override_gate: appid=%u install platform forced to tool from_oslist", appid);
 }
 
-//
 #define TOOL_VERSION_OFF      0x04
 #define TOOL_COMMANDLINE_OFF  0x18
 #define TOOL_DEPENDENCY_OFF   0x20

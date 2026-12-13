@@ -72,7 +72,7 @@ def main() -> int:
             Path(args[2]).write_text(table(Path(args[1])), encoding="utf-8")
             return 0
         if len(args) != 3:
-            sys.stderr.write(__doc__ or "usage: alert_strings.py <catalog> <out.h> <symbol>\n")
+            sys.stderr.write("usage: alert_strings.py <catalog> <out.h> <symbol>\n")
             return 2
         catalog, dst, symbol = Path(args[0]), Path(args[1]), args[2]
         text = table(catalog)
