@@ -102,7 +102,7 @@ NINJA=$(command -v ninja || true)
 HOST_PKG_CONFIG=$(command -v pkg-config || command -v pkgconf) || die "pkg-config (pkgconf) not found"
 BISON=$(brew --prefix bison 2>/dev/null)/bin/bison
 [ -x "$BISON" ] || die "bison not found (brew install bison)"
-for t in make clang install_name_tool otool strip flex xz curl; do
+for t in make clang install_name_tool codesign otool strip flex xz curl; do
   command -v "$t" >/dev/null || die "$t not found"
 done
 ln -sf "$PYTHON" "$TOOLS/python3"
@@ -225,6 +225,8 @@ rpath_ids() {
     while read -r dep; do
       case $dep in "$PREFIX"/lib/*) install_name_tool -change "$dep" "@rpath/${dep##*/}" "$f" 2>/dev/null ;; esac
     done < <(otool -L "$f" | tail -n +2 | awk '{print $1}')
+    # Cached stages can already have @rpath names but a stale signature.
+    codesign --verify --strict "$f" 2>/dev/null || codesign --force --sign - "$f"
   done
 }
 
