@@ -178,7 +178,21 @@ enum PrefixTools {
         environment["WINEPREFIX"] = prefix.pfx.path(percentEncoded: false)
         environment["WINEMSYNC"] = syncBackend(prefix: prefix)
         environment["PATH"] = "\(root)/bin:" + (environment["PATH"] ?? "/usr/bin:/bin")
+        if let off = addonOverrides(runner: runner) {
+            environment["WINEDLLOVERRIDES"] = off + (environment["WINEDLLOVERRIDES"].map { ";" + $0 } ?? "")
+        }
         return environment
+    }
+
+    // An arm64-only engine missing wine-mono or Gecko (Bridgeplay ARM64 before build 9) would stop
+    // wineboot on Wine's install dialog: the missing add-on's DLL is off, as compat_run.sh turns it off.
+    static func addonOverrides(runner: URL) -> String? {
+        func has(_ path: String) -> Bool {
+            FileManager.default.fileExists(atPath: runner.appending(path: path).path(percentEncoded: false))
+        }
+        guard !has("lib/wine/x86_64-unix"), has("lib/wine/aarch64-unix") else { return nil }
+        let off = [has("share/wine/mono") ? nil : "mscoree=", has("share/wine/gecko") ? nil : "mshtml="].compactMap { $0 }
+        return off.isEmpty ? nil : off.joined(separator: ";")
     }
 
     static func loader(runner: URL, flavor: CompatTool.Flavor = .fex) -> URL {

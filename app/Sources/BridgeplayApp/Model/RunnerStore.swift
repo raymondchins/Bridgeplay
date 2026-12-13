@@ -98,7 +98,7 @@ enum CompatToolList {
 
     static func contents(_ tools: [InstalledTool]) -> String {
         tools.map { tool in
-            let optIn = FreeEngineWinecx.candidateToolNames.contains(tool.name) ? "\topt-in" : ""
+            let optIn = SupportedRunners.optInToolNames.contains(tool.name) ? "\topt-in" : ""
             return "\(tool.name)\t\(tool.build)\t\(tool.tool.flavor.rawValue)\t\(tool.display)\(optIn)\n"
         }.joined()
     }

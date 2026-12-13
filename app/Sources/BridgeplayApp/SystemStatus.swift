@@ -110,6 +110,9 @@ enum FreeEngineStatus {
         if let release = FreeEngineWinecx.release(build: id) {
             return FreeEngineWinecx.hasBackends(root: install.crossOverRoot, release: release)
         }
+        if let release = FreeEngineArm64.release(build: id) {
+            return FreeEngineArm64.layoutProblems(root: install.crossOverRoot, release: release).isEmpty
+        }
         return false
     }
 
@@ -383,17 +386,38 @@ final class SystemStatus {
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             try await requireUnblockedContent()
-            let changed = try await Task.detached(priority: .userInitiated) {
+            let (changed, follow) = try await Task.detached(priority: .userInitiated) {
+                () throws -> (Bool, SteamDefaultTool.FollowResult?) in
                 if let release = FreeEngineWinecx.release(build: build),
                    FileManager.default.fileExists(atPath: SteamDefaultTool.config.path),
                    let current = SteamDefaultTool.current(in: try String(contentsOf: SteamDefaultTool.config, encoding: .utf8)),
                    release.runner.tools.contains(where: { $0.name == current.name }) {
                     throw StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
                 }
-                return try RunnerInstaller.removeClone(forBuild: build)
+                let changed = try RunnerInstaller.removeClone(forBuild: build)
+                guard FreeEngineArm64.release(build: build) != nil else { return (changed, nil) }
+                try Self.removeArm64Engine(build)
+                // A default left on it goes back to WineCX now, or once Steam quits.
+                return (changed, Self.followDefaultTool())
             }.value
+            if let follow { defaultToolRetryPending = follow.needsRetry }
             let removed = String(localized: "Removed build \(SupportedRunners.displayVersion(forID: build)).")
             return changed && SteamBundle.isRunning ? "\(removed) \(Self.toolsRestartHint)" : removed
+        }
+    }
+
+    // Bridgeplay ARM64 has no CrossOver to come back from: its engine goes with its runner, and
+    // games set to its tool go back to Steam's default (queued while Steam runs).
+    nonisolated static func removeArm64Engine(_ build: String) throws {
+        guard let release = FreeEngineArm64.release(build: build) else { return }
+        let bundle = FreeEngineArm64.bundle(for: release)
+        if FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) {
+            try FileManager.default.removeItem(at: bundle)
+        }
+        let config = try? String(contentsOf: SteamDefaultTool.config, encoding: .utf8)
+        let tools = Set(release.runner.tools.map(\.name))
+        for appID in EngineSwitch.games(using: tools, config: config, pending: EngineSwitch.queued()) {
+            try EngineSwitch.choose(nil, for: appID)
         }
     }
 
@@ -535,6 +559,17 @@ final class SystemStatus {
             return .failed
         }
         guard successors != .steamRunning else { return successors }
+        let arm64: SteamDefaultTool.FollowResult
+        do {
+            arm64 = try SteamDefaultTool.followRemovedArm64(installed: installed)
+            if arm64 == .updated {
+                AppLog.note("default tool: Bridgeplay ARM64 is gone, so Steam's default went back to WineCX")
+            }
+        } catch {
+            AppLog.note("default tool: could not move the default off the removed ARM64 engine: \(error.localizedDescription)")
+            return .failed
+        }
+        guard arm64 != .steamRunning else { return arm64 }
         do {
             let winecx = try SteamDefaultTool.followCurrentWinecx(
                 current: FreeEngineWinecx.currentTool, older: FreeEngineWinecx.olderTools,
@@ -542,7 +577,7 @@ final class SystemStatus {
             if winecx == .updated {
                 AppLog.note("default tool: moved Steam's default to \(FreeEngineWinecx.currentTool ?? "?")")
             }
-            return winecx == .unchanged ? successors : winecx
+            return winecx != .unchanged ? winecx : arm64 != .unchanged ? arm64 : successors
         } catch {
             AppLog.note("default tool: could not move the default to the current WineCX: \(error.localizedDescription)")
             return .failed
@@ -687,6 +722,22 @@ final class SystemStatus {
             if release.build != FreeEngineWinecx.current.build {
                 return String(localized: "\(release.runner.releaseVersion) is set up beside the current WineCX; Steam's default compatibility tool is unchanged.")
             }
+            return await runnerOutcome(result)
+        }
+    }
+
+    // The same for Bridgeplay ARM64, opt-in: its tool becomes Steam's default only through
+    // setDefaultEngine.
+    func installArm64Engine() async {
+        guard canInstall else { return }
+        await perform(from: FreeEngineArm64.step, engineBuild: FreeEngineArm64.current.build, retryAfterStoppingLeftovers: { await self.installArm64Engine() }) { progress in
+            let lock = try DeploymentContent.acquireInstallationLock()
+            defer { lock.release() }
+            try await requireInstallableContent(step: FreeEngineArm64.step)
+            let install = try await FreeEngineArm64.install { progress($0.label) }
+            let result = try await Task.detached(priority: .userInitiated) {
+                try RunnerSetup.run(from: install, replacingExisting: true) { progress($0.label) }
+            }.value
             return await runnerOutcome(result)
         }
     }

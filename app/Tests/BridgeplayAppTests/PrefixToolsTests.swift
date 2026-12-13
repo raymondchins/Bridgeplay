@@ -152,6 +152,28 @@ struct PrefixToolsTests {
         #expect(environment["WINEDLLOVERRIDES"] == nil)
     }
 
+    @Test("ARM64 prefix setup disables only missing Wine add-ons")
+    func arm64AddonOverrides() throws {
+        let fm = FileManager.default
+        let runner = URL(filePath: NSTemporaryDirectory()).appending(path: "np-addons-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: runner) }
+        func make(_ path: String) throws {
+            try fm.createDirectory(at: runner.appending(path: path), withIntermediateDirectories: true)
+        }
+        func overrides() -> String? { PrefixTools.environment(prefix: samplePrefix(), runner: runner)["WINEDLLOVERRIDES"] }
+
+        try make("lib/wine/aarch64-unix")
+        #expect(overrides() == "mscoree=;mshtml=")
+        try make("share/wine/mono")
+        #expect(overrides() == "mshtml=")
+        try make("share/wine/gecko")
+        #expect(overrides() == nil)
+        // A CrossOver or WineCX tree (x86_64-unix too) ships both and gets nothing.
+        try fm.removeItem(at: runner.appending(path: "share"))
+        try make("lib/wine/x86_64-unix")
+        #expect(overrides() == nil)
+    }
+
     @Test("The sync backend is whatever the last launch recorded")
     func readsRecordedBackend() throws {
         let root = URL(filePath: NSTemporaryDirectory())

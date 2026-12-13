@@ -245,7 +245,6 @@ enum RunnerPatcher {
             )
         }
 
-
         guard entitlements(of: loader)?.contains(dyldEntitlement) == true else {
             throw StepFailure(
                 step: step,
@@ -254,17 +253,14 @@ enum RunnerPatcher {
         }
     }
 
+    // The app bundle holding the loader, or the loader itself.
     private static func signingTarget(for loader: URL) -> URL {
-        enclosingBundle(of: loader) ?? loader
-    }
-
-    private static func enclosingBundle(of loader: URL) -> URL? {
         var candidate = loader.deletingLastPathComponent()
         while candidate.pathComponents.count > 1 {
             if candidate.pathExtension == "app" { return candidate }
             candidate = candidate.deletingLastPathComponent()
         }
-        return nil
+        return loader
     }
 
     // WineHQ's loader is ad hoc signed without the hardened runtime, so dyld already
@@ -322,5 +318,4 @@ enum RunnerPatcher {
             "-p", backup.path(percentEncoded: false), file.path(percentEncoded: false),
         ])
     }
-
 }
