@@ -5,6 +5,7 @@ struct DefaultEnginePicker: View {
     @Environment(SystemStatus.self) private var status
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Binding var expanded: Bool
+    let buildSize: (String) -> String?
     private var switcher: EngineSwitcher { .shared }
     var openGames: (() -> Void)?
 
@@ -30,6 +31,7 @@ struct DefaultEnginePicker: View {
                 value: (preview ? previewAdvice : recommended ? wineAdvice : arm ? armAdvice : String(localized: "For games without their own choice in Steam.")).keepingLastWordsTogether,
                 tag: recommended ? FreeEngineWinecx.optimizedLabel : arm || preview ? String(localized: "Experimental") : nil,
                 tone: active == nil ? .neutral : .ok,
+                trailing: expanded ? nil : active.flatMap { buildSize($0.build) },
                 action: change
             )
             if expanded, let openGames {

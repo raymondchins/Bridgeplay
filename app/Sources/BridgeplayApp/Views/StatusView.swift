@@ -404,7 +404,8 @@ struct StatusView: View {
                 || status.installingEngineBuild != nil || status.highlightedRow != nil
             Section("Default Engine") {
                 if !snapshot.installedRunners.isEmpty {
-                    DefaultEnginePicker(expanded: $managingEngines, openGames: openPane.map { open in { open(.games) } })
+                    DefaultEnginePicker(expanded: $managingEngines, buildSize: buildSize,
+                                        openGames: openPane.map { open in { open(.games) } })
                 }
                 if showEngines || status.freeEngineState(FreeEngineWinecx.current.build) != .current
                     || status.defaultWinecx == nil {
