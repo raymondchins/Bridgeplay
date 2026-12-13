@@ -966,6 +966,13 @@ static void resolution_cases(void *mgr) {
     global_queries = 0;
     check(!hook_FindToolForTargetApp(mgr, 0) && global_queries == 1, "a global miss stops at zero");
     check(!hook_FindToolForTargetApp(mgr, 7), "no global choice leaves 11.23 opt-in");
+    mgr = build_manager(2, 1);
+    *(const char **)(entries + COMPAT_TOOL_NAME_OFF) = "bridgeplay-proton-winecx-11.23";
+    global_tool = entries;
+    check(hook_FindToolForTargetApp(mgr, 7) == global_tool, "the global choice beats a registered fallback");
+    global_tool = NULL;
+    check(hook_FindToolForTargetApp(mgr, 7) == entries + np_compat_tool_stride(),
+          "a global miss uses the registered fallback");
     orig_FindToolForTargetApp = NULL;
     g_get_valid_platforms = NULL;
     g_find_mapping = NULL;
