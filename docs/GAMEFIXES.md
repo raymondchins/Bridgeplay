@@ -45,6 +45,7 @@ is rejected, and the rejection logged, when:
 | Key | Values | Effect |
 | --- | --- | --- |
 | `BACKEND` | `dxmt`, `dxvk`, `wined3d`, `d3dmetal` | Graphics backend, see below |
+| `ENGINE` | `rosetta`, `arm64` | On Bridgeplay ARM64, `rosetta` sends the game and its helpers to WineCX. Use `arm64` to undo an earlier `rosetta` setting. The usual DirectX 12 and anti-cheat checks still apply. |
 | `ROSETTA_ADVERTISE_AVX` | `0`, `1` | `1` makes Rosetta report AVX/AVX2 to the game (needed by AVX-only titles) |
 | `ARGS` | space-separated arguments of `A-Za-z0-9_+./:=,@-` | Added to the game's command line after the launch options' own arguments. Ignored for installers and other helpers. `@DISPLAY_WIDTH@` and `@DISPLAY_HEIGHT@` become the main display's size (the one with the menu bar, where Wine opens a full-screen game) at launch: in points, or in pixels with `RETINA=1`, the sizes Wine gives as the desktop. A game started at the desktop size makes Wine switch no display mode, which some screens show as black (`gamefixes/24810.conf`). If the size can't be read, an `ARGS` that holds either placeholder is dropped and the run log says so; one without them is passed on as it is |
 | `EXE` | a path inside the game folder ending in `.exe`, `/` between folders; `0` | Starts that exe instead of the one Steam starts, for a publisher launcher that fails under Wine. See [Skipping a launcher](#skipping-a-launcher). `0` turns off an `EXE` from an earlier file |

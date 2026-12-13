@@ -10,6 +10,11 @@ shift || true
 # and anything after %command% is a launch argument passed to the game.
 launch_args="$*"
 
+# The environment Steam started this with, for a launch Bridgeplay ARM64 hands to WineCX
+# (arm64_fallback), before anything below changes it.
+np_entry_env=""
+case "$verb" in run|waitforexitandrun) np_entry_env=$(export -p) ;; esac
+
 # Steam launch options and gamefix confs spell the settings BRIDGEPLAY_<X>; everything below
 # reads NOTPROTON_<X>, the name upstream NotProton uses. NOTPROTON_<X> stays honored and wins
 # when both are set, so launch options written before Bridgeplay 3.0 keep working.
@@ -199,6 +204,15 @@ fi
 wine_unix="$CX_ROOT/lib/wine/aarch64-unix"
 WINELOADER="$wine_unix/wine.app/Contents/MacOS/wine"
 WINESERVER="$CX_ROOT/bin/wineserver-arm64"
+# Bridgeplay ARM64 has only arm64 Wine (no x86_64-unix), so its bin/wineserver is the arm64 one.
+np_arm64_engine=0
+if [ ! -d "$CX_ROOT/lib/wine/x86_64-unix" ] && [ -d "$wine_unix" ]; then
+  np_arm64_engine=1
+  [ -x "$WINESERVER" ] || WINESERVER="$CX_ROOT/bin/wineserver"
+fi
+# The 64-bit Windows DLLs a prefix's system32 takes: ARM64X ones on Bridgeplay ARM64.
+np_win64=x86_64-windows
+[ "$np_arm64_engine" = 0 ] || np_win64=aarch64-windows
 if [ "$np_flavor" = rosetta ] || [ ! -x "$WINELOADER" ] || [ ! -x "$WINESERVER" ]; then
   wine_unix="$CX_ROOT/lib/wine/x86_64-unix"
   WINELOADER="$wine_unix/wine"
@@ -235,6 +249,15 @@ without_lock_fds() {
 
 # If two WINEDLLPATH directories have the same DLL, Wine uses the one listed first.
 export WINEDLLPATH="$CX_ROOT/lib/wine/x86_64-windows:$wine_unix${WINEDLLPATH:+:$WINEDLLPATH}"
+# Bridgeplay ARM64 without wine-mono or Gecko in share/wine (WineCX and CrossOver ship both)
+# would stop wineboot on Wine's install dialog, so those DLLs are off; launch options win.
+np_addon_overrides=""
+np_launch_overrides=${WINEDLLOVERRIDES:-}
+if [ "$np_arm64_engine" = 1 ]; then
+  [ -d "$CX_ROOT/share/wine/mono" ] || np_addon_overrides="mscoree="
+  [ -d "$CX_ROOT/share/wine/gecko" ] || np_addon_overrides="${np_addon_overrides:+$np_addon_overrides;}mshtml="
+fi
+[ -z "$np_addon_overrides" ] || export WINEDLLOVERRIDES="$np_addon_overrides${WINEDLLOVERRIDES:+;$WINEDLLOVERRIDES}"
 export PATH="$CX_ROOT/bin:$PATH"
 
 # Milliseconds since 1970 in np_ms, for the step times. /bin/date has %N on macOS 27; without
@@ -579,6 +602,7 @@ gamefix_hwgl_shim=""
 gamefix_hwgl_dir=""
 gamefix_int2e_shim=""
 gamefix_anticheat=""
+gamefix_engine=""
 gamefix_exe=""
 gamefix_exe_from=""
 
@@ -663,6 +687,8 @@ gamefix_reason() {
     MOD_LOADERS)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     DXMT_?*|DXVK_?*|MVK_?*|VKD3D_?*|D3DM_?*|STAGING_?*) ;;
+    ENGINE)
+      case "$2" in arm64|rosetta) ;; *) echo "not arm64 or rosetta" ;; esac ;;
     ANTICHEAT)
       case "$2" in eac|battleye|ricochet|vanguard|ace|xigncode3|nprotect|javelin|denuvo|other) ;;
         *) echo "not eac, battleye, ricochet, vanguard, ace, xigncode3, nprotect, javelin, denuvo or other" ;; esac ;;
@@ -743,6 +769,8 @@ load_gamefixes() {
       HWGL_SHIM) gamefix_hwgl_shim=$value; gamefix_log "HWGL_SHIM=$value from the $from conf" ;;
       HWGL_SHIM_DIR) gamefix_hwgl_dir=$value; gamefix_log "HWGL_SHIM_DIR=$value from the $from conf" ;;
       INT2E_SHIM) gamefix_int2e_shim=$value; gamefix_log "INT2E_SHIM=$value from the $from conf" ;;
+      # Read by fex_graphics_notice, never exported: Steam, not the run script, picks the tool.
+      ENGINE) gamefix_engine=$value; gamefix_log "ENGINE=$value from the $from conf" ;;
       # Read by kernel_anticheat_notice, never exported.
       ANTICHEAT) gamefix_anticheat=$value; gamefix_log "ANTICHEAT=$value from the $from conf" ;;
       # Read by launcher_skip, which the launch options can override.
@@ -1060,7 +1088,7 @@ managed_dlls() {
   {
     printf '%s\n' dxgi d3d11 d3d10core
     ! d3dmetal_engine || printf '%s\n' d3d10 d3d12
-    for dir in "$backend_root"/*/x86_64-windows "$backend_root"/*/i386-windows; do
+    for dir in "$backend_root"/*/"$np_win64" "$backend_root"/*/i386-windows; do
       # nvapi-shim, rockstar-shim, int2e-shim, hwgl-shim and d3d12-stub are not Direct3D backends; their
       # DLLs are handled with NVAPI, ROCKSTAR_SHIM, INT2E_SHIM, HWGL_SHIM and dxmt below.
       case "$dir" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/hwgl-shim/*|"$backend_root"/d3d12-stub/*) continue ;; esac
@@ -1073,7 +1101,7 @@ backend_available() {
   case "$1" in
     wined3d) ! d3dmetal_engine ;;
     d3dmetal) d3dmetal_engine ;;
-    dxmt|dxvk) [ -n "$(backend_dlls "$backend_root/$1/x86_64-windows")" ] ;;
+    dxmt|dxvk) [ -n "$(backend_dlls "$backend_root/$1/$np_win64")" ] ;;
     *) return 1 ;;
   esac
 }
@@ -1160,8 +1188,10 @@ imports_d3d12() {
   return "$pe_result"
 }
 
+# $1 a PE file, $2 the module to look for (d3d12.dll by default).
 pe_imports_d3d12() {
   pe=$1
+  pe_want=${2:-d3d12.dll}
   [ -f "$pe" ] || return 1
   pe_size=$(stat -f %z "$pe" 2>/dev/null) || return 1
   [ "$(od -A n -t x1 -N 2 "$pe" 2>/dev/null | tr -d ' \n')" = 4d5a ] || return 1
@@ -1192,7 +1222,7 @@ pe_imports_d3d12() {
     if [ "$4" -gt 0 ] && name_at=$(pe_rva_offset "$4"); then
       module=$(dd if="$pe" bs=1 skip="$name_at" count=16 2>/dev/null \
         | LC_ALL=C tr '\0' '\n' | head -n 1 | LC_ALL=C tr '[:upper:]' '[:lower:]')
-      [ "$module" != d3d12.dll ] || return 0
+      [ "$module" != "$pe_want" ] || return 0
     fi
     shift 5
   done
@@ -1294,18 +1324,32 @@ select_backend() {
 
 # Wine through FEX has no D3DMetal and no Direct3D 12 (its DXMT is Direct3D 10 and 11). A game
 # that needs either is told so once per prefix and build, in a notification beside the launch,
-# and the log says it every launch. The Rosetta tool of the same CrossOver has both.
+# and the log says it every launch. The Rosetta tool of the same CrossOver has both; for
+# Bridgeplay ARM64 that is a WineCX tool. A conf's ENGINE=rosetta is told the same way.
 fex_graphics_notice() {
   [ "${wine_unix##*/}" = aarch64-unix ] && [ "$verb" = waitforexitandrun ] || return 0
-  if imports_d3d12 "$1"; then
+  if [ "$gamefix_engine" = rosetta ]; then
+    graphics_log "the ${gamefix_from_ENGINE:-gamefix} conf says ENGINE=rosetta: this game is known not to run through FEX"
+    fex_title="This game needs Rosetta"
+    fex_body="FEX can't run it. Pick this CrossOver's Rosetta tool in Steam."
+    if [ "$np_arm64_engine" = 1 ]; then
+      fex_body="Bridgeplay ARM64 can't run it yet. Pick a WineCX tool in Steam."
+    fi
+  elif imports_d3d12 "$1"; then
     graphics_log "the game imports d3d12.dll, and Wine through FEX has no Direct3D 12 yet, so it may quit or stay black"
     fex_title="This game needs Direct3D 12"
     fex_body="FEX can't run it. Pick this CrossOver's Rosetta tool in Steam."
+    if [ "$np_arm64_engine" = 1 ]; then
+      fex_body="Bridgeplay ARM64 can't run it yet. Pick a WineCX tool in Steam."
+    fi
   else
     case " $np_dropped " in *" CX_GRAPHICS_BACKEND=d3dmetal "*) ;; *) return 0 ;; esac
     graphics_log "D3DMetal was asked for, and Wine through FEX has none, so the engine picks the graphics"
     fex_title="D3DMetal is off on FEX"
     fex_body="To use it, pick this CrossOver's Rosetta tool in Steam."
+    if [ "$np_arm64_engine" = 1 ]; then
+      fex_body="To use it, pick a WineCX tool in Steam."
+    fi
   fi
   fex_mark="$STEAM_COMPAT_DATA_PATH/bridgeplay-fex-noticed"
   [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ "$(sed -n 1p "$fex_mark" 2>/dev/null)" != "$np_build" ] || return 0
@@ -1622,8 +1666,8 @@ swap_pending() {
 stage_system_dxgi() {
   # One launch at a time in this system32, whichever compatdata or macOS user it comes from.
   rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock && /usr/bin/lockf -s -t 30 4 || return 1
-  sd_stock="$backend_root/wine-stock/x86_64-windows/dxgi.dll"
-  [ -f "$sd_stock" ] && [ ! -L "$sd_stock" ] || sd_stock="$CX_ROOT/lib/wine/x86_64-windows/dxgi.dll"
+  sd_stock="$backend_root/wine-stock/$np_win64/dxgi.dll"
+  [ -f "$sd_stock" ] && [ ! -L "$sd_stock" ] || sd_stock="$CX_ROOT/lib/wine/$np_win64/dxgi.dll"
   [ -f "$sd_stock" ] && [ ! -L "$sd_stock" ] || sd_stock=""
   if [ "$backend" = dxmt ] && [ -n "$1" ]; then
     swap_install dxgi.dll "$1" "$sd_stock"
@@ -1656,9 +1700,9 @@ stage_prefix_folder() (
   case "$backend" in
     dxmt|dxvk) ships=$(backend_dlls "$backend_root/$backend/$1" | tr '\n' ' ') ;;
   esac
-  [ "$1" != x86_64-windows ] || ships="$ships $d3d12_stub"
+  [ "$1" != "$np_win64" ] || ships="$ships $d3d12_stub"
   for name in $managed; do
-    if [ "$1:$name" = x86_64-windows:dxgi ]; then
+    if [ "$1:$name" = "$np_win64:dxgi" ]; then
       dxgi_src=""
       case " $ships " in *" dxgi "*) dxgi_src="$backend_root/$backend/$1/dxgi.dll" ;; esac
       dxgi_status=0
@@ -1700,7 +1744,7 @@ backend_inputs() {
   echo "$stage_pfx system32-$system32_state syswow64-$syswow64_state"
   for name in $managed; do
     stat -f '%N %d:%i:%z:%Fm:%Fc' "$stage_pfx/drive_c/windows/system32/$name.dll" \
-      "$stage_pfx/drive_c/windows/syswow64/$name.dll" "$CX_ROOT/lib/wine/x86_64-windows/$name.dll" \
+      "$stage_pfx/drive_c/windows/syswow64/$name.dll" "$CX_ROOT/lib/wine/$np_win64/$name.dll" \
       "$CX_ROOT/lib/wine/i386-windows/$name.dll" 2>/dev/null || echo "$name -"
   done
   for name in orig staged journal; do
@@ -1738,7 +1782,7 @@ activate_backend() {
   managed=$(managed_dlls)
   shipped=""
   case "$backend" in
-    dxmt|dxvk) shipped=$({ backend_dlls "$backend_root/$backend/x86_64-windows"
+    dxmt|dxvk) shipped=$({ backend_dlls "$backend_root/$backend/$np_win64"
       backend_dlls "$backend_root/$backend/i386-windows"; } | sort -u | tr '\n' ' ') ;;
   esac
   # The stub ships with dxmt here, 64-bit only: a 32-bit game keeps the builtin.
@@ -1771,7 +1815,7 @@ activate_backend() {
       fi
     esac
   fi
-  for pair in x86_64-windows:system32 i386-windows:syswow64; do
+  for pair in "$np_win64:system32" i386-windows:syswow64; do
     [ "$skip_backend_staging:$backend_stamped:$staging_failed" = 0:0:0 ] || break
     folder=${pair##*:}
     if [ "$folder" = system32 ]; then state=$system32_state; else state=$syswow64_state; fi
@@ -1864,6 +1908,12 @@ activate_backend() {
       [ "$gamefix_nvapi" != 1 ] || graphics_log "NVAPI=1 not applied, $backend is not d3dmetal"
       backend_overrides="${backend_overrides:+$backend_overrides;}$nv_dlls=d"
     fi
+  fi
+  # Bridgeplay ARM64: DXMT's own nvngx (the DLSS switch, DXMT_ENABLE_NVEXT=1) is unsigned, so
+  # Streamline loads it only when the engine's signer answers (ngx-signer-patch/arm64/).
+  if [ "${np_arm64_engine:-0}" = 1 ] && [ "$backend" = dxmt ] && [ "${DXMT_ENABLE_NVEXT:-0}" = 1 ]; then
+    export NOTPROTON_NGX_SIGNER=1
+    graphics_log "DXMT_ENABLE_NVEXT=1: Streamline may load DXMT's nvngx"
   fi
   if [ "$backend" = d3dmetal ]; then
     if [ -n "${CX_GRAPHICS_BACKEND:-}" ] && [ "$CX_GRAPHICS_BACKEND" != d3dmetal ]; then
@@ -2782,10 +2832,10 @@ detect_mod_loaders() {
   [ -z "$ml_overrides" ] || gamefix_dlloverrides="$ml_overrides${gamefix_dlloverrides:+;$gamefix_dlloverrides}"
 }
 
-# Last entry wins: backend, then the gamefix conf, then the launch options.
+# Keep wineboot's add-on defaults below explicit gamefix and launch overrides.
 compose_dll_overrides() {
-  composed=$backend_overrides
-  for part in "$gamefix_dlloverrides" "${WINEDLLOVERRIDES:-}"; do
+  composed=${np_addon_overrides:-}
+  for part in "$backend_overrides" "$gamefix_dlloverrides" "${np_launch_overrides-${WINEDLLOVERRIDES:-}}"; do
     [ -n "$part" ] || continue
     composed="${composed:+$composed;}$part"
   done
@@ -2913,7 +2963,7 @@ preview_name() {
 # Tool names already end in the arch, which the sentence names on its own.
 running_name() {
   run_name=$1
-  case "$run_name" in *" - Rosetta" | *" - FEX") run_name=${run_name% - *} ;; esac
+  case "$run_name" in *" - Rosetta" | *" - FEX") run_name=${run_name% - *} ;; *" (FEX)") run_name=${run_name% (FEX)} ;; esac
   alert_text "{1}, running through {2}" "$(preview_name "$run_name")" "$2"
 }
 
@@ -3473,27 +3523,43 @@ APPLESCRIPT
   refuse_foreign_prefix
 }
 
+# Bridgeplay ARM64 and CrossOver are different Wines: a prefix one of them set up is rebuilt for
+# the other even on the same arch, so the old one stays whole in Backups for the way back instead
+# of being updated in place. had_build is note_other_build's.
+engine_family_changed() {
+  case "${had_build:-}" in
+    '' | "$np_build") return 1 ;;
+    arm64fex-*) [ "${np_arm64_engine:-0}" != 1 ] ;;
+    *) [ "${np_arm64_engine:-0}" = 1 ] ;;
+  esac
+}
+
 refuse_foreign_prefix() {
   case "${wine_unix##*/}" in
     aarch64-unix) want=aa64 ;;
     *) want=8664 ;;
   esac
   have=$(prefix_machine) || return 0
-  [ "$have" = "$want" ] && return 0
-  echo "=== prefix ntdll is $have and this compatibility tool wants $want, rebuild the prefix in Bridgeplay ===" >> "$log" 2>&1 || true
+  if [ "$have" = "$want" ]; then
+    engine_family_changed || return 0
+    echo "=== prefix was set up by build $had_build, another Wine than build $np_build, rebuild the prefix in Bridgeplay ===" >> "$log" 2>&1 || true
+  else
+    echo "=== prefix ntdll is $have and this compatibility tool wants $want, rebuild the prefix in Bridgeplay ===" >> "$log" 2>&1 || true
+  fi
   had_tool=$(tool_name "$have")
   want_tool=$(tool_name "$want")
   alert_language
-  explanation=$(alert_text "A {1} prefix must be rebuilt for {2}." "$had_tool" "$want_tool")
+  explanation=""
+  [ "$have" = "$want" ] || explanation=$(alert_text "A {1} prefix must be rebuilt for {2}." "$had_tool" "$want_tool")
   # note_other_build read the build that set up the prefix.
   case "$have:$had_display" in
     aa64:?* | 8664:?*)
       explanation=$(alert_join "$(alert_text "Last used by {1}." "$(running_name "$had_display" "$had_tool")")" "$explanation")
       ;;
   esac
-  rebuild_prefix "Prefix rebuild needed" "$explanation
+  rebuild_prefix "Prefix rebuild needed" "${explanation:+$explanation
 
-$(alert_text "Rebuild for {1}? Saves are kept." "$(running_name "$np_display" "$want_tool")")"
+}$(alert_text "Rebuild for {1}? Saves are kept." "$(running_name "$np_display" "$want_tool")")"
 }
 
 last_wine_build() {
@@ -3536,10 +3602,12 @@ note_other_build() {
     last_wine_build
   fi
   if [ -n "$had_build" ] && [ "$had_build" != "$np_build" ]; then
-    echo "=== prefix was last run by build $had_build (${had_display:-unknown}), Wine updates it for $np_build ===" >> "$log" 2>&1 || true
+    # Rebuilt by refuse_foreign_prefix, never run as is.
     case "${wine_unix##*/}:$(prefix_machine)" in
       aarch64-unix:8664 | aarch64-unix:014c | x86_64-unix:aa64 | x86_64-unix:014c) return 0 ;;
     esac
+    ! engine_family_changed || return 0
+    echo "=== prefix was last run by build $had_build (${had_display:-unknown}), Wine updates it for $np_build ===" >> "$log" 2>&1 || true
     switch="$STEAM_COMPAT_DATA_PATH/notproton-switch"
     rm -f "$switch"
     # Only a build the game is known to have run on can be blamed for a crash after the switch.
@@ -3552,7 +3620,7 @@ note_other_build() {
 # The lines Wine prints when a process dies or cannot start: what the exit summary quotes and
 # what makes a session crashed.
 wine_crash_pattern() {
-  printf '%s' 'Unhandled (page fault|exception|illegal instruction|stack overflow)|^wine: (Call from|could not|cannot|failed)|err:module:(import_dll|LdrInitializeThunk)|wine client error'
+  printf '%s' 'Unhandled (page fault|exception|illegal instruction|stack overflow)|^wine: (Call from|could not|cannot|failed)|err:module:(import_dll|LdrInitializeThunk)|err:seh:crash_without_teb|wine client error'
 }
 
 # Exit statuses that are crashes, from exit_meaning and exit_signal: Windows exception codes
@@ -4498,6 +4566,137 @@ import_prefix_settings() {
     || echo "=== prefix settings import exited status=$import_status ===" >> "$log" 2>&1 || true
 }
 
+# The one check of whether this engine runs Direct3D 12. Bridgeplay ARM64 has no D3DMetal and
+# its DXMT is 10 and 11 only; a build that ships a d3d12.dll in a backend folder runs D3D12.
+engine_lacks_d3d12() {
+  [ "$np_arm64_engine" = 1 ] && ! d3dmetal_engine || return 1
+  for f in "$backend_root"/*/"$np_win64"/[dD]3[dD]12.[dD][lL][lL]; do
+    case "$f" in "$backend_root"/d3d12-stub/*) continue ;; esac
+    [ ! -f "$f" ] || return 1
+  done
+}
+
+# A backend the launch options force (BRIDGEPLAY_BACKEND, else the Steam panel's
+# CX_GRAPHICS_BACKEND), when this engine has it.
+forced_backend_here() {
+  case "${NOTPROTON_BACKEND:-}" in
+    dxmt|dxvk|wined3d|d3dmetal) fb_forced=$NOTPROTON_BACKEND ;;
+    *)
+      case "$(printf '%s' "${CX_GRAPHICS_BACKEND:-}" | tr '[:upper:]' '[:lower:]')" in
+        dxmt) fb_forced=dxmt ;;
+        dxvk) fb_forced=dxvk ;;
+        wined3d|opengl|wine) fb_forced=wined3d ;;
+        *) return 1 ;;
+      esac ;;
+  esac
+  backend_available "$fb_forced"
+}
+
+# The WineCX tool a launch goes to: the first one in the app's tool list (the current release
+# comes first) that is not opt-in and has its run script and runner. Prints its name.
+fallback_tool() {
+  ft_tab=$(printf '\t')
+  [ -n "$np_tool_dir" ] && [ -f "$np_support/tools" ] || return 1
+  while IFS=$ft_tab read -r ft_name ft_build ft_flavor _ ft_optin || [ -n "$ft_name" ]; do
+    case "$ft_name" in ''|*[!A-Za-z0-9._-]*|.*) continue ;; esac
+    case "$ft_build" in winecx-*) ;; *) continue ;; esac
+    case "$ft_build" in *[!A-Za-z0-9.-]*) continue ;; esac
+    [ "$ft_flavor" = rosetta ] && [ -z "$ft_optin" ] || continue
+    [ -x "${np_tool_dir%/*}/$ft_name/run" ] || continue
+    [ -d "$np_support/runners/crossover-$ft_build/CrossOver/lib/wine/x86_64-unix" ] || continue
+    printf '%s' "$ft_name"
+    return 0
+  done < "$np_support/tools"
+  return 1
+}
+
+# Bridgeplay ARM64 hands a launch it can't run to the WineCX tool before anything touches the
+# prefix, so no ARM64 prefix is made for it: a conf's ENGINE=rosetta, kernel anti-cheat, and a
+# game that imports d3d12.dll, unless the launch options force a backend this engine has. The
+# WineCX run script gets the verb, the arguments and the environment this one started with.
+# A bounded scan can miss the actual DX12 exe. Only a new game launch can clear that choice.
+# Otherwise helpers prefer ARM64 for mixed installs and recheck for DX12-only updates.
+install_dir_imports_d3d12() (
+  [ -d "${STEAM_COMPAT_INSTALL_PATH:-}" ] || return 1
+  CDPATH='' cd "$STEAM_COMPAT_INSTALL_PATH" || return 1
+  find . -maxdepth 4 -type f -iname '*.exe' 2>/dev/null \
+    | grep -Eiv '/(_?commonredist|redist|directx|dotnet|vcredist|installers?|support)/|unins|setup|crash' \
+    | head -n 16 \
+    | {
+      fb_dx12=0
+      while IFS= read -r fb_pe; do
+        if pe_imports_d3d12 "$fb_pe"; then
+          [ "$verb" = run ] || exit 0
+          fb_dx12=1
+        elif [ "$verb" = run ] && pe_imports_d3d12 "$fb_pe" d3d11.dll; then
+          exit 1
+        fi
+      done
+      [ "$fb_dx12" = 1 ]
+    }
+)
+
+arm64_fallback() {
+  [ "$np_arm64_engine" = 1 ] && [ -n "$STEAM_COMPAT_DATA_PATH" ] || return 0
+  case "$verb" in run|waitforexitandrun) ;; *) return 0 ;; esac
+  fb_mark="$STEAM_COMPAT_DATA_PATH/bridgeplay-arm64-fallback"
+  fb_last=$(sed -n 1p "$fb_mark" 2>/dev/null) || fb_last=""
+  fb_code="" fb_why=""
+  if [ "$gamefix_engine" = rosetta ]; then
+    fb_code=engine fb_why="the ${gamefix_from_ENGINE:-gamefix} conf says ENGINE=rosetta"
+  elif [ -n "$gamefix_anticheat" ]; then
+    fb_code=anticheat fb_why="ANTICHEAT=$gamefix_anticheat in the ${gamefix_from_ANTICHEAT:-gamefix} conf"
+  elif fb_found=$(find_kernel_anticheat "$STEAM_COMPAT_INSTALL_PATH") && [ -n "$fb_found" ]; then
+    fb_code=anticheat fb_why="kernel anti-cheat $fb_found"
+  elif ! engine_lacks_d3d12 || forced_backend_here; then
+    :
+  elif [ "$verb" = waitforexitandrun ]; then
+    # The exe EXE (a conf or the launch options) starts in place of Steam's, worked out
+    # quietly: launcher_skip logs it again when the launch goes on.
+    fb_log=$log
+    log=/dev/null
+    launcher_skip "$1" || true
+    log=$fb_log
+    fb_exe=$skip_exe
+    if { [ -f "$1" ] && imports_d3d12 "$1"; } || { [ -n "$fb_exe" ] && imports_d3d12 "$fb_exe"; }; then
+      fb_code=d3d12 fb_why="the game imports d3d12.dll and this engine has no Direct3D 12"
+    # An exe importing neither Direct3D is a launcher (The Last of Us Part I starts
+    # launcher.exe), so the game's own exes decide; one importing d3d11.dll is the game.
+    elif ! pe_imports_d3d12 "${fb_exe:-$1}" d3d11.dll && install_dir_imports_d3d12; then
+      fb_code=d3d12 fb_why="the game starts through a launcher, and an exe of the game imports d3d12.dll"
+    fi
+  elif [ "$fb_last" = d3d12 ]; then
+    fb_code=d3d12 fb_why="the game's last launch imports d3d12.dll and this engine has no Direct3D 12"
+  elif install_dir_imports_d3d12; then
+    fb_code=d3d12 fb_why="an exe of the game imports d3d12.dll and this engine has no Direct3D 12"
+  fi
+  if [ "$verb" = waitforexitandrun ]; then
+    printf '%s\n' "${fb_code:-arm64}" > "$fb_mark" 2>/dev/null || true
+  fi
+  [ -n "$fb_code" ] || return 0
+  if ! fb_tool=$(fallback_tool); then
+    echo "fallback: $fb_why, but no WineCX tool is set up to run it" >> "$log" 2>&1 || true
+    show_alert "Install WineCX to play" "This game needs WineCX. Set it up in Bridgeplay, then launch the game again."
+    np_outcome=engine_missing
+    exit 1
+  fi
+  echo "fallback: $fb_why, handing the launch to $fb_tool" >> "$log" 2>&1 || true
+  if [ "$verb" = waitforexitandrun ] && [ "$fb_last" != "$fb_code" ]; then
+    case "$fb_code" in
+      d3d12) notify_user "This game runs on WineCX" "Games that use DirectX 12 still need WineCX." ;;
+      anticheat) notify_user "This game runs on WineCX" "This game's anti-cheat doesn't run on ARM64." ;;
+      *) notify_user "This game runs on WineCX" "It doesn't run on the ARM64 engine yet." ;;
+    esac
+  fi
+  trap - EXIT
+  # shellcheck disable=SC2016 # the inner shell expands them
+  exec /usr/bin/env -i /bin/sh -c 'eval "$1"; shift; exec "$@"' bridgeplay-fallback "$np_entry_env" \
+    "${np_tool_dir%/*}/$fb_tool/run" "$verb" "$@"
+}
+
+mark "engine check"
+arm64_fallback "$@"
+
 mark "runner check"
 if [ -z "$np_build" ] || [ ! -d "$CX_ROOT/lib/wine" ]; then
   echo "=== build ${np_build:-(none recorded)} behind this compatibility tool is not set up, set it up in Bridgeplay ===" >> "$log" 2>&1 || true
@@ -4527,7 +4726,11 @@ case "$(/usr/bin/file -b "$WINESERVER" 2>/dev/null)" in
     # ARM64 Wine needs what macOS 26.5 added (CrossOver falls back to Rosetta before it).
     if [ "${wine_unix##*/}" = aarch64-unix ] && macos_before 26 5 && ! engine_loader_runs; then
       echo "=== Wine through FEX did not start: it needs macOS 26.5 or later ===" >> "$log" 2>&1 || true
-      show_alert "This tool needs macOS 26.5" "Update macOS, or pick the Rosetta tool for {1} in Steam." "$(alert_safe "$(preview_name "${np_display% - FEX}")")"
+      fex_body="Update macOS, or pick the Rosetta tool for {1} in Steam."
+      if [ "$np_arm64_engine" = 1 ]; then
+        fex_body="Update macOS, or pick a WineCX tool in Steam."
+      fi
+      show_alert "This tool needs macOS 26.5" "$fex_body" "$(alert_safe "$(preview_name "${np_display% - FEX}")")"
       np_outcome=engine_unsupported
       exit 1
     fi
@@ -4561,6 +4764,7 @@ in_template_env() {
     LANG="${LANG:-}" LC_ALL="${LC_ALL:-}" \
     PATH="$CX_ROOT/bin:/usr/bin:/bin:/usr/sbin:/sbin" CX_ROOT="$CX_ROOT" CX_HOME="$CX_HOME" \
     WINEDLLPATH="$CX_ROOT/lib/wine/x86_64-windows:$wine_unix" \
+    ${np_addon_overrides:+WINEDLLOVERRIDES="$np_addon_overrides"} \
     WINELOADER="$WINELOADER" WINESERVER="$WINESERVER" WINEPREFIX="$prefix" "$@"
 }
 
@@ -5658,7 +5862,7 @@ install_lsteamclient_trigger() {
 # before the runner carried it have none. DXMT's dxgi imports winemetal, so without
 # it every D3D11 game fails to start in such a prefix.
 install_runner_builtins() {
-  for pair in x86_64-windows:system32 i386-windows:syswow64; do
+  for pair in "$np_win64:system32" i386-windows:syswow64; do
     arch=${pair%%:*}
     dir="$WINEPREFIX/drive_c/windows/${pair##*:}"
     [ -d "$dir" ] || continue

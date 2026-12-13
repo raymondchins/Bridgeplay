@@ -110,12 +110,12 @@ launch() {
 	env -i PATH="$PATH" HOME="$HOME" "$@" \
 		functions="$functions" bridge_line="$bridge_line" public_names="$public_names" \
 		app_id="${fixture_app_id:-4242}" verb="$verb" log="$case_dir/log" \
-		np_support="$case_dir/support" CX_ROOT="$case_dir/engine" \
+		np_support="$case_dir/support" CX_ROOT="$case_dir/engine" np_win64="${fixture_win64:-x86_64-windows}" \
 		STEAM_COMPAT_DATA_PATH="${fixture_compat:-$case_dir/data}" WINEPREFIX="${fixture_prefix:-$case_dir/data/pfx}" \
 		sh -ec '
 			eval "$public_names"
 			eval "$functions"
-			gamefix_keys="" gamefix_backend="" gamefix_dlloverrides="" gamefix_msync="" gamefix_nvapi="" gamefix_dlss_fg="" gamefix_args="" gamefix_rockstar_shim="" gamefix_hwgl_shim="" gamefix_hwgl_dir="" gamefix_anticheat="" gamefix_int2e_shim=""
+			gamefix_keys="" gamefix_backend="" gamefix_dlloverrides="" gamefix_msync="" gamefix_nvapi="" gamefix_dlss_fg="" gamefix_args="" gamefix_rockstar_shim="" gamefix_hwgl_shim="" gamefix_hwgl_dir="" gamefix_anticheat="" gamefix_engine="" gamefix_int2e_shim=""
 			backend_root="$CX_ROOT/lib/notproton-backends"
 			load_gamefixes || true
 			consume_sidebar_quick_settings || true
@@ -146,7 +146,7 @@ launch() {
 			eval "$bridge_line"
 			for v in backend WINEDLLOVERRIDES WINEMSYNC msync_from NOTPROTON_RETINA NOTPROTON_FRAMEGEN \
 				NOTPROTON_FRAMEGEN_QUALITY NOTPROTON_FRAMEGEN_UI NOTPROTON_FRAMEGEN_FALLBACK NOTPROTON_FRAMEGEN_ENGINE NOTPROTON_PERF_OVERLAY NOTPROTON_FPS_LIMIT NOTPROTON_FPS_LIMIT_OFF NOTPROTON_SCALING_FILTER NOTPROTON_SUSTAINED CX_GRAPHICS_BACKEND \
-				DXVK_HUD VKD3D_CONFIG WINEDEBUG MTL_HUD_ENABLED D3DM_VENDOR_ID D3DM_DEVICE_ID D3DM_DEVICE_DESCRIPTION NOTPROTON_NGX_SIGNER NOTPROTON_DRIVER_VERSION CX_ACTIVE_GRAPHICS_BACKEND NOTPROTON_VSYNC NOTPROTON_GAME_MODE NOTPROTON_HIDE_WINE_EXPORTS NOTPROTON_ROCKSTAR_DXGI CX_FWD_COMPAT_GL_CTX gamefix_args gamefix_anticheat ANTICHEAT PATH DYLD_INSERT_LIBRARIES; do
+				DXVK_HUD VKD3D_CONFIG WINEDEBUG MTL_HUD_ENABLED D3DM_VENDOR_ID D3DM_DEVICE_ID D3DM_DEVICE_DESCRIPTION NOTPROTON_NGX_SIGNER NOTPROTON_DRIVER_VERSION CX_ACTIVE_GRAPHICS_BACKEND NOTPROTON_VSYNC NOTPROTON_GAME_MODE NOTPROTON_HIDE_WINE_EXPORTS NOTPROTON_ROCKSTAR_DXGI CX_FWD_COMPAT_GL_CTX gamefix_args gamefix_anticheat ANTICHEAT gamefix_engine ENGINE PATH DYLD_INSERT_LIBRARIES; do
 				eval "printf \"%s=%s\\n\" \$v \"\${$v-<unset>}\""
 			done
 		' launch "$target" > "$case_dir/out" 2>&1 || bad "the launch sequence ran to the end" "exit 0" "exit $? $(tail -1 "$case_dir/out")"
@@ -256,6 +256,53 @@ launch waitforexitandrun "$case_dir/game/game.exe"
 is "an unknown anti-cheat id is not read" "" "$(got gamefix_anticheat)"
 has "an unknown anti-cheat id is rejected" "line 1 rejected ANTICHEAT: not eac, battleye" "$case_dir/log"
 has "ids are lower case" "line 2 rejected ANTICHEAT: not eac, battleye" "$case_dir/log"
+
+echo "== parser: ENGINE"
+new_case
+full_engine
+default_conf 'ENGINE=rosetta'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "ENGINE is read" "rosetta" "$(got gamefix_engine)"
+is "ENGINE is not exported" "<unset>" "$(got ENGINE)"
+has "ENGINE is logged" "ENGINE=rosetta from the default conf" "$case_dir/log"
+user_conf 'ENGINE=arm64'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "a user conf's ENGINE=arm64 wins over a shipped rosetta" "arm64" "$(got gamefix_engine)"
+user_conf 'ENGINE=fex' 'ENGINE=Rosetta'
+: > "$case_dir/log"
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "an unknown engine is not read" "rosetta" "$(got gamefix_engine)"
+has "an unknown engine is rejected" "line 1 rejected ENGINE: not arm64 or rosetta" "$case_dir/log"
+has "engine names are lower case" "line 2 rejected ENGINE: not arm64 or rosetta" "$case_dir/log"
+
+echo "== Bridgeplay ARM64: ARM64X backend DLLs go to system32"
+new_case
+mkdir -p "$case_dir/engine/lib/wine/aarch64-windows"
+for dll in dxgi d3d10 d3d11 d3d10core d3d12 d3d9; do
+	printf 'stock aarch64-windows %s\n' "$dll" > "$case_dir/engine/lib/wine/aarch64-windows/$dll.dll"
+done
+engine dxmt/aarch64-windows/dxgi.dll dxmt/aarch64-windows/d3d11.dll dxmt/aarch64-windows/d3d10core.dll \
+	dxmt/aarch64-windows/winemetal.dll dxmt/i386-windows/d3d11.dll dxmt/i386-windows/d3d10core.dll \
+	dxmt/i386-windows/dxgi.dll
+fixture_win64=aarch64-windows
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "a D3D11 game runs on dxmt" "dxmt" "$(got backend)"
+is "as natives" "d3d10core,d3d11,dxgi=n,b;$trio" "$(got WINEDLLOVERRIDES)"
+is "the ARM64X dxgi is in system32" "backend dxmt/aarch64-windows/dxgi.dll" "$(sys system32 dxgi)"
+is "and d3d11" "backend dxmt/aarch64-windows/d3d11.dll" "$(sys system32 d3d11)"
+is "the 32-bit d3d11 is in syswow64" "backend dxmt/i386-windows/d3d11.dll" "$(sys syswow64 d3d11)"
+is "winemetal is left to lib/wine" "missing" "$(sys system32 winemetal)"
+is "no DLSS switch, no NGX signer" "<unset>" "$(got NOTPROTON_NGX_SIGNER)"
+launch waitforexitandrun "$case_dir/game/game.exe" np_arm64_engine=1 DXMT_ENABLE_NVEXT=1
+is "the DLSS switch lets Streamline load DXMT's nvngx" "1" "$(got NOTPROTON_NGX_SIGNER)"
+launch waitforexitandrun "$case_dir/game/game.exe" NOTPROTON_BACKEND=wined3d
+is "wined3d puts Wine's arm64 d3d11 back" "stock aarch64-windows d3d11" "$(sys system32 d3d11)"
+is "and Wine's arm64 dxgi" "stock aarch64-windows dxgi" "$(sys system32 dxgi)"
+is "and Wine's i386 d3d11 in syswow64" "stock i386-windows d3d11" "$(sys syswow64 d3d11)"
+pe_fixture "$case_dir/game/game.exe" 64 import
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "a D3D12 game falls to wined3d, there is no D3DMetal" "wined3d" "$(got backend)"
+unset fixture_win64
 
 echo "== precedence: launch options > user conf > default conf > auto > default"
 new_case
