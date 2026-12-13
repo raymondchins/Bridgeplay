@@ -35,7 +35,10 @@ stub_run() {
 	awk '
 		$0 == "heal_wine_tmp /tmp" { next }
 		{ print }
-		$0 == "arm64_fallback \"$@\"" { print "echo \"=== stayed on ARM64 ===\" >> \"$log\"; exit 0"; found = 1 }
+		$0 == "arm64_fallback \"$@\"" {
+			print "compose_dll_overrides; echo \"overrides=$WINEDLLOVERRIDES\" >> \"$log\""
+			print "echo \"=== stayed on ARM64 ===\" >> \"$log\"; exit 0"; found = 1
+		}
 		END { exit !found }' "$SRC" > "$1/run" || { echo "FAIL: the arm64_fallback call was not found in $SRC"; exit 1; }
 	chmod +x "$1/run"
 	printf '%s\n' "$2" > "$1/build"
@@ -236,6 +239,17 @@ pe_fixture "$game/game-dx12.exe" d3d12
 launch waitforexitandrun "$game/game.exe"
 is "a D3D11 exe beside a D3D12 one stays on ARM64" "" "$(called "$cx")"
 has "and goes on" "=== stayed on ARM64 ===" "$(log)"
+launch run "$work/helper.exe"
+is "its helper follows the D3D11 launch" 0 "$rc"
+
+new_game plain
+mkdir -p "$support/gamefixes-default"
+printf 'DLLOVERRIDES=mscoree=n;mshtml=b\n' > "$support/gamefixes-default/4242.conf"
+case_vars="WINEDLLOVERRIDES=mshtml=n"
+launch waitforexitandrun "$game/game.exe"
+has "gamefix overrides beat missing add-on defaults and launch options win last" \
+	"overrides=mscoree=;mshtml=;mscoree=n;mshtml=b;mshtml=n" "$(log)"
+case_vars=""
 
 echo "== kernel anti-cheat and ENGINE=rosetta go to WineCX"
 new_game plain
@@ -274,7 +288,8 @@ launch waitforexitandrun "$game/game.exe"
 pe_fixture "$game/game.exe" plain
 launch waitforexitandrun "$game/game.exe"
 is "a game that no longer imports d3d12.dll stays" "" "$(called "$cx")"
-is "and its helpers stay with it" no "$([ -e "$compat/bridgeplay-arm64-fallback" ] && echo yes || echo no)"
+launch run "$work/helper.exe"
+is "and its helpers stay with it" 0 "$rc"
 new_game d3d12
 case_vars="BRIDGEPLAY_BACKEND=dxmt"
 launch waitforexitandrun "$game/game.exe"

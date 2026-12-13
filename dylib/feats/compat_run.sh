@@ -252,6 +252,7 @@ export WINEDLLPATH="$CX_ROOT/lib/wine/x86_64-windows:$wine_unix${WINEDLLPATH:+:$
 # Bridgeplay ARM64 without wine-mono or Gecko in share/wine (WineCX and CrossOver ship both)
 # would stop wineboot on Wine's install dialog, so those DLLs are off; launch options win.
 np_addon_overrides=""
+np_launch_overrides=${WINEDLLOVERRIDES:-}
 if [ "$np_arm64_engine" = 1 ]; then
   [ -d "$CX_ROOT/share/wine/mono" ] || np_addon_overrides="mscoree="
   [ -d "$CX_ROOT/share/wine/gecko" ] || np_addon_overrides="${np_addon_overrides:+$np_addon_overrides;}mshtml="
@@ -2831,10 +2832,10 @@ detect_mod_loaders() {
   [ -z "$ml_overrides" ] || gamefix_dlloverrides="$ml_overrides${gamefix_dlloverrides:+;$gamefix_dlloverrides}"
 }
 
-# Last entry wins: backend, then the gamefix conf, then the launch options.
+# Keep wineboot's add-on defaults below explicit gamefix and launch overrides.
 compose_dll_overrides() {
-  composed=$backend_overrides
-  for part in "$gamefix_dlloverrides" "${WINEDLLOVERRIDES:-}"; do
+  composed=${np_addon_overrides:-}
+  for part in "$backend_overrides" "$gamefix_dlloverrides" "${np_launch_overrides-${WINEDLLOVERRIDES:-}}"; do
     [ -n "$part" ] || continue
     composed="${composed:+$composed;}$part"
   done
@@ -4656,15 +4657,11 @@ arm64_fallback() {
     fi
   elif [ "$fb_last" = d3d12 ]; then
     fb_code=d3d12 fb_why="the game's last launch imports d3d12.dll and this engine has no Direct3D 12"
-  elif install_dir_imports_d3d12; then
+  elif [ "$fb_last" != arm64 ] && install_dir_imports_d3d12; then
     fb_code=d3d12 fb_why="an exe of the game imports d3d12.dll and this engine has no Direct3D 12"
   fi
   if [ "$verb" = waitforexitandrun ]; then
-    if [ -n "$fb_code" ]; then
-      printf '%s\n' "$fb_code" > "$fb_mark" 2>/dev/null || true
-    else
-      rm -f "$fb_mark" 2>/dev/null || true
-    fi
+    printf '%s\n' "${fb_code:-arm64}" > "$fb_mark" 2>/dev/null || true
   fi
   [ -n "$fb_code" ] || return 0
   if ! fb_tool=$(fallback_tool); then
