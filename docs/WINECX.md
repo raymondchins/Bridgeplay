@@ -1,5 +1,13 @@
 # WineCX engine
 
+The stable runtime uses WineCX 11.17. The suffix in `11.17-bp.1` tracks Bridgeplay's
+patch revision. Steam tool IDs and prefix paths stay the same. Setup checks the
+version and file hashes in `.bridgeplay-runtime.json` before reusing the engine.
+
+With the pinned WineCX and renderer archives in the download cache, run
+`cd app && swift run BridgeplayApp --build-runtime ../build/WineCX-11.17-bp.1`
+to assemble a local copy in a new directory. This debug command leaves GPTK unlinked.
+
 Bridgeplay's second free engine. WineCX is CodeWeavers' open-source (LGPL) CrossOver 26.3
 Wine changes, rebased by dappermint onto upstream Wine
 ([dappermint/winecx](https://github.com/dappermint/winecx)). It is built in CI into a Whisky
@@ -257,7 +265,8 @@ The PE half's `sdl_bus_load_mappings` (`dlls/winebus.sys/main.c`) stored each ma
 and terminated `mappings[len]` instead of the string. Any `map` value under the winebus key
 then corrupted the heap and took winebus, and every pad, down. Wine master still has it
 (checked 2026-10-10). 11.17 ships `winebus-winecx-11.17.sys`, built from `e0aa380` with
-`winebus-patch/winecx-sdl-mappings.patch` by the tree's own rule (mingw-w64 gcc, then
+`winebus-patch/winecx-sdl-mappings.patch` and Sean Reid's input report length fix
+(`winebus-patch/winecx-11.17-hid-report-length.patch`) by the tree's own rule (mingw-w64 gcc, then
 `x86_64-w64-mingw32-strip --strip-debug` as the CI does). Built without the patch, the result
 is byte-identical to the runtime's `winebus.sys` except the PE timestamp, checksum and build
 id. 11.15 keeps the runtime's own `winebus.sys`, so the `map` key is still unsafe there.
@@ -649,7 +658,10 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `nvapi64-shim.dll` | `nvapi-shim/` | `a80aea6347a8b1e72542e458f410d37fdedb39e194c0fcee45a5ae6cd7f571be` | `FreeEngineWinecx.v1117.nvidia` |
 | `win32u-winecx-11.17.so` | `win32u-patch/patch-driver-version.sh` | `b012382d09b2ff1b3c0750d93867f72dd04a7c902bc4179be406b6c558ab162d` | `FreeEngineWinecx.v1117.nvidia` |
 | `wined3d-winecx-11.17.dll` | `wined3d-patch/` | `9298c83d927b3b80d0fa36f52bb5f2ecd60ec4daffff3c93d9b080293e59dfe9` | `FreeEngineWinecx.v1117.nvidia` |
-| `winecoreaudio-winecx-11.17.so` | `winecoreaudio-patch/` | `680b267e8cf41af0868de4adf7f6760615a434a4be06b4ab0cfeece2d9240faa` | `FreeEngineWinecx.v1117.audio` |
+| `winecoreaudio-winecx-11.17.so` | `winecoreaudio-patch/` buffer and event timer | `119cd426e830583c80d420507acb258f70c6b243788900758da1cd0c3689ef9b` | `FreeEngineWinecx.v1117.audio` |
+| `ntdll-winecx-11.17.so` | `ntdll-patch/runtime-1117/build.sh` and patch 0007 | `1fabfea57929894f26f9c55776afd38e8a08b8127d234ff4da3c96f457a1d435` | `FreeEngineWinecx.v1117.loader` |
+| `mfreadwrite-winecx-11.17.dll` | `mfreadwrite-patch/` | `d2402f6d53d2ede8cfeb34c3a4041e07f8f8a4d89f395099a836c39c1b5f424a` | `FreeEngineWinecx.v1117.media` |
+| `mfreadwrite-winecx-11.17-i386.dll` | `mfreadwrite-patch/` | `740b1f0573ffd6a4acabcb3429b9592115c4e8c35af0be305f2b5242524b528c` | `FreeEngineWinecx.v1117.media` |
 | `mmdevapi-winecx-11.17.dll` | `mmdevapi-patch/` | `02fe4297e27f072f97936588405a93367ff64f7141b77a24cfbffd3cd4c0833f` | `FreeEngineWinecx.v1117.audio` |
 | `mmdevapi-winecx-11.17-i386.dll` | `mmdevapi-patch/` | `b74a092860c7ae3a212b8b6d34d6bdf0ea0a10f371868deea10aab96818d0c18` | `FreeEngineWinecx.v1117.audio` |
 | `ws2_32-winecx-11.17.dll` | `ws2_32-patch/` | `cb0a5670ce6dbf949ed25cca54e9f1c4930cd4c2ade895836d518d3d9073079c` | `FreeEngineWinecx.v1117.network` |
@@ -670,7 +682,7 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `d3d12-stub.dll` | `d3d12-stub/` | `d802d04ae9fb18a3dda90984bb11def0bda89b4d929b6297fe026b6cf883d1db` | `FreeEngineWinecx.v1117.dxmt` |
 | `winemac-winecx-11.17.so` | `winemac-patch/winecx-11.17-d3dmetal-retina.patch` | `aa192f846ad15d56de200fc92752eaf2d455700846ae2cf1ccc7b27b535f1c00` | `FreeEngineWinecx.v1117.macDriver` |
 | `winebus-winecx-11.17.so` | Controllers (SDL2 build) | `6223c035c824c90708abbc3e733f8d1d6ed6b8b4e9a3e1a5c813493ceba50473` | `FreeEngineWinecx.v1117.gamepad` |
-| `winebus-winecx-11.17.sys` | `winebus-patch/` | `da108d1c3788fa32807ef08c4d26d8a89812c230317ffa7ba5111e126bda607c` | `FreeEngineWinecx.v1117.gamepad` |
+| `winebus-winecx-11.17.sys` | `winebus-patch/` | `6c428002e99937837c9ebc408d4ab8f6ec73172003e880e517c1691410e13403` | `FreeEngineWinecx.v1117.gamepad` |
 | `crypt32-winecx-11.23.dll` | `ngx-signer-patch/` | `cdab16127287c9986ae492ed95dd9ef7e389788a7008ab642f8529b0d0e8068e` | `FreeEngineWinecx.v1123.nvidia` |
 | `wintrust-winecx-11.23.dll` | `ngx-signer-patch/` | `ade87eb447a20fa06b93807c3747d5e107f4539fb95105681735b1a5a40b6529` | `FreeEngineWinecx.v1123.nvidia` |
 | `win32u-winecx-11.23.so` | `win32u-patch/patch-driver-version.sh` | `73be648ace9b1879d706c62db2b33cfe3692fd6c287b89bab16ff1b3c63f1cc1` | `FreeEngineWinecx.v1123.nvidia` |

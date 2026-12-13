@@ -1,0 +1,12 @@
+Only event-driven streams have a handle to signal. A failed start can retry
+after registering its event. Keep the existing timer on a successful restart.
+
+--- a/dlls/winecoreaudio.drv/coreaudio.c
++++ b/dlls/winecoreaudio.drv/coreaudio.c
+@@ -1950,4 +1950,5 @@ static NTSTATUS unix_start(void *args)
+     os_unfair_lock_unlock(&stream->lock);
+-    if (!stream->timer_thread) create_unix_thread( &stream->timer_thread, name, unix_timer_loop, stream );
++    if (params->result == S_OK && (stream->flags & AUDCLNT_STREAMFLAGS_EVENTCALLBACK) && !stream->timer_thread)
++        create_unix_thread( &stream->timer_thread, name, unix_timer_loop, stream );
+ 
+     return STATUS_SUCCESS;

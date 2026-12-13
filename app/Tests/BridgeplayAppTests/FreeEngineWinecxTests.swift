@@ -5,6 +5,32 @@ import Testing
 
 @Suite("Free WineCX engine")
 struct FreeEngineWinecxTests {
+    @Test("Runtime stamp identifies the patched engine and rejects stale builds")
+    func runtimeStamp() throws {
+        let root = try makeDirectory("runtime")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let release = FreeEngineWinecx.current
+        let path = FreeEngineWinecx.manifestPath
+        let data = try FreeEngineWinecx.manifest(for: release)
+        let info = try #require(JSONSerialization.jsonObject(with: data) as? [String: Any])
+        #expect(info["name"] as? String == "WineCX 11.17")
+        #expect(info["version"] as? String == "11.17-bp.1")
+        #expect(info["winecxGPTK"] as? String == "4.7.3")
+        #expect(info["base"] as? String == release.build)
+        #expect(info["filePins"] as? [String: String] == FreeEngineWinecx.expectedFiles())
+        #expect(Set(release.media.map(\.path)) == ["lib/wine/i386-windows/mfreadwrite.dll",
+                                                  "lib/wine/x86_64-windows/mfreadwrite.dll"])
+        let file = root.appending(path: path)
+        try data.write(to: file)
+        #expect(!FreeEngineWinecx.layoutProblems(root: root).contains(path))
+        try Data("old".utf8).write(to: file)
+        #expect(FreeEngineWinecx.layoutProblems(root: root).contains(path))
+        #expect(!FreeEngineWinecx.layoutProblems(root: root, release: FreeEngineWinecx.v1123).contains(path))
+        #if DEBUG
+        #expect(throws: StepFailure.self) { try RuntimeBuild.assemble(at: root) }
+        #expect(try Data(contentsOf: file) == Data("old".utf8))
+        #endif
+    }
 
     private func makeDirectory(_ label: String) throws -> URL {
         let url = FileManager.default.temporaryDirectory.appending(path: "np-winecx-\(label)-\(UUID().uuidString)")
@@ -236,7 +262,7 @@ struct FreeEngineWinecxTests {
         let release = try #require(FreeEngineWinecx.release(build: id))
         var expected: Set<String> = release.build != "winecx-11.15"
             ? ["lib/wine/x86_64-windows/kernel32.dll", "lib/wine/x86_64-windows/kernelbase.dll"] : []
-        if id == "winecx-11.23" { expected.insert("lib/wine/x86_64-unix/ntdll.so") }
+        if id == "winecx-11.23" || id == "winecx-11.17" { expected.insert("lib/wine/x86_64-unix/ntdll.so") }
         #expect(Set(release.loader.map(\.path)) == expected)
         let table = FreeEngineWinecx.expectedFiles(release)
         for file in release.loader {
