@@ -89,6 +89,11 @@ static void *hook_FindToolForTargetApp(void *self, uint32_t appid) {
     if (!np_compat_would_force(self, appid))
         return NULL;
 
+    // An explicit global choice can include tools excluded from automatic fallback.
+    void *dflt = orig(self, 0);
+    if (dflt)
+        return dflt;
+
     void *crossover = np_compat_registered_tool(self);
     if (crossover)
         NP_DBG("hook_FindToolForTargetApp: appID %u is windows-only, defaulting to CrossOver tool",

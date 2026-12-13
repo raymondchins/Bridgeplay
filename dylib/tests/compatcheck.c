@@ -16,6 +16,13 @@ static void *checked_dlsym(void *handle, const char *name);
 #undef free
 #undef dlsym
 #include "../feats/usershortcuts.c"
+#include "../hooks/hook_compat.c"
+
+void np_compatsvc_state_changed(void) {}
+int np_find_segment(const struct mach_header_64 *mh, intptr_t slide,
+                    const char *segname, uintptr_t *base, size_t *size) {
+    return -1;
+}
 
 #include <stdio.h>
 #include <pthread.h>
@@ -738,6 +745,8 @@ static void registration_cases(void) {
     }
 }
 
+static void resolution_cases(void *mgr);
+
 static void tool_list_cases(void) {
     confirm_layout();
     static const char path[] = "out/compatcheck-tools";
@@ -816,6 +825,7 @@ static void tool_list_cases(void) {
     mgr = build_manager(1, -1);
     *(const char **)(entries + COMPAT_TOOL_NAME_OFF) = "bridgeplay-proton-winecx-11.23";
     check(np_compat_registered_tool(mgr) == NULL, "an opt-in tool is skipped for unmapped apps");
+    resolution_cases(mgr);
 
     check(np_compat_load_tool_list("out/compatcheck-missing", "/tools") == 0
           && !g_tool_list_present, "a missing list keeps no tools and says so");
@@ -920,6 +930,45 @@ static const char *stub_mapping_entry[3];
 static void *stub_find_mapping(void *mgr, uint32_t appid) {
     (void)mgr; (void)appid;
     return stub_mapping_entry;
+}
+
+static void *app_tool, *global_tool;
+static unsigned global_queries;
+static void *stub_resolve(void *mgr, uint32_t appid) {
+    if (appid) return app_tool;
+    global_queries++;
+    return global_tool;
+}
+
+static void resolution_cases(void *mgr) {
+    orig_FindToolForTargetApp = (void *)stub_resolve;
+    np_compat_set_valid_platforms_fn((uintptr_t)stub_platforms);
+    np_compat_set_app_mapping_fn((uintptr_t)stub_find_mapping);
+    stub_platforms_value = COMPAT_PLATFORM_WINDOWS;
+    global_tool = entries;
+    check(hook_FindToolForTargetApp(mgr, 7) == entries && global_queries == 1,
+          "an unmapped Windows game honors an explicit global 11.23 choice");
+    global_queries = 0;
+    app_tool = manager;
+    check(hook_FindToolForTargetApp(mgr, 7) == app_tool && !global_queries,
+          "Steam's per-game resolution wins");
+    app_tool = NULL;
+    stub_mapping_entry[0] = NP_COMPAT_TOOL_NONE;
+    check(!hook_FindToolForTargetApp(mgr, 7) && !global_queries, "None blocks the global tool");
+    stub_mapping_entry[0] = NULL;
+    stub_platforms_value |= COMPAT_PLATFORM_MACOS;
+    check(!hook_FindToolForTargetApp(mgr, 7) && !global_queries, "native games stay native");
+    stub_platforms_value = COMPAT_PLATFORM_WINDOWS;
+    stub_mapping_entry[0] = "removed";
+    check(hook_FindToolForTargetApp(mgr, 7) == entries, "a stale mapping uses the global tool");
+    stub_mapping_entry[0] = NULL;
+    global_tool = NULL;
+    global_queries = 0;
+    check(!hook_FindToolForTargetApp(mgr, 0) && global_queries == 1, "a global miss stops at zero");
+    check(!hook_FindToolForTargetApp(mgr, 7), "no global choice leaves 11.23 opt-in");
+    orig_FindToolForTargetApp = NULL;
+    g_get_valid_platforms = NULL;
+    g_find_mapping = NULL;
 }
 
 static uint32_t last_priority;
