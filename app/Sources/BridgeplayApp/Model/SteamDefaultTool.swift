@@ -115,7 +115,7 @@ enum SteamDefaultTool {
             throw StepFailure(step: step, detail: "Steam has no config.vdf yet. Open Steam once, log in, quit it and run this again.")
         }
         guard let result = updated(text, tool: tool) else {
-            throw StepFailure(step: step, detail: "config.vdf has no InstallConfigStore > Software > Valve > Steam section.")
+            throw StepFailure(step: step, detail: missingSection)
         }
         return (text, result)
     }
@@ -179,6 +179,7 @@ enum SteamDefaultTool {
     }
 
     static let step = "Set Steam's default compatibility tool"
+    static let missingSection = String(localized: "Could not find InstallConfigStore > Software > Valve > Steam in config.vdf.")
 
     // The 40921 preview named its tools without the build, so their build is known here.
     static let unversionedPreviewTools = [

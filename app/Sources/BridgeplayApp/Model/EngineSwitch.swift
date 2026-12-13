@@ -131,14 +131,14 @@ enum EngineSwitch {
         return result
     }
 
-    enum Outcome: Equatable { case applied, queued }
+    enum Outcome: Equatable { case applied, queued, rejected }
 
     static var queueFile: URL { SupportPaths.support.appending(path: "pending-game-tools.json") }
 
     // A queued choice: a tool, or nil to drop the game's entry. A written one stays until Steam
     // has rewritten config.vdf (`written`: the sha256 of the file the write left). A Steam that
-    // started between the last check and the write still holds the old file and puts `before`,
-    // the entry the write replaced, back when it quits; the choice is then written again.
+    // started during the write may restore an absent entry. Retry that case only, since
+    // a restored explicit tool can also be the user's new selection in Steam.
     struct Pending: Equatable, Sendable {
         var tool: String?
         var before: String? = nil
@@ -190,12 +190,12 @@ enum EngineSwitch {
         let path = queue.path(percentEncoded: false) + ".lock"
         let fd = open(path, O_RDWR | O_CREAT | O_CLOEXEC, 0o644)
         guard fd >= 0 else {
-            throw StepFailure(step: SteamDefaultTool.step, detail: "Could not lock \(path): \(String(cString: strerror(errno))).")
+            throw StepFailure(step: SteamDefaultTool.step, detail: String(localized: "Could not lock \(path): \(String(cString: strerror(errno)))."))
         }
         defer { FileLock.release(fd) }
         while flock(fd, LOCK_EX) != 0 {
             guard errno == EINTR else {
-                throw StepFailure(step: SteamDefaultTool.step, detail: "Could not lock \(path): \(String(cString: strerror(errno))).")
+                throw StepFailure(step: SteamDefaultTool.step, detail: String(localized: "Could not lock \(path): \(String(cString: strerror(errno)))."))
             }
         }
         return try body()
@@ -219,8 +219,9 @@ enum EngineSwitch {
     ) throws -> Outcome {
         try enqueue(tool, for: appID, queue: queue)
         try applyQueue(config: config, queue: queue, steamRunning: steamRunning, platforms: platforms)
-        let left = entries(queue)[appID]
-        return left == nil || left?.written != nil ? .applied : .queued
+        if let left = entries(queue)[appID], left.tool == tool, left.written == nil { return .queued }
+        let text = try String(contentsOf: config, encoding: .utf8)
+        return SteamDefaultTool.current(in: text, key: appID)?.name == tool ? .applied : .rejected
     }
 
     // Once Steam is closed: writes the queued choices, checks the written ones against what
@@ -245,7 +246,7 @@ enum EngineSwitch {
                 if let written = choice.written {
                     // Steam has not rewritten the file since: wait.
                     guard written != stamp else { continue }
-                    guard now == choice.before else {
+                    guard now == nil, choice.before == nil else {
                         pending[appID] = nil
                         continue
                     }
@@ -271,7 +272,7 @@ enum EngineSwitch {
                 return false
             }
             guard let result = applying(writes, to: text) else {
-                throw StepFailure(step: SteamDefaultTool.step, detail: "config.vdf has no InstallConfigStore > Software > Valve > Steam section.")
+                throw StepFailure(step: SteamDefaultTool.step, detail: SteamDefaultTool.missingSection)
             }
             // Atomic replacement still can't rule out Steam starting between the check and the
             // write; the choices stay queued until Steam has rewritten the file (Pending).

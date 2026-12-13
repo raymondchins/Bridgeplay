@@ -7136,6 +7136,50 @@
         }
       }
     },
+    "Could not find InstallConfigStore > Software > Valve > Steam in config.vdf." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile trovare InstallConfigStore > Software > Valve > Steam in config.vdf."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В файле config.vdf не найден раздел InstallConfigStore > Software > Valve > Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "在 config.vdf 中找不到 InstallConfigStore > Software > Valve > Steam。"
+          }
+        }
+      }
+    },
+    "Could not lock %@: %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile bloccare %1$@: %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось заблокировать %@: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法锁定 %@：%@。"
+          }
+        }
+      }
+    },
     "Could not lock the installation at %@: %@." : {
       "localizations" : {
         "it" : {
