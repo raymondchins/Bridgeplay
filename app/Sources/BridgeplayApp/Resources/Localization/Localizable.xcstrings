@@ -10489,6 +10489,30 @@
         }
       }
     },
+    "Install WineCX to play" : {
+      "comment" : "Run script alert title on the Bridgeplay ARM64 engine when no WineCX tool is set up to take a game it can't run.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Serve il motore WineCX"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нужен движок WineCX"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "需要 WineCX 引擎"
+          }
+        }
+      }
+    },
     "Install a Windows game in Steam and press Play." : {
       "localizations" : {
         "it" : {
@@ -24638,30 +24662,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "WineCX 引擎"
-          }
-        }
-      }
-    },
-    "WineCX engine needed" : {
-      "comment" : "Run script alert title on the Bridgeplay ARM64 engine when no WineCX tool is set up to take a game it can't run.",
-      "extractionState" : "manual",
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Serve il motore WineCX"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нужен движок WineCX"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "需要 WineCX 引擎"
           }
         }
       }

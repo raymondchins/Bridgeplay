@@ -328,7 +328,7 @@ launch waitforexitandrun "$game/game.exe"
 is "the launch stops" 1 "$rc"
 is "no tool runs" "" "$(called "$cx")$(called "$candidate")"
 is "the player is told what to do" "-
-WineCX engine needed
+Install WineCX to play
 This game needs WineCX. Set it up in Bridgeplay, then launch the game again." \
 	"$(cat "$work/alerted" 2>/dev/null)"
 has "logged" "fallback: the game imports d3d12.dll and this engine has no Direct3D 12, but no WineCX tool is set up to run it" "$(log)"

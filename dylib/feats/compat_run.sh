@@ -4666,7 +4666,7 @@ arm64_fallback() {
   [ -n "$fb_code" ] || return 0
   if ! fb_tool=$(fallback_tool); then
     echo "fallback: $fb_why, but no WineCX tool is set up to run it" >> "$log" 2>&1 || true
-    show_alert "WineCX engine needed" "This game needs WineCX. Set it up in Bridgeplay, then launch the game again."
+    show_alert "Install WineCX to play" "This game needs WineCX. Set it up in Bridgeplay, then launch the game again."
     np_outcome=engine_missing
     exit 1
   fi
