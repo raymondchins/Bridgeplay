@@ -6231,6 +6231,14 @@ for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAM
   set -- --env "$name=$value" "$@"
 done
 
+# WineCX media cache warmed by RunnerSetup. Keep other GStreamer installations out of it.
+case "$np_build" in
+  winecx-11.17|winecx-11.23)
+    if [ -z "${NOTPROTON_ENV_GST_REGISTRY_1_0+x}${NOTPROTON_ENV_GST_REGISTRY+x}" ]; then
+      set -- --env "GST_REGISTRY_1_0=$HOME/Library/Caches/bridgeplay/$np_build-gst.bin" "$@"
+    fi ;;
+esac
+
 # Anything this script does not know by name. A launch option NOTPROTON_ENV_FOO=bar gives
 # the game FOO=bar, which is the only per-game way to set one, and Wine and the graphics
 # layers take far more than the prefixes above.

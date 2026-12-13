@@ -5,7 +5,7 @@ set -e
 SRC="${1:-$(dirname "$0")/../feats/compat_run.sh}"
 [ -f "$SRC" ] || { echo "==> envpasscheck: $SRC not present, skipped"; exit 0; }
 
-block=$(sed -n '/^np_env_passed=/,/^done$/p' "$SRC")
+block=$(sed -n '/^# WineCX media cache/,/^done$/p' "$SRC")
 case "$block" in
   *NOTPROTON_ENV_*) ;;
   *) echo "FAIL: the passthrough loop was not found in $SRC"; exit 1 ;;
@@ -28,6 +28,16 @@ ok() { if [ "$2" = "$3" ]; then echo "  ok    $1"; else
   echo "  FAIL  $1 (want [$3], got [$2])"; fail=1; fi; }
 
 ok "nothing set forwards nothing" "$(forwarded)" ""
+for build in winecx-11.17 winecx-11.23; do
+  ok "$build keeps its media cache across engine switches" \
+    "$(forwarded np_build="$build" HOME='/test home')" \
+    "GST_REGISTRY_1_0=/test home/Library/Caches/bridgeplay/$build-gst.bin "
+  ok "$build explicit registry wins" "$(forwarded np_build="$build" NOTPROTON_ENV_GST_REGISTRY=/tmp/custom)" \
+    "GST_REGISTRY=/tmp/custom "
+  ok "$build respects an empty versioned registry" "$(forwarded np_build="$build" NOTPROTON_ENV_GST_REGISTRY_1_0=)" \
+    "GST_REGISTRY_1_0= "
+done
+ok "other engines retain their media environment" "$(forwarded np_build=winecx-11.15)" ""
 ok "one option reaches the game under its own name" \
   "$(forwarded NOTPROTON_ENV_FRAMESCOPE_HZ=60)" "FRAMESCOPE_HZ=60 "
 ok "several are each forwarded" \
