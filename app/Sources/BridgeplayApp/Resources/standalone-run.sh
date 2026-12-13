@@ -4,19 +4,40 @@
 # Set BRIDGEPLAY_INIT_ONLY=1 to bootstrap the Wine prefix without launching a game.
 set -e
 
+runner_started=0
+runner_error=""
+
+write_status() {
+  rc="$1"
+  if [ -n "${BRIDGEPLAY_STATUS_FILE:-}" ]; then
+    tmp="${BRIDGEPLAY_STATUS_FILE}.tmp.$$"
+    {
+      printf 'started=%s\n' "$runner_started"
+      printf 'exit_code=%s\n' "$rc"
+      [ -n "$runner_error" ] && printf 'error=%s\n' "$runner_error"
+    } > "$tmp" 2>/dev/null && mv -f "$tmp" "$BRIDGEPLAY_STATUS_FILE" 2>/dev/null || true
+  fi
+}
+
+fail_runner() {
+  rc="$1"
+  runner_error="$2"
+  echo "$runner_error" >&2
+  exit "$rc"
+}
+
+trap 'rc=$?; write_status "$rc"' EXIT
+
 if [ "${BRIDGEPLAY_INIT_ONLY:-0}" != "1" ] && [ "$#" -lt 1 ]; then
-  echo "usage: standalone-run.sh <executable> [args...]" >&2
-  exit 2
+  fail_runner 2 "usage: standalone-run.sh <executable> [args...]"
 fi
 
 if [ -z "${BRIDGEPLAY_RUNNER_ROOT:-}" ]; then
-  echo "standalone-run: BRIDGEPLAY_RUNNER_ROOT is not set" >&2
-  exit 2
+  fail_runner 2 "standalone-run: BRIDGEPLAY_RUNNER_ROOT is not set"
 fi
 
 if [ -z "${BRIDGEPLAY_PREFIX:-}" ]; then
-  echo "standalone-run: BRIDGEPLAY_PREFIX is not set" >&2
-  exit 2
+  fail_runner 2 "standalone-run: BRIDGEPLAY_PREFIX is not set"
 fi
 
 backend="${BRIDGEPLAY_BACKEND:-d3dmetal}"
@@ -54,10 +75,7 @@ wine_bin=""
 if [ "${BRIDGEPLAY_DRY_RUN:-0}" = "1" ]; then
   wine_bin="$WINELOADER"
 else
-  wine_bin=$(find_wine) || {
-    echo "standalone-run: no wine binary found under $CX_ROOT" >&2
-    exit 1
-  }
+  wine_bin=$(find_wine) || fail_runner 1 "standalone-run: no wine binary found under $CX_ROOT"
 fi
 
 export WINELOADER="$wine_bin"
@@ -96,8 +114,7 @@ case "$backend" in
     export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+${WINEDLLOVERRIDES};}d3d10core,d3d11,dxgi=n,b"
     ;;
   *)
-    echo "standalone-run: unknown BRIDGEPLAY_BACKEND '$backend' (expected d3dmetal, dxmt, or dxvk)" >&2
-    exit 2
+    fail_runner 2 "standalone-run: unknown BRIDGEPLAY_BACKEND '$backend' (expected d3dmetal, dxmt, or dxvk)"
     ;;
 esac
 
@@ -116,11 +133,18 @@ fi
 
 mkdir -p "$WINEPREFIX"
 
-if [ ! -f "$WINEPREFIX/system.reg" ]; then
-  "$wine_bin" wineboot -u >/dev/null 2>&1 || true
+if [ ! -s "$WINEPREFIX/system.reg" ]; then
+  if ! "$wine_bin" wineboot -u >/dev/null 2>&1; then
+    if [ "${BRIDGEPLAY_INIT_ONLY:-0}" = "1" ]; then
+      fail_runner 1 "standalone-run: wineboot failed to initialize prefix at $WINEPREFIX"
+    fi
+  fi
 fi
 
 if [ "${BRIDGEPLAY_INIT_ONLY:-0}" = "1" ]; then
+  if [ ! -s "$WINEPREFIX/system.reg" ]; then
+    fail_runner 1 "standalone-run: prefix initialization did not create $WINEPREFIX/system.reg"
+  fi
   exit 0
 fi
 
@@ -218,6 +242,14 @@ if [ "$retina" = "1" ]; then
   "$wine_bin" reg add 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /t REG_SZ /d y /f >/dev/null 2>&1 || true
 else
   "$wine_bin" reg delete 'HKCU\Software\Wine\Mac Driver' /v RetinaMode /f >/dev/null 2>&1 || true
+fi
+
+runner_started=1
+if [ -n "${BRIDGEPLAY_STATUS_FILE:-}" ]; then
+  set +e
+  "$wine_bin" "$@"
+  game_rc=$?
+  exit "$game_rc"
 fi
 
 if [ "${BRIDGEPLAY_SYNC_SAVES:-0}" = "1" ] && [ -x "${BRIDGEPLAY_LEGENDARY_BIN:-}" ] && [ -n "${BRIDGEPLAY_APP_NAME:-}" ]; then

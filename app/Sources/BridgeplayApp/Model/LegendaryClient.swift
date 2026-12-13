@@ -1,6 +1,7 @@
 // Wraps the `legendary` CLI for Epic Games authentication, library management,
 // Windows game downloads, and launching via Bridgeplay's standalone WineCX runner.
 
+import CryptoKit
 import Foundation
 
 enum EpicBackend: String, CaseIterable, Identifiable, Sendable, Codable {
@@ -23,17 +24,25 @@ struct LegendaryStatus: Decodable, Equatable, Sendable {
     let account: String?
     let gamesAvailable: Int
     let gamesInstalled: Int
+    let configDirectory: String?
 
     enum CodingKeys: String, CodingKey {
         case account
         case gamesAvailable = "games_available"
         case gamesInstalled = "games_installed"
+        case configDirectory = "config_directory"
     }
 
-    init(account: String?, gamesAvailable: Int = 0, gamesInstalled: Int = 0) {
+    init(
+        account: String?,
+        gamesAvailable: Int = 0,
+        gamesInstalled: Int = 0,
+        configDirectory: String? = nil
+    ) {
         self.account = account
         self.gamesAvailable = gamesAvailable
         self.gamesInstalled = gamesInstalled
+        self.configDirectory = configDirectory
     }
 
     init(from decoder: Decoder) throws {
@@ -46,6 +55,7 @@ struct LegendaryStatus: Decodable, Equatable, Sendable {
         }
         self.gamesAvailable = try c.decodeIfPresent(Int.self, forKey: .gamesAvailable) ?? 0
         self.gamesInstalled = try c.decodeIfPresent(Int.self, forKey: .gamesInstalled) ?? 0
+        self.configDirectory = try c.decodeIfPresent(String.self, forKey: .configDirectory)
     }
 }
 
@@ -103,6 +113,8 @@ struct LegendaryInstalledEntry: Decodable, Equatable, Sendable {
     let version: String?
     let installSize: Int64?
     let savePath: String?
+    let platform: String?
+    let isDLC: Bool
 
     enum CodingKeys: String, CodingKey {
         case appName = "app_name"
@@ -112,6 +124,8 @@ struct LegendaryInstalledEntry: Decodable, Equatable, Sendable {
         case version
         case installSize = "install_size"
         case savePath = "save_path"
+        case platform
+        case isDLC = "is_dlc"
     }
 
     init(
@@ -121,7 +135,9 @@ struct LegendaryInstalledEntry: Decodable, Equatable, Sendable {
         executable: String? = nil,
         version: String? = nil,
         installSize: Int64? = nil,
-        savePath: String? = nil
+        savePath: String? = nil,
+        platform: String? = "Windows",
+        isDLC: Bool = false
     ) {
         self.appName = appName
         self.title = title
@@ -130,6 +146,30 @@ struct LegendaryInstalledEntry: Decodable, Equatable, Sendable {
         self.version = version
         self.installSize = installSize
         self.savePath = savePath
+        self.platform = platform
+        self.isDLC = isDLC
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.appName = try c.decode(String.self, forKey: .appName)
+        self.title = try c.decodeIfPresent(String.self, forKey: .title) ?? appName
+        self.installPath = try c.decode(String.self, forKey: .installPath)
+        self.executable = try c.decodeIfPresent(String.self, forKey: .executable)
+        self.version = try c.decodeIfPresent(String.self, forKey: .version)
+        self.installSize = try c.decodeIfPresent(Int64.self, forKey: .installSize)
+        self.savePath = try c.decodeIfPresent(String.self, forKey: .savePath)
+        self.platform = try c.decodeIfPresent(String.self, forKey: .platform)
+        self.isDLC = try c.decodeIfPresent(Bool.self, forKey: .isDLC) ?? false
+    }
+
+    var isLaunchableWindowsGame: Bool {
+        let isWindows = (platform ?? "Windows").caseInsensitiveCompare("Windows") == .orderedSame
+        guard isWindows, !isDLC else { return false }
+        if let executable {
+            return !executable.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        }
+        return true
     }
 }
 
@@ -137,12 +177,37 @@ struct EpicGame: Identifiable, Equatable, Sendable {
     let appName: String
     let title: String
     let version: String?
+    let latestVersion: String?
     let installPath: String?
     let installSize: Int64?
     let coverURL: URL?
 
+    init(
+        appName: String,
+        title: String,
+        version: String?,
+        latestVersion: String? = nil,
+        installPath: String?,
+        installSize: Int64?,
+        coverURL: URL?
+    ) {
+        self.appName = appName
+        self.title = title
+        self.version = version
+        self.latestVersion = latestVersion
+        self.installPath = installPath
+        self.installSize = installSize
+        self.coverURL = coverURL
+    }
+
     var id: String { appName }
     var isInstalled: Bool { installPath != nil }
+    var needsUpdate: Bool {
+        guard isInstalled, let version, let latestVersion, !version.isEmpty, !latestVersion.isEmpty else {
+            return false
+        }
+        return version != latestVersion
+    }
 }
 
 struct EpicInstallProgress: Equatable, Sendable {
@@ -170,11 +235,31 @@ struct EpicInstallProgress: Equatable, Sendable {
     }
 }
 
+struct SaveRecoveryRecord: Codable, Equatable, Sendable {
+    let appName: String
+    let accountID: String?
+    let savePath: String
+    let backupPath: String
+    let detail: String
+}
+
+enum SaveSyncResult: Equatable, Sendable {
+    case synced
+    case skippedUnsupported
+    case skippedNeedsEngine
+    case skippedUnresolvedPath
+}
+
 enum LegendaryError: LocalizedError, Equatable, Sendable {
     case binaryNotFound
     case noRunnerInstalled
     case runnerScriptMissing
     case commandFailed(code: Int32, message: String)
+    case authFailed(String)
+    case installLockBusy(String)
+    case uninstallIncomplete(installPath: String, detail: String)
+    case prefixInitFailed(String)
+    case runnerFailed(code: Int32, message: String)
     case saveSyncIncomplete(String)
     case saveRestoreFailed(backupPath: String, detail: String)
 
@@ -193,6 +278,30 @@ enum LegendaryError: LocalizedError, Equatable, Sendable {
             String(localized: "Bridgeplay's standalone runner script could not be found in the app bundle.")
         case .commandFailed(let code, let message):
             message.isEmpty ? String(localized: "Legendary exited with status \(code).") : message
+        case .authFailed(let detail):
+            detail.isEmpty
+                ? String(localized: "Epic sign-in was rejected. Check your authorization code and try again.")
+                : String(localized: "Epic sign-in failed: \(detail)")
+        case .installLockBusy(let detail):
+            detail.isEmpty
+                ? String(localized: "Legendary is busy with another operation. Wait for it to finish and try again.")
+                : detail
+        case .uninstallIncomplete(let installPath, let detail):
+            if installPath.isEmpty {
+                detail.isEmpty
+                    ? String(localized: "Uninstall did not remove all game files.")
+                    : String(localized: "Uninstall did not remove all game files: \(detail)")
+            } else {
+                String(localized: "Uninstall left files behind at \(installPath). Remove them manually if needed.")
+            }
+        case .prefixInitFailed(let detail):
+            detail.isEmpty
+                ? String(localized: "Could not initialize the Wine prefix.")
+                : String(localized: "Could not initialize the Wine prefix: \(detail)")
+        case .runnerFailed(let code, let message):
+            message.isEmpty
+                ? String(localized: "Game launch failed (runner exited with status \(code)).")
+                : message
         case .saveSyncIncomplete(let detail):
             detail.isEmpty
                 ? String(localized: "Cloud save download did not complete; local saves were restored.")
@@ -234,6 +343,47 @@ struct LegendaryClient: Sendable {
         return nil
     }
 
+    static func resolveAccountID(
+        configDirectory: String?,
+        fallbackDisplayName: String?,
+        env: [String: String] = ProcessInfo.processInfo.environment
+    ) -> String? {
+        var candidates: [URL] = []
+        if let configDirectory, !configDirectory.isEmpty {
+            candidates.append(URL(filePath: configDirectory).appending(path: "user.json"))
+        }
+        if let custom = env["LEGENDARY_CONFIG_PATH"], !custom.isEmpty {
+            candidates.append(URL(filePath: custom).appending(path: "user.json"))
+        }
+        if let xdg = env["XDG_CONFIG_HOME"], !xdg.isEmpty {
+            candidates.append(URL(filePath: xdg).appending(path: "legendary/user.json"))
+        }
+        candidates.append(SupportPaths.home.appending(path: ".config/legendary/user.json"))
+
+        struct UserData: Decodable {
+            let accountID: String?
+            enum CodingKeys: String, CodingKey {
+                case accountID = "account_id"
+            }
+        }
+
+        for url in candidates {
+            if let data = try? Data(contentsOf: url),
+               let parsed = try? JSONDecoder().decode(UserData.self, from: data),
+               let id = parsed.accountID?.trimmingCharacters(in: .whitespacesAndNewlines),
+               !id.isEmpty {
+                return SupportPaths.sanitizedEpicComponent(id)
+            }
+        }
+
+        if let fallbackDisplayName, !fallbackDisplayName.isEmpty {
+            let digest = SHA256.hash(data: Data(fallbackDisplayName.lowercased().utf8))
+            let hex = digest.prefix(8).map { String(format: "%02x", $0) }.joined()
+            return "acct-\(hex)"
+        }
+        return nil
+    }
+
     static func ensureStandaloneRunner(to destination: URL = SupportPaths.standaloneRun) throws -> URL {
         guard let bundled = Bundle.module.url(forResource: "standalone-run", withExtension: "sh") else {
             throw LegendaryError.runnerScriptMissing
@@ -252,7 +402,8 @@ struct LegendaryClient: Sendable {
         available: [LegendaryGameEntry],
         installed: [LegendaryInstalledEntry]
     ) -> [EpicGame] {
-        let installedByApp = Dictionary(uniqueKeysWithValues: installed.map { ($0.appName, $0) })
+        let launchableInstalled = installed.filter(\.isLaunchableWindowsGame)
+        let installedByApp = Dictionary(uniqueKeysWithValues: launchableInstalled.map { ($0.appName, $0) })
         var seen = Set<String>()
         var result: [EpicGame] = []
 
@@ -263,16 +414,18 @@ struct LegendaryClient: Sendable {
                 appName: entry.appName,
                 title: entry.appTitle.isEmpty ? entry.appName : entry.appTitle,
                 version: inst?.version ?? entry.appVersion,
+                latestVersion: entry.appVersion,
                 installPath: inst?.installPath,
                 installSize: inst?.installSize,
                 coverURL: entry.coverURL
             ))
         }
-        for inst in installed where !seen.contains(inst.appName) {
+        for inst in launchableInstalled where !seen.contains(inst.appName) {
             result.append(EpicGame(
                 appName: inst.appName,
                 title: inst.title.isEmpty ? inst.appName : inst.title,
                 version: inst.version,
+                latestVersion: nil,
                 installPath: inst.installPath,
                 installSize: inst.installSize,
                 coverURL: nil
@@ -302,7 +455,22 @@ struct LegendaryClient: Sendable {
 
     func authenticate(code: String) async throws {
         let trimmed = code.trimmingCharacters(in: .whitespacesAndNewlines)
-        _ = try await run(["auth", "--code", trimmed])
+        let output = try await runCapturingOutput(
+            executable: binary,
+            arguments: ["auth", "--code", trimmed]
+        )
+        let failed = output.exitCode != 0
+            || Self.hasFatalOrErrorLine(stderr: output.stderr)
+            || output.stderr.localizedCaseInsensitiveContains("login failed")
+            || output.stderr.localizedCaseInsensitiveContains("invalid")
+        if failed {
+            let rawDetail = Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
+            let safeDetail = trimmed.isEmpty
+                ? rawDetail
+                : rawDetail.replacingOccurrences(of: trimmed, with: "<redacted>")
+            AppLog.note("epic: auth failed (\(output.exitCode)): \(safeDetail)")
+            throw LegendaryError.authFailed(safeDetail)
+        }
     }
 
     func logout() async throws {
@@ -319,8 +487,31 @@ struct LegendaryClient: Sendable {
         return try JSONDecoder().decode([LegendaryInstalledEntry].self, from: Data(out.utf8))
     }
 
-    func uninstall(appName: String) async throws {
-        _ = try await run(["uninstall", appName, "-y"])
+    func uninstall(appName: String, installPath: String? = nil) async throws {
+        let output = try await runCapturingOutput(
+            executable: binary,
+            arguments: ["uninstall", appName, "-y"]
+        )
+        let detail = Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
+        if Self.isLockBusy(stderr: output.stderr) {
+            AppLog.note("epic: uninstall \(appName) blocked by lock: \(detail)")
+            throw LegendaryError.installLockBusy(detail)
+        }
+        let hadError = output.exitCode != 0 || Self.hasFatalOrErrorLine(stderr: output.stderr)
+        let filesRemain: Bool = {
+            guard let installPath, !installPath.isEmpty else { return false }
+            return FileManager.default.fileExists(atPath: installPath)
+        }()
+        if hadError {
+            AppLog.note("epic: uninstall \(appName) failed (\(output.exitCode)): \(detail)")
+            if filesRemain, let installPath {
+                throw LegendaryError.uninstallIncomplete(installPath: installPath, detail: detail)
+            }
+            if output.exitCode != 0 {
+                throw LegendaryError.commandFailed(code: output.exitCode, message: detail)
+            }
+            throw LegendaryError.uninstallIncomplete(installPath: installPath ?? "", detail: detail)
+        }
     }
 
     func install(
@@ -333,12 +524,28 @@ struct LegendaryClient: Sendable {
             "install", appName,
             "--base-path", basePath.path(percentEncoded: false),
             "--platform", "Windows",
+            "--skip-sdl",
             "-y",
         ]
+        let capturedErrors = LockedStringList()
         try await runStreaming(args, onStderrLine: { line in
+            if Self.isErrorOrFatalLine(line) {
+                capturedErrors.append(line)
+            }
             let pct = Self.parseProgress(line: line)
             onProgress(pct, line)
         })
+        let errors = capturedErrors.all()
+        let combined = errors.joined(separator: "\n")
+        if Self.isLockBusy(stderr: combined) {
+            let detail = errors.last ?? ""
+            AppLog.note("epic: install \(appName) blocked by lock: \(detail)")
+            throw LegendaryError.installLockBusy(detail)
+        }
+        if let lastError = errors.last {
+            AppLog.note("epic: install \(appName) reported error on exit 0: \(lastError)")
+            throw LegendaryError.commandFailed(code: 1, message: lastError)
+        }
     }
 
     enum SaveSyncMode: Sendable {
@@ -353,7 +560,7 @@ struct LegendaryClient: Sendable {
         wrapper: URL? = nil
     ) async throws {
         let reg = prefix.appending(path: "system.reg")
-        if FileManager.default.fileExists(atPath: reg.path(percentEncoded: false)) {
+        if Self.isNonEmptyFile(reg) {
             return
         }
         let script = try wrapper ?? Self.ensureStandaloneRunner()
@@ -361,7 +568,12 @@ struct LegendaryClient: Sendable {
         env["BRIDGEPLAY_RUNNER_ROOT"] = runnerRoot.path(percentEncoded: false)
         env["BRIDGEPLAY_PREFIX"] = prefix.path(percentEncoded: false)
         env["BRIDGEPLAY_INIT_ONLY"] = "1"
-        _ = try await runProcess(executable: script, arguments: [], environment: env)
+        let output = try await runCapturingOutput(executable: script, arguments: [], environment: env)
+        if output.exitCode != 0 || !Self.isNonEmptyFile(reg) {
+            let detail = Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
+            AppLog.note("epic: prefix init failed for \(prefix.plainPath) (\(output.exitCode)): \(detail)")
+            throw LegendaryError.prefixInitFailed(detail)
+        }
     }
 
     static func syncDownloadIncomplete(stderr: String) -> Bool {
@@ -374,6 +586,7 @@ struct LegendaryClient: Sendable {
             "No chunks were available",
             "file may be corrupted",
             "save data may be incomplete",
+            "Unable to lock install data",
         ]
         return stderr.split(whereSeparator: \.isNewline).contains { raw in
             let line = String(raw)
@@ -381,54 +594,326 @@ struct LegendaryClient: Sendable {
         }
     }
 
+    static func hasFatalOrErrorLine(stderr: String) -> Bool {
+        stderr.split(whereSeparator: \.isNewline).contains { Self.isErrorOrFatalLine(String($0)) }
+    }
+
+    private static func isErrorOrFatalLine(_ line: String) -> Bool {
+        line.contains("] ERROR:") || line.contains("] CRITICAL:") || line.contains("] FATAL:")
+    }
+
+    private static func isLockBusy(stderr: String) -> Bool {
+        stderr.localizedCaseInsensitiveContains("unable to lock install data")
+            || stderr.localizedCaseInsensitiveContains("already running")
+    }
+
+    private static func isNonEmptyFile(_ url: URL) -> Bool {
+        guard let attrs = try? FileManager.default.attributesOfItem(atPath: url.path(percentEncoded: false)),
+              let size = attrs[.size] as? NSNumber else {
+            return false
+        }
+        return size.int64Value > 0
+    }
+
+    // MARK: - Persistent save recovery tracking
+
+    static func recoveryFileURL(
+        forAppName appName: String,
+        accountID: String?,
+        recoveryRoot: URL = SupportPaths.epicSaveRecovery
+    ) -> URL {
+        let acct = SupportPaths.sanitizedEpicComponent(accountID ?? "default")
+        let app = SupportPaths.sanitizedEpicComponent(appName)
+        return recoveryRoot.appending(path: "\(acct)-\(app).json")
+    }
+
+    static func pendingRecovery(
+        forAppName appName: String,
+        accountID: String?,
+        recoveryRoot: URL = SupportPaths.epicSaveRecovery
+    ) -> SaveRecoveryRecord? {
+        let url = recoveryFileURL(forAppName: appName, accountID: accountID, recoveryRoot: recoveryRoot)
+        guard let data = try? Data(contentsOf: url) else { return nil }
+        return try? JSONDecoder().decode(SaveRecoveryRecord.self, from: data)
+    }
+
+    static func recordPendingRecovery(
+        _ record: SaveRecoveryRecord,
+        recoveryRoot: URL = SupportPaths.epicSaveRecovery
+    ) {
+        let fm = FileManager.default
+        let url = recoveryFileURL(forAppName: record.appName, accountID: record.accountID, recoveryRoot: recoveryRoot)
+        try? fm.createDirectory(at: recoveryRoot, withIntermediateDirectories: true)
+        if let data = try? JSONEncoder().encode(record) {
+            try? data.write(to: url, options: .atomic)
+        }
+    }
+
+    static func clearPendingRecovery(
+        forAppName appName: String,
+        accountID: String?,
+        recoveryRoot: URL = SupportPaths.epicSaveRecovery
+    ) {
+        let url = recoveryFileURL(forAppName: appName, accountID: accountID, recoveryRoot: recoveryRoot)
+        try? FileManager.default.removeItem(at: url)
+    }
+
+    // MARK: - Prefix-bound save path resolution
+
+    private enum BoundSavePath {
+        case resolved(url: URL, installURL: URL)
+        case unsupported
+        case unresolved
+    }
+
+    private struct GameInfoPayload: Decodable {
+        struct GameSection: Decodable {
+            struct Metadata: Decodable {
+                struct Attr: Decodable { let value: String? }
+                let customAttributes: [String: Attr]?
+            }
+            let metadata: Metadata?
+        }
+        let game: GameSection?
+    }
+
+    private func resolveBoundSavePath(
+        appName: String,
+        prefix: URL,
+        accountID: String?,
+        installedEntry: LegendaryInstalledEntry,
+        env: [String: String]
+    ) async throws -> BoundSavePath {
+        let installURL = URL(filePath: installedEntry.installPath)
+
+        // 1. Prefer resolving CloudSaveFolder directly against Bridgeplay's selected prefix
+        // so a stale save_path from another Wine prefix or another Epic account is never reused.
+        if let infoOut = try? await runCapturingOutput(
+            executable: binary,
+            arguments: ["info", appName, "--offline", "--json"],
+            environment: env
+        ), infoOut.exitCode == 0,
+           let payload = try? JSONDecoder().decode(GameInfoPayload.self, from: Data(infoOut.stdout.utf8)),
+           let attrs = payload.game?.metadata?.customAttributes {
+            let folder = attrs["CloudSaveFolder"]?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            guard !folder.isEmpty else {
+                return .unsupported
+            }
+            if let resolved = Self.resolveCloudSaveFolder(
+                folder,
+                prefix: prefix,
+                installPath: installURL,
+                accountID: accountID
+            ) {
+                return .resolved(url: resolved, installURL: installURL)
+            }
+            return .unresolved
+        }
+
+        // 2. Fallback when offline info metadata is unavailable: accept installed.save_path
+        // only if it belongs to this prefix or this game's install directory.
+        var candidate = installedEntry.savePath
+        if candidate?.isEmpty != false {
+            let probe = try await runCapturingOutput(
+                executable: binary,
+                arguments: ["-y", "sync-saves", appName, "--accept-path", "--skip-download", "--skip-upload"],
+                environment: env
+            )
+            if probe.exitCode != 0 {
+                let detail = Self.summarizeError(stderr: probe.stderr, stdout: probe.stdout)
+                throw LegendaryError.commandFailed(code: probe.exitCode, message: detail)
+            }
+            if probe.stderr.localizedCaseInsensitiveContains("does not support cloud saves") {
+                return .unsupported
+            }
+            candidate = try await listInstalled().first(where: { $0.appName == appName })?.savePath
+        }
+
+        guard let rawPath = candidate, !rawPath.isEmpty else {
+            return .unresolved
+        }
+        let saveURL = URL(filePath: rawPath)
+        if Self.isPath(saveURL, withinOrEqual: prefix) || Self.isPath(saveURL, withinOrEqual: installURL) {
+            return .resolved(url: saveURL, installURL: installURL)
+        }
+        // Reject a stale save_path pointing into a different Wine prefix.
+        return .unresolved
+    }
+
+    static func resolveCloudSaveFolder(
+        _ rawTemplate: String,
+        prefix: URL,
+        installPath: URL,
+        accountID: String?
+    ) -> URL? {
+        let normalized = rawTemplate.replacingOccurrences(of: "\\", with: "/")
+        let userDir = Self.wineUserRoot(in: prefix)
+        let shellFolders = Self.parseWineShellFolders(prefix: prefix)
+
+        let localAppData = shellFolders["Local AppData"] ?? userDir.appending(path: "AppData/Local")
+        let roamingAppData = shellFolders["AppData"] ?? userDir.appending(path: "AppData/Roaming")
+        let localLow = shellFolders["{A520A1A4-1780-4FF6-BD18-167343C5AF16}"] ?? userDir.appending(path: "AppData/LocalLow")
+        let documents = shellFolders["Personal"] ?? userDir.appending(path: "Documents")
+        let savedGames = shellFolders["{4C5C32FF-BB9D-43B0-B5B4-2D72E54EAAA4}"] ?? userDir.appending(path: "Saved Games")
+
+        let vars: [String: String] = [
+            "{installdir}": installPath.plainPath,
+            "{epicid}": accountID ?? "",
+            "{appdata}": localAppData.plainPath,
+            "{roaming}": roamingAppData.plainPath,
+            "{locallow}": localLow.plainPath,
+            "{userdir}": documents.plainPath,
+            "{userprofile}": userDir.plainPath,
+            "{usersavedgames}": savedGames.plainPath,
+        ]
+
+        var components: [String] = []
+        for part in normalized.split(separator: "/", omittingEmptySubsequences: true) {
+            let token = String(part)
+            let lower = token.lowercased()
+            if let replacement = vars[lower] {
+                if replacement.isEmpty { return nil }
+                components.append(replacement)
+            } else {
+                components.append(token)
+            }
+        }
+        let joined = components.joined(separator: "/")
+        if joined.isEmpty || joined.contains("{") || joined.contains("%") {
+            return nil
+        }
+        return URL(filePath: joined)
+    }
+
+    private static func wineUserRoot(in prefix: URL) -> URL {
+        let usersDir = prefix.appending(path: "drive_c/users")
+        if let entries = try? FileManager.default.contentsOfDirectory(
+            at: usersDir,
+            includingPropertiesForKeys: [.isDirectoryKey],
+            options: [.skipsHiddenFiles]
+        ) {
+            for dir in entries.sorted(by: { $0.lastPathComponent < $1.lastPathComponent }) {
+                let name = dir.lastPathComponent
+                if name.caseInsensitiveCompare("Public") == .orderedSame { continue }
+                if (try? dir.resourceValues(forKeys: [.isDirectoryKey]).isDirectory) == true {
+                    return dir
+                }
+            }
+        }
+        return usersDir.appending(path: "crossover")
+    }
+
+    private static func parseWineShellFolders(prefix: URL) -> [String: URL] {
+        let userReg = prefix.appending(path: "user.reg")
+        guard let content = try? String(contentsOf: userReg, encoding: .utf8) else { return [:] }
+        var inSection = false
+        var result: [String: URL] = [:]
+        for rawLine in content.split(whereSeparator: \.isNewline) {
+            let line = rawLine.trimmingCharacters(in: .whitespaces)
+            if line.hasPrefix("[") {
+                inSection = line.localizedCaseInsensitiveContains("Explorer\\\\Shell Folders")
+                continue
+            }
+            guard inSection, line.hasPrefix("\""), let eq = line.range(of: "\"=\"") else { continue }
+            let key = String(line[line.index(after: line.startIndex)..<eq.lowerBound])
+            let rawVal = String(line[eq.upperBound...]).trimmingCharacters(in: CharacterSet(charactersIn: "\""))
+            let unescaped = rawVal.replacingOccurrences(of: "\\\\", with: "\\")
+            if let mapped = Self.windowsPathToUnix(unescaped, prefix: prefix) {
+                result[key] = mapped
+            }
+        }
+        return result
+    }
+
+    private static func windowsPathToUnix(_ winPath: String, prefix: URL) -> URL? {
+        let norm = winPath.replacingOccurrences(of: "\\", with: "/")
+        let lower = norm.lowercased()
+        if lower.hasPrefix("c:/") {
+            let rel = String(norm.dropFirst(3))
+            return prefix.appending(path: "drive_c").appending(path: rel)
+        }
+        if lower.hasPrefix("z:/") {
+            return URL(filePath: "/" + String(norm.dropFirst(3)))
+        }
+        return nil
+    }
+
+    @discardableResult
     func syncSaves(
         appName: String,
         prefix: URL,
+        accountID: String? = nil,
         runnerRoot: URL? = nil,
         mode: SaveSyncMode = .both,
-        backupRoot: URL = SupportPaths.epicSaveBackups
-    ) async throws {
+        backupRoot: URL = SupportPaths.epicSaveBackups,
+        recoveryRoot: URL = SupportPaths.epicSaveRecovery
+    ) async throws -> SaveSyncResult {
         if let runnerRoot {
             try await ensurePrefixInitialized(runnerRoot: runnerRoot, prefix: prefix)
+        } else if !Self.isNonEmptyFile(prefix.appending(path: "system.reg")) {
+            return .skippedNeedsEngine
         }
+
         var env = ProcessInfo.processInfo.environment
         env["WINEPREFIX"] = prefix.path(percentEncoded: false)
 
-        if mode == .uploadOnly {
-            _ = try await run(["-y", "sync-saves", appName, "--accept-path", "--skip-download"], environment: env)
-            return
+        guard let installedEntry = try await listInstalled().first(where: { $0.appName == appName }) else {
+            return .skippedUnresolvedPath
         }
 
-        // Resolve save_path before any download-capable sync so we can snapshot local saves first.
-        // Legendary's download_saves(clean_dir=True) deletes matching local saves before fetching
-        // the manifest and returns exit 0 on HTTP errors, which would otherwise lose local saves.
-        var installedEntry = try await listInstalled().first(where: { $0.appName == appName })
-        if installedEntry?.savePath?.isEmpty != false {
-            _ = try await run(
-                ["-y", "sync-saves", appName, "--accept-path", "--skip-download", "--skip-upload"],
-                environment: env
-            )
-            installedEntry = try await listInstalled().first(where: { $0.appName == appName })
-        }
+        let bound = try await resolveBoundSavePath(
+            appName: appName,
+            prefix: prefix,
+            accountID: accountID,
+            installedEntry: installedEntry,
+            env: env
+        )
 
-        guard let rawSavePath = installedEntry?.savePath, !rawSavePath.isEmpty else {
-            return
+        let saveURL: URL
+        let installURL: URL
+        switch bound {
+        case .unsupported:
+            return .skippedUnsupported
+        case .unresolved:
+            return .skippedUnresolvedPath
+        case .resolved(let url, let install):
+            saveURL = url
+            installURL = install
         }
 
         let fm = FileManager.default
-        let saveURL = URL(filePath: rawSavePath)
-        let installURL = installedEntry.map { URL(filePath: $0.installPath) }
+        if mode == .uploadOnly {
+            let output = try await runCapturingOutput(
+                executable: binary,
+                arguments: ["-y", "sync-saves", appName, "--accept-path", "--save-path", saveURL.plainPath, "--skip-download"],
+                environment: env
+            )
+            if output.exitCode != 0 || Self.syncDownloadIncomplete(stderr: output.stderr) {
+                let detail = Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
+                AppLog.note("epic: save upload failed for \(appName) (\(output.exitCode)): \(detail)")
+                throw LegendaryError.commandFailed(code: output.exitCode == 0 ? 1 : output.exitCode, message: detail)
+            }
+            return .synced
+        }
+
+        // Snapshot local saves BEFORE any download-capable sync.
+        // Resolve symlinks first so a symlinked save folder has its target contents backed up
+        // rather than only backing up the symlink itself.
+        let isSymlink = (try? saveURL.resourceValues(forKeys: [.isSymbolicLinkKey]).isSymbolicLink) == true
+        let resolvedSaveURL = saveURL.resolvingSymlinksInPath()
         var backupURL: URL?
+        var preSyncEntries: Set<String> = []
 
         var isDir: ObjCBool = false
-        if fm.fileExists(atPath: saveURL.path(percentEncoded: false), isDirectory: &isDir), isDir.boolValue {
+        if fm.fileExists(atPath: resolvedSaveURL.path(percentEncoded: false), isDirectory: &isDir), isDir.boolValue {
             try fm.createDirectory(at: backupRoot, withIntermediateDirectories: true)
-            let snapshot = backupRoot.appending(path: "\(appName)-\(UUID().uuidString)")
-            try fm.copyItem(at: saveURL, to: snapshot)
+            let snapshot = backupRoot.appending(path: "\(SupportPaths.sanitizedEpicComponent(appName))-\(UUID().uuidString)")
+            preSyncEntries = Self.relativeEntries(under: resolvedSaveURL)
+            try fm.copyItem(at: resolvedSaveURL, to: snapshot)
             backupURL = snapshot
         }
 
-        var args = ["-y", "sync-saves", appName, "--accept-path"]
+        var args = ["-y", "sync-saves", appName, "--accept-path", "--save-path", saveURL.plainPath]
         if mode == .downloadOnly {
             args.append("--skip-upload")
         }
@@ -441,9 +926,23 @@ struct LegendaryClient: Sendable {
             AppLog.note("epic: sync-saves incomplete for \(appName) (exit \(output.exitCode)): \(detail)")
             if let snapshot = backupURL {
                 do {
-                    try Self.restoreSaveSnapshot(backup: snapshot, destination: saveURL, installPath: installURL)
-                    AppLog.note("epic: restored local saves for \(appName) at \(saveURL.plainPath)")
+                    try Self.restoreSaveSnapshot(
+                        backup: snapshot,
+                        destination: resolvedSaveURL,
+                        preserveDirectoryInPlace: isSymlink || Self.isPath(installURL, withinOrEqual: resolvedSaveURL) || Self.isPath(resolvedSaveURL, withinOrEqual: installURL),
+                        preSyncEntries: preSyncEntries
+                    )
+                    Self.clearPendingRecovery(forAppName: appName, accountID: accountID, recoveryRoot: recoveryRoot)
+                    AppLog.note("epic: restored local saves for \(appName) at \(resolvedSaveURL.plainPath)")
                 } catch {
+                    let record = SaveRecoveryRecord(
+                        appName: appName,
+                        accountID: accountID,
+                        savePath: resolvedSaveURL.plainPath,
+                        backupPath: snapshot.plainPath,
+                        detail: error.localizedDescription
+                    )
+                    Self.recordPendingRecovery(record, recoveryRoot: recoveryRoot)
                     AppLog.note("epic: failed to restore local saves for \(appName); backup kept at \(snapshot.plainPath): \(error.localizedDescription)")
                     throw LegendaryError.saveRestoreFailed(backupPath: snapshot.plainPath, detail: error.localizedDescription)
                 }
@@ -458,19 +957,86 @@ struct LegendaryClient: Sendable {
         if let snapshot = backupURL {
             try? fm.removeItem(at: snapshot)
         }
+        return .synced
     }
 
-    private static func path(_ candidate: URL, overlapsInstall installPath: URL?) -> Bool {
-        guard let installPath else { return false }
-        let saveStd = candidate.standardizedFileURL.resolvingSymlinksInPath().plainPath
-        let installStd = installPath.standardizedFileURL.resolvingSymlinksInPath().plainPath
-        return saveStd == installStd || installStd.hasPrefix(saveStd + "/")
+    private static func isPath(_ candidate: URL, withinOrEqual root: URL) -> Bool {
+        let rootStd = root.standardizedFileURL.resolvingSymlinksInPath().plainPath
+        let resolvedStd = candidate.standardizedFileURL.resolvingSymlinksInPath().plainPath
+        if resolvedStd == rootStd || resolvedStd.hasPrefix(rootStd + "/") {
+            return true
+        }
+        // Also check the link's own location (resolving only its parent path, not the leaf symlink)
+        // so a user's symlinked save folder inside the prefix is recognized as belonging to it.
+        let parentStd = candidate.deletingLastPathComponent().standardizedFileURL.resolvingSymlinksInPath()
+        let linkStd = parentStd.appending(path: candidate.lastPathComponent).plainPath
+        return linkStd == rootStd || linkStd.hasPrefix(rootStd + "/")
     }
 
-    private static func restoreSaveSnapshot(backup: URL, destination: URL, installPath: URL?) throws {
+    private static func relativeEntries(under root: URL) -> Set<String> {
         let fm = FileManager.default
-        if path(destination, overlapsInstall: installPath) {
+        let rootPath = root.standardizedFileURL.resolvingSymlinksInPath().plainPath
+        guard let enumerator = fm.enumerator(
+            at: root.standardizedFileURL.resolvingSymlinksInPath(),
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+            options: []
+        ) else {
+            return []
+        }
+        var entries = Set<String>()
+        for case let item as URL in enumerator {
+            let itemPath = item.standardizedFileURL.plainPath
+            if itemPath.hasPrefix(rootPath + "/") {
+                entries.insert(String(itemPath.dropFirst(rootPath.count + 1)))
+            }
+        }
+        return entries
+    }
+
+    static func restoreSaveSnapshot(
+        backup: URL,
+        destination: URL,
+        preserveDirectoryInPlace: Bool,
+        preSyncEntries: Set<String>
+    ) throws {
+        let fm = FileManager.default
+        if preserveDirectoryInPlace {
             try fm.createDirectory(at: destination, withIntermediateDirectories: true)
+            let destRoot = destination.standardizedFileURL.resolvingSymlinksInPath().plainPath
+
+            // 1. Remove any newly created partial cloud files/directories not present before sync.
+            if let postEnumerator = fm.enumerator(
+                at: destination.standardizedFileURL.resolvingSymlinksInPath(),
+                includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
+                options: []
+            ) {
+                var newFiles: [URL] = []
+                var newDirs: [URL] = []
+                for case let item as URL in postEnumerator {
+                    let itemPath = item.standardizedFileURL.plainPath
+                    guard itemPath.hasPrefix(destRoot + "/") else { continue }
+                    let rel = String(itemPath.dropFirst(destRoot.count + 1))
+                    if !preSyncEntries.contains(rel) {
+                        let vals = try? item.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                        if vals?.isDirectory == true && vals?.isSymbolicLink != true {
+                            newDirs.append(item)
+                        } else {
+                            newFiles.append(item)
+                        }
+                    }
+                }
+                for file in newFiles {
+                    try fm.removeItem(at: file)
+                }
+                for dir in newDirs.sorted(by: { $0.pathComponents.count > $1.pathComponents.count }) {
+                    let contents = (try? fm.contentsOfDirectory(atPath: dir.plainPath)) ?? []
+                    if contents.isEmpty {
+                        try? fm.removeItem(at: dir)
+                    }
+                }
+            }
+
+            // 2. Restore every file and symlink from the pre-sync backup snapshot.
             let backupRoot = backup.standardizedFileURL.plainPath
             guard let enumerator = fm.enumerator(
                 at: backup,
@@ -527,30 +1093,63 @@ struct LegendaryClient: Sendable {
         prefix: URL,
         backend: EpicBackend,
         retinaMode: Bool = true,
-        syncSavesOnExit: Bool = true,
         overlayShim: URL? = nil,
         wrapper: URL? = nil
     ) async throws {
         let script = try wrapper ?? Self.ensureStandaloneRunner()
         let scriptPath = script.path(percentEncoded: false)
         let quotedScript = "'" + scriptPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
+        let statusFile = FileManager.default.temporaryDirectory
+            .appending(path: "bp-epic-runner-\(UUID().uuidString).status")
+        defer { try? FileManager.default.removeItem(at: statusFile) }
+
         var env = ProcessInfo.processInfo.environment
         env["BRIDGEPLAY_RUNNER_ROOT"] = runnerRoot.path(percentEncoded: false)
         env["BRIDGEPLAY_PREFIX"] = prefix.path(percentEncoded: false)
         env["BRIDGEPLAY_BACKEND"] = backend.rawValue
         env["BRIDGEPLAY_RETINA"] = retinaMode ? "1" : "0"
-        if syncSavesOnExit {
-            env["BRIDGEPLAY_SYNC_SAVES"] = "1"
-            env["BRIDGEPLAY_LEGENDARY_BIN"] = binary.path(percentEncoded: false)
-            env["BRIDGEPLAY_APP_NAME"] = appName
-        }
+        env["BRIDGEPLAY_STATUS_FILE"] = statusFile.path(percentEncoded: false)
         if let overlayShim, FileManager.default.fileExists(atPath: overlayShim.path(percentEncoded: false)) {
             env["BRIDGEPLAY_OVERLAY_SHIM"] = overlayShim.path(percentEncoded: false)
         }
-        _ = try await run(
-            ["launch", appName, "--no-wine", "--wrapper", quotedScript],
+
+        let output = try await runCapturingOutput(
+            executable: binary,
+            arguments: ["launch", appName, "--no-wine", "--wrapper", quotedScript],
             environment: env
         )
+
+        if output.exitCode != 0 {
+            let detail = Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
+            AppLog.note("epic: launch \(appName) failed (\(output.exitCode)): \(detail)")
+            throw LegendaryError.commandFailed(code: output.exitCode, message: detail)
+        }
+
+        // Legendary launches the wrapper via Popen and returns 0 even when the wrapper fails.
+        // Inspect the wrapper's explicit completion status file to determine whether Play succeeded.
+        if let statusText = try? String(contentsOf: statusFile, encoding: .utf8) {
+            var started = false
+            var exitCode: Int32 = 1
+            var errorMsg = ""
+            for line in statusText.split(whereSeparator: \.isNewline) {
+                if let val = line.split(separator: "=", maxSplits: 1).last {
+                    if line.hasPrefix("started=") { started = (val == "1") }
+                    else if line.hasPrefix("exit_code=") { exitCode = Int32(val) ?? 1 }
+                    else if line.hasPrefix("error=") { errorMsg = String(val) }
+                }
+            }
+            if !started || exitCode != 0 {
+                let detail = errorMsg.isEmpty
+                    ? Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
+                    : errorMsg
+                AppLog.note("epic: standalone-run failed for \(appName) (started=\(started), rc=\(exitCode)): \(detail)")
+                throw LegendaryError.runnerFailed(code: exitCode, message: detail)
+            }
+        } else {
+            let detail = Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
+            AppLog.note("epic: launch \(appName) did not produce runner status: \(detail)")
+            throw LegendaryError.runnerFailed(code: 1, message: detail)
+        }
     }
 
     private static func summarizeError(stderr: String, stdout: String) -> String {
@@ -631,6 +1230,8 @@ struct LegendaryClient: Sendable {
             proc.executableURL = executable
             proc.arguments = arguments
             proc.environment = Self.baseEnvironment(environment)
+            let devNull = FileHandle(forReadingAtPath: "/dev/null")
+            proc.standardInput = devNull
 
             let stdout = Pipe()
             let stderr = Pipe()
@@ -639,7 +1240,9 @@ struct LegendaryClient: Sendable {
 
             do {
                 try proc.run()
+                try? devNull?.close()
             } catch {
+                try? devNull?.close()
                 continuation.resume(throwing: error)
                 return
             }
@@ -666,8 +1269,8 @@ struct LegendaryClient: Sendable {
                 proc.waitUntilExit()
                 group.wait()
 
-                let outText = String(data: outBox.get(), encoding: .utf8) ?? ""
-                let errText = String(data: errBox.get(), encoding: .utf8) ?? ""
+                let outText = String(decoding: outBox.get(), as: UTF8.self)
+                let errText = String(decoding: errBox.get(), as: UTF8.self)
                 continuation.resume(returning: (outText, errText, proc.terminationStatus))
             }
         }
@@ -684,6 +1287,8 @@ struct LegendaryClient: Sendable {
                 proc.executableURL = binary
                 proc.arguments = arguments
                 proc.environment = Self.baseEnvironment()
+                let devNull = FileHandle(forReadingAtPath: "/dev/null")
+                proc.standardInput = devNull
 
                 let stdout = Pipe()
                 let stderr = Pipe()
@@ -694,22 +1299,25 @@ struct LegendaryClient: Sendable {
                     _ = handle.availableData
                 }
 
+                let lineBuffer = LockedLineBuffer()
                 let lastError = LockedString()
                 stderr.fileHandleForReading.readabilityHandler = { handle in
                     let data = handle.availableData
-                    guard !data.isEmpty, let chunk = String(data: data, encoding: .utf8) else { return }
-                    for raw in chunk.split(whereSeparator: \.isNewline) {
-                        let line = String(raw).trimmingCharacters(in: .whitespaces)
-                        if !line.isEmpty {
-                            lastError.set(line)
-                            onStderrLine(line)
-                        }
+                    guard !data.isEmpty else { return }
+                    for line in lineBuffer.appendAndDrainCompleteLines(data) {
+                        lastError.set(line)
+                        onStderrLine(line)
                     }
                 }
 
                 proc.terminationHandler = { process in
                     stdout.fileHandleForReading.readabilityHandler = nil
                     stderr.fileHandleForReading.readabilityHandler = nil
+                    let trailing = stderr.fileHandleForReading.readDataToEndOfFile()
+                    for line in lineBuffer.finish(with: trailing) {
+                        lastError.set(line)
+                        onStderrLine(line)
+                    }
                     let wasCancelled = holder.markExited()
                     if process.terminationStatus == 0 {
                         continuation.resume()
@@ -726,14 +1334,17 @@ struct LegendaryClient: Sendable {
                 if holder.setIfNotCancelled(proc) {
                     do {
                         try proc.run()
+                        try? devNull?.close()
                         holder.terminateIfCancelled()
                     } catch {
+                        try? devNull?.close()
                         stdout.fileHandleForReading.readabilityHandler = nil
                         stderr.fileHandleForReading.readabilityHandler = nil
                         _ = holder.markExited()
                         continuation.resume(throwing: error)
                     }
                 } else {
+                    try? devNull?.close()
                     stdout.fileHandleForReading.readabilityHandler = nil
                     stderr.fileHandleForReading.readabilityHandler = nil
                     continuation.resume(throwing: CancellationError())
@@ -759,6 +1370,77 @@ private final class LockedString: @unchecked Sendable {
         lock.lock()
         defer { lock.unlock() }
         return value
+    }
+}
+
+private final class LockedStringList: @unchecked Sendable {
+    private let lock = NSLock()
+    private var values: [String] = []
+
+    func append(_ line: String) {
+        lock.lock()
+        values.append(line)
+        lock.unlock()
+    }
+
+    func all() -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        return values
+    }
+}
+
+private final class LockedLineBuffer: @unchecked Sendable {
+    private let lock = NSLock()
+    private var buffer = Data()
+
+    func appendAndDrainCompleteLines(_ chunk: Data) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        buffer.append(chunk)
+        return drainLocked(flushRemainder: false)
+    }
+
+    func finish(with trailing: Data) -> [String] {
+        lock.lock()
+        defer { lock.unlock() }
+        if !trailing.isEmpty {
+            buffer.append(trailing)
+        }
+        return drainLocked(flushRemainder: true)
+    }
+
+    private func drainLocked(flushRemainder: Bool) -> [String] {
+        var lines: [String] = []
+        var start = buffer.startIndex
+        var idx = start
+        while idx < buffer.endIndex {
+            let byte = buffer[idx]
+            if byte == 0x0A || byte == 0x0D { // \n or \r
+                if idx > start {
+                    let slice = Data(buffer[start..<idx])
+                    let decoded = String(decoding: slice, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+                    if !decoded.isEmpty {
+                        lines.append(decoded)
+                    }
+                }
+                idx = buffer.index(after: idx)
+                start = idx
+            } else {
+                idx = buffer.index(after: idx)
+            }
+        }
+        if start > buffer.startIndex {
+            buffer.removeSubrange(buffer.startIndex..<start)
+        }
+        if flushRemainder && !buffer.isEmpty {
+            let decoded = String(decoding: buffer, as: UTF8.self).trimmingCharacters(in: .whitespaces)
+            buffer.removeAll(keepingCapacity: false)
+            if !decoded.isEmpty {
+                lines.append(decoded)
+            }
+        }
+        return lines
     }
 }
 

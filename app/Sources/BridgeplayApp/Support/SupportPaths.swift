@@ -91,11 +91,30 @@ enum SupportPaths {
     static var epic: URL { applicationSupport.appending(path: "\(supportDirName)-epic") }
     static var epicPrefixes: URL { epic.appending(path: "prefixes") }
     static var epicSaveBackups: URL { epic.appending(path: "save-backups") }
+    static var epicSaveRecovery: URL { epic.appending(path: "save-recovery") }
     static var standaloneRun: URL { support.appending(path: "standalone-run.sh") }
     static var defaultEpicGamesDir: URL { home.appending(path: "Games/Bridgeplay/Epic") }
 
-    static func epicPrefix(forAppName appName: String, root: URL = SupportPaths.epicPrefixes) -> URL {
-        root.appending(path: appName).appending(path: "pfx")
+    static func sanitizedEpicComponent(_ raw: String) -> String {
+        let allowed = CharacterSet(charactersIn: "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-")
+        let filtered = String(raw.unicodeScalars.filter { allowed.contains($0) })
+        if filtered.isEmpty || filtered == "." || filtered == ".." {
+            return "default"
+        }
+        return filtered
+    }
+
+    static func epicPrefix(
+        forAppName appName: String,
+        accountID: String? = nil,
+        root: URL = SupportPaths.epicPrefixes
+    ) -> URL {
+        let safeApp = sanitizedEpicComponent(appName)
+        if let accountID, !accountID.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            let safeAccount = sanitizedEpicComponent(accountID)
+            return root.appending(path: safeAccount).appending(path: safeApp).appending(path: "pfx")
+        }
+        return root.appending(path: safeApp).appending(path: "pfx")
     }
 
     static func runnerRoot(forBuild build: String, runners: URL = SupportPaths.runners) -> URL {

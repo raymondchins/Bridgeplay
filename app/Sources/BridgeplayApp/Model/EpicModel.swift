@@ -13,6 +13,7 @@ final class EpicModel {
 
     var legendaryPath: URL?
     var account: String?
+    var accountID: String?
     var games: [EpicGame] = []
     var hasLoaded = false
     private var loadingOperations = 0
@@ -24,11 +25,13 @@ final class EpicModel {
     var activityMessage: String?
     var errorMessage: String?
     var statusMessage: String?
+    var recoveryRevision: UInt64 = 0
     var cloudSavesEnabled: Bool {
         didSet { UserDefaults.standard.set(cloudSavesEnabled, forKey: Self.cloudSavesKey) }
     }
 
     private var installTask: Task<Void, Never>?
+    private var libraryGeneration: UInt64 = 0
 
     init() {
         cloudSavesEnabled = UserDefaults.standard.object(forKey: Self.cloudSavesKey) as? Bool ?? true
@@ -36,9 +39,40 @@ final class EpicModel {
 
     var isSignedIn: Bool { account != nil }
 
+    /// Picks a supported x86_64 WineCX / CrossOver engine for the standalone Epic runner.
+    /// Explicitly excludes ARM64 FEX engines (`arm64fex-*`), whose 64-bit DLL layout differs.
+    static func preferredRunner(from builds: [RunnerBuild] = RunnerStore.installedBuilds()) -> RunnerBuild? {
+        let supported = builds.filter { build in
+            !build.id.hasPrefix("arm64fex-") && build.tools.contains { $0.flavor == .rosetta }
+        }
+        if let currentWinecx = supported.first(where: { $0.id == FreeEngineWinecx.current.build }) {
+            return currentWinecx
+        }
+        if let anyWinecx = supported.first(where: { $0.id.hasPrefix("winecx-") }) {
+            return anyWinecx
+        }
+        return supported.first
+    }
+
+    func prefixURL(for appName: String) -> URL {
+        SupportPaths.epicPrefix(forAppName: appName, accountID: accountID)
+    }
+
+    func pendingSaveRecovery(for appName: String) -> SaveRecoveryRecord? {
+        _ = recoveryRevision
+        return LegendaryClient.pendingRecovery(forAppName: appName, accountID: accountID)
+    }
+
+    func clearSaveRecovery(for appName: String) {
+        LegendaryClient.clearPendingRecovery(forAppName: appName, accountID: accountID)
+        recoveryRevision &+= 1
+        errorMessage = nil
+    }
+
     func refresh() async {
         loadingOperations += 1
         errorMessage = nil
+        let startGeneration = libraryGeneration
         defer {
             loadingOperations = max(0, loadingOperations - 1)
             hasLoaded = true
@@ -47,6 +81,7 @@ final class EpicModel {
         legendaryPath = LegendaryClient.findBinary()
         guard let binary = legendaryPath else {
             account = nil
+            accountID = nil
             games = []
             return
         }
@@ -54,11 +89,20 @@ final class EpicModel {
         let client = LegendaryClient(binary: binary)
         do {
             let st = try await client.status()
+            guard libraryGeneration == startGeneration else { return }
             account = st.account
+            accountID = st.account != nil
+                ? LegendaryClient.resolveAccountID(configDirectory: st.configDirectory, fallbackDisplayName: st.account)
+                : nil
             if st.account != nil {
                 async let available = client.listGames()
                 async let installed = client.listInstalled()
-                games = LegendaryClient.mergeGames(available: try await available, installed: try await installed)
+                let merged = LegendaryClient.mergeGames(available: try await available, installed: try await installed)
+                guard libraryGeneration == startGeneration else {
+                    await refreshInstalledState()
+                    return
+                }
+                games = merged
             } else {
                 games = []
             }
@@ -78,7 +122,11 @@ final class EpicModel {
             try await LegendaryClient(binary: binary).authenticate(code: code)
             hasLoaded = false
             await refresh()
-            statusMessage = String(localized: "Signed in to Epic Games.")
+            if account != nil {
+                statusMessage = String(localized: "Signed in to Epic Games.")
+            } else if errorMessage == nil {
+                errorMessage = LegendaryError.authFailed("").localizedDescription
+            }
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -97,7 +145,9 @@ final class EpicModel {
 
         do {
             try await LegendaryClient(binary: binary).logout()
+            libraryGeneration &+= 1
             account = nil
+            accountID = nil
             games = []
             hasLoaded = true
             statusMessage = String(localized: "Signed out of Epic Games.")
@@ -107,10 +157,15 @@ final class EpicModel {
     }
 
     func install(_ game: EpicGame) {
-        guard let binary = legendaryPath, activeInstall == nil else { return }
+        guard let binary = legendaryPath,
+              activeInstall == nil,
+              uninstallingAppName == nil,
+              runningAppName != game.appName,
+              syncingAppName != game.appName else { return }
         errorMessage = nil
         statusMessage = nil
         let attemptID = UUID()
+        let isUpdate = game.isInstalled
         activeInstall = EpicInstallProgress(
             id: attemptID,
             appName: game.appName,
@@ -137,8 +192,16 @@ final class EpicModel {
                 guard self.activeInstall?.id == attemptID else { return }
                 self.activeInstall = nil
                 self.installTask = nil
+                self.libraryGeneration &+= 1
                 await self.refreshInstalledState()
-                self.statusMessage = String(localized: "Installed \(title).")
+                let nowInstalled = self.games.first(where: { $0.appName == appName })?.isInstalled == true
+                if !nowInstalled {
+                    self.errorMessage = LegendaryError.installLockBusy("").localizedDescription
+                } else if isUpdate {
+                    self.statusMessage = String(localized: "Updated \(title).")
+                } else {
+                    self.statusMessage = String(localized: "Installed \(title).")
+                }
             } catch {
                 guard self.activeInstall?.id == attemptID else { return }
                 self.activeInstall = nil
@@ -160,6 +223,7 @@ final class EpicModel {
 
     func uninstall(_ game: EpicGame) async {
         guard let binary = legendaryPath,
+              activeInstall == nil,
               runningAppName != game.appName,
               syncingAppName != game.appName,
               uninstallingAppName == nil else { return }
@@ -173,10 +237,16 @@ final class EpicModel {
         }
 
         do {
-            try await LegendaryClient(binary: binary).uninstall(appName: game.appName)
+            try await LegendaryClient(binary: binary).uninstall(
+                appName: game.appName,
+                installPath: game.installPath
+            )
+            libraryGeneration &+= 1
             await refreshInstalledState()
             statusMessage = String(localized: "Uninstalled \(game.title).")
         } catch {
+            libraryGeneration &+= 1
+            await refreshInstalledState()
             errorMessage = error.localizedDescription
         }
     }
@@ -187,15 +257,19 @@ final class EpicModel {
             await refresh()
             return
         }
+        let startGeneration = libraryGeneration
         do {
             let installed = try await LegendaryClient(binary: binary).listInstalled()
+                .filter(\.isLaunchableWindowsGame)
+            guard libraryGeneration == startGeneration else { return }
             let installedByApp = Dictionary(uniqueKeysWithValues: installed.map { ($0.appName, $0) })
             games = games.map { existing in
                 let inst = installedByApp[existing.appName]
                 return EpicGame(
                     appName: existing.appName,
                     title: existing.title,
-                    version: inst?.version ?? existing.version,
+                    version: inst?.version ?? existing.latestVersion ?? existing.version,
+                    latestVersion: existing.latestVersion,
                     installPath: inst?.installPath,
                     installSize: inst?.installSize,
                     coverURL: existing.coverURL
@@ -212,12 +286,20 @@ final class EpicModel {
     func play(_ game: EpicGame) async {
         guard runningAppName == nil,
               syncingAppName == nil,
+              activeInstall?.appName != game.appName,
               uninstallingAppName != game.appName else { return }
         guard let binary = legendaryPath else {
             errorMessage = LegendaryError.binaryNotFound.localizedDescription
             return
         }
-        guard let build = RunnerStore.installedBuilds().first else {
+        if let pending = pendingSaveRecovery(for: game.appName) {
+            errorMessage = LegendaryError.saveRestoreFailed(
+                backupPath: pending.backupPath,
+                detail: pending.detail
+            ).localizedDescription
+            return
+        }
+        guard let build = Self.preferredRunner() else {
             errorMessage = LegendaryError.noRunnerInstalled.localizedDescription
             return
         }
@@ -228,10 +310,11 @@ final class EpicModel {
         defer { runningAppName = nil }
 
         let runnerRoot = SupportPaths.clonedRoot(forBuild: build.id)
-        let prefix = SupportPaths.epicPrefix(forAppName: game.appName)
+        let prefix = prefixURL(for: game.appName)
         let chosenBackend = backend(for: game.appName)
         let retina = retinaMode(for: game.appName)
         let syncSaves = cloudSavesEnabled
+        let currentAccountID = accountID
         let client = LegendaryClient(binary: binary)
 
         if syncSaves {
@@ -239,13 +322,15 @@ final class EpicModel {
             activityMessage = String(localized: "Syncing cloud saves for \(game.title)…")
             var blockedLaunch = false
             do {
-                try await client.syncSaves(
+                _ = try await client.syncSaves(
                     appName: game.appName,
                     prefix: prefix,
+                    accountID: currentAccountID,
                     runnerRoot: runnerRoot,
                     mode: .downloadOnly
                 )
             } catch let error as LegendaryError where error.blocksLaunch {
+                recoveryRevision &+= 1
                 errorMessage = error.localizedDescription
                 blockedLaunch = true
             } catch {
@@ -265,12 +350,36 @@ final class EpicModel {
                 prefix: prefix,
                 backend: chosenBackend,
                 retinaMode: retina,
-                syncSavesOnExit: syncSaves,
                 overlayShim: SupportPaths.overlayShim
             )
-            statusMessage = String(localized: "Launched \(game.title).")
         } catch {
             errorMessage = error.localizedDescription
+            return
+        }
+
+        if syncSaves {
+            syncingAppName = game.appName
+            activityMessage = String(localized: "Uploading cloud saves for \(game.title)…")
+            defer {
+                syncingAppName = nil
+                activityMessage = nil
+            }
+            do {
+                _ = try await client.syncSaves(
+                    appName: game.appName,
+                    prefix: prefix,
+                    accountID: currentAccountID,
+                    runnerRoot: runnerRoot,
+                    mode: .uploadOnly
+                )
+                statusMessage = String(localized: "Launched \(game.title).")
+            } catch {
+                errorMessage = String(
+                    localized: "Game exited, but cloud save upload failed: \(error.localizedDescription). Use Sync Cloud Saves to retry."
+                )
+            }
+        } else {
+            statusMessage = String(localized: "Launched \(game.title).")
         }
     }
 
@@ -278,6 +387,7 @@ final class EpicModel {
         guard let binary = legendaryPath,
               runningAppName == nil,
               syncingAppName == nil,
+              activeInstall?.appName != game.appName,
               uninstallingAppName != game.appName else { return }
         loadingOperations += 1
         syncingAppName = game.appName
@@ -290,17 +400,29 @@ final class EpicModel {
             loadingOperations = max(0, loadingOperations - 1)
         }
 
-        let prefix = SupportPaths.epicPrefix(forAppName: game.appName)
-        let runnerRoot = RunnerStore.installedBuilds().first.map { SupportPaths.clonedRoot(forBuild: $0.id) }
+        let prefix = prefixURL(for: game.appName)
+        let runnerRoot = Self.preferredRunner().map { SupportPaths.clonedRoot(forBuild: $0.id) }
         do {
-            try await LegendaryClient(binary: binary).syncSaves(
+            let result = try await LegendaryClient(binary: binary).syncSaves(
                 appName: game.appName,
                 prefix: prefix,
+                accountID: accountID,
                 runnerRoot: runnerRoot,
                 mode: .both
             )
-            statusMessage = String(localized: "Cloud saves synced for \(game.title).")
+            switch result {
+            case .synced:
+                recoveryRevision &+= 1
+                statusMessage = String(localized: "Cloud saves synced for \(game.title).")
+            case .skippedUnsupported:
+                errorMessage = String(localized: "Cloud saves are not supported for \(game.title).")
+            case .skippedNeedsEngine:
+                errorMessage = String(localized: "Set up a WineCX engine in Status before syncing cloud saves.")
+            case .skippedUnresolvedPath:
+                errorMessage = String(localized: "Could not determine the save folder for \(game.title) in this prefix.")
+            }
         } catch {
+            recoveryRevision &+= 1
             errorMessage = error.localizedDescription
         }
     }
@@ -314,7 +436,7 @@ final class EpicModel {
     }
 
     var isD3DMetalAvailable: Bool {
-        guard let build = RunnerStore.installedBuilds().first else { return true }
+        guard let build = Self.preferredRunner() else { return true }
         let root = SupportPaths.clonedRoot(forBuild: build.id)
         let fm = FileManager.default
         let backendsDir = root.appending(path: "lib/notproton-backends")

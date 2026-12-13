@@ -4779,6 +4779,28 @@
         }
       }
     },
+    "Bridgeplay could not restore your local saves automatically. Your backup folder is kept; only continue after checking it." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay non è riuscito a ripristinare automaticamente i salvataggi locali. La cartella di backup viene conservata; continua solo dopo averla controllata."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay не удалось автоматически восстановить локальные сохранения. Папка с резервной копией сохранена; продолжайте только после её проверки."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplay 无法自动恢复你的本地存档。备份文件夹已保留，请先检查后再继续。"
+          }
+        }
+      }
+    },
     "Bridgeplay could not save this setting. %@" : {
       "localizations" : {
         "it" : {
@@ -6344,6 +6366,28 @@
         }
       }
     },
+    "Clear Save Recovery Block" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovi blocco ripristino salvataggi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снять блокировку восстановления сохранений"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "清除存档恢复阻止"
+          }
+        }
+      }
+    },
     "Clear Shader Cache" : {
       "localizations" : {
         "it" : {
@@ -6362,6 +6406,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "清除着色器缓存"
+          }
+        }
+      }
+    },
+    "Clear save recovery block for %@?" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Rimuovere il blocco del ripristino dei salvataggi per %@?"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Снять блокировку восстановления сохранений для %@?"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "要清除 %@ 的存档恢复阻止吗？"
           }
         }
       }
@@ -6626,6 +6692,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "云存档同步失败，且无法自动恢复本地存档。你的备份保留在 %@。"
+          }
+        }
+      }
+    },
+    "Cloud saves are not supported for %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I salvataggi sul cloud non sono supportati per %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Облачные сохранения не поддерживаются для %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 不支持云存档。"
           }
         }
       }
@@ -7534,6 +7622,28 @@
         }
       }
     },
+    "Could not determine the save folder for %@ in this prefix." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile determinare la cartella dei salvataggi per %@ in questo prefisso."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось определить папку сохранений для %@ в этом префиксе."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法在此前缀中确定 %@ 的存档文件夹。"
+          }
+        }
+      }
+    },
     "Could not find InstallConfigStore > Software > Valve > Steam in config.vdf." : {
       "localizations" : {
         "it" : {
@@ -7552,6 +7662,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "在 config.vdf 中找不到 InstallConfigStore > Software > Valve > Steam。"
+          }
+        }
+      }
+    },
+    "Could not initialize the Wine prefix." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile inizializzare il prefisso Wine."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось инициализировать префикс Wine."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法初始化 Wine 前缀。"
+          }
+        }
+      }
+    },
+    "Could not initialize the Wine prefix: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Impossibile inizializzare il prefisso Wine: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось инициализировать префикс Wine: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "无法初始化 Wine 前缀：%@"
           }
         }
       }
@@ -9175,6 +9329,50 @@
         }
       }
     },
+    "Epic sign-in failed: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Accesso a Epic non riuscito: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось войти в Epic: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Epic 登录失败：%@"
+          }
+        }
+      }
+    },
+    "Epic sign-in was rejected. Check your authorization code and try again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "L'accesso a Epic è stato rifiutato. Controlla il codice di autorizzazione e riprova."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Вход в Epic отклонён. Проверьте код авторизации и повторите попытку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Epic 登录被拒绝。请检查你的授权码并重试。"
+          }
+        }
+      }
+    },
     "Even when a game turns it off." : {
       "localizations" : {
         "it" : {
@@ -10321,6 +10519,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "游戏版本与测试版"
+          }
+        }
+      }
+    },
+    "Game exited, but cloud save upload failed: %@. Use Sync Cloud Saves to retry." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il gioco è stato chiuso, ma il caricamento dei salvataggi sul cloud non è riuscito: %@. Usa Sincronizza salvataggi sul cloud per riprovare."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Игра завершилась, но загрузка облачных сохранений не удалась: %@. Используйте «Синхронизировать облачные сохранения», чтобы повторить."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏已退出，但云存档上传失败：%@。请使用“同步云存档”重试。"
+          }
+        }
+      }
+    },
+    "Game launch failed (runner exited with status %d)." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Avvio del gioco non riuscito (il runner è uscito con stato %d)."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось запустить игру (раннер завершился с кодом %d)."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏启动失败（运行器退出状态码 %d）。"
           }
         }
       }
@@ -12589,6 +12831,28 @@
         }
       }
     },
+    "Legendary is busy with another operation. Wait for it to finish and try again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legendary è occupato in un'altra operazione. Attendi il completamento e riprova."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legendary занят другой операцией. Дождитесь её завершения и повторите попытку."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Legendary 正在执行另一项操作。请等待其完成后再重试。"
+          }
+        }
+      }
+    },
     "Legendary is not installed." : {
       "localizations" : {
         "it" : {
@@ -12871,6 +13135,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在加载 Epic Games"
+          }
+        }
+      }
+    },
+    "Local save recovery is pending. Check your backup or clear the recovery block from the menu." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il ripristino dei salvataggi locali è in sospeso. Controlla il backup o rimuovi il blocco dal menu."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ожидается восстановление локальных сохранений. Проверьте резервную копию или снимите блокировку в меню."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "本地存档恢复待处理。请检查你的备份，或从菜单中清除恢复阻止。"
           }
         }
       }
@@ -16639,6 +16925,28 @@
         }
       }
     },
+    "Proceed Anyway" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Procedi comunque"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Продолжить всё равно"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "仍然继续"
+          }
+        }
+      }
+    },
     "Properties…" : {
       "localizations" : {
         "it" : {
@@ -19062,6 +19370,28 @@
         }
       }
     },
+    "Reveal Save Backup" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mostra backup salvataggi"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Показать резервную копию сохранений"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "显示存档备份"
+          }
+        }
+      }
+    },
     "Reveal in Finder" : {
       "localizations" : {
         "it" : {
@@ -19458,6 +19788,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "基于 CodeWeavers 的 Wine 和 Apple 的 Game Porting Toolkit 运行。"
+          }
+        }
+      }
+    },
+    "Save recovery pending" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ripristino salvataggi in sospeso"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ожидается восстановление сохранений"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "存档恢复待处理"
           }
         }
       }
@@ -19972,6 +20324,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "设置 Bridgeplay ARM64 引擎"
+          }
+        }
+      }
+    },
+    "Set up a WineCX engine in Status before syncing cloud saves." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura un motore WineCX in Stato prima di sincronizzare i salvataggi sul cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройте движок WineCX в разделе «Состояние» перед синхронизацией облачных сохранений."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在同步云存档前先在“状态”中设置 WineCX 引擎。"
           }
         }
       }
@@ -25870,6 +26244,72 @@
         }
       }
     },
+    "Uninstall did not remove all game files." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La disinstallazione non ha rimosso tutti i file del gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удаление не удалило все файлы игры."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卸载未能删除所有游戏文件。"
+          }
+        }
+      }
+    },
+    "Uninstall did not remove all game files: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La disinstallazione non ha rimosso tutti i file del gioco: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Удаление не удалило все файлы игры: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卸载未能删除所有游戏文件：%@"
+          }
+        }
+      }
+    },
+    "Uninstall left files behind at %@. Remove them manually if needed." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La disinstallazione ha lasciato alcuni file in %@. Rimuovili manualmente se necessario."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "После удаления остались файлы в %@. Удалите их вручную при необходимости."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "卸载在 %@ 留下了残留文件。如有需要，请手动删除。"
+          }
+        }
+      }
+    },
     "Uninstalled" : {
       "localizations" : {
         "it" : {
@@ -26090,6 +26530,28 @@
         }
       }
     },
+    "Update Game" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Aggiorna gioco"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Обновить игру"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "更新游戏"
+          }
+        }
+      }
+    },
     "Update available (%@)." : {
       "localizations" : {
         "it" : {
@@ -26270,6 +26732,28 @@
         }
       }
     },
+    "Updated %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ aggiornato."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ обновлена."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已更新 %@。"
+          }
+        }
+      }
+    },
     "Updated to Bridgeplay %@" : {
       "localizations" : {
         "it" : {
@@ -26354,6 +26838,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "更新仍被阻止"
+          }
+        }
+      }
+    },
+    "Uploading cloud saves for %@…" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Caricamento dei salvataggi sul cloud per %@…"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузка облачных сохранений для %@…"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在上传 %@ 的云存档…"
           }
         }
       }

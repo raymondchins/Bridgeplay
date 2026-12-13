@@ -410,8 +410,10 @@ private struct EpicGameRow: View {
     @State private var selectedBackend: EpicBackend = .d3dmetal
     @State private var retinaMode = true
     @State private var confirmUninstall = false
+    @State private var confirmClearRecovery = false
 
     var body: some View {
+        let pendingRecovery = epic.pendingSaveRecovery(for: game.appName)
         HStack(spacing: 14) {
             EpicCoverArt(url: game.coverURL)
 
@@ -432,6 +434,12 @@ private struct EpicGameRow: View {
                     }
                     if game.isInstalled && selectedBackend == .d3dmetal && !epic.isD3DMetalAvailable {
                         Text("Using DXMT (Game Porting Toolkit not linked)")
+                            .font(BP.sans(11))
+                            .foregroundStyle(BP.orange)
+                            .lineLimit(1)
+                    }
+                    if pendingRecovery != nil {
+                        Text("Save recovery pending")
                             .font(BP.sans(11))
                             .foregroundStyle(BP.orange)
                             .lineLimit(1)
@@ -479,10 +487,35 @@ private struct EpicGameRow: View {
                     }
                 }
 
-                let playBlockedReason: String? = if epic.runningAppName != nil {
+                let updateBlockedReason: String? = if epic.activeInstall != nil {
+                    String(localized: "Wait for the current installation to finish.")
+                } else if epic.uninstallingAppName != nil {
+                    String(localized: "Wait for uninstall to finish.")
+                } else if epic.runningAppName == game.appName {
+                    String(localized: "Wait for the running Epic game to exit.")
+                } else if epic.syncingAppName == game.appName {
+                    String(localized: "Wait for cloud save sync to finish.")
+                } else {
+                    nil
+                }
+
+                if game.needsUpdate {
+                    Button("Update") {
+                        epic.install(game)
+                    }
+                    .buttonStyle(.pillSecondary)
+                    .disabled(updateBlockedReason != nil)
+                    .help(updateBlockedReason ?? "")
+                }
+
+                let playBlockedReason: String? = if pendingRecovery != nil {
+                    String(localized: "Local save recovery is pending. Check your backup or clear the recovery block from the menu.")
+                } else if epic.runningAppName != nil {
                     String(localized: "Wait for the running Epic game to exit.")
                 } else if epic.syncingAppName != nil {
                     String(localized: "Wait for cloud save sync to finish.")
+                } else if epic.activeInstall?.appName == game.appName {
+                    String(localized: "Wait for the current installation to finish.")
                 } else if epic.uninstallingAppName == game.appName {
                     String(localized: "Wait for uninstall to finish.")
                 } else {
@@ -496,12 +529,20 @@ private struct EpicGameRow: View {
                 .disabled(playBlockedReason != nil)
                 .help(playBlockedReason ?? "")
             } else {
+                let installBlockedReason: String? = if epic.activeInstall != nil {
+                    String(localized: "Wait for the current installation to finish.")
+                } else if epic.uninstallingAppName != nil {
+                    String(localized: "Wait for uninstall to finish.")
+                } else {
+                    nil
+                }
+
                 Button("Install") {
                     epic.install(game)
                 }
                 .buttonStyle(.pillSecondary)
-                .disabled(epic.activeInstall != nil)
-                .help(epic.activeInstall != nil ? String(localized: "Wait for the current installation to finish.") : "")
+                .disabled(installBlockedReason != nil)
+                .help(installBlockedReason ?? "")
             }
         }
         .padding(.horizontal, 14)
@@ -516,25 +557,51 @@ private struct EpicGameRow: View {
             if let path = game.installPath {
                 let isGameBusy = epic.runningAppName == game.appName
                     || epic.syncingAppName == game.appName
+                    || epic.activeInstall?.appName == game.appName
                     || epic.uninstallingAppName == game.appName
+                Button("Update Game") {
+                    epic.install(game)
+                }
+                .disabled(isGameBusy || epic.activeInstall != nil || epic.uninstallingAppName != nil)
                 Button("Sync Cloud Saves") {
                     Task { await epic.syncSaves(game) }
                 }
-                .disabled(epic.runningAppName != nil || epic.syncingAppName != nil || epic.uninstallingAppName == game.appName)
+                .disabled(epic.runningAppName != nil || epic.syncingAppName != nil || epic.activeInstall?.appName == game.appName || epic.uninstallingAppName == game.appName)
+                if let pendingRecovery {
+                    Divider()
+                    Button("Reveal Save Backup") {
+                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: pendingRecovery.backupPath)
+                    }
+                    Button("Clear Save Recovery Block", role: .destructive) {
+                        confirmClearRecovery = true
+                    }
+                }
                 Divider()
                 Button("Reveal Game Folder") {
                     NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: path)
                 }
                 Button("Reveal Prefix") {
-                    let pfx = SupportPaths.epicPrefix(forAppName: game.appName)
+                    let pfx = epic.prefixURL(for: game.appName)
                     NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: pfx.path(percentEncoded: false))
                 }
                 Divider()
                 Button("Uninstall", role: .destructive) {
                     confirmUninstall = true
                 }
-                .disabled(isGameBusy || epic.uninstallingAppName != nil)
+                .disabled(isGameBusy || epic.uninstallingAppName != nil || epic.activeInstall != nil)
             }
+        }
+        .confirmationDialog(
+            String(localized: "Clear save recovery block for \(game.title)?"),
+            isPresented: $confirmClearRecovery,
+            titleVisibility: .visible
+        ) {
+            Button("Proceed Anyway", role: .destructive) {
+                epic.clearSaveRecovery(for: game.appName)
+            }
+            Button("Cancel", role: .cancel) {}
+        } message: {
+            Text("Bridgeplay could not restore your local saves automatically. Your backup folder is kept; only continue after checking it.")
         }
         .confirmationDialog(
             String(localized: "Uninstall \(game.title)?"),
@@ -580,7 +647,7 @@ private struct EpicCoverArt: View {
 
     private var placeholder: some View {
         ZStack {
-            Color.white.opacity(0.05)
+            BP.raise2
             Image(systemName: "gamecontroller")
                 .font(.system(size: 16))
                 .foregroundStyle(BP.fg3)
@@ -597,22 +664,22 @@ private struct EpicSkeletonList: View {
                 ForEach(0..<8, id: \.self) { index in
                     HStack(spacing: 14) {
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
+                            .fill(BP.raise2)
                             .frame(width: 48, height: 64)
 
                         VStack(alignment: .leading, spacing: 8) {
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Color.white.opacity(0.10))
+                                .fill(BP.raise2)
                                 .frame(width: index.isMultiple(of: 2) ? 240 : 180, height: 15)
                             RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(Color.white.opacity(0.06))
+                                .fill(BP.chipFill)
                                 .frame(width: 110, height: 12)
                         }
 
                         Spacer(minLength: 0)
 
                         RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(Color.white.opacity(0.08))
+                            .fill(BP.raise2)
                             .frame(width: 72, height: 28)
                     }
                     .padding(.horizontal, 14)
