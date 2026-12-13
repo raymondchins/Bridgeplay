@@ -112,6 +112,7 @@ struct SteamInstallerTests {
         unattended: Bool = false,
         recordBuild: Bool = true,
         arm64Update: CrossOverInstall? = nil,
+        afterPatch: () throws -> Void = {},
         refusedResets: [String] = [],
         runnerIsRunning: (@Sendable (URL) -> Bool)? = nil,
         launchingBuild: (URL) -> String? = { _ in nil },
@@ -148,6 +149,7 @@ struct SteamInstallerTests {
                 guard arm64Update != nil else { return }
                 _ = try NtdllPatcher.stage(build: build, runnerRoot: root, bridge: bridge)
                 _ = try RunnerPatcher.install(build: build, root: root, bridge: bridge)
+                try afterPatch()
             },
             stopClient: stopClient ?? { _, onStopping in
                 calls.stop()
@@ -1806,6 +1808,13 @@ struct SteamInstallerTests {
         #expect(throws: SteamInstaller.ClientStarted.self) {
             try install(fixture, arm64Update: source, verifyRunner: RunnerInstaller.verifyClone, steamClosed: { false })
         }
+        #expect(try Data(contentsOf: loader) == Data("old local FEX".utf8))
+        var reopened = false
+        #expect(throws: StepFailure.self) {
+            try install(fixture, arm64Update: source, afterPatch: { reopened = true },
+                        verifyRunner: RunnerInstaller.verifyClone, steamClosed: { !reopened })
+        }
+        #expect(reopened)
         #expect(try Data(contentsOf: loader) == Data("old local FEX".utf8))
         _ = try install(fixture, arm64Update: source, verifyRunner: RunnerInstaller.verifyClone)
         let repeated = try await SteamInstaller.prepareArm64Update(runners: runners, engines: engines, preflight: {}) { _ in }

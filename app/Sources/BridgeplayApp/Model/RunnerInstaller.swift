@@ -11,6 +11,7 @@ enum RunnerInstaller {
         from install: CrossOverInstall,
         replacingExisting: Bool = false,
         runners: URL = SupportPaths.runners,
+        prepareStaged: (URL) throws -> Void = { _ in },
         running: (URL) -> Bool = { RunnerInstaller.isRunning(from: $0) }
     ) throws -> RunnerBuild {
         guard case .supported(let build) = install.support else {
@@ -34,6 +35,7 @@ enum RunnerInstaller {
             try copyPayload(from: install.crossOverRoot, to: staging)
             try verifyClone(build: build, root: staging.appending(path: "CrossOver"))
             try clearQuarantine(at: staging.appending(path: "CrossOver"))
+            try prepareStaged(staging.appending(path: "CrossOver"))
             guard occupied else {
                 try fm.moveItem(at: staging, to: target)
                 return build

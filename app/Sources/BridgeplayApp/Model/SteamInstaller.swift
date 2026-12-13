@@ -242,13 +242,6 @@ enum SteamInstaller {
             }
 
             try checkForNewLaunch(beforeWrites: true)
-            if let arm64Update, builds.contains(where: { $0.id == FreeEngineArm64.current.build }) {
-                let replacement = try RunnerInstaller.clone(from: arm64Update, replacingExisting: true, runners: runners) {
-                    runnerIsRunning($0) || launchingBuild(compatTools) != nil || !steamClosed()
-                }
-                try verifyRunner(replacement, SupportPaths.clonedRoot(forBuild: replacement.id, runners: runners))
-                try checkForNewLaunch()
-            }
             _ = try CompatToolList.sync(runners: runners, bridge: bridge,
                                        file: support.appending(path: "tools"), compatTools: compatTools)
 
@@ -258,7 +251,21 @@ enum SteamInstaller {
             }
             for build in builds {
                 try checkForNewLaunch()
-                try patchRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners), bridge)
+                if let arm64Update, build.id == FreeEngineArm64.current.build {
+                    // Keep the old runner live until the replacement has its Steam builtins.
+                    _ = try RunnerInstaller.clone(from: arm64Update, replacingExisting: true, runners: runners,
+                        prepareStaged: { root in
+                            try patchRunner(build, root, bridge)
+                            try verifyRunner(build, root)
+                            let problems = RunnerPatcher.verify(build: build, root: root, bridge: bridge)
+                            guard problems.isEmpty else {
+                                throw StepFailure(step: RunnerPatcher.step, detail: problems.joined(separator: "\n"))
+                            }
+                            try checkForNewLaunch()
+                        }, running: runnerIsRunning)
+                } else {
+                    try patchRunner(build, SupportPaths.clonedRoot(forBuild: build.id, runners: runners), bridge)
+                }
             }
 
             report(.installingSignatures)
