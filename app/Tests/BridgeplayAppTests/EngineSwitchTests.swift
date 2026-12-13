@@ -192,7 +192,7 @@ struct EngineSwitchTests {
             Self.config, with: SteamDefaultTool.Mapping(name: winecx.name, priority: "250"), key: "620"))
         try mapped.write(to: config, atomically: true, encoding: .utf8)
         #expect(try EngineSwitch.choose(arm64.name, for: "620", config: config, queue: queue,
-                                        steamRunning: { false }, platforms: { lists }) != .applied)
+                                        arm64Ready: { true }, steamRunning: { false }, platforms: { lists }) == .rejected)
         for appID in ["620", "730", "374320", shortcut] { try EngineSwitch.enqueue("bridgeplay-proton-winecx-11.23", for: appID, queue: queue) }
 
         // Without Steam's lists only the shortcut is written; the others wait.
@@ -308,7 +308,7 @@ struct EngineSwitchTests {
 
         // Steam may explicitly select the same tool that preceded the queued switch.
         try EngineSwitch.choose(arm64.name, for: "500", config: config, queue: queue,
-                                steamRunning: { false }, platforms: lists)
+                                arm64Ready: { true }, steamRunning: { false }, platforms: lists)
         try picked.write(to: config, atomically: true, encoding: .utf8)
         #expect(try !apply())
         #expect(try mapping("500") == winecx.name)

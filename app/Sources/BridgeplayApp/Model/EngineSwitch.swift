@@ -201,8 +201,19 @@ enum EngineSwitch {
         return try body()
     }
 
-    static func enqueue(_ tool: String?, for appID: String, queue: URL = queueFile) throws {
+    private static func installedArm64Ready() -> Bool {
+        CompatToolList.arm64Ready(tools: CompatToolList.installed())
+    }
+
+    static func enqueue(
+        _ tool: String?, for appID: String, queue: URL = queueFile,
+        arm64Ready: () -> Bool = installedArm64Ready
+    ) throws {
         try withQueueLock(queue) {
+            // Removal holds this same lock until the runner is gone.
+            if tool == FreeEngineArm64.toolName, !arm64Ready() {
+                throw StepFailure(step: SteamDefaultTool.step, detail: String(localized: "The ARM64 engine is not set up. Get it, then try again."))
+            }
             var pending = entries(queue)
             pending[appID] = Pending(tool: tool)
             try save(pending, to: queue)
@@ -214,10 +225,11 @@ enum EngineSwitch {
     @discardableResult
     static func choose(
         _ tool: String?, for appID: String, config: URL = SteamDefaultTool.config, queue: URL = queueFile,
+        arm64Ready: () -> Bool = installedArm64Ready,
         steamRunning: () -> Bool = { SteamBundle.mayBeRunningForThisUser },
         platforms: () -> SteamPlatforms? = { SteamPlatforms.read() }
     ) throws -> Outcome {
-        try enqueue(tool, for: appID, queue: queue)
+        try enqueue(tool, for: appID, queue: queue, arm64Ready: arm64Ready)
         try applyQueue(config: config, queue: queue, steamRunning: steamRunning, platforms: platforms)
         if let left = entries(queue)[appID], left.tool == tool, left.written == nil { return .queued }
         let text = try String(contentsOf: config, encoding: .utf8)

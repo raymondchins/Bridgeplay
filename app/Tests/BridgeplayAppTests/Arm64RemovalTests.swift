@@ -31,7 +31,7 @@ struct Arm64RemovalTests {
         try EngineSwitch.enqueue(nil, for: "42", queue: queue)
         #expect(throws: StepFailure.self) { try attempt() }
         try EngineSwitchTests.config.write(to: config, atomically: true, encoding: .utf8)
-        try EngineSwitch.enqueue(tool, for: "42", queue: queue)
+        try EngineSwitch.enqueue(tool, for: "42", queue: queue, arm64Ready: { !removed })
         #expect(throws: StepFailure.self) { try attempt() }
         try Data("{".utf8).write(to: queue)
         #expect(throws: (any Error).self) { try attempt() }
@@ -39,5 +39,16 @@ struct Arm64RemovalTests {
         try FileManager.default.removeItem(at: queue)
         #expect(try attempt())
         #expect(removed)
+        #expect(throws: StepFailure.self) {
+            try EngineSwitch.enqueue(tool, for: "42", queue: queue) {
+                let fd = open(queue.path + ".lock", O_RDWR)
+                defer { if fd >= 0 { close(fd) } }
+                #expect(fd >= 0)
+                #expect(flock(fd, LOCK_EX | LOCK_NB) == -1)
+                #expect(errno == EWOULDBLOCK)
+                return !removed
+            }
+        }
+        #expect(EngineSwitch.entries(queue).isEmpty)
     }
 }

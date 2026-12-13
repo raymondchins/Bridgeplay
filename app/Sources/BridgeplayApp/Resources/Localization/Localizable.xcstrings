@@ -377,6 +377,28 @@
         }
       }
     },
+    "%@ does not match its pins: %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Le somme di controllo dei seguenti file in %1$@ non corrispondono a quelle previste: %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В архиве %@ контрольные суммы следующих файлов не совпадают с ожидаемыми: %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 中以下文件的校验和与预期不符：%@。"
+          }
+        }
+      }
+    },
     "%@ does not verify against its own signature. " : {
       "localizations" : {
         "it" : {
@@ -505,6 +527,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 的签名损坏"
+          }
+        }
+      }
+    },
+    "%@ has no %@ laid out like CrossOver." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ non contiene un bundle %2$@ con la struttura di CrossOver."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "В архиве %@ нет пакета %@ со структурой CrossOver."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 中没有采用 CrossOver 目录结构的 %@。"
           }
         }
       }
@@ -841,6 +885,28 @@
         }
       }
     },
+    "%@ is not hosted yet. Set %@ to a local copy." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ non è ancora disponibile per il download. Imposta %2$@ sul percorso di una copia locale."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ пока недоступен для скачивания. Укажите путь к локальной копии в переменной %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 尚未开放下载。请将 %@ 设为本地副本的路径。"
+          }
+        }
+      }
+    },
     "%@ is not signed by Valve. Expected TeamIdentifier=%@." : {
       "localizations" : {
         "it" : {
@@ -903,6 +969,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 不是 Steam 应用包。预期 Identifier=%@。"
+          }
+        }
+      }
+    },
+    "%@ is not the pinned %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ non corrisponde alla versione prevista di %2$@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Контрольная сумма %@ не совпадает с ожидаемой для %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 与指定的 %@ 不符。"
           }
         }
       }
@@ -19022,6 +19110,28 @@
         }
       }
     },
+    "Set up Bridgeplay ARM64 engine" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Configura il motore Bridgeplay ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Настройка движка Bridgeplay ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "设置 Bridgeplay ARM64 引擎"
+          }
+        }
+      }
+    },
     "Set up a controller" : {
       "localizations" : {
         "it" : {
@@ -23015,6 +23125,72 @@
         }
       }
     },
+    "The engine's Wine loader has a broken signature. Download the engine again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "La firma del loader Wine del motore non è valida. Scarica di nuovo il motore."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Подпись загрузчика Wine в составе движка недействительна. Скачайте движок заново."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎的 Wine 加载器签名无效。请重新下载引擎。"
+          }
+        }
+      }
+    },
+    "The engine's Wine loader is not signed by Bridgeplay. Download the engine again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il loader Wine del motore non è firmato da Bridgeplay. Scarica di nuovo il motore."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Загрузчик Wine в составе движка не подписан Bridgeplay. Скачайте движок заново."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎的 Wine 加载器未经 Bridgeplay 签名。请重新下载引擎。"
+          }
+        }
+      }
+    },
+    "The engine's Wine loader lacks the cross-architecture entitlement. Download the engine again." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il loader Wine del motore non ha l’autorizzazione per l’esecuzione su architetture diverse. Scarica di nuovo il motore."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "У загрузчика Wine в составе движка нет разрешения на запуск кода другой архитектуры. Скачайте движок заново."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "引擎的 Wine 加载器缺少跨架构运行权限。请重新下载引擎。"
+          }
+        }
+      }
+    },
     "The first launch may take a few minutes and show a black screen." : {
       "comment" : "Run script notification.",
       "extractionState" : "manual",
@@ -23416,6 +23592,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "不支持试用版。"
+          }
+        }
+      }
+    },
+    "The unpacked Wine loader is not the %@ build Bridgeplay was made for." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Il loader Wine estratto non corrisponde alla build %@ per cui è stato progettato Bridgeplay."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Распакованный загрузчик Wine не соответствует сборке %@, для которой создан Bridgeplay."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解压出的 Wine 加载器与 Bridgeplay 所需的 %@ 版本不符。"
           }
         }
       }
@@ -24440,6 +24638,50 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在解包"
+          }
+        }
+      }
+    },
+    "Unpacking %@ failed. %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estrazione di %1$@ non riuscita. %2$@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Не удалось распаковать %@. %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "解压 %@ 失败。%@"
+          }
+        }
+      }
+    },
+    "Unpacking Bridgeplay ARM64" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Estrazione di Bridgeplay ARM64"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Распаковка Bridgeplay ARM64"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在解压 Bridgeplay ARM64"
           }
         }
       }

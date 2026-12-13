@@ -27,7 +27,7 @@ struct Arm64Release: Sendable {
 
 enum FreeEngineArm64 {
 
-    static let step = "Set up Bridgeplay ARM64 engine"
+    static let step = String(localized: "Set up Bridgeplay ARM64 engine")
     // Steam drops a tool whose name contains "arm64" as one for another target platform.
     static let toolName = "bridgeplay-proton-silicon"
     static let loaderBundle = "lib/wine/aarch64-unix/wine.app"
@@ -113,19 +113,19 @@ enum FreeEngineArm64 {
     // Developer ID AF38EA29BA, intact, still carrying the restricted entitlement.
     static func verifyLoader(root: URL) throws {
         let app = root.appending(path: loaderBundle).path(percentEncoded: false)
-        func refuse(_ why: String) -> StepFailure {
-            StepFailure(step: step, detail: "The engine's Wine loader \(why). Download the engine again.")
-        }
         guard try Shell.run("/usr/bin/codesign", ["--verify", "--strict", app]).succeeded else {
-            throw refuse("has a broken signature")
+            throw StepFailure(step: step, detail: String(localized:
+                "The engine's Wine loader has a broken signature. Download the engine again."))
         }
         let described = try Shell.run("/usr/bin/codesign", ["-dv", app])
         guard (described.stderr + described.stdout).contains("TeamIdentifier=\(teamIdentifier)") else {
-            throw refuse("is not signed by Bridgeplay")
+            throw StepFailure(step: step, detail: String(localized:
+                "The engine's Wine loader is not signed by Bridgeplay. Download the engine again."))
         }
         let entitlements = try Shell.run("/usr/bin/codesign", ["-d", "--entitlements", ":-", app])
         guard entitlements.succeeded, grantsCrossArchitecture(Data(entitlements.stdout.utf8)) else {
-            throw refuse("lacks the cross-architecture entitlement")
+            throw StepFailure(step: step, detail: String(localized:
+                "The engine's Wine loader lacks the cross-architecture entitlement. Download the engine again."))
         }
     }
 
@@ -142,7 +142,7 @@ enum FreeEngineArm64 {
         var label: String {
             switch self {
             case .downloading(let progress): progress.label
-            case .unpacking: "Unpacking Bridgeplay ARM64"
+            case .unpacking: String(localized: "Unpacking Bridgeplay ARM64")
             }
         }
     }
@@ -161,7 +161,8 @@ enum FreeEngineArm64 {
             archive = local
         } else {
             guard !release.bases.isEmpty else {
-                throw StepFailure(step: step, detail: "\(release.archive) is not hosted yet. Set \(archiveVariable) to a local copy.")
+                throw StepFailure(step: step, detail: String(localized:
+                    "\(release.archive) is not hosted yet. Set \(archiveVariable) to a local copy."))
             }
             archive = try await PinnedDownload.obtain(
                 file: release.archive, sha256: release.sha256, bases: release.bases,
@@ -180,11 +181,13 @@ enum FreeEngineArm64 {
         do {
             try FileManager.default.copyItem(at: archive, to: copy)
         } catch {
-            throw StepFailure(step: step, detail: "Copying \(archive.path(percentEncoded: false)) failed. \(error.localizedDescription)")
+            throw StepFailure(step: step, detail: String(localized:
+                "Copying \(archive.path(percentEncoded: false)) failed. \(error.localizedDescription)"))
         }
         guard try copy.resourceValues(forKeys: [.fileResourceTypeKey]).fileResourceType == .regular,
               Digest.sha256IfPresent(copy) == release.sha256 else {
-            throw StepFailure(step: step, detail: "\(archive.path(percentEncoded: false)) is not the pinned \(release.archive).")
+            throw StepFailure(step: step, detail: String(localized:
+                "\(archive.path(percentEncoded: false)) is not the pinned \(release.archive)."))
         }
         return copy
     }
@@ -208,18 +211,20 @@ enum FreeEngineArm64 {
         ])
         try? fm.removeItem(at: copy)
         guard result.status == 0 else {
-            throw StepFailure(step: step, detail: "Unpacking \(archive.lastPathComponent) failed. "
-                + result.stderr.trimmingCharacters(in: .whitespacesAndNewlines))
+            let reason = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines)
+            throw StepFailure(step: step, detail: String(localized: "Unpacking \(archive.lastPathComponent) failed. \(reason)"))
         }
 
         let shaped = staging.appending(path: release.bundleName, directoryHint: .isDirectory)
         let root = SupportPaths.crossOverRoot(inBundle: shaped)
         guard fm.fileExists(atPath: root.appending(path: "lib/wine").path(percentEncoded: false)) else {
-            throw StepFailure(step: step, detail: "\(release.archive) has no \(release.bundleName) laid out like CrossOver.")
+            throw StepFailure(step: step, detail: String(localized:
+                "\(release.archive) has no \(release.bundleName) laid out like CrossOver."))
         }
         let problems = layoutProblems(root: root, release: release)
         guard problems.isEmpty else {
-            throw StepFailure(step: step, detail: "\(release.archive) does not match its pins: \(problems.joined(separator: ", ")).")
+            throw StepFailure(step: step, detail: String(localized:
+                "\(release.archive) does not match its pins: \(problems.joined(separator: ", "))."))
         }
         try verifyLoader(root)
 
@@ -239,7 +244,8 @@ enum FreeEngineArm64 {
 
         let install = CrossOverSource.inspect(bundle: shaped)
         guard case .supported(let build) = install.support, build.id == release.build else {
-            throw StepFailure(step: step, detail: "The unpacked Wine loader is not the \(release.build) build Bridgeplay was made for.")
+            throw StepFailure(step: step, detail: String(localized:
+                "The unpacked Wine loader is not the \(release.build) build Bridgeplay was made for."))
         }
 
         try fm.createDirectory(at: engines, withIntermediateDirectories: true)
