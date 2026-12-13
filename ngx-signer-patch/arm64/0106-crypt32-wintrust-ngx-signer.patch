@@ -87,7 +87,7 @@ index 8a4a161..f7833b6 100644
   DWORD dwFormatType, DWORD dwFormatStrType, void *pFormatStruct,
   LPCSTR lpszStructType, const BYTE *pbEncoded, DWORD cbEncoded, void *pbFormat,
 diff --git a/dlls/wintrust/wintrust_main.c b/dlls/wintrust/wintrust_main.c
-index a9b1587..5cc951b 100644
+index a9b1587..1bde061 100644
 --- a/dlls/wintrust/wintrust_main.c
 +++ b/dlls/wintrust/wintrust_main.c
 @@ -655,6 +655,104 @@ static void dump_wintrust_data(WINTRUST_DATA *data)
@@ -138,33 +138,33 @@ index a9b1587..5cc951b 100644
 +    WINTRUST_DATA data;
 +    WINTRUST_FILE_INFO file;
 +    WCHAR path[MAX_PATH];
++    struct ngx_trust_copy *next;
 +};
 +
 +static SRWLOCK ngx_copies_lock = SRWLOCK_INIT;
-+static struct ngx_trust_copy *ngx_copies[16];
++static struct ngx_trust_copy *ngx_copies;
 +
-+static BOOL ngx_copy_track( struct ngx_trust_copy *copy )
++static void ngx_copy_track( struct ngx_trust_copy *copy )
 +{
-+    BOOL tracked = FALSE;
-+    DWORD i;
-+
 +    AcquireSRWLockExclusive( &ngx_copies_lock );
-+    for (i = 0; i < ARRAY_SIZE(ngx_copies) && !tracked; i++)
-+        if (!ngx_copies[i]) ngx_copies[i] = copy, tracked = TRUE;
++    copy->next = ngx_copies;
++    ngx_copies = copy;
 +    ReleaseSRWLockExclusive( &ngx_copies_lock );
-+    return tracked;
 +}
 +
-+/* Removes and returns the tracked copy whose WINTRUST_DATA is data, or NULL. */
-+static struct ngx_trust_copy *ngx_copy_untrack( const WINTRUST_DATA *data )
++static struct ngx_trust_copy *ngx_copy_untrack( HANDLE state )
 +{
-+    struct ngx_trust_copy *found = NULL;
-+    DWORD i;
++    struct ngx_trust_copy **link, *found = NULL;
 +
-+    if (!data) return NULL;
++    if (!state) return NULL;
 +    AcquireSRWLockExclusive( &ngx_copies_lock );
-+    for (i = 0; i < ARRAY_SIZE(ngx_copies) && !found; i++)
-+        if (ngx_copies[i] && &ngx_copies[i]->data == data) found = ngx_copies[i], ngx_copies[i] = NULL;
++    for (link = &ngx_copies; *link; link = &(*link)->next)
++    {
++        if ((*link)->data.hWVTStateData != state) continue;
++        found = *link;
++        *link = found->next;
++        break;
++    }
 +    ReleaseSRWLockExclusive( &ngx_copies_lock );
 +    return found;
 +}
@@ -195,46 +195,40 @@ index a9b1587..5cc951b 100644
  LONG WINAPI WinVerifyTrust( HWND hwnd, GUID *ActionID, LPVOID ActionData )
  {
      static const GUID unknown = { 0xC689AAB8, 0x8E78, 0x11D0, { 0x8C,0x47,
-@@ -667,9 +765,23 @@ LONG WINAPI WinVerifyTrust( HWND hwnd, GUID *ActionID, LPVOID ActionData )
+@@ -667,9 +765,19 @@ LONG WINAPI WinVerifyTrust( HWND hwnd, GUID *ActionID, LPVOID ActionData )
      LONG err = ERROR_SUCCESS;
      WINTRUST_DATA *actionData = ActionData;
  
 +    WINTRUST_DATA *callerData = ActionData;
 +    struct ngx_trust_copy *ngx_copy, *ngx_closed = NULL;
-+    CRYPT_PROVIDER_DATA *ngx_state;
 +
      TRACE("(%p, %s, %p)\n", hwnd, debugstr_guid(ActionID), ActionData);
      dump_wintrust_data(ActionData);
  
++    /* CLOSE can arrive after the signer setting or file has changed. */
++    if (callerData && WVT_ISINSTRUCT(WINTRUST_DATA, callerData->cbStruct, hWVTStateData) &&
++        callerData->dwStateAction == WTD_STATEACTION_CLOSE)
++        ngx_closed = ngx_copy_untrack( callerData->hWVTStateData );
 +    if ((ngx_copy = ngx_trust_copy( callerData )))
-+    {
 +        ActionData = actionData = &ngx_copy->data;
-+        /* A CLOSE frees the copy its VERIFY left in the provider state. */
-+        if (WVT_ISINSTRUCT(WINTRUST_DATA, actionData->cbStruct, dwStateAction) &&
-+            actionData->dwStateAction == WTD_STATEACTION_CLOSE &&
-+            (ngx_state = actionData->hWVTStateData))
-+            ngx_closed = ngx_copy_untrack( ngx_state->pWintrustData );
-+    }
 +
      /* Support for known old-style callers: */
      if (IsEqualGUID(ActionID, &published_software))
          err = WINTRUST_PublishedSoftware(hwnd, ActionID, ActionData);
-@@ -709,6 +821,20 @@ LONG WINAPI WinVerifyTrust( HWND hwnd, GUID *ActionID, LPVOID ActionData )
+@@ -709,6 +817,18 @@ LONG WINAPI WinVerifyTrust( HWND hwnd, GUID *ActionID, LPVOID ActionData )
          }
      }
  
 +    if (ngx_copy)
 +    {
-+        if (callerData->hWVTStateData != ngx_copy->data.hWVTStateData)
-+            callerData->hWVTStateData = ngx_copy->data.hWVTStateData;
-+        /* The provider state of a VERIFY points at the copy until its CLOSE. */
-+        if (!ngx_copy->data.hWVTStateData || !ngx_copy_track( ngx_copy ))
-+        {
-+            if (ngx_copy->data.hWVTStateData)
-+                FIXME( "Bridgeplay: too many open NGX signer checks, the copy is leaked\n" );
-+            else
-+                free( ngx_copy );
-+        }
++        HANDLE state = ngx_copy->data.hWVTStateData;
++
++        if (state && state != callerData->hWVTStateData)
++            ngx_copy_track( ngx_copy );
++        else
++            free( ngx_copy );
++        if (callerData->hWVTStateData != state)
++            callerData->hWVTStateData = state;
 +    }
 +    free( ngx_closed );
      if (err) SetLastError(err);

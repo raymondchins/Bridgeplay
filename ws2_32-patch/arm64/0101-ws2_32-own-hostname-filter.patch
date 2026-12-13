@@ -14,10 +14,10 @@ ARM64 engine, where the resolver gives no answer for the own name at all.
 Against: athei/wine af7a71d (Wine 12.0-rc1), after ntdll-patch/arm64/steamclient.patch. Licence: LGPL-2.1-or-later (Wine's).
 
 diff --git a/dlls/ws2_32/protocol.c b/dlls/ws2_32/protocol.c
-index 78dc0c7..5002991 100644
+index 78dc0c7..aa62bd0 100644
 --- a/dlls/ws2_32/protocol.c
 +++ b/dlls/ws2_32/protocol.c
-@@ -81,6 +81,103 @@ static char *get_canonname( const char *name )
+@@ -81,6 +81,113 @@ static char *get_canonname( const char *name )
      return ret;
  }
  
@@ -41,15 +41,25 @@ index 78dc0c7..5002991 100644
 +    return name_len == host_len || strchr( host, '.' ) == host + name_len;
 +}
 +
-+static BOOL is_own_hostname( const char *node, const char *fqdn )
++static BOOL is_numeric_node( const char *node )
++{
++    const char *end;
++    struct in_addr addr;
++
++    return strchr( node, ':' ) || (!RtlIpv4StringToAddressA( node, FALSE, &end, &addr ) && !*end);
++}
++
++static BOOL is_own_hostname( const char *node, char **fqdn )
 +{
 +    char hostname[256];
 +    struct gethostname_params params = { hostname, sizeof(hostname) };
 +
-+    if (!node || !node[0]) return FALSE;
-+    if (fqdn && hostname_matches( node, fqdn )) return TRUE;
-+    if (WS_CALL( gethostname, &params )) return FALSE;
-+    return hostname_matches( node, hostname );
++    if (!node || !node[0] || is_numeric_node( node )) return FALSE;
++    if (*fqdn && hostname_matches( node, *fqdn )) return TRUE;
++    if (!WS_CALL( gethostname, &params ) && hostname_matches( node, hostname )) return TRUE;
++    if (*fqdn) return FALSE;
++    *fqdn = get_fqdn();
++    return *fqdn && hostname_matches( node, *fqdn );
 +}
 +
 +static BOOL is_loopback_addr( const struct sockaddr *addr )
@@ -121,12 +131,21 @@ index 78dc0c7..5002991 100644
  static int dns_only_query( const char *node, const struct addrinfo *hints, struct addrinfo **result )
  {
      DNS_STATUS status;
-@@ -257,10 +354,13 @@ int WINAPI getaddrinfo( const char *node, const char *service,
+@@ -241,7 +348,7 @@ int WINAPI getaddrinfo( const char *node, const char *service,
+             free( nodev6 );
+             return WSA_NOT_ENOUGH_MEMORY;
+         }
+-        if (!strcmp( fqdn, node ) || (!strncmp( fqdn, node, strlen( node ) ) && fqdn[strlen( node )] == '.'))
++        if (!is_numeric_node( node ) && hostname_matches( node, fqdn ))
+         {
+             /* If it didn't work it means the host name IP is not in /etc/hosts, try again
+              * by sending a NULL host and avoid sending a NULL servname too because that
+@@ -257,10 +364,13 @@ int WINAPI getaddrinfo( const char *node, const char *service,
          }
      }
  
 +done:
-+    if (!ret && *info && is_own_hostname( node, fqdn ))
++    if (!ret && *info && is_own_hostname( node, &fqdn ))
 +        filter_own_host_addrinfo( *info );
 +
      free( fqdn );

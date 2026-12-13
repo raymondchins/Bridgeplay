@@ -18,10 +18,10 @@ Mirrors: no WineCX recipe; WineCX's resolver answers, so 0101 alone is enough th
 Against: athei/wine af7a71d (Wine 12.0-rc1), after ntdll-patch/arm64/steamclient.patch, 0101. Licence: LGPL-2.1-or-later (Wine's).
 
 diff --git a/dlls/ws2_32/unixlib.c b/dlls/ws2_32/unixlib.c
-index d16107b..d12bd82 100644
+index d16107b..23954d6 100644
 --- a/dlls/ws2_32/unixlib.c
 +++ b/dlls/ws2_32/unixlib.c
-@@ -693,6 +693,101 @@ static BOOL addrinfo_in_list( const struct WS_addrinfo *list, const struct WS_ad
+@@ -693,6 +693,106 @@ static BOOL addrinfo_in_list( const struct WS_addrinfo *list, const struct WS_ad
      return FALSE;
  }
  
@@ -58,14 +58,16 @@ index d16107b..d12bd82 100644
 +static BOOL is_own_host_name( const char *node )
 +{
 +    char host[256];
++    struct in_addr addr;
 +    size_t node_len, host_len;
 +
-+    if (!node || !node[0] || gethostname( host, sizeof(host) )) return FALSE;
++    if (!node || !node[0] || strchr( node, ':' ) || inet_aton( node, &addr )) return FALSE;
++    if (gethostname( host, sizeof(host) )) return FALSE;
 +    host[sizeof(host) - 1] = 0;
 +    node_len = own_name_len( node );
 +    host_len = own_name_len( host );
 +    if (!node_len || node_len > host_len || strncasecmp( node, host, node_len )) return FALSE;
-+    return node_len == host_len || host[node_len] == '.';
++    return node_len == host_len || strchr( host, '.' ) == host + node_len;
 +}
 +
 +static void free_own_host_addrinfo( struct own_host_info *own )
@@ -101,7 +103,10 @@ index d16107b..d12bd82 100644
 +        if (!ifa->ifa_addr || !(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_POINTOPOINT)) continue;
 +        if (!pass && (ifa->ifa_flags & IFF_LOOPBACK)) continue;
 +        if (ifa->ifa_addr->sa_family != AF_INET && ifa->ifa_addr->sa_family != AF_INET6) continue;
-+        if (numeric.ai_family && ifa->ifa_addr->sa_family != numeric.ai_family) continue;
++        if (numeric.ai_family && ifa->ifa_addr->sa_family != numeric.ai_family &&
++            !(numeric.ai_family == AF_INET6 && ifa->ifa_addr->sa_family == AF_INET &&
++              (numeric.ai_flags & (AI_ALL | AI_V4MAPPED)) == (AI_ALL | AI_V4MAPPED)))
++            continue;
 +        if (getnameinfo( ifa->ifa_addr, ifa->ifa_addr->sa_len, addr, sizeof(addr), NULL, 0, NI_NUMERICHOST ))
 +            continue;
 +        if (getaddrinfo( addr, service, &numeric, &list )) continue;
@@ -123,7 +128,7 @@ index d16107b..d12bd82 100644
  static NTSTATUS unix_getaddrinfo( void *args )
  {
  #ifdef HAVE_GETADDRINFO
-@@ -700,10 +795,16 @@ static NTSTATUS unix_getaddrinfo( void *args )
+@@ -700,10 +800,16 @@ static NTSTATUS unix_getaddrinfo( void *args )
      const char *service = params->service;
      const struct WS_addrinfo *hints = params->hints;
      struct addrinfo unix_hints = {0};
@@ -141,7 +146,7 @@ index d16107b..d12bd82 100644
  
      /* servname tweak required by OSX and BSD kernels */
      if (service && !service[0]) service = "0";
-@@ -750,9 +851,16 @@ static NTSTATUS unix_getaddrinfo( void *args )
+@@ -750,9 +856,16 @@ static NTSTATUS unix_getaddrinfo( void *args )
          }
      }
  
@@ -161,7 +166,7 @@ index d16107b..d12bd82 100644
  
      for (src = unix_info; src != NULL; src = src->ai_next)
      {
-@@ -765,7 +873,7 @@ static NTSTATUS unix_getaddrinfo( void *args )
+@@ -765,7 +878,7 @@ static NTSTATUS unix_getaddrinfo( void *args )
      if (*params->size < needed_size)
      {
          *params->size = needed_size;
@@ -170,7 +175,7 @@ index d16107b..d12bd82 100644
          return ERROR_INSUFFICIENT_BUFFER;
      }
  
-@@ -813,8 +921,9 @@ static NTSTATUS unix_getaddrinfo( void *args )
+@@ -813,8 +926,9 @@ static NTSTATUS unix_getaddrinfo( void *args )
          }
      }
  
