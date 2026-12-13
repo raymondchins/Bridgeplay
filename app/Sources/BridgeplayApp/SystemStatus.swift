@@ -113,7 +113,7 @@ enum FreeEngineStatus {
             return FreeEngineWinecx.hasBackends(root: install.crossOverRoot, release: release)
         }
         if let release = FreeEngineArm64.release(build: id) {
-            return FreeEngineArm64.layoutProblems(root: install.crossOverRoot, release: release).isEmpty
+            return FreeEngineArm64.isCurrent(root: install.crossOverRoot, release: release)
         }
         return false
     }
@@ -763,9 +763,7 @@ final class SystemStatus {
     nonisolated private static func prepareArm64(progress: @escaping @Sendable (String) -> Void) async throws -> CrossOverInstall {
         try await Task.detached(priority: .userInitiated) {
             if FreeEngineArm64.isInstalled() {
-                let install = CrossOverSource.inspect(bundle: FreeEngineArm64.bundle())
-                try FreeEngineArm64.verifyLoader(root: install.crossOverRoot)
-                return install
+                return CrossOverSource.inspect(bundle: FreeEngineArm64.bundle())
             }
             return try await FreeEngineArm64.install { progress($0.label) }
         }.value

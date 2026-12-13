@@ -101,6 +101,13 @@ struct FreeEngineArm64Tests {
         // Untouched by unpacking, so the restricted entitlement survives.
         try FreeEngineArm64.verifyLoader(root: install.crossOverRoot)
         #expect(RunnerPatcher.unixArches(in: install.crossOverRoot) == ["aarch64-unix"])
+        let info = install.crossOverRoot.appending(path: FreeEngineArm64.loaderBundle + "/Contents/Info.plist")
+        var data = try Data(contentsOf: info)
+        data.append(0x0a)
+        try data.write(to: info, options: .atomic)
+        #expect(FreeEngineArm64.layoutProblems(root: install.crossOverRoot).isEmpty)
+        #expect(!FreeEngineArm64.isInstalled(release, engines: engines))
+        #expect(!FreeEngineStatus.isCurrent(install))
     }
 
     @Test("An outdated engine is updated only once the archive is hosted")
