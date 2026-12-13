@@ -1,0 +1,103 @@
+kernel32, kernelbase: hide ntdll's wine_* exports from GetProcAddress on request.
+
+What: with NOTPROTON_HIDE_WINE_EXPORTS set (gamefix key HIDE_WINE_EXPORTS=1), GetProcAddress
+by name of an ntdll export starting with wine_ fails with ERROR_PROC_NOT_FOUND. __wine_*
+stays visible, and so do other modules, ordinals, LdrGetProcedureAddress and static imports.
+On the ARM64 engine kernel32 and kernelbase are ARM64X, so x64 (ARM64EC) and native callers
+get the same answer; the i386 copies cover 32-bit games. FEX looks up wine_get_version and
+wine_server_handle_to_fd with its own LdrGetProcedureAddress wrapper, so it is unaffected.
+Why: some games turn features off once wine_get_version answers.
+Games: The Witcher 3 5.0 (never calls slInit, so Streamline offers no DLSS).
+Mirrors: hide-wine-exports-patch/winecx-hide-wine-exports.patch (WineCX 11.17 and 11.23),
+with the NotProton names in comments and function names changed to Bridgeplay's; the
+variable keeps its legacy NOTPROTON_ name.
+Against: athei/wine af7a71d (Wine 12.0-rc1), after ntdll-patch/arm64/steamclient.patch. Licence: LGPL-2.1-or-later (Wine's).
+
+diff --git a/dlls/kernel32/module.c b/dlls/kernel32/module.c
+index ac88010..772ce18 100644
+--- a/dlls/kernel32/module.c
++++ b/dlls/kernel32/module.c
+@@ -261,6 +261,27 @@ BOOL WINAPI GetBinaryTypeA( LPCSTR lpApplicationName, LPDWORD lpBinaryType )
+     return GetBinaryTypeW(NtCurrentTeb()->StaticUnicodeString.Buffer, lpBinaryType);
+ }
+ 
++/* Bridgeplay: some games turn features off once ntdll answers wine_get_version (The Witcher 3
++ * 5.0 then never starts NVIDIA Streamline, so it offers no DLSS). With
++ * NOTPROTON_HIDE_WINE_EXPORTS set, a lookup of ntdll's wine_* exports by name fails as on
++ * Windows. __wine_* stays: winecrt0's __wine_init_unix_call in every builtin looks those up.
++ * Other modules are untouched: gdi32 and user32 look up wine_ names in display drivers and
++ * imm32. kernel32 and kernelbase each carry this copy. */
++static BOOL hidden_wine_export( HMODULE module, const char *name )
++{
++    static int hide = -1;
++    static HMODULE ntdll;
++
++    if (hide == -1)
++    {
++        ntdll = GetModuleHandleW( L"ntdll.dll" );
++        hide = GetEnvironmentVariableW( L"NOTPROTON_HIDE_WINE_EXPORTS", NULL, 0 ) != 0;
++    }
++    if (!hide || module != ntdll || strncmp( name, "wine_", 5 )) return FALSE;
++    TRACE( "Bridgeplay: hiding ntdll.%s\n", debugstr_a(name) );
++    return TRUE;
++}
++
+ /***********************************************************************
+  *           GetProcAddress   		(KERNEL32.@)
+  *
+@@ -284,6 +305,11 @@ FARPROC get_proc_address( HMODULE hModule, LPCSTR function )
+     {
+         ANSI_STRING     str;
+ 
++        if (hidden_wine_export( hModule, function ))
++        {
++            SetLastError( ERROR_PROC_NOT_FOUND );
++            return NULL;
++        }
+         RtlInitAnsiString( &str, function );
+         if (!set_ntstatus( LdrGetProcedureAddress( hModule, &str, 0, (void**)&fp ))) return NULL;
+     }
+diff --git a/dlls/kernelbase/loader.c b/dlls/kernelbase/loader.c
+index 6c6f1f3..12fb00f 100644
+--- a/dlls/kernelbase/loader.c
++++ b/dlls/kernelbase/loader.c
+@@ -60,6 +60,27 @@ static CRITICAL_SECTION exclusive_datafile_list_section = { &critsect_debug, -1,
+  ***********************************************************************/
+ 
+ 
++/* Bridgeplay: some games turn features off once ntdll answers wine_get_version (The Witcher 3
++ * 5.0 then never starts NVIDIA Streamline, so it offers no DLSS). With
++ * NOTPROTON_HIDE_WINE_EXPORTS set, a lookup of ntdll's wine_* exports by name fails as on
++ * Windows. __wine_* stays: winecrt0's __wine_init_unix_call in every builtin looks those up.
++ * Other modules are untouched: gdi32 and user32 look up wine_ names in display drivers and
++ * imm32. kernel32 and kernelbase each carry this copy. */
++static BOOL hidden_wine_export( HMODULE module, const char *name )
++{
++    static int hide = -1;
++    static HMODULE ntdll;
++
++    if (hide == -1)
++    {
++        ntdll = GetModuleHandleW( L"ntdll.dll" );
++        hide = GetEnvironmentVariableW( L"NOTPROTON_HIDE_WINE_EXPORTS", NULL, 0 ) != 0;
++    }
++    if (!hide || module != ntdll || strncmp( name, "wine_", 5 )) return FALSE;
++    TRACE( "Bridgeplay: hiding ntdll.%s\n", debugstr_a(name) );
++    return TRUE;
++}
++
+ /******************************************************************
+  *      get_proc_address
+  */
+@@ -72,6 +93,11 @@ FARPROC WINAPI get_proc_address( HMODULE module, LPCSTR function )
+ 
+     if ((ULONG_PTR)function >> 16)
+     {
++        if (hidden_wine_export( module, function ))
++        {
++            SetLastError( ERROR_PROC_NOT_FOUND );
++            return NULL;
++        }
+         RtlInitAnsiString( &str, function );
+         if (!set_ntstatus( LdrGetProcedureAddress( module, &str, 0, (void**)&proc ))) return NULL;
+     }

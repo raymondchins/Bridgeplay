@@ -229,6 +229,19 @@ dxmt-<commit>-source.tar.gz beside the binaries (above; docs/DXMT.md). The DXMT
 commit currently pinned, e94c312, predates that and has no self-hosted source archive
 yet; its source is the upstream URL above until the next rebuild adds one.
 
+ARM64 Wine patches
+-------------------
+
+  Wine (https://github.com/athei/wine at
+      af7a71d3524c7187ea1896216c6a1602ef9c52bd, a fork of WineHQ Wine 12.0-rc1),
+      LGPL-2.1-or-later, with ntdll-patch/arm64/steamclient.patch (Bridgeplay's
+      steamclient redirect in dlls/ntdll/loader.c) and the patches in the other
+      *-patch/arm64/ folders (Bridgeplay's Wine fixes rebased for this Wine; the
+      list is in share/licenses/SOURCES.txt), each LGPL-2.1-or-later like the files
+      it changes. winecoreaudio-patch/arm64/0108 is winecx-gptk-patches/0005 by Adam
+      Franke (frankea), from dappermint/winecx-gptk a3346710, copied unchanged below
+      a header.
+
 Compatibility data
 ------------------
 
