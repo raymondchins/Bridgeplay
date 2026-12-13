@@ -163,11 +163,28 @@ pkg-config = '$TOOLS/pkg-config'
 EOF
 
 stamp_of() {
-  # GLib builds proxy-libintl in-tree, so it shares GLib's stamp.
-  if [ "$1" = glib ]; then set -- "$@" "$(pin proxy-libintl 4)"; fi
+  # Components build in dependency order. Each completed stamp includes its own inputs.
+  local deps="" dep stamp
+  case $1 in
+    libvorbis) deps=libogg ;;
+    glib) deps="libffi pcre2"; set -- "$@" "$(pin proxy-libintl 4)" ;;
+    gstreamer) deps=glib ;;
+    gst-plugins-base) deps="gstreamer orc libvorbis" ;;
+    gst-plugins-*) deps=gst-plugins-base ;;
+    gst-libav) deps="gst-plugins-base ffmpeg" ;;
+  esac
+  case $1 in glib|orc|gstreamer|gst-*) set -- "$@" "$(pin meson 4)" ;; esac
+  for dep in $deps; do
+    read -r stamp < "$BUILD/.$dep.done" || return 1
+    set -- "$@" "$dep=$stamp"
+  done
   printf '%s\n' "$(pin "$1" 4)" "$MACOSX_DEPLOYMENT_TARGET" "${@:2}" | shasum -a 256 | cut -d' ' -f1
 }
-built() { [ "$(cat "$BUILD/.$1.done" 2>/dev/null)" = "$(stamp_of "$@")" ]; }
+built() {
+  local saved expected
+  [ -s "$BUILD/.$1.done" ] && read -r saved < "$BUILD/.$1.done" || return 1
+  expected=$(stamp_of "$@") && [ "$saved" = "$expected" ]
+}
 mark() { stamp_of "$@" > "$BUILD/.$1.done"; }
 
 # meson_build <name> <options...>: configure, build and stage one meson project.
@@ -281,7 +298,6 @@ if ! built ffmpeg "${ffmpeg_config[@]}"; then
     || { tail -30 "$BUILD/ffmpeg.install.log"; die "ffmpeg: install failed"; }
   rpath_ids
   mark ffmpeg "${ffmpeg_config[@]}"
-  rm -f "$BUILD/.gst-libav.done"  # its plugin is built against these libraries
 fi
 
 common_gst=(-Dnls=disabled -Ddoc=disabled -Dtests=disabled
