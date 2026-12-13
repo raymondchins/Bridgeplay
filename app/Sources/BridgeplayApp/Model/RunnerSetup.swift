@@ -88,7 +88,36 @@ enum RunnerSetup {
                 source: try runScript(), destination: run, name: "\(tool.name)/run", executable: true))
         }
 
+        let id = build.id
+        if runners == SupportPaths.runners, id == FreeEngineWinecx.v1117.build || id == FreeEngineWinecx.v1123.build {
+            DispatchQueue.global(qos: .utility).async {
+                warmMediaCache(root: root, build: id)
+            }
+        }
         report(.finished)
         return outcome
+    }
+
+    private static func warmMediaCache(root: URL, build: String) {
+        guard let helper = Bundle.main.url(forAuxiliaryExecutable: "gst-warm") else { return }
+        let lib = root.appending(path: "lib")
+        let gst = lib.appending(path: "libgstreamer-1.0.0.dylib")
+        let plugins = lib.appending(path: "gstreamer-1.0")
+        let base = root.resolvingSymlinksInPath().path + "/"
+        guard [gst, plugins].allSatisfy({ $0.resolvingSymlinksInPath().path.hasPrefix(base) }) else { return }
+        let registry = SupportPaths.caches.appending(path: "\(build)-gst.bin")
+        let environment = [
+            "HOME": SupportPaths.home.path,
+            "GST_REGISTRY_1_0": registry.path
+        ]
+        do {
+            try FileManager.default.createDirectory(at: SupportPaths.caches, withIntermediateDirectories: true)
+            let result = try Shell.run(helper.path, [gst.path], environment: environment, timeout: .seconds(150))
+            if !result.succeeded || !FileManager.default.fileExists(atPath: registry.path) {
+                AppLog.note("WineCX media cache unavailable. GStreamer will scan on first use.")
+            }
+        } catch {
+            AppLog.note("Could not warm WineCX media cache: \(error.localizedDescription)")
+        }
     }
 }

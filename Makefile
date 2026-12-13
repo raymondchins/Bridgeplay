@@ -995,6 +995,10 @@ app: stamp-check app-payload $(ICON_CAR)
 	swift build --package-path app -c release
 	rm -rf "$(APP_BUNDLE)"
 	@mkdir -p "$(APP_BUNDLE)/Contents/MacOS" "$(APP_BUNDLE)/Contents/Resources"
+	$(CC) -arch x86_64 -mmacosx-version-min=$(MIN_VER) -O2 -Wall -Wextra helpers/gst-warm.c \
+		-o "$(APP_BUNDLE)/Contents/MacOS/gst-warm"
+	codesign -f -s "$(APP_SIGN_ID)" $(APP_SIGN_FLAGS) -i com.bridgeplay.gst-warm \
+		--entitlements helpers/gst-warm.entitlements "$(APP_BUNDLE)/Contents/MacOS/gst-warm"
 	@if [ -z "$(APP_VERSION)" ] || [ -z "$(APP_BUILD)" ] || [ -z "$(APP_UPSTREAM)" ]; then \
 		echo "dylib/version.h needs BRIDGEPLAY_VERSION, BRIDGEPLAY_BUILD and NOTPROTON_VERSION" >&2; exit 1; fi
 	cp app/Info.plist "$(APP_BUNDLE)/Contents/Info.plist"
