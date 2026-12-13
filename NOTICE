@@ -244,6 +244,81 @@ dxmt-<commit>-source.tar.gz beside the binaries (above; docs/DXMT.md). The DXMT
 commit currently pinned, e94c312, predates that and has no self-hosted source archive
 yet; its source is the upstream URL above until the next rebuild adds one.
 
+Bridgeplay ARM64 engine (bridgeplay-arm64-engine-<version>.tar.xz)
+-------------------------------------------------------------------
+
+The opt-in arm64 engine (docs/ARM64-ENGINE.md) is built separately by
+scripts/build-arm64-engine.sh. It carries the license texts of everything below in
+its share/licenses/, and share/licenses/SOURCES.txt names the exact sources.
+
+  Wine (https://github.com/athei/wine at
+      af7a71d3524c7187ea1896216c6a1602ef9c52bd, a fork of WineHQ Wine 12.0-rc1),
+      LGPL-2.1-or-later, with ntdll-patch/arm64/steamclient.patch (Bridgeplay's
+      steamclient redirect in dlls/ntdll/loader.c) and the patches in the other
+      *-patch/arm64/ folders (Bridgeplay's Wine fixes rebased for this Wine; the
+      list is in share/licenses/SOURCES.txt), each LGPL-2.1-or-later like the files
+      it changes. winecoreaudio-patch/arm64/0108 is winecx-gptk-patches/0005 by Adam
+      Franke (frankea), from dappermint/winecx-gptk a3346710, copied unchanged below
+      a header.
+  FEX (https://github.com/athei/FEX at 7cfbcc683c86a9f239e076437afb44e89a1e3903,
+      a fork of https://github.com/FEX-Emu/FEX), MIT license, Copyright (c) 2019
+      Ryan Houdek and the FEX contributors. It compiles in cephes, fmt, range-v3, rpmalloc, SoftFloat 3e,
+      tiny-json, unordered_dense and xxhash, each under its own permissive
+      license, shipped beside FEX's.
+  DXMT v0.81 (dxmt-v0.81.tar.gz from https://github.com/3Shain/dxmt/releases,
+      commit ca4f7fb1865e8b5bf4e09026ed1763898b2e6709), unmodified,
+      LGPL-2.1-or-later, Copyright (c) 2023-2026 Feifan He for CodeWeavers.
+  Mach9 (https://github.com/athei/mach9 at
+      fc3481a1bebc3f68809d9accfad5c4f3da9bc5af), zlib license: the build script
+      follows its Wine and FEX recipes (configure flags, CMake options, the list
+      of FEX license files).
+  FreeType 2.15.0 (FreeType License), libpng 1.6.59 (PNG Reference Library
+      License) and Brotli 1.2.1 (MIT), Homebrew builds of the upstream release
+      tarballs, in lib/external for Wine's font rendering.
+  GnuTLS 3.8.14 (https://www.gnutls.org), LGPL-2.1-or-later, with the
+      libunistring (LGPL-3.0-or-later or GPL-2.0-or-later) it includes; libtasn1
+      4.21.0 (https://www.gnu.org/software/libtasn1/), LGPL-2.1-or-later; Nettle 4.0
+      (https://www.lysator.liu.se/~nisse/nettle/) and GMP 6.3.0
+      (https://gmplib.org), each LGPL-3.0-or-later or GPL-2.0-or-later. Built
+      unmodified from their release tarballs into lib/external, for Wine's schannel
+      (HTTPS from Windows programs).
+  Simple DirectMedia Layer 2.32.10 (https://github.com/libsdl-org/SDL/tree/release-2.32.10),
+      zlib license, Copyright (C) 1997-2025 Sam Lantinga, built arm64 with
+      winemac-patch/sdl2-iokit-gamepad-collection.patch,
+      winemac-patch/sdl2-iousb-xinput.patch and
+      winemac-patch/sdl2-iokit-unsigned-axes.patch (zlib, like SDL), in lib/ for
+      winebus's controller support.
+  wine-mono 11.3.0 (wine-mono-11.3.0-arm64.tar.xz from
+      https://dl.winehq.org/wine/wine-mono/11.3.0/), unmodified, in share/wine/mono:
+      Mono and the libraries Wine Mono adds, under the MIT, LGPL, GPL (with an
+      exception, ICSharpCode.SharpZipLib), MS-PL and zlib licenses its COPYING
+      lists; those texts ship in share/licenses/wine-mono/.
+  Wine Gecko 2.47.4 for x86 and x86-64 (https://dl.winehq.org/wine/wine-gecko/2.47.4/),
+      unmodified, in share/wine/gecko: MPL-2.0 and the other licenses its
+      toolkit/content/license.html lists (shipped in share/licenses/wine-gecko/).
+  The media stack for winegstreamer and winedmo, built unmodified from release
+      tarballs by scripts/build-arm64-media.sh into lib/external and
+      lib/external/gstreamer-1.0, licence texts in share/licenses/<part>/:
+      GStreamer 1.28.10 with gst-plugins-base, -good, -bad, -ugly and gst-libav
+      (https://gstreamer.freedesktop.org), LGPL-2.1-or-later; FFmpeg 7.1.6
+      (https://ffmpeg.org), LGPL-2.1-or-later, decoders only, no GPL or nonfree
+      parts; GLib 2.88.4 (https://gitlab.gnome.org/GNOME/glib), LGPL-2.1-or-later;
+      proxy-libintl 0.5 (https://github.com/frida/proxy-libintl), LGPL-2.0-or-later;
+      libffi 3.5.2 (https://github.com/libffi/libffi), MIT; PCRE2 10.46
+      (https://github.com/PCRE2Project/pcre2), BSD-3-Clause; ORC 0.4.44
+      (https://gstreamer.freedesktop.org/src/orc/), BSD-2-Clause; libogg 1.3.6 and
+      libvorbis 1.3.7 (https://xiph.org), BSD-3-Clause.
+  The llvm-mingw runtime libraries linked into the PE files (Apache-2.0 with
+      LLVM exception, and the mingw-w64 licenses; llvm-mingw's LICENSE.TXT).
+
+Source: bridgeplay-arm64-engine-<version>-source.tar.xz, to be published with the engine archive (its sha256 is in engine-manifest.json), holds the
+pristine source of Wine, FEX (with its submodules), DXMT (with its submodules),
+the release tarballs of GnuTLS, libtasn1, Nettle, GMP and SDL and of the media
+stack, the source packages of wine-mono and Wine Gecko, and the FreeType, libpng and Brotli release tarballs at
+the versions above, the patches, and the build script that applies them; its
+SOURCES.txt maps each part to the binaries. The written offer for source code
+above covers these parts the same way.
+
 Compatibility data
 ------------------
 

@@ -142,6 +142,12 @@ betacheck:
 	@if [ ! -f scripts/tests/betacheck.sh ]; then $(call SKIP,betacheck,scripts/tests/betacheck.sh); exit 0; fi; \
 	sh scripts/tests/betacheck.sh
 
+.PHONY: arm64-build-check
+arm64-build-check:
+	@bash scripts/tests/arm64-source.sh
+	@bash scripts/tests/arm64-media-stamp.sh
+	@bash scripts/tests/arm64-engine-output.sh
+
 cicheck:
 	@if [ ! -f scripts/tests/cicheck.sh ]; then $(call SKIP,cicheck,scripts/tests/cicheck.sh); exit 0; fi; \
 	sh scripts/tests/cicheck.sh
@@ -1152,7 +1158,7 @@ steamcanarycheck:
 # scripts/build-local.sh --checks runs this same target, so a local release build
 # and CI gate on one list. Each check runs even when an earlier one failed.
 # overlay-shim-tests is left out: it needs a Metal GPU and real frame timing.
-CI_CHECKS := mincheck l10ncheck \
+CI_CHECKS := mincheck l10ncheck arm64-build-check \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
 	activatecheck breakercheck clientgatecheck pauselistcheck inputmonitorcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck fallbackcheck \

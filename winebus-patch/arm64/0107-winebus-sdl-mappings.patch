@@ -1,0 +1,41 @@
+winebus.sys: fix the write past the mappings array in sdl_bus_load_mappings().
+
+What: each SDL mapping read from winebus's map key is stored at mappings[count] before count
+is increased, the array grows before it is full, and each string is terminated in place.
+Why: the old code wrote each mapping one slot too far and terminated mappings[len], so any
+value under the map key wrote past the array and crashed winebus with every pad on it.
+Games: every controller player once the engine's winebus has SDL (engine-deps builds SDL2
+arm64 and configures Wine --with-sdl).
+Mirrors: winebus-patch/winecx-sdl-mappings.patch (WineCX 11.17 and 11.23), unchanged.
+Against: athei/wine af7a71d (Wine 12.0-rc1), after ntdll-patch/arm64/steamclient.patch. Licence: LGPL-2.1-or-later (Wine's).
+
+diff --git a/dlls/winebus.sys/main.c b/dlls/winebus.sys/main.c
+index fd7b85a..e720e9c 100644
+--- a/dlls/winebus.sys/main.c
++++ b/dlls/winebus.sys/main.c
+@@ -1141,17 +1141,21 @@ static void sdl_bus_load_mappings(struct bus_options *options)
+         RtlUnicodeToMultiByteSize(&len, (WCHAR *)((char *)info + info->DataOffset), info_size - info->DataOffset);
+         if (!len) continue;
+ 
+-        if (!(mappings[count++] = RtlAllocateHeap(GetProcessHeap(), 0, len + 1))) break;
+-        if (count > capacity)
++        if (count == capacity)
+         {
++            char **grown;
++
+             capacity = capacity * 3 / 2;
+-            if (!(mappings = RtlReAllocateHeap(GetProcessHeap(), 0, mappings, capacity * sizeof(*mappings))))
++            if (!(grown = RtlReAllocateHeap(GetProcessHeap(), 0, mappings, capacity * sizeof(*mappings))))
+                 break;
++            mappings = grown;
+         }
++        if (!(mappings[count] = RtlAllocateHeap(GetProcessHeap(), 0, len + 1))) break;
+ 
+         RtlUnicodeToMultiByteN(mappings[count], len, NULL, (WCHAR *)((char *)info + info->DataOffset),
+                                info_size - info->DataOffset);
+-        if (mappings[len - 1]) mappings[len] = 0;
++        mappings[count][len] = 0;
++        count++;
+     }
+ 
+     if (mappings) while (count) RtlFreeHeap(GetProcessHeap(), 0, mappings[--count]);

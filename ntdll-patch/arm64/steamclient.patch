@@ -1,0 +1,160 @@
+Bridgeplay ARM64 engine: send Steam's steamclient(64).dll exports to lsteamclient.dll.
+Applies to athei/wine af7a71d3524c7187ea1896216c6a1602ef9c52bd (git apply). See README.md.
+
+diff --git a/dlls/ntdll/loader.c b/dlls/ntdll/loader.c
+index d5ec00e..af627cb 100644
+--- a/dlls/ntdll/loader.c
++++ b/dlls/ntdll/loader.c
+@@ -2244,6 +2244,144 @@ done:
+ }
+ 
+ 
++/* Bridgeplay: one export, or the entry point, of steamclient to overwrite. */
++struct steamclient_site
++{
++    BYTE  *addr;
++    BYTE   code[12];
++    SIZE_T len;
++    void  *page;
++    SIZE_T size;
++    ULONG  old;
++};
++
++/*************************************************************************
++ *		redirect_steamclient
++ *
++ * Bridgeplay: games load Steam's own Windows steamclient from the Steam folder. Every export it
++ * shares with lsteamclient.dll is pointed at lsteamclient's, so Steam API calls reach the
++ * native macOS Steam client through lsteamclient's unix half. Called with the loader lock held,
++ * before the imports are resolved. All or nothing: every site is made writable before any is
++ * written, and if one can't be, the image loads unchanged, DllMain and imports included.
++ * See ntdll-patch/arm64/README.md in Bridgeplay.
++ */
++static void redirect_steamclient( WINE_MODREF *wm, const IMAGE_NT_HEADERS *nt, LPCWSTR load_path,
++                                  DWORD *flags )
++{
++#ifdef _WIN64
++    static const WORD machine = IMAGE_FILE_MACHINE_AMD64;
++    static const BYTE jump[12] = { 0x48, 0xb8, 0, 0, 0, 0, 0, 0, 0, 0, 0xff, 0xe0 };  /* movabs rax, x ; jmp rax */
++    const unsigned int target_at = 2;
++    static const BYTE dllmain_true[] = { 0xb8, 0x01, 0x00, 0x00, 0x00, 0xc3 };  /* mov eax, 1 ; ret */
++#else
++    static const WORD machine = IMAGE_FILE_MACHINE_I386;
++    static const BYTE jump[7] = { 0xb8, 0, 0, 0, 0, 0xff, 0xe0 };                     /* mov eax, x ; jmp eax */
++    const unsigned int target_at = 1;
++    BOOL overlay = FALSE;
++#endif
++    UNICODE_STRING lsteam_name = RTL_CONSTANT_STRING( L"lsteamclient.dll" );
++    const WCHAR *name = wm->ldr.BaseDllName.Buffer;
++    BYTE *base = wm->ldr.DllBase;
++    const IMAGE_EXPORT_DIRECTORY *exports;
++    const DWORD *names, *funcs;
++    const WORD *ordinals;
++    struct steamclient_site *sites;
++    ULONG exp_size;
++    DWORD exp_rva, i, count = 0, ready;
++    HMODULE lsteam;
++    void *target;
++
++    if (nt->FileHeader.Machine != machine || !name) return;
++#ifdef _WIN64
++    if (wcsicmp( name, L"steamclient64.dll" )) return;
++#else
++    if (wcsicmp( name, L"steamclient.dll" ))
++    {
++        if (wcsicmp( name, L"gameoverlayrenderer.dll" )) return;
++        overlay = TRUE;
++    }
++#endif
++
++    if (LdrGetDllHandle( load_path, 0, &lsteam_name, &lsteam ) &&
++        LdrLoadDll( load_path, 0, &lsteam_name, &lsteam ))
++    {
++        WARN( "no lsteamclient.dll, %s loads unchanged\n", debugstr_w(name) );
++        return;
++    }
++    if (RtlImageNtHeader( lsteam )->FileHeader.Machine != machine)
++    {
++        ERR( "lsteamclient.dll is not machine %04x, %s loads unchanged\n", machine, debugstr_w(name) );
++        return;
++    }
++    if (!(exports = RtlImageDirectoryEntryToData( (HMODULE)base, TRUE, IMAGE_DIRECTORY_ENTRY_EXPORT, &exp_size )))
++        return;
++    /* One more for the entry point. */
++    if (!(sites = RtlAllocateHeap( GetProcessHeap(), 0, (exports->NumberOfNames + 1) * sizeof(*sites) )))
++    {
++        ERR( "out of memory, %s loads unchanged\n", debugstr_w(name) );
++        return;
++    }
++
++    exp_rva = (const BYTE *)exports - base;
++    names = (const DWORD *)(base + exports->AddressOfNames);
++    funcs = (const DWORD *)(base + exports->AddressOfFunctions);
++    ordinals = (const WORD *)(base + exports->AddressOfNameOrdinals);
++    for (i = 0; i < exports->NumberOfNames; i++)
++    {
++        DWORD rva;
++
++        if (ordinals[i] >= exports->NumberOfFunctions) continue;
++        rva = funcs[ordinals[i]];
++        if (!rva || (rva >= exp_rva && rva < exp_rva + exp_size)) continue;  /* forwarder */
++        if (!(target = RtlFindExportedRoutineByName( lsteam, (const char *)base + names[i] ))) continue;
++        sites[count].addr = base + rva;
++        memcpy( sites[count].code, jump, sizeof(jump) );
++        memcpy( sites[count].code + target_at, &target, sizeof(target) );
++        sites[count++].len = sizeof(jump);
++    }
++    if (!count)
++    {
++        WARN( "%s shares no export with lsteamclient.dll, it loads unchanged\n", debugstr_w(name) );
++        RtlFreeHeap( GetProcessHeap(), 0, sites );
++        return;
++    }
++#ifdef _WIN64
++    /* Its imports still load, as on Windows; its DllMain reports success and does nothing. */
++    if (nt->OptionalHeader.AddressOfEntryPoint)
++    {
++        sites[count].addr = base + nt->OptionalHeader.AddressOfEntryPoint;
++        memcpy( sites[count].code, dllmain_true, sizeof(dllmain_true) );
++        sites[count++].len = sizeof(dllmain_true);
++    }
++#endif
++
++    for (ready = 0; ready < count; ready++)
++    {
++        sites[ready].page = sites[ready].addr;
++        sites[ready].size = sites[ready].len;
++        if (NtProtectVirtualMemory( NtCurrentProcess(), &sites[ready].page, &sites[ready].size,
++                                    PAGE_EXECUTE_READWRITE, &sites[ready].old )) break;
++    }
++    if (ready == count)
++        for (i = 0; i < count; i++) memcpy( sites[i].addr, sites[i].code, sites[i].len );
++    else
++        ERR( "%s: %p can't be made writable, it loads unchanged\n", debugstr_w(name), sites[ready].addr );
++    /* Backwards, so a page two sites share gets its first protection back. */
++    for (i = ready; i-- > 0;)
++        NtProtectVirtualMemory( NtCurrentProcess(), &sites[i].page, &sites[i].size, sites[i].old, &sites[i].old );
++    if (ready == count)
++        for (i = 0; i < count; i++) NtFlushInstructionCache( NtCurrentProcess(), sites[i].addr, sites[i].len );
++    RtlFreeHeap( GetProcessHeap(), 0, sites );
++    if (ready != count) return;
++    TRACE( "%s: %lu sites now jump into lsteamclient.dll %p\n", debugstr_w(name), count, lsteam );
++
++#ifndef _WIN64
++    if (overlay) wm->ldr.EntryPoint = NULL;  /* exports redirected, its DllMain must not run */
++    else *flags |= LDR_DONT_RESOLVE_REFS;    /* no imports and no DllMain: none of it runs */
++#endif
++}
++
++
+ /*************************************************************************
+  *		build_module
+  *
+@@ -2280,6 +2418,7 @@ static NTSTATUS build_module( LPCWSTR load_path, const UNICODE_STRING *nt_name,
+     wm->system = system;
+ 
+     update_load_config( *module );
++    redirect_steamclient( wm, nt, load_path, &flags );
+ 
+     /* fixup imports */
+ 

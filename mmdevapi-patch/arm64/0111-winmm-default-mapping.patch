@@ -1,0 +1,638 @@
+winmm: follow newly connected default endpoints without renumbering devices.
+
+Keep the startup wave and mixer IDs fixed. Resolve later defaults through MMDevAPI
+under g_devthread_lock and retain each endpoint until teardown, since an incompatible
+stream can stay on its previous endpoint. Only mapper streams follow console changes.
+DRVM_MAPPER_PREFERRED_GET returns WAVE_MAPPER for an unnumbered endpoint.
+
+Register after enumeration and recheck both defaults. Initialize before taking the
+devices thread lock to avoid hanging the first open. Preserve the original format
+across reopen and retry the previous endpoint if the new open fails.
+Clear absent defaults, retry failed registration and mapping on mapper opens, and give
+restored streams one delayed attempt on the devices thread.
+Against: athei/wine af7a71d (Wine 12.0-rc1), after ntdll-patch/arm64/steamclient.patch. Licence: LGPL-2.1-or-later (Wine's).
+
+diff --git a/dlls/winmm/waveform.c b/dlls/winmm/waveform.c
+index 5b9134d..03d9f13 100644
+--- a/dlls/winmm/waveform.c
++++ b/dlls/winmm/waveform.c
+@@ -82,6 +82,7 @@ typedef struct _WINMM_Device {
+     HWAVE handle;
+
+     BOOL open;
++    BOOL retry_default;
+
+     IMMDevice *device;
+     IAudioClient *client;
+@@ -130,8 +131,12 @@ struct _WINMM_MMDevice {
+     CRITICAL_SECTION lock;
+
+     WINMM_Device *devices[MAX_DEVICES];
++    WINMM_MMDevice *next;
+ };
+
++/* Keep numbered devices fixed. Streams may retain an earlier mapper endpoint. */
++static WINMM_MMDevice *g_out_default, *g_in_default, *g_extra_defaults;
++
+ static INIT_ONCE init_once = INIT_ONCE_STATIC_INIT;
+ static WINMM_MMDevice *g_out_mmdevices;
+ static WINMM_MMDevice **g_out_map;
+@@ -146,6 +151,8 @@ static WINMM_Device *g_in_mapper_devices[MAX_DEVICES];
+ static UINT g_in_voicecom_id;
+
+ static IMMDeviceEnumerator *g_devenum;
++static BOOL notifications_registered;
++static BOOL refresh_default[2] = {TRUE, TRUE};
+
+ static CRITICAL_SECTION g_devthread_lock;
+ static CRITICAL_SECTION_DEBUG g_devthread_lock_debug =
+@@ -203,6 +210,21 @@ void WINMM_DeleteWaveform(void)
+     if(g_devices_thread)
+         CloseHandle(g_devices_thread);
+
++    if (g_devenum){
++        if(notifications_registered)
++            IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(g_devenum, &g_notif);
++        IMMDeviceEnumerator_Release(g_devenum);
++    }
++
++    while(g_extra_defaults){
++        WINMM_MMDevice *dev = g_extra_defaults;
++        g_extra_defaults = dev->next;
++        CoTaskMemFree(dev->dev_id);
++        dev->lock.DebugInfo->Spare[0] = 0;
++        DeleteCriticalSection(&dev->lock);
++        free(dev);
++    }
++
+     for(i = 0; i < g_outmmdevices_count; ++i){
+         WINMM_MMDevice *mmdevice = &g_out_mmdevices[i];
+
+@@ -239,11 +261,6 @@ void WINMM_DeleteWaveform(void)
+         DeleteCriticalSection(&mmdevice->lock);
+     }
+
+-    if (g_devenum){
+-        IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(g_devenum, &g_notif);
+-        IMMDeviceEnumerator_Release(g_devenum);
+-    }
+-
+     free(g_out_mmdevices);
+     free(g_in_mmdevices);
+
+@@ -311,6 +328,7 @@ static WINMM_Device *WINMM_FindUnusedDevice(WINMM_Device **devices,
+         if(!device->open){
+             device->handle = WINMM_MakeHWAVE(internal_index, is_out, i);
+             device->parent = parent;
++            device->retry_default = FALSE;
+             device->open = TRUE;
+
+             return device;
+@@ -517,7 +535,7 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
+     *voicecom_id = -1;
+
+     if(*devcount > 0){
+-        UINT n, idx, count = 1;
++        UINT n, idx, count = 0;
+         IMMDevice *def_dev = NULL;
+         IMMDevice *voicecom_dev = NULL;
+
+@@ -545,19 +563,27 @@ static HRESULT WINMM_EnumDevices(WINMM_MMDevice **devices,
+
+             hr = IMMDeviceCollection_Item(devcoll, n, &device);
+             if(SUCCEEDED(hr)){
+-                WINMM_InitMMDevice(flow, device, &(*devices)[n], n);
++                if(FAILED(WINMM_InitMMDevice(flow, device, &(*devices)[count], count))){
++                    IMMDevice_Release(device);
++                    continue;
++                }
+
+-                idx = device == def_dev ? 0 : count++;
+-                (*map)[idx] = &(*devices)[n];
++                idx = count++;
++                (*map)[idx] = &(*devices)[idx];
++                if(device == def_dev && idx){
++                    (*map)[idx] = (*map)[0];
++                    (*map)[0] = &(*devices)[idx];
++                    if(*voicecom_id == 0) *voicecom_id = idx;
++                }
+                 if(device == voicecom_dev)
+-                    *voicecom_id = idx;
++                    *voicecom_id = device == def_dev ? 0 : idx;
+
+                 IMMDevice_Release(device);
+             }
+         }
+
+-        IMMDevice_Release(voicecom_dev);
+-        IMMDevice_Release(def_dev);
++        if(voicecom_dev) IMMDevice_Release(voicecom_dev);
++        if(def_dev) IMMDevice_Release(def_dev);
+
+         *devcount = count;
+     }
+@@ -605,37 +631,59 @@ static HRESULT WINAPI notif_OnDeviceRemoved(IMMNotificationClient *iface,
+     return S_OK;
+ }
+
+-static HRESULT update_mapping(WINMM_MMDevice ***map, UINT count,
+-        const WCHAR *default_id)
++/* Called under g_devthread_lock, including publication to subsequent opens. */
++static HRESULT update_mapping(EDataFlow flow, WINMM_MMDevice **map, UINT count,
++        WINMM_MMDevice **current, const WCHAR *default_id)
+ {
+-    WINMM_MMDevice *prev;
++    WINMM_MMDevice *dev;
++    IMMDevice *endpoint;
++    HRESULT hr;
+     UINT i;
+
+-    prev = (*map)[0];
+-    for(i = 0; i < count; ++i){
+-        WINMM_MMDevice *tmp;
+-
+-        if(!wcscmp((*map)[i]->dev_id, default_id)){
+-            (*map)[0] = (*map)[i];
+-            (*map)[i] = prev;
+-
++    if(!default_id){
++        *current = NULL;
++        return S_FALSE;
++    }
++    if(*current && !wcscmp((*current)->dev_id, default_id)) return S_FALSE;
++    for(i = 0; i < count; ++i)
++        if(!wcscmp(map[i]->dev_id, default_id)){
++            *current = map[i];
+             return S_OK;
+         }
+
+-        tmp = (*map)[i];
+-        (*map)[i] = prev;
+-        prev = tmp;
++    for(dev = g_extra_defaults; dev; dev = dev->next)
++        if(dev->dataflow == flow && !wcscmp(dev->dev_id, default_id)) break;
++    if(!dev){
++        hr = IMMDeviceEnumerator_GetDevice(g_devenum, default_id, &endpoint);
++        if(FAILED(hr)) return hr;
++        dev = calloc(1, sizeof(*dev));
++        hr = dev ? WINMM_InitMMDevice(flow, endpoint, dev, MAPPER_INDEX) : E_OUTOFMEMORY;
++        IMMDevice_Release(endpoint);
++        if(FAILED(hr)){
++            free(dev);
++            return hr;
++        }
++        dev->next = g_extra_defaults;
++        g_extra_defaults = dev;
+     }
++    *current = dev;
++    return S_OK;
++}
+
+-    WARN("Couldn't find new default device! Rearranged map for no reason.\n");
+-    (*map)[0] = prev;
+-
+-    return S_FALSE;
++static UINT preferred_id(WINMM_MMDevice **map, UINT count, WINMM_MMDevice **current)
++{
++    UINT i;
++    EnterCriticalSection(&g_devthread_lock);
++    for(i = 0; i < count; ++i)
++        if(map[i] == *current) break;
++    LeaveCriticalSection(&g_devthread_lock);
++    return i < count ? i : WAVE_MAPPER;
+ }
+
+ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
+ {
+     WINMM_OpenInfo info;
++    WINMM_MMDevice *previous;
+     BOOL stopped;
+     MMRESULT mr;
+     HRESULT hr;
+@@ -652,6 +700,12 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
+         return S_FALSE;
+     }
+
++    previous = device->parent;
++    if(previous == (is_out ? g_out_default : g_in_default)){
++        LeaveCriticalSection(&device->lock);
++        return S_FALSE;
++    }
++
+     stopped = device->stopped;
+
+     info.handle = 0;
+@@ -698,24 +752,32 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
+     info.handle = device->handle;
+     info.flags = (device->cb_info.flags << 16) | WAVE_FORMAT_DIRECT;
+
++    /* Keep the old format alive until the reopen has copied it. */
++    device->orig_fmt = NULL;
+     if(is_out){
+         WOD_Close((HWAVEOUT)device->handle);
+-        device->parent = read_map(g_out_map, 0);
++        device->parent = g_out_default;
+         mr = WOD_Open(&info);
+     }else{
+         WID_Close((HWAVEIN)device->handle);
+-        device->parent = read_map(g_in_map, 0);
++        device->parent = g_in_default;
+         mr = WID_Open(&info);
+     }
+
+     if(mr != MMSYSERR_NOERROR){
+-        ERR("Opening new default device failed! %u\n", mr);
++        WARN("Opening new default device failed (%u), reopening previous endpoint\n", mr);
++        device->parent = previous;
++        mr = is_out ? WOD_Open(&info) : WID_Open(&info);
++        device->retry_default = mr == MMSYSERR_NOERROR;
++    }
++    free(info.format);
++
++    if(mr != MMSYSERR_NOERROR){
++        ERR("Reopening previous default device failed: %u\n", mr);
+         LeaveCriticalSection(&device->lock);
+         return E_FAIL;
+     }
+
+-    free(info.format);
+-
+     if(!stopped){
+         if(is_out)
+             WOD_PushData(device);
+@@ -727,28 +789,61 @@ static HRESULT reroute_mapper_device(WINMM_Device *device, BOOL is_out)
+     return S_OK;
+ }
+
++/* A window timer owns no stream references and dies with the devices thread. */
++static void retry_mapper_devices(HWND hwnd, EDataFlow flow)
++{
++    WINMM_Device **devices = flow == eRender ? g_out_mapper_devices : g_in_mapper_devices;
++    UINT i;
++
++    EnterCriticalSection(&g_devthread_lock);
++    KillTimer(hwnd, flow + 1);
++    if(flow == eRender ? g_out_default : g_in_default)
++        for(i = 0; i < MAX_DEVICES && devices[i]; ++i){
++            if(!devices[i]->retry_default) continue;
++            devices[i]->retry_default = FALSE;
++            reroute_mapper_device(devices[i], flow == eRender);
++        }
++    LeaveCriticalSection(&g_devthread_lock);
++}
++
+ static HRESULT WINAPI notif_OnDefaultDeviceChanged(IMMNotificationClient *iface,
+         EDataFlow flow, ERole role, const WCHAR *device_id)
+ {
++    WINMM_Device **devices;
++    BOOL retry = FALSE;
++    HRESULT hr;
+     UINT i;
+
+     TRACE("%u %u %s\n", flow, role, wine_dbgstr_w(device_id));
+
+-    if(role != eConsole)
++    if(role != eConsole || (flow != eRender && flow != eCapture))
+         return S_OK;
+
+     EnterCriticalSection(&g_devthread_lock);
+
+-    if(flow == eRender)
+-        update_mapping(&g_out_map, g_outmmdevices_count, device_id);
+-    else
+-        update_mapping(&g_in_map, g_inmmdevices_count, device_id);
+-
+-    for(i = 0; i < MAX_DEVICES && g_out_mapper_devices[i]; ++i)
+-        reroute_mapper_device(g_out_mapper_devices[i], TRUE);
+-
+-    for(i = 0; i < MAX_DEVICES && g_in_mapper_devices[i]; ++i)
+-        reroute_mapper_device(g_in_mapper_devices[i], FALSE);
++    if(flow == eRender){
++        hr = update_mapping(flow, g_out_map, g_outmmdevices_count, &g_out_default, device_id);
++        devices = g_out_mapper_devices;
++    }else{
++        hr = update_mapping(flow, g_in_map, g_inmmdevices_count, &g_in_default, device_id);
++        devices = g_in_mapper_devices;
++    }
++    refresh_default[flow] = FAILED(hr);
++    if(FAILED(hr)){
++        /* Existing streams retain their parent. New opens must not use a stale endpoint. */
++        if(flow == eRender) g_out_default = NULL;
++        else g_in_default = NULL;
++    }
++    if(device_id && SUCCEEDED(hr))
++        for(i = 0; i < MAX_DEVICES && devices[i]; ++i){
++            /* A repeated default only retries streams restored after a failed reopen. */
++            if(hr == S_FALSE && !devices[i]->retry_default) continue;
++            devices[i]->retry_default = FALSE;
++            reroute_mapper_device(devices[i], flow == eRender);
++            if(devices[i]->retry_default) retry = TRUE;
++        }
++    if(retry && g_devices_hwnd && !SetTimer(g_devices_hwnd, flow + 1, 250, NULL))
++        WARN("Could not schedule mapper retry: %lu\n", GetLastError());
+
+     LeaveCriticalSection(&g_devthread_lock);
+
+@@ -775,6 +870,41 @@ static IMMNotificationClientVtbl g_notif_vtbl = {
+
+ static IMMNotificationClient g_notif = { &g_notif_vtbl };
+
++/* Called during initialization, then only on the devices thread for mapper opens. */
++static void register_notifications(void)
++{
++    EDataFlow flow;
++    HRESULT hr;
++
++    BOOL registering = !notifications_registered;
++    if(registering){
++        hr = IMMDeviceEnumerator_RegisterEndpointNotificationCallback(g_devenum, &g_notif);
++        notifications_registered = SUCCEEDED(hr);
++        if(FAILED(hr)) WARN("Endpoint notifications unavailable: %08lx\n", hr);
++    }
++
++    /* Refresh even on failure so this open sees the current endpoint. */
++    EnterCriticalSection(&g_devthread_lock);
++    for(flow = eRender; flow <= eCapture; ++flow){
++        IMMDevice *device;
++        WCHAR *id;
++
++        if(!registering && !refresh_default[flow]) continue;
++        refresh_default[flow] = TRUE;
++        hr = IMMDeviceEnumerator_GetDefaultAudioEndpoint(g_devenum, flow, eConsole, &device);
++        if(hr == E_NOTFOUND)
++            notif_OnDefaultDeviceChanged(&g_notif, flow, eConsole, NULL);
++        else if(SUCCEEDED(hr)){
++            if(SUCCEEDED(IMMDevice_GetId(device, &id))){
++                notif_OnDefaultDeviceChanged(&g_notif, flow, eConsole, id);
++                CoTaskMemFree(id);
++            }
++            IMMDevice_Release(device);
++        }
++    }
++    LeaveCriticalSection(&g_devthread_lock);
++}
++
+ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **context)
+ {
+     HRESULT hr, init_hr;
+@@ -786,10 +916,6 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
+     if(FAILED(hr))
+         goto exit;
+
+-    hr = IMMDeviceEnumerator_RegisterEndpointNotificationCallback(g_devenum, &g_notif);
+-    if(FAILED(hr))
+-        goto exit;
+-
+     hr = WINMM_EnumDevices(&g_out_mmdevices, &g_out_map, &g_outmmdevices_count, &g_out_voicecom_id,
+             eRender, g_devenum);
+     if(FAILED(hr)){
+@@ -805,9 +931,13 @@ static BOOL WINAPI WINMM_InitMMDevices(INIT_ONCE *once, void *param, void **cont
+         goto exit;
+     }
+
++    if(g_outmmdevices_count) g_out_default = g_out_map[0];
++    if(g_inmmdevices_count) g_in_default = g_in_map[0];
++
++    register_notifications();
++
+ exit:
+     if(FAILED(hr) && g_devenum){
+-        IMMDeviceEnumerator_UnregisterEndpointNotificationCallback(g_devenum, &g_notif);
+         IMMDeviceEnumerator_Release(g_devenum);
+         g_devenum = NULL;
+     }
+@@ -937,7 +1067,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
+
+         /* we aren't guaranteed that the struct in lpFormat is a full
+          * WAVEFORMATEX struct, which IAC::IsFormatSupported requires */
+-        device->orig_fmt = malloc(sizeof(WAVEFORMATEX));
++        if(!(device->orig_fmt = malloc(sizeof(WAVEFORMATEX)))) goto error;
+         memcpy(device->orig_fmt, info->format, sizeof(PCMWAVEFORMAT));
+         device->orig_fmt->cbSize = 0;
+         if(device->orig_fmt->wBitsPerSample % 8 != 0){
+@@ -954,7 +1084,7 @@ static LRESULT WINMM_OpenDevice(WINMM_Device *device, WINMM_OpenInfo *info,
+             device->orig_fmt->nAvgBytesPerSec  = device->orig_fmt->nSamplesPerSec * device->orig_fmt->nBlockAlign;
+         }
+     }else{
+-        device->orig_fmt = malloc(sizeof(WAVEFORMATEX) + info->format->cbSize);
++        if(!(device->orig_fmt = malloc(sizeof(WAVEFORMATEX) + info->format->cbSize))) goto error;
+         memcpy(device->orig_fmt, info->format,
+                 sizeof(WAVEFORMATEX) + info->format->cbSize);
+     }
+@@ -1083,10 +1213,7 @@ static LRESULT WOD_Open(WINMM_OpenInfo *info)
+         WINMM_MMDevice *mmdevice;
+
+         if(WINMM_IsMapper(info->req_device)){
+-            if (g_outmmdevices_count == 0)
+-                return MMSYSERR_BADDEVICEID;
+             devices = g_out_mapper_devices;
+-            mmdevice = read_map(g_out_map, 0);
+             lock = &g_devthread_lock;
+             internal_index = MAPPER_INDEX;
+         }else{
+@@ -1104,6 +1231,10 @@ static LRESULT WOD_Open(WINMM_OpenInfo *info)
+         }
+
+         EnterCriticalSection(lock);
++        if(lock == &g_devthread_lock && !(mmdevice = g_out_default)){
++            LeaveCriticalSection(lock);
++            return MMSYSERR_BADDEVICEID;
++        }
+
+         device = WINMM_FindUnusedDevice(devices, mmdevice,
+                 internal_index, TRUE);
+@@ -1159,6 +1290,8 @@ error:
+         IAudioClock_Release(device->clock);
+         device->clock = NULL;
+     }
++    free(device->orig_fmt);
++    device->orig_fmt = NULL;
+     device->open = FALSE;
+     LeaveCriticalSection(&device->lock);
+     return ret;
+@@ -1166,44 +1299,56 @@ error:
+
+ static LRESULT WID_Open(WINMM_OpenInfo *info)
+ {
+-    WINMM_Device *device, **devices;
+-    WINMM_MMDevice *mmdevice;
+-    UINT internal_index;
+-    CRITICAL_SECTION *lock;
++    WINMM_Device *device;
+     LRESULT ret = MMSYSERR_ERROR;
+     HRESULT hr;
+
+-    if(WINMM_IsMapper(info->req_device)){
+-        if (g_inmmdevices_count == 0)
+-            return MMSYSERR_BADDEVICEID;
+-        devices = g_in_mapper_devices;
+-        mmdevice = read_map(g_in_map, 0);
+-        lock = &g_devthread_lock;
+-        internal_index = MAPPER_INDEX;
++    if(info->handle != 0){
++        device = WINMM_GetDeviceFromHWAVE(info->handle);
++        if(!device)
++            return MMSYSERR_INVALHANDLE;
++
++        EnterCriticalSection(&device->lock);
++        device->open = TRUE;
+     }else{
+-        if(info->req_device >= g_inmmdevices_count)
+-            return MMSYSERR_BADDEVICEID;
++        WINMM_Device **devices;
++        WINMM_MMDevice *mmdevice;
++        UINT internal_index;
++        CRITICAL_SECTION *lock;
++
++        if(WINMM_IsMapper(info->req_device)){
++            devices = g_in_mapper_devices;
++            lock = &g_devthread_lock;
++            internal_index = MAPPER_INDEX;
++        }else{
++            if(info->req_device >= g_inmmdevices_count)
++                return MMSYSERR_BADDEVICEID;
+
+-        mmdevice = read_map(g_in_map, info->req_device);
++            mmdevice = read_map(g_in_map, info->req_device);
+
+-        if(!mmdevice->in_caps.szPname[0])
+-            return MMSYSERR_NOTENABLED;
++            if(!mmdevice->in_caps.szPname[0])
++                return MMSYSERR_NOTENABLED;
+
+-        devices = mmdevice->devices;
+-        lock = &mmdevice->lock;
+-        internal_index = mmdevice->index;
+-    }
++            devices = mmdevice->devices;
++            lock = &mmdevice->lock;
++            internal_index = mmdevice->index;
++        }
++
++        EnterCriticalSection(lock);
++        if(lock == &g_devthread_lock && !(mmdevice = g_in_default)){
++            LeaveCriticalSection(lock);
++            return MMSYSERR_BADDEVICEID;
++        }
+
+-    EnterCriticalSection(lock);
++        device = WINMM_FindUnusedDevice(devices, mmdevice, internal_index, FALSE);
++        if(!device){
++            LeaveCriticalSection(lock);
++            return MMSYSERR_ALLOCATED;
++        }
+
+-    device = WINMM_FindUnusedDevice(devices, mmdevice, internal_index, FALSE);
+-    if(!device){
+         LeaveCriticalSection(lock);
+-        return MMSYSERR_ALLOCATED;
+     }
+
+-    LeaveCriticalSection(lock);
+-
+     ret = WINMM_OpenDevice(device, info, FALSE);
+     if((info->flags & WAVE_FORMAT_QUERY) || ret != MMSYSERR_NOERROR)
+         goto error;
+@@ -1237,6 +1382,8 @@ error:
+         IAudioClock_Release(device->clock);
+         device->clock = NULL;
+     }
++    free(device->orig_fmt);
++    device->orig_fmt = NULL;
+     device->open = FALSE;
+     LeaveCriticalSection(&device->lock);
+     return ret;
+@@ -1266,6 +1413,7 @@ static HRESULT WINMM_CloseDevice(WINMM_Device *device)
+     device->clock = NULL;
+
+     free(device->orig_fmt);
++    device->orig_fmt = NULL;
+
+     return S_OK;
+ }
+@@ -2231,10 +2379,12 @@ static LRESULT CALLBACK WINMM_DevicesMsgProc(HWND hwnd, UINT msg, WPARAM wparam,
+ {
+     switch(msg){
+     case WODM_OPEN:
++        if(WINMM_IsMapper(((WINMM_OpenInfo *)wparam)->req_device)) register_notifications();
+         return WOD_Open((WINMM_OpenInfo*)wparam);
+     case WODM_CLOSE:
+         return WOD_Close((HWAVEOUT)wparam);
+     case WIDM_OPEN:
++        if(WINMM_IsMapper(((WINMM_OpenInfo *)wparam)->req_device)) register_notifications();
+         return WID_Open((WINMM_OpenInfo*)wparam);
+     case WIDM_CLOSE:
+         return WID_Close((HWAVEIN)wparam);
+@@ -2313,8 +2463,12 @@ static DWORD WINAPI WINMM_DevicesThreadProc(void *arg)
+                 FALSE, INFINITE, QS_ALLINPUT);
+         if(wait == g_devhandle_count + WAIT_OBJECT_0){
+             MSG msg;
+-            if(PeekMessageW(&msg, g_devices_hwnd, 0, 0, PM_REMOVE))
+-                WARN("Unexpected message: 0x%x\n", msg.message);
++            if(PeekMessageW(&msg, g_devices_hwnd, 0, 0, PM_REMOVE)){
++                if(msg.message == WM_TIMER && (msg.wParam == eRender + 1 || msg.wParam == eCapture + 1))
++                    retry_mapper_devices(msg.hwnd, msg.wParam - 1);
++                else
++                    WARN("Unexpected message: 0x%x\n", msg.message);
++            }
+             if(!g_devices_hwnd)
+                 break;
+         }else if(wait < g_devhandle_count + WAIT_OBJECT_0){
+@@ -2342,6 +2496,11 @@ static BOOL WINMM_StartDevicesThread(void)
+     HANDLE events[2];
+     DWORD wait;
+
++    /* Build the device maps before taking g_devthread_lock: WINMM_InitMMDevices takes it too,
++     * and run on the devices thread it would wait for this thread, which waits for that one. */
++    if(!InitOnceExecuteOnce(&init_once, WINMM_InitMMDevices, NULL, NULL))
++        return FALSE;
++
+     EnterCriticalSection(&g_devthread_lock);
+
+     if(g_devices_hwnd){
+@@ -3114,11 +3273,7 @@ UINT WINAPI waveOutMessage(HWAVEOUT hWaveOut, UINT uMessage,
+         if(!dwParam1 || !dwParam2)
+             return MMSYSERR_INVALPARAM;
+
+-        if(g_outmmdevices_count > 0)
+-            /* Device 0 is always the default device */
+-            *(DWORD *)dwParam1 = 0;
+-        else
+-            *(DWORD *)dwParam1 = -1;
++        *(DWORD *)dwParam1 = preferred_id(g_out_map, g_outmmdevices_count, &g_out_default);
+
+         /* Status flags */
+         *(DWORD *)dwParam2 = 0;
+@@ -3129,7 +3284,9 @@ UINT WINAPI waveOutMessage(HWAVEOUT hWaveOut, UINT uMessage,
+             return MMSYSERR_INVALPARAM;
+
+         /* Device ID */
++        EnterCriticalSection(&g_devthread_lock);
+         *(DWORD *)dwParam1 = g_out_voicecom_id;
++        LeaveCriticalSection(&g_devthread_lock);
+         /* Status flags */
+         *(DWORD *)dwParam2 = 0;
+
+@@ -3527,11 +3684,7 @@ UINT WINAPI waveInMessage(HWAVEIN hWaveIn, UINT uMessage,
+         if(!dwParam1 || !dwParam2)
+             return MMSYSERR_INVALPARAM;
+
+-        if(g_inmmdevices_count > 0)
+-            /* Device 0 is always the default device */
+-            *(DWORD *)dwParam1 = 0;
+-        else
+-            *(DWORD *)dwParam1 = -1;
++        *(DWORD *)dwParam1 = preferred_id(g_in_map, g_inmmdevices_count, &g_in_default);
+
+         /* Status flags */
+         *(DWORD *)dwParam2 = 0;
+@@ -3542,7 +3695,9 @@ UINT WINAPI waveInMessage(HWAVEIN hWaveIn, UINT uMessage,
+             return MMSYSERR_INVALPARAM;
+
+         /* Device ID */
++        EnterCriticalSection(&g_devthread_lock);
+         *(DWORD *)dwParam1 = g_in_voicecom_id;
++        LeaveCriticalSection(&g_devthread_lock);
+         /* Status flags */
+         *(DWORD *)dwParam2 = 0;
+

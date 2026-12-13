@@ -1,0 +1,214 @@
+ws2_32: answer the own host name from the interface addresses on macOS.
+
+What: unix_getaddrinfo() answers a query for this machine's own name (gethostname(), with or
+without .local, or its first label) itself: one numeric getaddrinfo() per address of each
+interface that is up and not point-to-point, in getifaddrs() order, with loopback interfaces
+only without AI_ADDRCONFIG when no other has an address of the asked family. 0101 then
+puts a routable address first. The PE half preserves memory and AI_ADDRCONFIG failures.
+Other names, numeric hosts and AI_NUMERICHOST queries go to the resolver as before.
+Why: on the ARM64 engine the own name (<LocalHostName>.local) is resolved by mDNSResponder,
+whose Local Network check looks up the asking app's bundle. For the signed
+lib/wine/aarch64-unix/wine.app loader that lookup fails (mDNSResponder logs
+"util_copy_trust_info bundleRecordForAuditToken ... afpAccessDenied" or
+"kLSServerCommunicationErr"), the query gets no answer, and getaddrinfo() returned
+WSAHOST_NOT_FOUND (11001) after a 35 s stall, for x64 and x86 programs alike. The x86_64
+WineCX loader is not a bundle and gets its answer. Windows answers its own name locally too.
+Games: the TEKKEN 8 class (online SDKs that resolve their own host).
+Mirrors: no WineCX recipe; WineCX's resolver answers, so 0101 alone is enough there.
+Against: athei/wine af7a71d (Wine 12.0-rc1), after ntdll-patch/arm64/steamclient.patch, 0101. Licence: LGPL-2.1-or-later (Wine's).
+
+diff --git a/dlls/ws2_32/protocol.c b/dlls/ws2_32/protocol.c
+index aa62bd0..095797f 100644
+--- a/dlls/ws2_32/protocol.c
++++ b/dlls/ws2_32/protocol.c
+@@ -342,6 +342,7 @@ int WINAPI getaddrinfo( const char *node, const char *service,
+     ret = do_getaddrinfo( node, service, hints, info );
+
+-    if (ret && (!hints || !(hints->ai_flags & AI_NUMERICHOST)) && node)
++    /* A NULL-node retry would hide allocation failures or return unconfigured loopback. */
++    if (ret && ret != EAI_MEMORY && (!hints || !(hints->ai_flags & (AI_NUMERICHOST | AI_ADDRCONFIG))) && node)
+     {
+         if (!fqdn && !(fqdn = get_fqdn()))
+         {
+diff --git a/dlls/ws2_32/unixlib.c b/dlls/ws2_32/unixlib.c
+index d16107b..9f2aa2c 100644
+--- a/dlls/ws2_32/unixlib.c
++++ b/dlls/ws2_32/unixlib.c
+@@ -693,6 +693,116 @@
+     return FALSE;
+ }
+ 
++#if defined(__APPLE__) && defined(HAVE_GETADDRINFO) && defined(HAVE_GETIFADDRS)
++#define OWN_HOST_LOCAL
++
++/* Bridgeplay: macOS resolves this machine's own name (<LocalHostName>.local) through
++ * mDNSResponder, which first looks up the asking app's bundle for its Local Network
++ * check. For the ARM64 engine's signed wine.app loader that lookup fails, and the query
++ * gets no answer until it times out after about 30 s, so getaddrinfo() of the own name
++ * failed with WSAHOST_NOT_FOUND (online SDKs that resolve their own host, the TEKKEN 8
++ * class). Windows answers its own name locally; so does this: one numeric getaddrinfo()
++ * per address of each interface that is up, in getifaddrs() order, which ws2_32's PE half
++ * then filters (no loopback or link-local first). Loopback interfaces count only when no
++ * other has an address of the asked family; point-to-point (VPN) interfaces are left out,
++ * as mDNSResponder leaves them out of its own answer. */
++
++/* CEILING: 64 addresses at most — enough for any Mac's interfaces; grow the array if not. */
++struct own_host_info
++{
++    struct addrinfo *lists[64];
++    unsigned int count;
++};
++
++static size_t own_name_len( const char *name )
++{
++    size_t len = strlen( name );
++
++    if (len > 6 && !strcasecmp( name + len - 6, ".local" )) len -= 6;
++    return len;
++}
++
++/* the same as gethostname() (case-insensitive, with or without ".local"), or its first label */
++static BOOL is_own_host_name( const char *node )
++{
++    char host[256];
++    struct in_addr addr;
++    size_t node_len, host_len;
++
++    if (!node || !node[0] || strchr( node, ':' ) || inet_aton( node, &addr )) return FALSE;
++    if (gethostname( host, sizeof(host) )) return FALSE;
++    host[sizeof(host) - 1] = 0;
++    node_len = own_name_len( node );
++    host_len = own_name_len( host );
++    if (!node_len || node_len > host_len || strncasecmp( node, host, node_len )) return FALSE;
++    return node_len == host_len || strchr( host, '.' ) == host + node_len;
++}
++
++static void free_own_host_addrinfo( struct own_host_info *own )
++{
++    unsigned int i;
++
++    for (i = 0; i < own->count; i++)
++    {
++        struct addrinfo *ai = own->lists[i];
++
++        while (ai->ai_next && ai->ai_next != own->lists[i + 1]) ai = ai->ai_next;
++        ai->ai_next = NULL;
++    }
++    for (i = 0; i < own->count; i++) freeaddrinfo( own->lists[i] );
++    own->count = 0;
++}
++
++/* Leave the list empty on success to defer to the system resolver. */
++static int own_host_addrinfo( struct own_host_info *own, const char *node,
++                              const char *service, const struct addrinfo *hints )
++{
++    struct addrinfo numeric = *hints, *last = NULL, *list;
++    struct ifaddrs *ifaddrs, *ifa;
++    char addr[NI_MAXHOST];
++    int pass, ret;
++
++    numeric.ai_flags = (numeric.ai_flags | AI_NUMERICHOST) & ~(AI_CANONNAME | AI_ADDRCONFIG);
++    if (getifaddrs( &ifaddrs )) return 0;
++    for (pass = 0; pass < ((hints->ai_flags & AI_ADDRCONFIG) ? 1 : 2) && !own->count; pass++)
++    for (ifa = ifaddrs; ifa && own->count < ARRAY_SIZE(own->lists) - 1; ifa = ifa->ifa_next)
++    {
++        if (!ifa->ifa_addr || !(ifa->ifa_flags & IFF_UP) || (ifa->ifa_flags & IFF_POINTOPOINT)) continue;
++        if (!!(ifa->ifa_flags & IFF_LOOPBACK) != pass) continue;
++        if (ifa->ifa_addr->sa_family != AF_INET && ifa->ifa_addr->sa_family != AF_INET6) continue;
++        if (numeric.ai_family && ifa->ifa_addr->sa_family != numeric.ai_family &&
++            !(numeric.ai_family == AF_INET6 && ifa->ifa_addr->sa_family == AF_INET &&
++              (numeric.ai_flags & (AI_ALL | AI_V4MAPPED)) == (AI_ALL | AI_V4MAPPED)))
++            continue;
++        if (getnameinfo( ifa->ifa_addr, ifa->ifa_addr->sa_len, addr, sizeof(addr), NULL, 0, NI_NUMERICHOST ))
++            continue;
++        if ((ret = getaddrinfo( addr, service, &numeric, &list )))
++        {
++            if (ret == EAI_NONAME || ret == EAI_FAMILY) continue;
++            ret = addrinfo_err_from_unix( ret );
++            freeifaddrs( ifaddrs );
++            free_own_host_addrinfo( own );
++            return ret;
++        }
++        if (last) last->ai_next = list;
++        own->lists[own->count++] = list;
++        for (last = list; last->ai_next; last = last->ai_next) ;
++    }
++    freeifaddrs( ifaddrs );
++    if (!own->count) return (hints->ai_flags & AI_ADDRCONFIG) ? WS_EAI_NONAME : 0;
++    own->lists[own->count] = NULL;
++    /* Windows names the host in the first result only. */
++    if ((hints->ai_flags & AI_CANONNAME) && !(own->lists[0]->ai_canonname = strdup( node )))
++    {
++        free_own_host_addrinfo( own );
++        return WS_EAI_MEMORY;
++    }
++    TRACE( "answering %s locally with %u addresses\n", debugstr_a(node), own->count );
++    return 0;
++}
++
++#endif
++
+ static NTSTATUS unix_getaddrinfo( void *args )
+ {
+ #ifdef HAVE_GETADDRINFO
+@@ -700,10 +810,16 @@
+     const char *service = params->service;
+     const struct WS_addrinfo *hints = params->hints;
+     struct addrinfo unix_hints = {0};
+-    struct addrinfo *unix_info, *src;
++    struct addrinfo *unix_info = NULL, *src;
+     struct WS_addrinfo *dst, *prev = NULL;
+     unsigned int needed_size = 0;
+     int ret;
++#ifdef OWN_HOST_LOCAL
++    struct own_host_info own = {0};
++#define free_unix_info( info ) (own.count ? free_own_host_addrinfo( &own ) : freeaddrinfo( info ))
++#else
++#define free_unix_info( info ) freeaddrinfo( info )
++#endif
+ 
+     /* servname tweak required by OSX and BSD kernels */
+     if (service && !service[0]) service = "0";
+@@ -750,9 +866,19 @@
+         }
+     }
+ 
+-    ret = getaddrinfo( params->node, service, hints ? &unix_hints : NULL, &unix_info );
+-    if (ret)
+-        return addrinfo_err_from_unix( ret );
++#ifdef OWN_HOST_LOCAL
++    if (!(unix_hints.ai_flags & AI_NUMERICHOST) && is_own_host_name( params->node ))
++    {
++        if ((ret = own_host_addrinfo( &own, params->node, service, &unix_hints ))) return ret;
++        unix_info = own.lists[0];
++    }
++    if (!unix_info)
++#endif
++    {
++        ret = getaddrinfo( params->node, service, hints ? &unix_hints : NULL, &unix_info );
++        if (ret)
++            return addrinfo_err_from_unix( ret );
++    }
+ 
+     for (src = unix_info; src != NULL; src = src->ai_next)
+     {
+@@ -765,7 +891,7 @@
+     if (*params->size < needed_size)
+     {
+         *params->size = needed_size;
+-        freeaddrinfo( unix_info );
++        free_unix_info( unix_info );
+         return ERROR_INSUFFICIENT_BUFFER;
+     }
+ 
+@@ -813,8 +939,9 @@
+         }
+     }
+ 
+-    freeaddrinfo( unix_info );
++    free_unix_info( unix_info );
+     return 0;
++#undef free_unix_info
+ #else
+     FIXME( "getaddrinfo() not found during build time\n" );
+     return WS_EAI_FAIL;
