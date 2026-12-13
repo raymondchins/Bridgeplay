@@ -43,7 +43,8 @@ extension SystemStatus {
             hasRunner: snapshot.runner != .none,
             winecx: freeEngineState(FreeEngineWinecx.current.build),
             winehq: freeEngineState(FreeEngine.current.build),
-            arm64: freeEngineState(FreeEngineArm64.current.build)
+            arm64: FreeEngineArm64.isSupportedHere && snapshot.installedRunners.contains(where: { $0.id == FreeEngineArm64.current.build })
+                ? arm64SetupState : .missing
         ).filter { includingSteamPatch || $0 != .steamPatch }
         guard !plan.isEmpty else { return }
 
@@ -65,7 +66,8 @@ extension SystemStatus {
             case .steamPatch: await requestInstall(leaveClientRunning: true)
             case .winecx: await installWinecxEngine()
             case .winehq: await installFreeEngine()
-            case .arm64: await installArm64Engine()
+            case .arm64:
+                if arm64SetupState == .outdated { await installArm64Engine() }
             }
         }
     }

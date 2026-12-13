@@ -32,7 +32,8 @@ enum InstallIntoSteamCommand {
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
             let stopClient = isUnattended(CommandLine.arguments) ? SteamInstaller.leaveTheClient : SteamInstaller.stopTheClient
-            let result = try SteamInstaller.run(holdingInstallationLock: true, stopClient: stopClient, unattended: true,
+            let update = try await SteamInstaller.prepareArm64Update { say($0) }
+            let result = try SteamInstaller.run(holdingInstallationLock: true, arm64Update: update, stopClient: stopClient, unattended: true,
                                                 report: { say($0.label) })
 
             let valve = try ValvePackageManifest.bundled()

@@ -77,7 +77,8 @@ struct StatusSnapshot: Sendable {
             runner: runner,
             payload: PayloadInspector.inspect(builds: installed),
             installedRunners: installed,
-            arm64Ready: CompatToolList.arm64Ready(tools: SupportedRunners.tools(for: installed)),
+            arm64Ready: CompatToolList.arm64Ready(tools: SupportedRunners.tools(for: installed))
+                && FreeEngineArm64.runnerIsCurrent(),
             orphanedRunners: RunnerStore.orphanedClones(),
             damagedRunners: RunnerStore.damagedClones(),
             installContent: DeploymentContent.current(version: bundledVersion),
@@ -757,15 +758,15 @@ final class SystemStatus {
 
     var arm64SetupState: FreeEngineState {
         let state = freeEngineState(FreeEngineArm64.current.build)
+        if state == .missing, snapshot?.installedRunners.contains(where: { $0.id == FreeEngineArm64.current.build }) == true {
+            return .outdated
+        }
         return state == .current && snapshot?.arm64Ready != true ? .outdated : state
     }
 
     nonisolated private static func prepareArm64(progress: @escaping @Sendable (String) -> Void) async throws -> CrossOverInstall {
         try await Task.detached(priority: .userInitiated) {
-            if FreeEngineArm64.isInstalled() {
-                return CrossOverSource.inspect(bundle: FreeEngineArm64.bundle())
-            }
-            return try await FreeEngineArm64.install { progress($0.label) }
+            try await FreeEngineArm64.prepare(progress: progress)
         }.value
     }
 
@@ -827,7 +828,7 @@ final class SystemStatus {
             let tool = try await Task.detached(priority: .userInitiated) { () throws -> String in
                 let winecx = try Self.winecxDefault(step: step, choice: choice)
                 let tool = arm64 ? FreeEngineArm64.toolName : winecx
-                if arm64 && !CompatToolList.arm64Ready(tools: CompatToolList.installed()) {
+                if arm64 && !EngineSwitch.installedArm64Ready() {
                     throw StepFailure(step: step, detail: String(localized: "The ARM64 engine is not set up. Get it, then try again."))
                 }
                 try SetupAssistant.makeDefault(tool, step: step, explicitChoice: true,
@@ -1005,7 +1006,8 @@ final class SystemStatus {
             let stopClient = unattended || leaveClientRunning ? SteamInstaller.leaveTheClient : SteamInstaller.stopTheClient
             let result = try await Task.detached(priority: .userInitiated) {
                 // Only an install that changed Steam's signature tried a reset, so only it decides.
-                try SteamInstaller.run(holdingInstallationLock: true, stopClient: stopClient, unattended: unattended,
+                let update = try await SteamInstaller.prepareArm64Update(progress: progress)
+                return try SteamInstaller.run(holdingInstallationLock: true, arm64Update: update, stopClient: stopClient, unattended: unattended,
                                        onInputReset: { failed in
                                            Task { @MainActor in self.controllerResetFailures = failed }
                                        },

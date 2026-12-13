@@ -86,7 +86,7 @@ final class PrefixesModel {
 
     init(
         libraries: @escaping @Sendable () -> [SteamLibrary] = { PrefixStore.libraries() },
-        installedTools: @escaping @Sendable () -> [InstalledTool] = { CompatToolList.installed() },
+        installedTools: @escaping @Sendable () -> [InstalledTool] = { EngineSwitch.availableTools() },
         rebuild: @escaping @Sendable (WinePrefix, InstalledTool) throws -> URL? = {
             try PrefixTools.recreate($0, as: $1)
         },
