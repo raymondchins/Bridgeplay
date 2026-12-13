@@ -167,8 +167,14 @@ enum CrossOverSource {
         unixLoader(inRoot: SupportPaths.crossOverRoot(inBundle: bundle))
     }
 
+    // An arm64-only engine (Bridgeplay ARM64) has no x86_64 loader; its signed wine.app is the identity.
     static func unixLoader(inRoot root: URL) -> URL {
-        root.appending(path: "lib/wine/x86_64-unix/wine")
+        let x86 = root.appending(path: "lib/wine/x86_64-unix/wine")
+        let arm = root.appending(path: "\(FreeEngineArm64.loaderBundle)/Contents/MacOS/wine")
+        let fm = FileManager.default
+        guard !fm.fileExists(atPath: x86.path(percentEncoded: false)),
+              fm.fileExists(atPath: arm.path(percentEncoded: false)) else { return x86 }
+        return arm
     }
 
     static func verifyPatchInputs(root: URL, build: RunnerBuild) throws {

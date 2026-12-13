@@ -17,7 +17,8 @@ struct SupportedRunnerTests {
         }
         for build in SupportedRunners.all + rebuilt {
             expectSHA256(build.loaderSHA256, "loader for \(build.id)")
-            #expect(!build.cleanNtdll.isEmpty, "\(build.id) patches nothing")
+            // Bridgeplay ARM64 has no lsteamclient detour yet (FreeEngineArm64's CEILING).
+            #expect(!build.cleanNtdll.isEmpty || FreeEngineArm64.release(build: build.id) != nil, "\(build.id) patches nothing")
             #expect(Set(build.cleanNtdll.keys) == Set(build.patchedNtdll.keys), "\(build.id) is lopsided")
 
             for (arch, clean) in build.cleanNtdll {
