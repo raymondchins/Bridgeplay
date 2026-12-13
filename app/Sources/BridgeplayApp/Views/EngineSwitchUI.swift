@@ -33,6 +33,14 @@ final class EngineSwitcher {
     private(set) var isQuitting = false
     private(set) var quitBlocked = false
 
+    @discardableResult
+    func checkQueue() async -> Bool {
+        let wrote = await Task.detached(priority: .utility) { EngineSwitch.applyQueueIfSteamClosed() }.value
+        // The background agent may have applied the queue before this process checked it.
+        if wrote || waitsForSteam { await refresh() }
+        return wrote
+    }
+
     func refresh() async {
         let (config, pending, facts, platforms) = await Task.detached(priority: .utility) {
             (try? String(contentsOf: SteamDefaultTool.config, encoding: .utf8), EngineSwitch.entries(), GameFacts.load(),

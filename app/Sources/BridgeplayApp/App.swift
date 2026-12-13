@@ -49,10 +49,7 @@ struct BridgeplayApp: App {
                         // Steam's helpers can outlive steam_osx for a moment.
                         for _ in 0..<3 {
                             try? await Task.sleep(for: .seconds(2))
-                            if await Task.detached(priority: .utility, operation: { EngineSwitch.applyQueueIfSteamClosed() }).value {
-                                await EngineSwitcher.shared.refresh()
-                                return
-                            }
+                            if await EngineSwitcher.shared.checkQueue() { return }
                         }
                     }
                 }

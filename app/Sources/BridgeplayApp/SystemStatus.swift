@@ -1118,9 +1118,7 @@ final class SystemStatus {
             await followDefaultToolWhenIdle()
         }
         // Games' "Run With" choices made while Steam ran.
-        if await Task.detached(priority: .utility, operation: { EngineSwitch.applyQueueIfSteamClosed() }).value {
-            await EngineSwitcher.shared.refresh()
-        }
+        await EngineSwitcher.shared.checkQueue()
         let decision = SteamPatchKeeper.decide(SteamPatchKeeper.Inputs(
             deployment: seen.deployment,
             previouslyDeployed: seen.previouslyDeployed,
