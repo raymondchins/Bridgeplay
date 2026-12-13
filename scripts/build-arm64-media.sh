@@ -74,13 +74,21 @@ FFMPEG_PKGS="libavutil libavformat libavcodec"
 PREFIX=/opt/bridgeplay-arm64-media
 
 # ── Paths and tools ─────────────────────────────────────────────────────
-[ $# = 1 ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
+[ $# = 1 ] && [ -n "$1" ] || { echo "usage: $0 <out-dir>" >&2; exit 2; }
 die() { echo "==> media error: $*" >&2; exit 1; }
 step() { echo "==> media: $*"; }
 [ "$(uname -m)" = arm64 ] || die "build on an Apple Silicon Mac"
 
-mkdir -p "$1"
-OUT=$(cd "$1" && pwd)
+# Compiler flags, Meson's native file and the FFmpeg sed expression embed this path.
+case $1 in
+  /*) OUT=$1 ;;
+  *) OUT=$PWD/$1 ;;
+esac
+case $OUT in
+  *[!a-zA-Z0-9_./-]*) die "unsupported media output path: use only letters, digits, /, _, . and -" ;;
+esac
+mkdir -p "$OUT"
+OUT=$(cd "$OUT" && pwd)
 CACHE=${ARM64_ENGINE_CACHE:-}
 JOBS=${JOBS:-$(sysctl -n hw.ncpu)}
 export MACOSX_DEPLOYMENT_TARGET=${MACOSX_DEPLOYMENT_TARGET:-27.0}
@@ -148,8 +156,8 @@ fetch() {
 # unpack <name>: a fresh SRC/<name> from its tarball; prints the directory.
 unpack() {
   local name=$1 dir=$SRC/$1
-  rm -rf "$dir" && mkdir -p "$dir"
-  tar -xf "$DL/$name/$(tarball "$name")" -C "$dir" --strip-components 1
+  rm -rf "$dir" && mkdir -p "$dir" || return 1
+  tar -xf "$DL/$name/$(tarball "$name")" -C "$dir" --strip-components 1 || return 1
   echo "$dir"
 }
 NAMES=$(echo "$PINS" | awk -F'|' 'NF { print $1 }')

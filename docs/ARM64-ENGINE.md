@@ -86,7 +86,10 @@ It still uses Homebrew, Meson and pinned binaries for DXMT, Mono, Gecko and llvm
 downloads in `ARM64_ENGINE_CACHE` or allow network access. Editing `dxmt/` alone does not
 recompile the DXMT release binaries.
 
-On an Apple Silicon Mac with Xcode 27, Homebrew `bison`, `cmake`, `ninja`, `freetype`, `xz`:
+On an Apple Silicon Mac with Xcode 27, install `bison`, `cmake`, `ninja`, `freetype`, `xz`
+and `pkgconf` (provides `pkg-config`) with Homebrew. For media builds, use only letters,
+digits, `/`, `_`, `.` and `-` in the full path to `ARM64_ENGINE_WORK` or the standalone
+media output directory.
 
 ```sh
 BRIDGEPLAY_LOADER_PROFILE=/path/to/Bridgeplay_Wine_loader_DevID.provisionprofile \

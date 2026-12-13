@@ -133,7 +133,7 @@ FREETYPE_PREFIX=$(brew --prefix "$FREETYPE_KEG" 2>/dev/null) || true
 [ "$CLEAN" = 0 ] || rm -rf "$BUILD" "$STAGE"
 mkdir -p "$SRC" "$DL" "$BUILD" "$STAGE" "$OUT"
 
-sha256() { shasum -a 256 "$1" | cut -d' ' -f1; }
+sha256() { shasum -a 256 < "$1" | cut -d' ' -f1; }
 
 LOCK=${ARM64_ENGINE_LOCK:-}
 lock_take() {
@@ -205,6 +205,8 @@ checkout() {
   if [ ! -e "$dir/.git" ]; then
     step "cloning $repo"
     git init -q "$dir"
+  fi
+  if ! git -C "$dir" cat-file -e "$commit^{commit}" 2>/dev/null; then
     GIT_TERMINAL_PROMPT=0 git -C "$dir" fetch -q --depth 1 "$repo" "$commit"
   fi
   # Tracked files back to the commit, so patches apply to a pristine tree on every run.
@@ -737,14 +739,14 @@ if [ "$SIGN" = 1 ]; then
   [ "$NOTARIZE" = 0 ] || notarized=true
 fi
 
+LOCK=${LOCK:-$OUT/.publish-lock}
 lock_take
 step "writing $ARCHIVE_NAME"
 archive=$OUT/$ARCHIVE_NAME
 (cd "$STAGE" && find "$BUNDLE_NAME" -mindepth 1 | LC_ALL=C sort > "$WORK/filelist")
 COPYFILE_DISABLE=1 tar -cf - -C "$STAGE" --no-recursion --no-xattrs --uid 0 --gid 0 \
   --uname root --gname root -T "$WORK/filelist" | xz -T0 -9 > "$archive.part"
-mv "$archive.part" "$archive"
-archive_sha=$(sha256 "$archive")
+archive_sha=$(sha256 "$archive.part")
 
 # ── Corresponding source ────────────────────────────────────────────────
 # Every component's source at the commit or release the binaries come from, pristine, with the
@@ -854,9 +856,7 @@ source_archive=$OUT/$SOURCE_NAME.tar.xz
 (cd "$SS" && find "$SOURCE_NAME" | LC_ALL=C sort > "$WORK/source-filelist")
 COPYFILE_DISABLE=1 tar -cf - -C "$SS" --no-recursion --no-xattrs --uid 0 --gid 0 \
   --uname root --gname root -T "$WORK/source-filelist" | xz -T0 -9 > "$source_archive.part"
-mv "$source_archive.part" "$source_archive"
-source_sha=$(sha256 "$source_archive")
-lock_drop
+source_sha=$(sha256 "$source_archive.part")
 
 manifest=$OUT/engine-manifest.json
 {
@@ -864,9 +864,9 @@ manifest=$OUT/engine-manifest.json
   printf '  "bundle": "%s",\n  "compat_tool": "bridgeplay-proton-silicon",\n' "$BUNDLE_NAME"
   printf '  "display_name": "Bridgeplay ARM64 (FEX)",\n  "prefix_arch": "arm64",\n'
   printf '  "archive": "%s",\n  "archive_sha256": "%s",\n  "archive_bytes": %s,\n' \
-    "$ARCHIVE_NAME" "$archive_sha" "$(stat -f %z "$archive")"
+    "$ARCHIVE_NAME" "$archive_sha" "$(stat -f %z "$archive.part")"
   printf '  "source_archive": "%s",\n  "source_sha256": "%s",\n  "source_bytes": %s,\n' \
-    "$SOURCE_NAME.tar.xz" "$source_sha" "$(stat -f %z "$source_archive")"
+    "$SOURCE_NAME.tar.xz" "$source_sha" "$(stat -f %z "$source_archive.part")"
   printf '  "installed_bytes": %s,\n' "$(( $(du -sk "$BUNDLE" | cut -f1) * 1024 ))"
   printf '  "signed": %s,\n  "notarized": %s,\n  "macos_floor": "%s",\n' "$signed" "$notarized" "$MACOS_FLOOR"
   # What the app pins (FreeEngineArm64), paths below the CrossOver root.
@@ -883,7 +883,8 @@ manifest=$OUT/engine-manifest.json
   printf '    "wine": {"repo": "%s", "commit": "%s", "patches": {' "$WINE_REPO" "$WINE_COMMIT"
   sep=""
   for p in "${wine_patches[@]}"; do
-    printf '%s"%s": "%s"' "$sep" "${p#"$REPO"/}" "$(sha256 "$p")"; sep=", "
+    key=$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "${p#"$REPO"/}")
+    printf '%s%s: "%s"' "$sep" "$key" "$(sha256 "$p")"; sep=", "
   done
   printf '}},\n'
   printf '    "fex": {"repo": "%s", "commit": "%s", "patches": {' "$FEX_REPO" "$FEX_COMMIT"
@@ -923,8 +924,40 @@ manifest=$OUT/engine-manifest.json
   done < <(find "$BUNDLE" -type f | LC_ALL=C sort)
   printf '\n  }\n}\n'
 } > "$manifest.part"
-mv "$manifest.part" "$manifest"
-python3 -I -c 'import json,sys; json.load(open(sys.argv[1]))' "$manifest"
+
+# Withdraw the old manifest first and publish the validated one last.
+python3 -I - "$archive" "$source_archive" "$manifest" <<'PY'
+import json, os, sys, tempfile
+
+paths = sys.argv[1:]
+with open(paths[-1] + ".part") as stream:
+    json.load(stream)
+backup = tempfile.mkdtemp(dir=os.path.dirname(paths[-1]))
+saved, published = [], []
+try:
+    for path in reversed(paths):
+        if os.path.lexists(path):
+            if os.path.isdir(path):
+                raise IsADirectoryError(path)
+            previous = os.path.join(backup, os.path.basename(path))
+            os.replace(path, previous)
+            saved.append((previous, path))
+    for path in paths:
+        os.replace(path + ".part", path)
+        published.append(path)
+except BaseException:
+    for path in reversed(published):
+        os.unlink(path)
+    for previous, path in reversed(saved):
+        os.replace(previous, path)
+    raise
+else:
+    for previous, _ in saved:
+        os.unlink(previous)
+finally:
+    os.rmdir(backup)
+PY
 
 step "done: $archive ($(du -h "$archive" | cut -f1), sha256 $archive_sha)"
 step "manifest: $manifest (sha256 $(sha256 "$manifest"))"
+lock_drop

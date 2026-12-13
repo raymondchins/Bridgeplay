@@ -121,6 +121,6 @@ if [ "$status" != Accepted ]; then
   die "notarization: ${status:-no status} (submission ${id:-unknown})"
 fi
 step "notarized (submission $id)"
-xcrun stapler staple "$app" || echo "==> warning: stapling the loader failed; Gatekeeper checks online" >&2
+xcrun stapler staple "$app" || die "stapling the loader failed"
 spctl --assess --type execute --verbose=2 "$app" 2>&1 | tee "$work/spctl"
 grep -q 'source=Notarized Developer ID' "$work/spctl" || die "Gatekeeper does not report Notarized Developer ID"

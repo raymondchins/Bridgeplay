@@ -146,6 +146,7 @@ betacheck:
 arm64-build-check:
 	@bash scripts/tests/arm64-source.sh
 	@bash scripts/tests/arm64-media-stamp.sh
+	@bash scripts/tests/arm64-engine-output.sh
 
 cicheck:
 	@if [ ! -f scripts/tests/cicheck.sh ]; then $(call SKIP,cicheck,scripts/tests/cicheck.sh); exit 0; fi; \
