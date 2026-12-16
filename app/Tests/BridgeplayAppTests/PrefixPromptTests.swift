@@ -60,13 +60,13 @@ struct PrefixPromptTests {
     // Asked only when the Trash refused, so it must say nothing went yet and what is at stake.
     @Test("The no-Trash prompt says nothing was deleted, the size, and that saves go")
     func deletePermanentlyPrompt() {
-        #expect(PrefixPrompt.deletePermanentlyTitle(prefixes: [agent], backups: []) == "This drive has no Trash")
-        #expect(PrefixPrompt.deletePermanentlyTitle(prefixes: [agent, ikaruga], backups: []) == "These drives have no Trash")
-        let message = PrefixPrompt.deletePermanentlyMessage(bytes: 2_000_000_000, prefixes: 1)
+        #expect(PrefixPrompt.deletePermanentlyTitle(prefixes: [agent]) == "This drive has no Trash")
+        #expect(PrefixPrompt.deletePermanentlyTitle(prefixes: [agent, ikaruga]) == "These drives have no Trash")
+        let message = PrefixPrompt.deletePermanentlyMessage(bytes: 2_000_000_000)
         #expect(message.hasPrefix("Nothing deleted yet."))
         #expect(message.contains(Int64(2_000_000_000).formatted(.byteCount(style: .file))))
         #expect(message.contains("Saves will be lost. Backups stay."))
-        #expect(!PrefixPrompt.deletePermanentlyMessage(bytes: nil, prefixes: 0).contains("Saves"))
+        #expect(PrefixPrompt.deletePermanentlyMessage(bytes: nil).contains("Saves"))
     }
 
     @Test("Back Up says the size and where the copy goes once measured")

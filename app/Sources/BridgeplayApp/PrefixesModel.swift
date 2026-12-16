@@ -59,7 +59,7 @@ final class PrefixesModel {
         case backUp([WinePrefix])
         case deleteBackups([PrefixBackup])
         // A move to the Trash failed for these, so nothing of theirs was deleted.
-        case deletePermanently([WinePrefix], [PrefixBackup])
+        case deletePermanently([WinePrefix])
         case restore(PrefixBackup)
         case clearShaderCache([WinePrefix])
     }
@@ -204,13 +204,11 @@ final class PrefixesModel {
             return String(localized: "Moved \(trashed.count) prefixes to Trash.")
         }
         let kept = done.filter { !$0.made }.map(\.prefix)
-        if !kept.isEmpty { pendingConfirmation = .deletePermanently(kept, []) }
+        if !kept.isEmpty { pendingConfirmation = .deletePermanently(kept) }
     }
 
-    // What the no-Trash dialog frees: the prefixes (their backups stay) and the chosen
-    // backups, nil while unmeasured.
-    func permanentBytes(_ prefixes: [WinePrefix], _ backups: [PrefixBackup]) -> Int64? {
-        var total = backups.reduce(into: Int64(0)) { $0 += $1.bytes }
+    func permanentBytes(_ prefixes: [WinePrefix]) -> Int64? {
+        var total: Int64 = 0
         for prefix in prefixes {
             guard let bytes = usage[prefix.id]?.bytes else { return nil }
             total += bytes
@@ -219,18 +217,13 @@ final class PrefixesModel {
     }
 
     // Only from the no-Trash dialog, after the user chose Delete Permanently.
-    func deletePermanently(_ prefixes: [WinePrefix], _ targets: [PrefixBackup]) async {
-        if !prefixes.isEmpty {
-            await eachInTurn(prefixes, { try PrefixTools.deletePermanently($0, keepingBackups: true) }) { deleted in
-                if deleted.count == 1 {
-                    return String(localized: "Deleted prefix for \(deleted[0].prefix.title).")
-                }
-                guard deleted.count > 1 else { return nil }
-                return String(localized: "Deleted \(deleted.count) prefixes.")
+    func deletePermanently(_ prefixes: [WinePrefix]) async {
+        await eachInTurn(prefixes, { try PrefixTools.deletePermanently($0, keepingBackups: true) }) { deleted in
+            if deleted.count == 1 {
+                return String(localized: "Deleted prefix for \(deleted[0].prefix.title).")
             }
-        }
-        if !targets.isEmpty {
-            await removeBackups(targets, permanently: true)
+            guard deleted.count > 1 else { return nil }
+            return String(localized: "Deleted \(deleted.count) prefixes.")
         }
     }
 
@@ -313,56 +306,35 @@ final class PrefixesModel {
     }
 
     func deleteBackups(_ targets: [PrefixBackup]) async {
-        await removeBackups(targets, permanently: false)
-    }
-
-    private func removeBackups(_ targets: [PrefixBackup], permanently: Bool) async {
         guard !targets.isEmpty else { return }
         forgetOutcome()
         isLoading = true
 
         var cleared: [PrefixBackup] = []
-        var noTrash: [PrefixBackup] = []
         var refused: [Error] = []
         let trash = trash
         for backup in targets {
             do {
                 try await Task.detached {
-                    if permanently {
-                        try PrefixTools.deleteBackupPermanently(backup.url)
-                    } else {
-                        try PrefixTools.deleteBackup(backup.url, trash: trash)
-                    }
+                    try PrefixTools.deleteBackup(backup.url, trash: trash)
                 }.value
                 cleared.append(backup)
-            } catch is TrashUnavailable {
-                noTrash.append(backup)
             } catch {
                 refused.append(error)
             }
         }
 
-        outcome = clearedSentence(cleared, permanently: permanently)
+        outcome = clearedSentence(cleared)
         report = FailureReport(refused)
         let gone = Set(cleared.map(\.id))
         backups.removeAll { gone.contains($0.id) }
         isLoading = false
         await load()
-        if !noTrash.isEmpty { pendingConfirmation = .deletePermanently([], noTrash) }
     }
 
-    private func clearedSentence(_ cleared: [PrefixBackup], permanently: Bool) -> String? {
+    private func clearedSentence(_ cleared: [PrefixBackup]) -> String? {
         guard !cleared.isEmpty else { return nil }
         let games = Set(cleared.map(\.prefix.id)).count
-        if permanently {
-            if cleared.count == 1 {
-                return String(localized: "Deleted backup for \(cleared[0].title).")
-            }
-            if games == 1 {
-                return String(localized: "Deleted \(cleared.count) backups for \(cleared[0].title).")
-            }
-            return String(localized: "Deleted \(cleared.count) backups.")
-        }
         if cleared.count == 1 {
             return String(localized: "Moved backup for \(cleared[0].title) to Trash.")
         }

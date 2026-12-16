@@ -71,21 +71,20 @@ struct PrefixDialogs: ViewModifier {
                 Text(PrefixPrompt.clearShaderCacheMessage(bytes: model.shaderCacheBytes(clearingCache)).keepingLastWordsTogether)
             }
             .confirmationDialog(
-                PrefixPrompt.deletePermanentlyTitle(prefixes: permanent.prefixes, backups: permanent.backups).keepingLastWordsTogether,
+                PrefixPrompt.deletePermanentlyTitle(prefixes: permanent).keepingLastWordsTogether,
                 isPresented: asking { if case .deletePermanently = $0 { true } else { false } },
                 titleVisibility: .visible
             ) {
                 Button(PrefixPrompt.deletePermanentlyButton(), role: .destructive) {
-                    let (prefixes, backups) = permanent
+                    let prefixes = permanent
                     model.pendingConfirmation = nil
-                    Task { await model.deletePermanently(prefixes, backups) }
+                    Task { await model.deletePermanently(prefixes) }
                 }
                 Button("Cancel", role: .cancel) { model.pendingConfirmation = nil }
                     .keyboardShortcut(.defaultAction)
             } message: {
                 Text(PrefixPrompt.deletePermanentlyMessage(
-                    bytes: model.permanentBytes(permanent.prefixes, permanent.backups),
-                    prefixes: permanent.prefixes.count).keepingLastWordsTogether)
+                    bytes: model.permanentBytes(permanent)).keepingLastWordsTogether)
             }
             .confirmationDialog(
                 PrefixPrompt.restoreTitle(restoring).keepingLastWordsTogether,
@@ -138,9 +137,9 @@ struct PrefixDialogs: ViewModifier {
         return []
     }
 
-    private var permanent: (prefixes: [WinePrefix], backups: [PrefixBackup]) {
-        if case .deletePermanently(let prefixes, let backups) = model.pendingConfirmation { return (prefixes, backups) }
-        return ([], [])
+    private var permanent: [WinePrefix] {
+        if case .deletePermanently(let prefixes) = model.pendingConfirmation { return prefixes }
+        return []
     }
 
     private var restoring: PrefixBackup? {
