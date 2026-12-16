@@ -205,6 +205,20 @@ codesign --verify --strict "$steam"
 [ ! -e "$steam_txn" ]
 printf 'PASS shell Steam copy interruption leaves destination absent until verified retry\n'
 
+# A second installer finishes between the initial check and commit.
+mv "$steam" "$root/concurrent-steam"
+# shellcheck disable=SC2329 # exported to the fixture shell
+ditto() {
+    command ditto "$@" && mv "$root/concurrent-steam" "$root/applications/Steam.app"
+}
+export -f ditto
+original=$(stat -f %i "$root/concurrent-steam")
+run_locked "$root/applications/.Steam.app.install.lock" publish_steam "$here/Bridgeplay.app" "$steam"
+unset -f ditto
+[ "$(stat -f %i "$steam")" = "$original" ]
+[ ! -e "$steam_txn" ]
+printf 'PASS shell keeps a concurrent Steam install and continues setup\n'
+
 export steam_source="$here/Bridgeplay.app"
 here="$root/zip"
 rm -r "$applications/Steam.app"

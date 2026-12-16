@@ -77,14 +77,17 @@ txn_for() {
 # commits it. A stop at any point finishes or rolls back on the next run (replace-tree recover).
 # shellcheck disable=SC2329 # called by the lock helper
 replace() {
-    local target="$1" source="$2" verify="$3" txn
+    local target="$1" source="$2" verify="$3" txn outcome
     txn=$(txn_for "$target")
     "$replace_helper" begin "$txn" >/dev/null || return 1
     if ! ditto "$source" "$txn/new" || ! "$verify" "$txn/new"; then
         "$replace_helper" recover "$txn" >/dev/null
         return 1
     fi
-    [ "$("$replace_helper" commit "$txn" "${target##*/}" -)" = committed ]
+    outcome=$("$replace_helper" commit "$txn" "${target##*/}" -) || return 1
+    [ "$outcome" = committed ] && return 0
+    # Steam is first-install only. A concurrent install wins, just as it does before staging.
+    [ "$verify" = verify_steam ] && [ "$outcome" = abandoned ] && [ -d "$target" ] && [ ! -L "$target" ]
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
