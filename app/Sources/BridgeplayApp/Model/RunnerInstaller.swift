@@ -358,19 +358,33 @@ enum RunnerInstaller {
         do {
             _ = try Shell.check("/usr/bin/xattr", ["-r", "-s", "-d", attribute, tree.path(percentEncoded: false)])
         } catch let failure as CommandFailure {
-            // Immutable files can reject deletion even when the flag was never set.
-            func isClear(_ url: URL) -> Bool {
-                getxattr(url.path(percentEncoded: false), attribute, nil, 0, 0, XATTR_NOFOLLOW) < 0 && errno == ENOATTR
+            func prepareEntry(_ url: URL) -> Bool {
+                let path = url.path(percentEncoded: false)
+                var info = stat()
+                guard getxattr(path, attribute, nil, 0, 0, XATTR_NOFOLLOW) < 0, errno == ENOATTR,
+                      lstat(path, &info) == 0,
+                      info.st_flags & UInt32(SF_IMMUTABLE | SF_APPEND | UF_APPEND) == 0 else { return false }
+                guard info.st_flags & UInt32(UF_IMMUTABLE) != 0 else { return true }
+
+                // A locked copy would strand the runner on removal. Never unlock a shared inode.
+                guard info.st_mode & S_IFMT == S_IFREG, info.st_nlink == 1 else { return false }
+                let fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC)
+                guard fd >= 0 else { return false }
+                defer { close(fd) }
+                var opened = stat()
+                guard fstat(fd, &opened) == 0, opened.st_dev == info.st_dev,
+                      opened.st_ino == info.st_ino, opened.st_nlink == 1 else { return false }
+                return fchflags(fd, opened.st_flags & ~UInt32(UF_IMMUTABLE)) == 0
             }
             var failed = false
-            guard isClear(tree), let entries = FileManager.default.enumerator(
+            guard prepareEntry(tree), let entries = FileManager.default.enumerator(
                 at: tree, includingPropertiesForKeys: [], errorHandler: { _, _ in
                     failed = true
                     return false
                 }
             ) else { throw failure }
             for case let entry as URL in entries {
-                guard isClear(entry) else { throw failure }
+                guard prepareEntry(entry) else { throw failure }
             }
             if failed { throw failure }
         }
