@@ -17,7 +17,7 @@ set -eu
 
 # A pinned commit, not master: a regenerated file changes only when this line does.
 # To move it: gh api repos/mdqinc/SDL_GameControllerDB/commits/master -q .sha
-db_commit=7593c5fe37f730b9a0dba7f60e1cb2d22ee6e4de
+db_commit=060d36025027e37b56bf84bb7d98c3cda66c1bdf
 db_url=https://raw.githubusercontent.com/mdqinc/SDL_GameControllerDB/$db_commit/gamecontrollerdb.txt
 own="$HOME/Library/Application Support/bridgeplay/gamecontrollerdb.txt"
 # Before the app's 3.0.0 migration the file is still in the old support folder.
