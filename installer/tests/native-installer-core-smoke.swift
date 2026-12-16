@@ -339,6 +339,9 @@ struct NativeInstallerCoreSmoke {
     private static func testNewerPackageAfterInterruptedSwap(root: URL, hook: String) throws {
         let fm = FileManager.default
         var (placement, toolkit) = try interruptedToolkit(root.appending(path: "toolkit-newer-package"), hook: hook)
+        try InstallerComponents.recoverIfNeeded(home: placement.home, applications: placement.applications)
+        try require(try String(contentsOf: toolkit.appending(path: "version"), encoding: .utf8) == "staged",
+                    "startup recovers the toolkit before a download")
         // This retry carries a newer toolkit than the interrupted one.
         placement.placesToolkit = true
         try fm.createDirectory(at: placement.source.appending(path: "gptk"), withIntermediateDirectories: true)
@@ -368,10 +371,11 @@ struct NativeInstallerCoreSmoke {
         try fm.createDirectory(at: txn.appending(path: "new"), withIntermediateDirectories: false)
         try Data("valve".utf8).write(to: txn.appending(path: "new/marker"))
         try crashHelperCommit(txn, target: "Steam.app", hook: hook, point: "before", at: steam)
-        try placement.place()
+        try InstallerComponents.recoverIfNeeded(home: placement.home, applications: placement.applications)
         try require(try String(contentsOf: steam.appending(path: "marker"), encoding: .utf8) == "valve",
                     "native setup finishes the shell's Steam copy")
         try require(!fm.fileExists(atPath: txn.path), "Steam transaction cleared")
+        try placement.place()
         print("PASS native setup finishes a first Steam copy the shell installer journaled")
     }
 
