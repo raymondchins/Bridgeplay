@@ -352,10 +352,28 @@ enum RunnerInstaller {
     // from pinned archives. A browser-downloaded CrossOver, or an engine archive that came in
     // a browser-downloaded installer zip (tar passes the flag on), leaves quarantine on files
     // Bridgeplay patches and signs ad hoc, and macOS then refuses to load them. -s keeps xattr
-    // on the links themselves, so a link in the tree can't clear a file outside it. xattr exits
-    // 0 for files that never had the flag, so a failure here means some file still has it.
+    // on the links themselves, so a link in the tree can't clear a file outside it.
     static func clearQuarantine(at tree: URL) throws {
-        _ = try Shell.check("/usr/bin/xattr", ["-r", "-s", "-d", "com.apple.quarantine", tree.path(percentEncoded: false)])
+        let attribute = "com.apple.quarantine"
+        do {
+            _ = try Shell.check("/usr/bin/xattr", ["-r", "-s", "-d", attribute, tree.path(percentEncoded: false)])
+        } catch let failure as CommandFailure {
+            // Immutable files can reject deletion even when the flag was never set.
+            func isClear(_ url: URL) -> Bool {
+                getxattr(url.path(percentEncoded: false), attribute, nil, 0, 0, XATTR_NOFOLLOW) < 0 && errno == ENOATTR
+            }
+            var failed = false
+            guard isClear(tree), let entries = FileManager.default.enumerator(
+                at: tree, includingPropertiesForKeys: [], errorHandler: { _, _ in
+                    failed = true
+                    return false
+                }
+            ) else { throw failure }
+            for case let entry as URL in entries {
+                guard isClear(entry) else { throw failure }
+            }
+            if failed { throw failure }
+        }
     }
 
     static func verifyClone(build: RunnerBuild, root: URL) throws {
