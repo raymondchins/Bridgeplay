@@ -162,6 +162,9 @@ public struct InstallerComponents: Sendable, Equatable {
         let toolkit = toolkit(in: placement.source.appending(path: "gptk"), check: check)
         placement.placesToolkit = toolkit == .placed
         if try placement.place(status: status, download: download) { return .placed }
+        // Startup may already have consumed the journal. Check what is installed after the retry.
+        let installed = placement.folders().support.appending(path: "gptk")
+        if Self.toolkit(in: installed, check: check) == .placed { return .placed }
         placement.log("Game Porting Toolkit left out: \(toolkit)")
         return toolkit
     }

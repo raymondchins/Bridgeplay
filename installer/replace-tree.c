@@ -132,16 +132,18 @@ static int read_journal(struct txn *t, struct journal *j)
     if (n <= 0) { errno = 0; return fail("journal"); }
     buf[n] = 0;
     char again[2048];
-    if (sscanf(buf, "bridgeplay-replace 1\ntarget %255[^\n]\nkeep %255[^\n]\nnew %" SCNu64 "\nold %" SCNu64 "\n",
-               j->target, j->keep, &j->new_ino, &j->old_ino) != 4 ||
+    char version;
+    if (sscanf(buf, "bridgeplay-replace %c\ntarget %255[^\n]\nkeep %255[^\n]\nnew %" SCNu64 "\nold %" SCNu64 "\n",
+               &version, j->target, j->keep, &j->new_ino, &j->old_ino) != 5 ||
+        (version != '1' && version != '2') ||
         !valid_name(j->target) || (strcmp(j->keep, "-") != 0 && !valid_name(j->keep)) || j->new_ino == 0 ||
         !owns(t, j->target)) {
         errno = 0;
         return fail("malformed journal");
     }
     // The whole record, nothing more, so a damaged or appended journal is refused.
-    snprintf(again, sizeof again, "bridgeplay-replace 1\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
-             j->target, j->keep, j->new_ino, j->old_ino);
+    snprintf(again, sizeof again, "bridgeplay-replace %c\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
+             version, j->target, j->keep, j->new_ino, j->old_ino);
     if (n != info.st_size || (size_t)n != strlen(again) || memcmp(again, buf, (size_t)n) != 0) { errno = 0; return fail("malformed journal"); }
     return FOUND;
 }
@@ -220,7 +222,8 @@ static int roll(struct txn *t, const struct journal *j)
     int committed = 0;
     if (target == FOUND && live == j->new_ino) {
         committed = 1;
-    } else if ((target == ABSENT && j->old_ino == 0) || (target == FOUND && live == j->old_ino)) {
+    } else if ((target == ABSENT && j->old_ino == 0) ||
+               (target == FOUND && live == j->old_ino && strcmp(j->target, "Steam.app") != 0)) {
         if (has_new) {
             if (place(t->dir, "new", t->parent, j->target, t->dir, "old", target == FOUND) != 0)
                 return fail(j->target);
@@ -289,8 +292,9 @@ static int commit(struct txn *t, const char *target, const char *keep)
     strcpy(j.keep, keep);
 
     char text[1024];
-    int len = snprintf(text, sizeof text, "bridgeplay-replace 1\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
-                       j.target, j.keep, j.new_ino, j.old_ino);
+    // Version 1 readers ignore the publication marker and can undo a later deletion.
+    int len = snprintf(text, sizeof text, "bridgeplay-replace %d\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
+                       j.old_ino ? 2 : 1, j.target, j.keep, j.new_ino, j.old_ino);
     unlinkat(t->dir, "journal.tmp", 0);
     int fd = openat(t->dir, "journal.tmp", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0 || write(fd, text, (size_t)len) != len || fsync(fd) != 0) return fail("journal");

@@ -97,6 +97,10 @@ enum TreeReplacement {
         var committed = false
         if live == journal.new {
             committed = true
+        } else if live != nil && journal.target == "Steam.app" {
+            // Older installers could journal a Steam copy that appeared during staging.
+            try discard(handle)
+            return .abandoned
         } else if live == (journal.old == 0 ? nil : journal.old) {
             if hasNew {
                 try place(handle.dir, "new", handle.parent, journal.target, aside: "old", in: handle.dir, exists: live != nil)
@@ -215,7 +219,7 @@ enum TreeReplacement {
 
         init?(_ text: String) {
             let lines = text.split(separator: "\n", omittingEmptySubsequences: false).map(String.init)
-            guard lines.count >= 5, lines[0] == "bridgeplay-replace 1",
+            guard lines.count >= 5, ["bridgeplay-replace 1", "bridgeplay-replace 2"].contains(lines[0]),
                   lines[1].hasPrefix("target "), lines[2].hasPrefix("keep "),
                   lines[3].hasPrefix("new "), lines[4].hasPrefix("old "),
                   let new = UInt64(lines[3].dropFirst(4)), new != 0,
@@ -224,10 +228,15 @@ enum TreeReplacement {
             guard TreeReplacement.valid(target), keep == "-" || TreeReplacement.valid(keep) else { return nil }
             self.init(target: target, keep: keep == "-" ? nil : keep, new: new, old: old)
             // The whole record, nothing more, so a damaged or appended journal is refused.
-            guard self.text == text else { return nil }
+            guard record(header: lines[0]) == text else { return nil }
         }
 
-        var text: String { "bridgeplay-replace 1\ntarget \(target)\nkeep \(keep ?? "-")\nnew \(new)\nold \(old)\n" }
+        // Version 1 readers ignore the publication marker and can undo a later deletion.
+        var text: String { record(header: old == 0 ? "bridgeplay-replace 1" : "bridgeplay-replace 2") }
+
+        private func record(header: String) -> String {
+            "\(header)\ntarget \(target)\nkeep \(keep ?? "-")\nnew \(new)\nold \(old)\n"
+        }
     }
 
     /// The inode of a real folder, nil when absent, an error for a link or a file.

@@ -101,8 +101,8 @@ final class InstallerModel {
         do {
             let service = self.service
             try await Task.detached(priority: .userInitiated) {
-                try InstallerComponents.recoverIfNeeded()
                 try service.recoverIfNeeded()
+                try InstallerComponents.recoverIfNeeded()
             }.value
             try Task.checkCancellation()
             let fetched = try await InstallerRelease.latest()
