@@ -293,17 +293,16 @@ enum PrefixStore {
         let fm = FileManager.default
         let entries = (try? fm.contentsOfDirectory(
             at: prefix.root,
-            includingPropertiesForKeys: [.isDirectoryKey],
+            includingPropertiesForKeys: [.isDirectoryKey, .isSymbolicLinkKey],
             options: [.skipsHiddenFiles]
         )) ?? []
 
         return entries
             .filter { $0.lastPathComponent.hasPrefix(backupPrefix) }
             .filter { entry in
-                var isDirectory: ObjCBool = false
-                let found = fm.fileExists(
-                    atPath: entry.path(percentEncoded: false), isDirectory: &isDirectory)
-                return found && isDirectory.boolValue
+                // Rebuild parks pfx links too, even when the target drive is offline.
+                let values = try? entry.resourceValues(forKeys: [.isDirectoryKey, .isSymbolicLinkKey])
+                return values?.isDirectory == true || values?.isSymbolicLink == true
             }
             .sorted { $0.lastPathComponent < $1.lastPathComponent }
     }

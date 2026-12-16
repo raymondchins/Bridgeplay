@@ -123,6 +123,40 @@ struct GameDataSafetyTests {
         #expect(save(in: backup.url) == "old")
     }
 
+    @MainActor
+    @Test("A backup stays listed without a permanent delete offer when its drive has no Trash")
+    func modelKeepsBackupWithoutTrash() async throws {
+        let f = try fixture("backup-no-trash")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let backup = try makeBackup(f.prefix, stamp: "20260101-120000", save: "old")
+        let library = f.library
+        let model = PrefixesModel(libraries: { [library] }, trash: { [unsupported] _ in throw unsupported }, caches: nil)
+        await model.load()
+        await model.deleteBackups(model.backups)
+
+        #expect(model.pendingConfirmation == nil)
+        #expect(model.report?.message.contains("This drive has no Trash") == true)
+        #expect(model.backups.map(\.url.lastPathComponent) == [backup.url.lastPathComponent])
+        #expect(save(in: backup.url) == "old")
+        #expect(save(in: f.prefix.pfx) == "save")
+    }
+
+    @Test("A parked link stays listed and reserved while its drive is disconnected")
+    func parkedLinkWithoutTarget() throws {
+        let f = try fixture("parked-link")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let now = Date.now
+        let link = PrefixTools.backupSlot(in: f.prefix.root, at: now)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: f.dir.appending(path: "offline"))
+        #expect(PrefixTools.backupSlot(in: f.prefix.root, at: now).lastPathComponent != link.lastPathComponent)
+        let backup = try #require(PrefixStore.backupDetails(of: f.prefix).first)
+        #expect(backup.url.lastPathComponent == link.lastPathComponent)
+        #expect(throws: StepFailure.self) { try PrefixTools.restore(backup) }
+        #expect(save(in: f.prefix.pfx) == "save")
+        try PrefixTools.deletePermanently(f.prefix, keepingBackups: true)
+        #expect(PrefixStore.backupOnly(libraries: [f.library]).map(\.appID) == [f.prefix.appID])
+    }
+
     @Test("A folder that went away is reported as gone, not as a drive without a Trash")
     func goneIsNotNoTrash() throws {
         let f = try fixture("gone")
@@ -291,12 +325,12 @@ struct GameDataSafetyTests {
 
         await model.delete([prefix])
 
-        #expect(model.pendingConfirmation == .deletePermanently([prefix], []))
+        #expect(model.pendingConfirmation == .deletePermanently([prefix]))
         #expect(model.outcome == nil)
         #expect(save(in: prefix.pfx) == "save")
 
         model.pendingConfirmation = nil
-        await model.deletePermanently([prefix], [])
+        await model.deletePermanently([prefix])
         #expect(!exists(prefix.root))
         #expect(model.prefixes.isEmpty)
     }

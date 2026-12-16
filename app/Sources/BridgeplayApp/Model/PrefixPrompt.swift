@@ -29,13 +29,13 @@ enum PrefixPrompt {
     }
 
     // Asked only after a move to the Trash failed, so nothing has been deleted yet.
-    static func deletePermanentlyTitle(prefixes: [WinePrefix], backups: [PrefixBackup]) -> String {
-        prefixes.count + backups.count == 1
+    static func deletePermanentlyTitle(prefixes: [WinePrefix]) -> String {
+        prefixes.count == 1
             ? String(localized: "This drive has no Trash")
             : String(localized: "These drives have no Trash")
     }
 
-    static func deletePermanentlyMessage(bytes: Int64?, prefixes: Int) -> String {
+    static func deletePermanentlyMessage(bytes: Int64?) -> String {
         var lines = [String(localized: "Nothing deleted yet.")]
         if let bytes {
             let size = bytes.formatted(.byteCount(style: .file))
@@ -43,9 +43,7 @@ enum PrefixPrompt {
         } else {
             lines.append(String(localized: "Can't be undone."))
         }
-        if prefixes > 0 {
-            lines.append(String(localized: "Saves will be lost. Backups stay."))
-        }
+        lines.append(String(localized: "Saves will be lost. Backups stay."))
         return sentences(lines)
     }
 
