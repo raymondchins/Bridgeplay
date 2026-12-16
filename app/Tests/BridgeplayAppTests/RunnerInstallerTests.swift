@@ -81,6 +81,19 @@ struct RunnerInstallerTests {
         }
     }
 
+    @Test("An immutable file without quarantine doesn't block setup")
+    func clearQuarantineAcceptsCleanImmutableFile() throws {
+        let runners = try makeRunners()
+        let file = runners.appending(path: "clean").path(percentEncoded: false)
+        defer {
+            _ = try? Shell.run("/usr/bin/chflags", ["nouchg", file])
+            try? FileManager.default.removeItem(at: runners)
+        }
+        try Data().write(to: URL(filePath: file))
+        try Shell.check("/usr/bin/chflags", ["uchg", file])
+        try RunnerInstaller.clearQuarantine(at: runners)
+    }
+
     @Test("A file whose quarantine can't be cleared fails the step")
     func clearQuarantineReportsFailure() throws {
         let runners = try makeRunners()
