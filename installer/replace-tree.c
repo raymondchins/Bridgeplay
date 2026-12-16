@@ -86,6 +86,16 @@ static int open_dir(struct txn *t)
     return t->dir < 0 ? fail(t->name) : FOUND;
 }
 
+// Mark intent before rename so a later deletion is respected even if we die at publication.
+static int publish_fallback(int dir, int parent, const char *target)
+{
+    uint64_t ino;
+    if (mkdirat(dir, "publishing", 0700) != 0 &&
+        (errno != EEXIST || dir_at(dir, "publishing", &ino) != FOUND)) return -1;
+    fsync(dir);
+    return renameatx_np(dir, "new", parent, target, RENAME_EXCL);
+}
+
 // Puts FROM at TO. Without RENAME_SWAP (HFS+), TO goes to ASIDE first; the journal finishes it.
 static int place(int from_dir, const char *from, int to_dir, const char *to, int aside_dir, const char *aside,
                  int to_exists)
@@ -94,6 +104,7 @@ static int place(int from_dir, const char *from, int to_dir, const char *to, int
     if (renameatx_np(from_dir, from, to_dir, to, RENAME_SWAP) == 0) return 0;
     if (errno != ENOTSUP) return -1;
     if (renameatx_np(to_dir, to, aside_dir, aside, RENAME_EXCL) != 0) return -1;
+    if (strcmp(aside, "old") == 0) return publish_fallback(from_dir, to_dir, to);
     return renameatx_np(from_dir, from, to_dir, to, RENAME_EXCL);
 }
 
@@ -107,8 +118,14 @@ static int owns(const struct txn *t, const char *target)
 
 static int read_journal(struct txn *t, struct journal *j)
 {
-    int fd = openat(t->dir, "journal", O_RDONLY | O_NOFOLLOW);
+    int fd = openat(t->dir, "journal", O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return errno == ENOENT ? ABSENT : fail("journal");
+    struct stat info;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        close(fd);
+        errno = EINVAL;
+        return fail("journal");
+    }
     char buf[2048];
     ssize_t n = read(fd, buf, sizeof buf - 1);
     close(fd);
@@ -125,7 +142,7 @@ static int read_journal(struct txn *t, struct journal *j)
     // The whole record, nothing more, so a damaged or appended journal is refused.
     snprintf(again, sizeof again, "bridgeplay-replace 1\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
              j->target, j->keep, j->new_ino, j->old_ino);
-    if (strcmp(again, buf) != 0) { errno = 0; return fail("malformed journal"); }
+    if (n != info.st_size || (size_t)n != strlen(again) || memcmp(again, buf, (size_t)n) != 0) { errno = 0; return fail("malformed journal"); }
     return FOUND;
 }
 
@@ -213,10 +230,14 @@ static int roll(struct txn *t, const struct journal *j)
         // Stopped between the two renames of the fallback. Without T/old the target was
         // removed on purpose, so nothing comes back.
         if (has_new) {
-            if (renameatx_np(t->dir, "new", t->parent, j->target, RENAME_EXCL) != 0) return fail(j->target);
+            if (publish_fallback(t->dir, t->parent, j->target) != 0) return fail(j->target);
             committed = 1;
-        } else if (renameatx_np(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0) {
-            return fail(j->target);
+        } else {
+            uint64_t ino;
+            int state = dir_at(t->dir, "publishing", &ino);
+            if (state < 0) return -1;
+            if (state == ABSENT && renameatx_np(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0)
+                return fail(j->target);
         }
     }
     // Otherwise someone replaced the target since: leave it and drop this transaction.
@@ -256,6 +277,12 @@ static int commit(struct txn *t, const char *target, const char *keep)
     if (dir_at(t->dir, "new", &j.new_ino) != FOUND) { errno = 0; return fail("new"); }
     int live = dir_at(t->parent, target, &ino);
     if (live < 0) return -1;
+    // Steam is first-install only, even if it appeared while ditto was running.
+    if (live == FOUND && strcmp(target, "Steam.app") == 0) {
+        if (discard(t) != 0) return -1;
+        puts("abandoned");
+        return 0;
+    }
     j.old_ino = live == FOUND ? ino : 0;
     if (strcmp(keep, "-") != 0 && dir_at(t->parent, keep, &ino) < 0) return -1;
     strcpy(j.target, target);

@@ -61,6 +61,10 @@ for step in "before $txn/journal" "after $txn/journal" "before $target" "after $
     else
         # The journal alone finishes it, even from a package without a toolkit.
         mv "$here/gptk" "$here/gptk-unused"
+        run_locked "$support/.installer/components.lock" recover_components
+        grep -qx new "$target/version"
+        [ -f "$pending" ]
+        [ ! -e "$txn" ]
         run_locked "$support/.installer/components.lock" place_components
         mv "$here/gptk-unused" "$here/gptk"
     fi
@@ -208,8 +212,18 @@ install_steam() { publish_steam "$steam_source" "$applications/Steam.app"; }
 crash_components after "$applications/Steam.app"
 codesign --verify --strict "$applications/Steam.app"
 [ -f "$applications/.Steam.app.replace-$(id -u)/journal" ]
+run_locked "$support/.installer/components.lock" recover_components
+[ ! -e "$applications/.Steam.app.replace-$(id -u)" ]
 [ -f "$pending" ]
 run_locked "$support/.installer/components.lock" place_components
 [ ! -e "$pending" ]
 [ ! -e "$applications/.Steam.app.replace-$(id -u)" ]
 printf 'PASS shell interrupted Steam publication leaves component setup pending\n'
+
+mv "$here/config/gamecontrollerdb.txt" "$here/config/missing"
+if run_locked "$support/.installer/components.lock" place_components; then exit 1; fi
+[ -f "$pending" ]
+mv "$here/config/missing" "$here/config/gamecontrollerdb.txt"
+run_locked "$support/.installer/components.lock" place_components
+[ ! -e "$pending" ]
+printf 'PASS shell failed mappings merge remains pending until retry\n'

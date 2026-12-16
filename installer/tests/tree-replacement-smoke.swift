@@ -199,8 +199,22 @@ enum TreeReplacementSmoke {
             try require(!exists(dir.appending(path: "t")), "a removed target is not brought back")
             try require(!exists(txn), "transaction removed after a removed target")
 
+            dir = base.appending(path: "deleted-after-publish-\(impl)")
+            txn = try fixture(dir, impl: impl, old: true, keep: false)
+            _ = try commit(impl, txn, "t", nil, crash: ("after", dir.appending(path: "t")), noSwap: true)
+            try require(exists(txn.appending(path: "old")), "fallback left the old tree")
+            try fm.removeItem(at: dir.appending(path: "t"))
+            try require(recover(other, txn), "recover after deletion")
+            try require(!exists(dir.appending(path: "t")), "published then removed target stays absent")
+
+            dir = base.appending(path: "fifo-\(impl)")
+            txn = try fixture(dir, impl: impl, old: true, keep: false)
+            try require(mkfifo(txn.appending(path: "journal").path, 0o600) == 0, "make FIFO")
+            try require(!recover(other, txn), "refuse FIFO journal")
+
             // A journal for another target, or with data after the record, is refused.
             for (label, journal) in [("another target", "bridgeplay-replace 1\ntarget other\nkeep -\nnew 1\nold 0\n"),
+                                     ("NUL suffix", "bridgeplay-replace 1\ntarget t\nkeep -\nnew 1\nold 0\n\0extra"),
                                      ("appended data", "bridgeplay-replace 1\ntarget t\nkeep -\nnew 1\nold 0\nextra\n")] {
                 dir = base.appending(path: "foreign-\(impl)")
                 txn = try fixture(dir, impl: impl, old: true, keep: false)

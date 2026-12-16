@@ -53,22 +53,12 @@ struct ComponentsPlacement {
         try Data().write(to: pending, options: .atomic)
         // Before any copy, so a stop part way still shows the Setup Assistant on the next launch.
         resetSetupAssistant()
-        // A first Steam copy Install.command journaled and did not finish.
-        let steamTxn = TreeReplacement.transaction(for: applications.appending(path: "Steam.app"))
-        if try InstallerService.pathExists(steamTxn) {
-            let steamLock = try InstallLock(parent: applications, name: ".Steam.app.install.lock")
-            defer { steamLock.release() }
-            try fail("Steam's interrupted copy could not be finished.") { try TreeReplacement.recover(steamTxn) }
-        }
+        let resumed = try Self.recoverLocked(toolkit: txn, applications: applications, log: log)
         if addsSteam, !fm.fileExists(atPath: applications.appending(path: "Steam.app").path) {
             status(Self.steamStatus)
             try installSteam(applications, download, log)
         }
         status(placesToolkit ? Self.copyStatus : Self.copyWithoutToolkitStatus)
-        // An interrupted replacement finishes, or is dropped when something replaced the toolkit since.
-        let resumed = try fail("The interrupted Game Porting Toolkit replacement could not be finished.") {
-            try TreeReplacement.recover(txn)
-        } == .committed
         if placesToolkit {
             try fail("The Game Porting Toolkit could not be copied.") {
                 try replaceToolkit(txn: txn, target: toolkit, lock: lock)
@@ -116,17 +106,35 @@ struct ComponentsPlacement {
         // the shipped mappings they lack are appended.
         let mappings = support.appending(path: "gamecontrollerdb.txt")
         let shippedMappings = source.appending(path: "config/gamecontrollerdb.txt")
-        if fm.fileExists(atPath: mappings.path) {
-            // Best effort: a file that cannot be appended to is not worth failing the install.
-            do { try ControllerMappings.update(mappings, from: shippedMappings) }
-            catch { log("gamecontrollerdb.txt could not be updated: \(error)") }
-        } else {
-            try fail("gamecontrollerdb.txt could not be copied.") {
+        try fail("gamecontrollerdb.txt could not be copied.") {
+            if fm.fileExists(atPath: mappings.path) {
+                try ControllerMappings.update(mappings, from: shippedMappings)
+            } else {
                 try Self.put(shippedMappings, at: mappings, replacing: false)
             }
         }
         try fm.removeItem(at: pending)
         return placesToolkit || resumed
+    }
+
+    static func recoverLocked(toolkit txn: URL, applications: URL, log: (String) -> Void) throws -> Bool {
+        let resumed: Bool
+        do { resumed = try TreeReplacement.recover(txn) == .committed }
+        catch {
+            log("Toolkit recovery failed: \(error)")
+            throw InstallerError.componentsFailure("The interrupted Game Porting Toolkit replacement could not be finished.")
+        }
+        let steamTxn = TreeReplacement.transaction(for: applications.appending(path: "Steam.app"))
+        if try InstallerService.pathExists(steamTxn) {
+            let steamLock = try InstallLock(parent: applications, name: ".Steam.app.install.lock")
+            defer { steamLock.release() }
+            do { try TreeReplacement.recover(steamTxn) }
+            catch {
+                log("Steam recovery failed: \(error)")
+                throw InstallerError.componentsFailure("Steam's interrupted copy could not be finished.")
+            }
+        }
+        return resumed
     }
 
     private func replaceToolkit(txn: URL, target: URL, lock: InstallLock) throws {
@@ -172,6 +180,21 @@ struct ComponentsPlacement {
             log("\(message) \(error)")
             throw InstallerError.componentsFailure(message)
         }
+    }
+}
+
+extension InstallerComponents {
+    public static func recoverIfNeeded(home: URL = FileManager.default.homeDirectoryForCurrentUser,
+                                       applications: URL = URL(fileURLWithPath: "/Applications")) throws {
+        let support = ComponentsPlacement.libraryFolder("Application Support", home: home)
+        let txn = TreeReplacement.transaction(for: support.appending(path: "gptk"))
+        let steam = TreeReplacement.transaction(for: applications.appending(path: "Steam.app"))
+        guard try InstallerService.pathExists(txn) || InstallerService.pathExists(steam) else { return }
+        let state = support.appending(path: ".installer")
+        try FileManager.default.createDirectory(at: state, withIntermediateDirectories: true)
+        let lock = try InstallLock(parent: state, name: "components.lock", wait: true)
+        defer { lock.release() }
+        _ = try ComponentsPlacement.recoverLocked(toolkit: txn, applications: applications) { InstallerLog.write($0) }
     }
 }
 
@@ -227,12 +250,34 @@ enum ValveSteam {
         // Staged under its own name, so a failed copy never leaves a half-copied Steam.app that
         // would pass as installed, and never removes one another placement put there meanwhile.
         do {
-            try ComponentsPlacement.put(steam, at: applications.appending(path: "Steam.app"), replacing: false)
+            try publish(steam, into: applications) { staged in
+                try InstallerComponents.run("/usr/bin/codesign", ["--verify", "--strict", "-R", requirement, staged.path])
+            }
         } catch {
             log("Copying Steam failed: \(error)")
             let writable = fm.isWritableFile(atPath: applications.path)
             throw InstallerError.componentsFailure(writable ? "Steam could not be copied to Applications." : notWritableMessage)
         }
+    }
+
+    static func publish(_ steam: URL, into applications: URL, verify: (URL) throws -> Void) throws {
+        let lock = try InstallLock(parent: applications, name: ".Steam.app.install.lock")
+        defer { lock.release() }
+        let target = applications.appending(path: "Steam.app")
+        let txn = TreeReplacement.transaction(for: target)
+        try TreeReplacement.recover(txn)
+        if try InstallerService.pathExistsWithoutSymlink(target) {
+            guard try target.resourceValues(forKeys: [.isDirectoryKey]).isDirectory == true else {
+                throw InstallerError.invalidDestination
+            }
+            return
+        }
+        try TreeReplacement.begin(txn)
+        defer { _ = try? TreeReplacement.recover(txn) }
+        let staged = txn.appending(path: "new")
+        try InstallerComponents.run("/usr/bin/ditto", [steam.path, staged.path], input: lock.workerInput)
+        try verify(staged)
+        try TreeReplacement.commit(txn, target: target.lastPathComponent, firstInstall: true)
     }
 
     static func isDiskImage(_ file: URL) -> Bool {

@@ -33,7 +33,7 @@ enum TreeReplacement {
     }
 
     @discardableResult
-    static func commit(_ txn: URL, target: String, keep: String? = nil) throws -> Outcome {
+    static func commit(_ txn: URL, target: String, keep: String? = nil, firstInstall: Bool = false) throws -> Outcome {
         let handle = try Handle(txn)
         guard valid(target), keep.map(valid) ?? true, handle.owns(target) else {
             handle.close()
@@ -43,6 +43,7 @@ enum TreeReplacement {
         guard try handle.openDirectory() else { throw InstallerError.invalidDestination }
         guard let new = try directory(handle.dir, "new") else { throw InstallerError.invalidDestination }
         let old = try directory(handle.parent, target) ?? 0
+        if firstInstall, old != 0 { return .abandoned }
         if let keep { _ = try directory(handle.parent, keep) }
         let journal = Journal(target: target, keep: keep, new: new, old: old)
         let text = Data(journal.text.utf8)
@@ -65,16 +66,21 @@ enum TreeReplacement {
         let handle = try Handle(txn)
         defer { handle.close() }
         guard try handle.openDirectory() else { return .none }
-        let fd = openat(handle.dir, "journal", O_RDONLY | O_NOFOLLOW)
+        let fd = openat(handle.dir, "journal", O_RDONLY | O_NOFOLLOW | O_NONBLOCK)
         if fd < 0 {
             guard errno == ENOENT else { throw posix("journal") }
             try discard(handle)
             return .none
         }
+        var info = stat()
+        guard fstat(fd, &info) == 0, info.st_mode & S_IFMT == S_IFREG else {
+            Darwin.close(fd)
+            throw InstallerError.invalidDestination
+        }
         var buffer = [UInt8](repeating: 0, count: 2048)
         let count = read(fd, &buffer, buffer.count - 1)
         Darwin.close(fd)
-        guard count > 0, let journal = Journal(String(decoding: buffer[..<count], as: UTF8.self)),
+        guard count > 0, count == info.st_size, let journal = Journal(String(decoding: buffer[..<count], as: UTF8.self)),
               handle.owns(journal.target) else {
             throw InstallerError.invalidInstallation("The record of an interrupted replacement is damaged.")
         }
@@ -100,9 +106,9 @@ enum TreeReplacement {
             // Stopped between the two renames of the fallback. Without T/old the target was
             // removed on purpose, so nothing comes back.
             if hasNew {
-                try rename(handle.dir, "new", handle.parent, journal.target, RENAME_EXCL)
+                try publishFallback(handle.dir, handle.parent, journal.target)
                 committed = true
-            } else {
+            } else if try directory(handle.dir, "publishing") == nil {
                 try rename(handle.dir, "old", handle.parent, journal.target, RENAME_EXCL)
             }
         }
@@ -133,7 +139,17 @@ enum TreeReplacement {
         if renameatx_np(fromDir, from, toDir, to, UInt32(RENAME_SWAP)) == 0 { return }
         guard errno == ENOTSUP else { throw posix(to) }
         try rename(toDir, to, asideDir, aside, RENAME_EXCL)
+        if aside == "old" { return try publishFallback(fromDir, toDir, to) }
         try rename(fromDir, from, toDir, to, RENAME_EXCL)
+    }
+
+    // Mark intent before rename so even a crash immediately after it respects a later deletion.
+    private static func publishFallback(_ dir: Int32, _ parent: Int32, _ target: String) throws {
+        if mkdirat(dir, "publishing", 0o700) != 0 {
+            guard errno == EEXIST, try directory(dir, "publishing") != nil else { throw posix("publishing") }
+        }
+        fsync(dir)
+        try rename(dir, "new", parent, target, RENAME_EXCL)
     }
 
     /// The journal goes first, so a `T` left half-removed reads as unfinished staging next time.
