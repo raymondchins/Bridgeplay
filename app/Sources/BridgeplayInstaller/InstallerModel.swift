@@ -100,7 +100,10 @@ final class InstallerModel {
         InstallerLog.write("Check on \(InstallerLog.system)")
         do {
             let service = self.service
-            try await Task.detached(priority: .userInitiated) { try service.recoverIfNeeded() }.value
+            try await Task.detached(priority: .userInitiated) {
+                try service.recoverIfNeeded()
+                try InstallerComponents.recoverIfNeeded()
+            }.value
             try Task.checkCancellation()
             let fetched = try await InstallerRelease.latest()
             try Task.checkCancellation()

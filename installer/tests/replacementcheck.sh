@@ -61,6 +61,10 @@ for step in "before $txn/journal" "after $txn/journal" "before $target" "after $
     else
         # The journal alone finishes it, even from a package without a toolkit.
         mv "$here/gptk" "$here/gptk-unused"
+        run_locked "$support/.installer/components.lock" recover_components
+        grep -qx new "$target/version"
+        [ -f "$pending" ]
+        [ ! -e "$txn" ]
         run_locked "$support/.installer/components.lock" place_components
         mv "$here/gptk-unused" "$here/gptk"
     fi
@@ -201,6 +205,20 @@ codesign --verify --strict "$steam"
 [ ! -e "$steam_txn" ]
 printf 'PASS shell Steam copy interruption leaves destination absent until verified retry\n'
 
+# A second installer finishes between the initial check and commit.
+mv "$steam" "$root/concurrent-steam"
+# shellcheck disable=SC2329 # exported to the fixture shell
+ditto() {
+    command ditto "$@" && mv "$root/concurrent-steam" "$root/applications/Steam.app"
+}
+export -f ditto
+original=$(stat -f %i "$root/concurrent-steam")
+run_locked "$root/applications/.Steam.app.install.lock" publish_steam "$here/Bridgeplay.app" "$steam"
+unset -f ditto
+[ "$(stat -f %i "$steam")" = "$original" ]
+[ ! -e "$steam_txn" ]
+printf 'PASS shell keeps a concurrent Steam install and continues setup\n'
+
 export steam_source="$here/Bridgeplay.app"
 here="$root/zip"
 rm -r "$applications/Steam.app"
@@ -208,8 +226,18 @@ install_steam() { publish_steam "$steam_source" "$applications/Steam.app"; }
 crash_components after "$applications/Steam.app"
 codesign --verify --strict "$applications/Steam.app"
 [ -f "$applications/.Steam.app.replace-$(id -u)/journal" ]
+run_locked "$support/.installer/components.lock" recover_components
+[ ! -e "$applications/.Steam.app.replace-$(id -u)" ]
 [ -f "$pending" ]
 run_locked "$support/.installer/components.lock" place_components
 [ ! -e "$pending" ]
 [ ! -e "$applications/.Steam.app.replace-$(id -u)" ]
 printf 'PASS shell interrupted Steam publication leaves component setup pending\n'
+
+mv "$here/config/gamecontrollerdb.txt" "$here/config/missing"
+if run_locked "$support/.installer/components.lock" place_components; then exit 1; fi
+[ -f "$pending" ]
+mv "$here/config/missing" "$here/config/gamecontrollerdb.txt"
+run_locked "$support/.installer/components.lock" place_components
+[ ! -e "$pending" ]
+printf 'PASS shell failed mappings merge remains pending until retry\n'
