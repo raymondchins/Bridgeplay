@@ -1297,6 +1297,13 @@ for spec in '0:none' 'yes:none' '1:shim'; do
 	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
 	is "NOTPROTON_SUSTAINED=$sus without the Steam overlay: $want" "$want" "$got_dyld"
 done
+for spec in '0:none' 'off:none' '1:shim'; do
+	us=${spec%%:*} want=${spec#*:}
+	env -i PATH="$PATH" NOTPROTON_UNIX_SIGSYS="$us" "$work/launcher/Contents/MacOS/launcher" game.exe >/dev/null 2>&1 || true
+	got_dyld=$(cat "$work/launcher/bridgeplay-wine.log")
+	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
+	is "NOTPROTON_UNIX_SIGSYS=$us without the Steam overlay: $want" "$want" "$got_dyld"
+done
 
 echo "== the launcher receives the allow-listed variables"
 set --

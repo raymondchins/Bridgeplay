@@ -308,6 +308,7 @@ static int bench_wanted(void); // bench.m
 #include "sidebar.m"
 #include "bench.m"
 #include "residency.m"
+#include "unix_sigsys.m"
 
 static void encoder_mark(id encoder, NSUInteger format, id<MTLCommandBuffer> buffer)
 {
