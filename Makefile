@@ -722,7 +722,7 @@ OVERLAY_SHIM_TEST_FLAGS := -mmacosx-version-min=$(MIN_VER) -O2 -Wall -Wextra \
 overlay-shim: $(OVERLAY_SHIM)
 
 $(OVERLAY_SHIM): $(OVERLAY_SHIM_SRC) overlay-shim/framegen.m overlay-shim/quitkey.m overlay-shim/perfhud.m overlay-shim/framelimit.m overlay-shim/scalefilter.m overlay-shim/cursor.m overlay-shim/sidebar.m overlay-shim/battery-gauge.h \
-                overlay-shim/displaymode.m overlay-shim/bench.m overlay-shim/residency.m $(OVERLAY_SHIM_FONT)
+                overlay-shim/displaymode.m overlay-shim/bench.m overlay-shim/residency.m overlay-shim/unix_sigsys.m $(OVERLAY_SHIM_FONT)
 	@mkdir -p $(OUT_DIR)
 	$(CC) -arch arm64 $(OVERLAY_SHIM_FLAGS) -o $(OVERLAY_SHIM_ARM) $<
 	$(CC) -arch x86_64 $(OVERLAY_SHIM_FLAGS) -o $(OVERLAY_SHIM_X86) $<
