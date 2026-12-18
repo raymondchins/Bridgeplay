@@ -36,17 +36,19 @@ static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
 		uint64_t rax = uc->uc_mcontext->__ss.__rax;
 		if (rax == 0x3f) {
 			uint64_t rdi = uc->uc_mcontext->__ss.__rdi;
-			if (rdi >= 0x10000ULL) {
-				struct unix_linux_utsname *u =
-				    (struct unix_linux_utsname *)(uintptr_t)rdi;
-				memset(u, 0, sizeof(*u));
-				strlcpy(u->sysname, "Linux", sizeof(u->sysname));
-				strlcpy(u->nodename, "steamdeck", sizeof(u->nodename));
-				strlcpy(u->release, "6.1.52-valve16-1-neptune-61",
-				        sizeof(u->release));
-				strlcpy(u->version, "#1 SMP PREEMPT_DYNAMIC", sizeof(u->version));
-				strlcpy(u->machine, "x86_64", sizeof(u->machine));
+			if (rdi < 0x10000ULL) {
+				uc->uc_mcontext->__ss.__rax = (uint64_t)(int64_t)-14; // -EFAULT
+				return;
 			}
+			struct unix_linux_utsname *u =
+			    (struct unix_linux_utsname *)(uintptr_t)rdi;
+			memset(u, 0, sizeof(*u));
+			strlcpy(u->sysname, "Linux", sizeof(u->sysname));
+			strlcpy(u->nodename, "steamdeck", sizeof(u->nodename));
+			strlcpy(u->release, "6.1.52-valve16-1-neptune-61",
+			        sizeof(u->release));
+			strlcpy(u->version, "#1 SMP PREEMPT_DYNAMIC", sizeof(u->version));
+			strlcpy(u->machine, "x86_64", sizeof(u->machine));
 			uc->uc_mcontext->__ss.__rax = 0;
 			return;
 		}

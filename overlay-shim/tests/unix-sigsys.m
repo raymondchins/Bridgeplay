@@ -111,6 +111,18 @@ static int run_child(const char *mode)
 	CHECK(strcmp(uts.machine, "x86_64") == 0, "expected machine=x86_64, got %s", uts.machine);
 	CHECK(called_b == 0, "expected handler_b not called for high-stack sys_uname");
 
+	long efault = 0;
+	__asm__ volatile(
+	    "movq $0x3f, %%rax\n"
+	    "xorq %%rdi, %%rdi\n"
+	    "syscall\n"
+	    "movq %%rax, %0\n"
+	    : "=r"(efault)
+	    :
+	    : "rax", "rdi", "rcx", "r11", "memory");
+	CHECK(efault == -14, "expected -EFAULT (-14) for null utsname, got %ld", efault);
+	CHECK(called_b == 0, "expected handler_b not called for null sys_uname");
+
 	long enosys = 0;
 	__asm__ volatile(
 	    "movq $0x99, %%rax\n"
