@@ -14,7 +14,7 @@ native installer, [docs/NATIVE-INSTALLER.md](../docs/NATIVE-INSTALLER.md)). Test
   checks that nothing in the built app needs a macOS newer than 26.
 - **UI:** follow [docs/DESIGN.md](../docs/DESIGN.md) (colours, type, controls, sidebar, in-game overlay).
 - **Strings:** both `Resources/Localization/Localizable.xcstrings` (BridgeplayApp and
-  BridgeplayInstaller) carry en, it, ru and zh-Hans. A new user-facing string needs all four;
+  BridgeplayInstaller) carry en, it, ja, ru and zh-Hans. A new user-facing string needs all five;
   `make l10ncheck`.
 - **A built app acts on this Mac.** Once idle after launch it re-applies its Steam patch
   when Steam's is older and updates installed engines whose pins changed

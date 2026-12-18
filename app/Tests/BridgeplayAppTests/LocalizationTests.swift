@@ -43,6 +43,17 @@ struct LocalizationTests {
             == "Wine Configuration открыт в Zuma Deluxe.")
     }
 
+    let japanese = Bundle.module.path(forResource: "ja", ofType: "lproj").flatMap(Bundle.init(path:))
+
+    @Test("Japanese text is looked up with interpolated values in another order")
+    func japaneseLookup() throws {
+        let ja = try #require(japanese)
+        #expect(String(localized: "Status", bundle: ja) == "ステータス")
+        #expect(String(localized: "Move \(3) prefixes to Trash?", bundle: ja) == "3個のプレフィックスをゴミ箱に入れますか？")
+        #expect(String(localized: "Opened \("Wine Configuration") in \("Zuma Deluxe").", bundle: ja)
+            == "Zuma DeluxeでWine Configurationを開きました。")
+    }
+
     // l10ncheck keeps every catalogued string translated, so the fallback is shown with a
     // string the catalog does not have.
     @Test("A string without a translation shows English")
