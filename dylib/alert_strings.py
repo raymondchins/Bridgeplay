@@ -12,7 +12,7 @@ import re
 import sys
 from pathlib import Path
 
-LANGUAGES = ("it", "ru", "zh-Hans")
+LANGUAGES = ("it", "ja", "ru", "zh-Hans")
 PLACEHOLDER = re.compile(r"%(?:(\d+)\$)?@")
 
 
