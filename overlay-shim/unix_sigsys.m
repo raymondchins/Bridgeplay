@@ -1,11 +1,14 @@
 #if defined(__x86_64__)
 #include <signal.h>
 #include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #include <sys/ucontext.h>
 
-// Intercepts SIGSYS on x86_64 when a Windows module calls __wine_unix_call_dispatcher
-// with a raw Linux syscall (e.g. sys_uname 0x3f). Without this, Wine's sigsys_handler
-// assumes a Windows NT syscall and overwrites the active Unix syscall_frame on rsp.
+// Intercepts SIGSYS on x86_64 when NOTPROTON_UNIX_SIGSYS=1 and a Windows module
+// calls __wine_unix_call_dispatcher with a raw Linux syscall (e.g. sys_uname 0x3f).
+// Without this, Wine's sigsys_handler assumes a Windows NT syscall and overwrites
+// the active Unix syscall_frame on rsp.
 
 struct unix_linux_utsname {
 	char sysname[65];
@@ -16,7 +19,14 @@ struct unix_linux_utsname {
 	char domainname[65];
 };
 
-static void (*orig_unix_sigsys)(int, siginfo_t *, void *) = NULL;
+typedef void (*unix_sigsys_fn)(int, siginfo_t *, void *);
+static unix_sigsys_fn orig_unix_sigsys = NULL;
+
+static int unix_sigsys_enabled(void)
+{
+	const char *v = getenv("NOTPROTON_UNIX_SIGSYS");
+	return v != NULL && strcmp(v, "1") == 0;
+}
 
 static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
 {
@@ -43,18 +53,31 @@ static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
 		uc->uc_mcontext->__ss.__rax = (uint64_t)(int64_t)-38; // -ENOSYS
 		return;
 	}
-	if (orig_unix_sigsys != NULL)
-		orig_unix_sigsys(sig, info, uctx_void);
+	unix_sigsys_fn orig = __atomic_load_n(&orig_unix_sigsys, __ATOMIC_ACQUIRE);
+	if (orig != NULL)
+		orig(sig, info, uctx_void);
 }
 
 static int unix_sigsys_sigaction(int sig, const struct sigaction *act, struct sigaction *oact)
 {
-	if (sig == SIGSYS && act != NULL && (act->sa_flags & SA_SIGINFO) != 0 &&
-	    act->sa_sigaction != NULL && act->sa_sigaction != unix_sigsys_handler) {
-		orig_unix_sigsys = act->sa_sigaction;
-		struct sigaction copy = *act;
-		copy.sa_sigaction = unix_sigsys_handler;
-		return sigaction(sig, &copy, oact);
+	if (sig == SIGSYS && unix_sigsys_enabled()) {
+		unix_sigsys_fn prev = __atomic_load_n(&orig_unix_sigsys, __ATOMIC_ACQUIRE);
+		int rc;
+		if (act != NULL && (act->sa_flags & SA_SIGINFO) != 0 &&
+		    act->sa_sigaction != NULL && act->sa_sigaction != unix_sigsys_handler) {
+			struct sigaction copy = *act;
+			copy.sa_sigaction = unix_sigsys_handler;
+			rc = sigaction(sig, &copy, oact);
+			if (rc == 0)
+				__atomic_store_n(&orig_unix_sigsys, act->sa_sigaction,
+				                 __ATOMIC_RELEASE);
+		} else {
+			rc = sigaction(sig, act, oact);
+		}
+		if (rc == 0 && oact != NULL && (oact->sa_flags & SA_SIGINFO) != 0 &&
+		    oact->sa_sigaction == unix_sigsys_handler && prev != NULL)
+			oact->sa_sigaction = prev;
+		return rc;
 	}
 	return sigaction(sig, act, oact);
 }
