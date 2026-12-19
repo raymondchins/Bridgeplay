@@ -40,6 +40,7 @@ def translation(key, locale):
 
 
 assert translation("Bridgeplay Installer", "zh-Hans") == "Bridgeplay 安装器"
+assert translation("Bridgeplay Installer", "ja") == "Bridgeplayインストーラ"
 
 detail = view.split("private var detail:", 1)[1].split("private var rail:", 1)[0]
 installing = detail.split("case .installing:", 1)[1].split("case .done:", 1)[0]
@@ -49,6 +50,7 @@ for message in messages:
     assert message.endswith("Keep the installer open.") and "Please" not in message, message
     for locale, instruction in (
         ("it", ". Lascia aperto il programma di installazione."),
+        ("ja", "。インストーラは開いたままにしてください。"),
         ("ru", ". Оставьте установщик открытым."),
         ("zh-Hans", "。安装期间需保持安装器打开。"),
     ):

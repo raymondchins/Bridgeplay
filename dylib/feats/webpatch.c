@@ -316,42 +316,47 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "globalThis.navigator?.language||\"\").toLowerCase().replace(/_/g,\"-\");" \
     "return /^(ru(-[a-z0-9]+)*|russian)$/.test(l)})()"
 
-#define NP_WEB_TEXT(EN, ZH, IT, RU) \
-    "(" NP_WEB_IS_ZH "?\"" ZH "\":" NP_WEB_IS_IT "?\"" IT "\":" NP_WEB_IS_RU "?\"" RU "\":\"" EN "\")"
+#define NP_WEB_IS_JA \
+    "(()=>{const l=(globalThis.document?.documentElement?.lang||" \
+    "globalThis.navigator?.language||\"\").toLowerCase().replace(/_/g,\"-\");" \
+    "return /^(ja(-[a-z0-9]+)*|japanese)$/.test(l)})()"
+
+#define NP_WEB_TEXT(EN, ZH, IT, RU, JA) \
+    "(" NP_WEB_IS_ZH "?\"" ZH "\":" NP_WEB_IS_IT "?\"" IT "\":" NP_WEB_IS_RU "?\"" RU "\":" NP_WEB_IS_JA "?\"" JA "\":\"" EN "\")"
 
 #define NP_COMPAT_HINT NP_WEB_TEXT( \
     "Enable CrossOver under Properties \\u203a Bridgeplay to install and run the Windows version.", \
     "请在“属性 \\u203a Bridgeplay”中启用 CrossOver，以安装并运行 Windows 版本。", \
-    "Abilita CrossOver in Propriet\\u00e0 \\u203a Bridgeplay per installare e avviare la versione Windows.", "Включите CrossOver в разделе «Свойства \\u203a Bridgeplay», чтобы установить и запустить версию для Windows.")
+    "Abilita CrossOver in Propriet\\u00e0 \\u203a Bridgeplay per installare e avviare la versione Windows.", "Включите CrossOver в разделе «Свойства \\u203a Bridgeplay», чтобы установить и запустить версию для Windows.", "Windows版をインストールして起動するには、「プロパティ \\u203a Bridgeplay」でCrossOverを有効にしてください。")
 
 #define NP_IMAGE_FILES_LABEL NP_WEB_TEXT( \
-    "Image Files (*.tga,*.png,*.exe)", "图像文件 (*.tga,*.png,*.exe)", "File immagine (*.tga,*.png,*.exe)", "Файлы изображений (*.tga,*.png,*.exe)")
+    "Image Files (*.tga,*.png,*.exe)", "图像文件 (*.tga,*.png,*.exe)", "File immagine (*.tga,*.png,*.exe)", "Файлы изображений (*.tga,*.png,*.exe)", "画像ファイル（*.tga,*.png,*.exe）")
 
 #define NP_LIBRARY_WINDOWS_HINT NP_WEB_TEXT( \
     "Show only games that run on Windows and do not have a macOS version", \
     "仅显示可在 Windows 上运行且没有 macOS 版本的游戏", \
-    "Mostra solo i giochi che funzionano su Windows e non hanno una versione macOS", "Показывать только игры, которые работают в Windows и не имеют версии для macOS")
+    "Mostra solo i giochi che funzionano su Windows e non hanno una versione macOS", "Показывать только игры, которые работают в Windows и не имеют версии для macOS", "Windowsで動き、macOS版がないゲームだけを表示")
 
 #define NP_LIBRARY_WINDOWS_SUMMARY NP_WEB_TEXT( \
     "Runs on Windows, no macOS version", \
     "可在 Windows 上运行，无 macOS 版本", \
-    "Funziona su Windows, nessuna versione macOS", "Работает в Windows, версии для macOS нет")
+    "Funziona su Windows, nessuna versione macOS", "Работает в Windows, версии для macOS нет", "Windowsで動作、macOS版なし")
 
 // Rebuild row in the CrossOver panel.
 // The row is redrawn on every poll, so the bar keeps its phase from when the rebuild started
 // instead of restarting on each redraw.
-#define NP_PREFIX_NEED NP_WEB_TEXT("Switching to this compatibility tool requires a prefix rebuild. Rebuild now?", "切换到此兼容性工具需要重建游戏容器。现在重建吗？", "Per passare a questo strumento di compatibilità serve ricostruire il prefisso. Ricostruirlo ora?", "Для перехода на этот инструмент совместимости нужно пересоздать префикс. Пересоздать сейчас?")
-#define NP_PREFIX_BACKUP NP_WEB_TEXT("Backup & Rebuild Prefix", "备份并重建游戏容器", "Backup e ricostruisci prefisso", "Создать копию и пересоздать префикс")
-#define NP_PREFIX_REBUILD NP_WEB_TEXT("Rebuild Prefix", "重建游戏容器", "Ricostruisci prefisso", "Пересоздать префикс")
-#define NP_PREFIX_RUNNING NP_WEB_TEXT("Quit the game to rebuild.", "请先退出游戏再重建。", "Chiudi il gioco per ricostruire.", "Закройте игру, чтобы пересоздать префикс.")
-#define NP_PREFIX_SETUP NP_WEB_TEXT("Rebuilding prefix\\u2026", "正在重建游戏容器\\u2026", "Ricostruzione del prefisso\\u2026", "Префикс пересоздаётся\\u2026")
-#define NP_PREFIX_COPY NP_WEB_TEXT("Copying your files\\u2026", "正在复制你的文件\\u2026", "Copia dei tuoi file\\u2026", "Копирование файлов\\u2026")
-#define NP_PREFIX_FINISH NP_WEB_TEXT("Finishing\\u2026", "正在完成\\u2026", "Completamento\\u2026", "Завершение\\u2026")
-#define NP_PREFIX_DONE NP_WEB_TEXT("Prefix rebuilt.", "游戏容器已重建。", "Prefisso ricostruito.", "Префикс пересоздан.")
-#define NP_PREFIX_DONE_BACKUP NP_WEB_TEXT("Prefix rebuilt. A backup of the original is in Bridgeplay's Prefixes view.", "游戏容器已重建。原容器的备份在 Bridgeplay 的“游戏容器”视图中。", "Prefisso ricostruito. Un backup dell'originale è nella vista Prefissi di Bridgeplay.", "Префикс пересоздан. Резервная копия исходного — в разделе «Префиксы» в Bridgeplay.")
-#define NP_PREFIX_FAILED NP_WEB_TEXT("Could not rebuild the prefix.", "无法重建游戏容器。", "Impossibile ricostruire il prefisso.", "Не удалось пересоздать префикс.")
-#define NP_PREFIX_LOG NP_WEB_TEXT("Open Log", "打开日志", "Apri il log", "Открыть журнал")
-#define NP_PREFIX_APP NP_WEB_TEXT("Could not find the Bridgeplay app. Move Bridgeplay to Applications, open it and click Install again.", "找不到 Bridgeplay 应用。请将 Bridgeplay 移到“应用程序”文件夹，打开它并再次点击“安装”。", "Impossibile trovare l'app Bridgeplay. Sposta Bridgeplay in Applicazioni, aprila e fai di nuovo clic su Installa.", "Не удалось найти приложение Bridgeplay. Переместите Bridgeplay в «Программы», откройте его и снова нажмите «Установить».")
+#define NP_PREFIX_NEED NP_WEB_TEXT("Switching to this compatibility tool requires a prefix rebuild. Rebuild now?", "切换到此兼容性工具需要重建游戏容器。现在重建吗？", "Per passare a questo strumento di compatibilità serve ricostruire il prefisso. Ricostruirlo ora?", "Для перехода на этот инструмент совместимости нужно пересоздать префикс. Пересоздать сейчас?", "この互換性ツールに切り替えるには、プレフィックスの再構築が必要です。今すぐ再構築しますか？")
+#define NP_PREFIX_BACKUP NP_WEB_TEXT("Backup & Rebuild Prefix", "备份并重建游戏容器", "Backup e ricostruisci prefisso", "Создать копию и пересоздать префикс", "バックアップしてプレフィックスを再構築")
+#define NP_PREFIX_REBUILD NP_WEB_TEXT("Rebuild Prefix", "重建游戏容器", "Ricostruisci prefisso", "Пересоздать префикс", "プレフィックスを再構築")
+#define NP_PREFIX_RUNNING NP_WEB_TEXT("Quit the game to rebuild.", "请先退出游戏再重建。", "Chiudi il gioco per ricostruire.", "Закройте игру, чтобы пересоздать префикс.", "再構築するにはゲームを終了してください。")
+#define NP_PREFIX_SETUP NP_WEB_TEXT("Rebuilding prefix\\u2026", "正在重建游戏容器\\u2026", "Ricostruzione del prefisso\\u2026", "Префикс пересоздаётся\\u2026", "プレフィックスを再構築中\\u2026")
+#define NP_PREFIX_COPY NP_WEB_TEXT("Copying your files\\u2026", "正在复制你的文件\\u2026", "Copia dei tuoi file\\u2026", "Копирование файлов\\u2026", "ファイルをコピー中\\u2026")
+#define NP_PREFIX_FINISH NP_WEB_TEXT("Finishing\\u2026", "正在完成\\u2026", "Completamento\\u2026", "Завершение\\u2026", "仕上げ中\\u2026")
+#define NP_PREFIX_DONE NP_WEB_TEXT("Prefix rebuilt.", "游戏容器已重建。", "Prefisso ricostruito.", "Префикс пересоздан.", "プレフィックスを再構築しました。")
+#define NP_PREFIX_DONE_BACKUP NP_WEB_TEXT("Prefix rebuilt. A backup of the original is in Bridgeplay's Prefixes view.", "游戏容器已重建。原容器的备份在 Bridgeplay 的“游戏容器”视图中。", "Prefisso ricostruito. Un backup dell'originale è nella vista Prefissi di Bridgeplay.", "Префикс пересоздан. Резервная копия исходного — в разделе «Префиксы» в Bridgeplay.", "プレフィックスを再構築しました。元のバックアップはBridgeplayの「プレフィックス」にあります。")
+#define NP_PREFIX_FAILED NP_WEB_TEXT("Could not rebuild the prefix.", "无法重建游戏容器。", "Impossibile ricostruire il prefisso.", "Не удалось пересоздать префикс.", "プレフィックスを再構築できませんでした。")
+#define NP_PREFIX_LOG NP_WEB_TEXT("Open Log", "打开日志", "Apri il log", "Открыть журнал", "ログを開く")
+#define NP_PREFIX_APP NP_WEB_TEXT("Could not find the Bridgeplay app. Move Bridgeplay to Applications, open it and click Install again.", "找不到 Bridgeplay 应用。请将 Bridgeplay 移到“应用程序”文件夹，打开它并再次点击“安装”。", "Impossibile trovare l'app Bridgeplay. Sposta Bridgeplay in Applicazioni, aprila e fai di nuovo clic su Installa.", "Не удалось найти приложение Bridgeplay. Переместите Bridgeplay в «Программы», откройте его и снова нажмите «Установить».", "Bridgeplayアプリが見つかりませんでした。Bridgeplayを「アプリケーション」フォルダに移動し、開いてもう一度「インストール」をクリックしてください。")
 
 #define NP_CX_PREFIX_ROW \
     "globalThis.MSCXPrefixRow=(e,id)=>{if(e.npApp===id)return;e.npStop&&e.npStop();e.npApp=id;let ter" \
@@ -432,8 +437,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "K=['ricochet','vanguard','javelin','xigncode3','nprotect','denuvo']," \
     "U='https://bridgeplay.dev/guides/anti-cheat-on-mac#alternatives',W='MSCXWarnDismissed';" \
     "let M=null,S=null,D=null;" \
-    "const lang=()=>" NP_WEB_IS_ZH "?'zh':" NP_WEB_IS_IT "?'it':" NP_WEB_IS_RU "?'ru':'en'," \
-    "tr=g=>(e,z,i,r)=>g==='zh'?z:g==='it'?i:g==='ru'&&r?r:e," \
+    "const lang=()=>" NP_WEB_IS_ZH "?'zh':" NP_WEB_IS_IT "?'it':" NP_WEB_IS_RU "?'ru':" NP_WEB_IS_JA "?'ja':'en'," \
+    "tr=g=>(e,z,i,r,j)=>g==='zh'?z:g==='it'?i:g==='ru'&&r?r:g==='ja'&&j?j:e," \
     "fill=(s,x)=>s.replace(/\\{(\\w+)\\}/g,(m,k)=>String(x[k]))," \
     "table=()=>{const d=G.MSCXVerdicts;if(M&&S===d)return M;S=d;M=new Map;" \
     "if(d&&typeof d.g==='string')for(const r of d.g.split(';')){const c=r.indexOf(':'),f=r.slice(c+1).split(',');" \
@@ -449,32 +454,32 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "const well=v==='p'||(v==='m'||v==='o')&&r.p>0,k=ac.find(a=>K.includes(a));" \
     "return{id,v,n:v?r.n:0,p:v?r.p:0,i:v?r.i:0,b:v?r.b:0,since:v?r.since:'',days,ac,conf:!!conf," \
     "hard:conf||(k&&!well?k:'')}}," \
-    "since=(L,s)=>/^s\\d+$/.test(s)?L('Steam build ','Steam 版本 ','Steam build ','сборки Steam ')+s.slice(1):'Bridgeplay '+s," \
-    "main=(L,x)=>fill(x.v==='p'?L('Ran well on {p} of {n} Macs','在 {n} 台 Mac 中有 {p} 台运行良好','Funziona bene su {p} Mac su {n}','Хорошо работает на {p} из {n} Mac')" \
-    ":x.v==='d'?L('Did not run on {b} of {n} Macs','在 {n} 台 Mac 中有 {b} 台无法运行','Non si avvia su {b} Mac su {n}','Не запустилась на {b} из {n} Mac')" \
+    "since=(L,s)=>/^s\\d+$/.test(s)?L('Steam build ','Steam 版本 ','Steam build ','сборки Steam ','Steamのビルド')+s.slice(1):'Bridgeplay '+s," \
+    "main=(L,x)=>fill(x.v==='p'?L('Ran well on {p} of {n} Macs','在 {n} 台 Mac 中有 {p} 台运行良好','Funziona bene su {p} Mac su {n}','Хорошо работает на {p} из {n} Mac','{n}台中{p}台のMacで快適に動作')" \
+    ":x.v==='d'?L('Did not run on {b} of {n} Macs','在 {n} 台 Mac 中有 {b} 台无法运行','Non si avvia su {b} Mac su {n}','Не запустилась на {b} из {n} Mac','{n}台中{b}台のMacで動作せず')" \
     ":x.v==='s'?L('Broken since {s}','仅在 {s} 之前运行良好'," \
-    "'Funzionava solo prima di {s}','Хорошо работала только до {s}')" \
+    "'Funzionava solo prima di {s}','Хорошо работала только до {s}','{s}より前でのみ快適に動作')" \
     ":x.v==='m'?L('Mixed: {p} good, {i} with issues, {b} failed','不一：{p} 良好，{i} 有问题，{b} 失败'," \
-    "'Misti: {p} bene, {i} problemi, {b} falliti','Смешанно: хорошо {p}, проблемы {i}, сбой {b}')" \
-    ":x.p?L('One report: ran well','仅 1 份报告：运行良好','Una segnalazione: funziona bene','Один отчёт: работает хорошо')" \
-    ":x.i?L('One report: had issues','仅 1 份报告：有问题','Una segnalazione: con problemi','Один отчёт: с проблемами')" \
-    ":L('One report: did not run','仅 1 份报告：无法运行','Una segnalazione: non si avvia','Один отчёт: не запускается')," \
+    "'Misti: {p} bene, {i} problemi, {b} falliti','Смешанно: хорошо {p}, проблемы {i}, сбой {b}','まちまち：良好{p}、問題あり{i}、失敗{b}')" \
+    ":x.p?L('One report: ran well','仅 1 份报告：运行良好','Una segnalazione: funziona bene','Один отчёт: работает хорошо','レポート1件：快適に動作')" \
+    ":x.i?L('One report: had issues','仅 1 份报告：有问题','Una segnalazione: con problemi','Один отчёт: с проблемами','レポート1件：問題あり')" \
+    ":L('One report: did not run','仅 1 份报告：无法运行','Una segnalazione: non si avvia','Один отчёт: не запускается','レポート1件：動作せず')," \
     "Object.assign({s:since(L,x.since)},x))," \
-    "dim=(L,x)=>(x.v==='p'||x.v==='d'||x.v==='s'?fill(L('{p} good · {i} with issues · {b} failed','{p} 良好 · {i} 有问题 · {b} 失败','{p} bene · {i} problemi · {b} falliti','хорошо: {p} · проблемы: {i} · сбой: {b}'),x)+' · ':'')" \
-    "+(x.days<1?L('updated today','今天更新','aggiornato oggi','обновлено сегодня'):x.days<2?L('updated 1 day ago','1 天前更新','aggiornato 1 giorno fa','обновлено 1 день назад')" \
-    ":fill(L('updated {d} days ago','{d} 天前更新','aggiornato {d} giorni fa','обновлено {d} дн. назад'),{d:x.days}))," \
+    "dim=(L,x)=>(x.v==='p'||x.v==='d'||x.v==='s'?fill(L('{p} good · {i} with issues · {b} failed','{p} 良好 · {i} 有问题 · {b} 失败','{p} bene · {i} problemi · {b} falliti','хорошо: {p} · проблемы: {i} · сбой: {b}','良好{p} · 問題あり{i} · 失敗{b}'),x)+' · ':'')" \
+    "+(x.days<1?L('updated today','今天更新','aggiornato oggi','обновлено сегодня','今日更新'):x.days<2?L('updated 1 day ago','1 天前更新','aggiornato 1 giorno fa','обновлено 1 день назад','1日前に更新')" \
+    ":fill(L('updated {d} days ago','{d} 天前更新','aggiornato {d} giorni fa','обновлено {d} дн. назад','{d}日前に更新'),{d:x.days}))," \
     "acl=(L,x)=>{if(x.hard){const n=N[x.hard];" \
-    "return(n?fill(L('Likely won’t start: Wine can’t run {a}.','Wine 无法运行 {a}，很可能无法启动。','Probabilmente non si avvia: Wine non supporta {a}.','Вряд ли запустится: Wine не поддерживает {a}.'),{a:n})" \
-    ":L('Likely won’t start: Wine can’t run its anti-cheat.','Wine 不支持其反作弊，很可能无法启动。','Probabilmente non si avvia: Wine non supporta il suo anti-cheat.','Вряд ли запустится: Wine не поддерживает античит.'))" \
-    "+(x.conf?' '+L('Bridgeplay asks first.','Bridgeplay 会先询问。','Bridgeplay chiede prima.','Bridgeplay спросит заранее.'):'')}" \
+    "return(n?fill(L('Likely won’t start: Wine can’t run {a}.','Wine 无法运行 {a}，很可能无法启动。','Probabilmente non si avvia: Wine non supporta {a}.','Вряд ли запустится: Wine не поддерживает {a}.','起動しない可能性が高いです：Wineは{a}を実行できません。'),{a:n})" \
+    ":L('Likely won’t start: Wine can’t run its anti-cheat.','Wine 不支持其反作弊，很可能无法启动。','Probabilmente non si avvia: Wine non supporta il suo anti-cheat.','Вряд ли запустится: Wine не поддерживает античит.','起動しない可能性が高いです：Wineはこのゲームのアンチチートを実行できません。'))" \
+    "+(x.conf?' '+L('Bridgeplay asks first.','Bridgeplay 会先询问。','Bridgeplay chiede prima.','Bridgeplay спросит заранее.','Bridgeplayが先に確認します。'):'')}" \
     "const a=x.ac.find(a=>a!=='vac')||x.ac[0];if(!a)return'';" \
-    "if(a==='vac')return L('VAC: matchmaking may fail.','VAC：在线匹配可能失败。','VAC: il matchmaking potrebbe non funzionare.','VAC: онлайн-подбор может не работать.');" \
-    "return N[a]?fill(L('{a}: online play may fail.','{a}：在线游戏可能失败。','{a}: il gioco online potrebbe non funzionare.','{a}: игра по сети может не работать.'),{a:N[a]})" \
-    ":L('Anti-cheat: online play may fail.','反作弊：在线游戏可能失败。','Anti-cheat: il gioco online potrebbe non funzionare.','Античит: игра по сети может не работать.')}," \
+    "if(a==='vac')return L('VAC: matchmaking may fail.','VAC：在线匹配可能失败。','VAC: il matchmaking potrebbe non funzionare.','VAC: онлайн-подбор может не работать.','VAC：マッチメイキングに失敗することがあります。');" \
+    "return N[a]?fill(L('{a}: online play may fail.','{a}：在线游戏可能失败。','{a}: il gioco online potrebbe non funzionare.','{a}: игра по сети может не работать.','{a}：オンラインプレイに失敗することがあります。'),{a:N[a]})" \
+    ":L('Anti-cheat: online play may fail.','反作弊：在线游戏可能失败。','Anti-cheat: il gioco online potrebbe non funzionare.','Античит: игра по сети может не работать.','アンチチート：オンラインプレイに失敗することがあります。')}," \
     /* A plain link to Bridgeplay's own guide: no service is named or linked from here. */ \
-    "away=(L,el,cls)=>{const k=[el('div','MSCXVerdictDim',L('Try cloud gaming or Remote Play.','可试试云游戏或远程畅玩。','Prova il cloud gaming o Remote Play.','Попробуйте облачный гейминг или Remote Play.'))]," \
+    "away=(L,el,cls)=>{const k=[el('div','MSCXVerdictDim',L('Try cloud gaming or Remote Play.','可试试云游戏或远程畅玩。','Prova il cloud gaming o Remote Play.','Попробуйте облачный гейминг или Remote Play.','クラウドゲーミングかRemote Playを試してください。'))]," \
     "s=G.SteamClient&&G.SteamClient.System;" \
-    "if(s&&typeof s.OpenInSystemBrowser==='function'){const b=el('button',cls,L('Other Ways to Play','其他游玩方式','Altri modi per giocare','Другие способы играть'));" \
+    "if(s&&typeof s.OpenInSystemBrowser==='function'){const b=el('button',cls,L('Other Ways to Play','其他游玩方式','Altri modi per giocare','Другие способы играть','ほかのプレイ方法'));" \
     "b.onclick=()=>{try{G.SteamClient.System.OpenInSystemBrowser(U)}catch(e){}};const r=el('div','MSCXVerdictBtns');r.append(b);k.push(r)}" \
     "return k}," \
     "mk=d=>(t,c,s)=>{const n=d.createElement(t);if(c)n.className=c;if(s!=null)n.textContent=s;return n}," \
@@ -484,7 +489,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "G.MSCXVerdictFor=info;" \
     "G.MSCXVerdictRow=(e,id)=>{if(e.npVerdict===id)return;e.npVerdict=id;const x=info(id),d=e.ownerDocument;" \
     "if(!x||!d){e.style.display='none';return}css(d);const L=tr(lang()),el=mk(d),k=[];" \
-    "x.v&&k.push(el('div','MSCXVerdictHead',L('Players report','玩家反馈','Segnalazioni dei giocatori','Отчёты игроков'))," \
+    "x.v&&k.push(el('div','MSCXVerdictHead',L('Players report','玩家反馈','Segnalazioni dei giocatori','Отчёты игроков','プレイヤーのレポート'))," \
     "el('div','MSCXVerdictMain',main(L,x)),el('div','MSCXVerdictDim',dim(L,x)));" \
     "const a=acl(L,x);a&&k.push(el('div','MSCXVerdictNote',a));(x.hard||x.v==='d')&&k.push(...away(L,el,'MSCXBtn'));" \
     "e.style.flexDirection='column';e.style.gap='4px';e.replaceChildren(...k);e.style.display=k.length?'':'none'};" \
@@ -496,11 +501,11 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "G.MSCXWarnRow=(e,id)=>{if(e.npWarn===id)return;e.npWarn=id;const r=G.MSCXWarnFor(id),x=info(id),d=e.ownerDocument;" \
     "if(!r||!d){e.style.display='none';return}css(d);const L=tr(lang()),el=mk(d),b=el('div','MSCXWarnBody');" \
     "e.className='MSCXWarn';e.setAttribute&&e.setAttribute('role','note');" \
-    "b.append(el('div','MSCXWarnHead',L('Before you download','下载前请注意','Prima di scaricare','Перед загрузкой'))," \
-    "el('div','',r==='a'?acl(L,x):r==='d'?fill(L('Failed on {b} of {n} players’ Macs.','{n} 位玩家中有 {b} 位无法运行。','Non si avvia per {b} giocatori su {n}.','Не запустилась у {b} из {n} игроков.'),x)" \
-    ":fill(L('Broken since {s}, players report.','玩家反馈：仅在 {s} 之前运行良好。','Secondo i giocatori funzionava solo prima di {s}.','По отчётам игроков, хорошо работала только до {s}.'),{s:since(L,x.since)})));" \
+    "b.append(el('div','MSCXWarnHead',L('Before you download','下载前请注意','Prima di scaricare','Перед загрузкой','ダウンロードする前に'))," \
+    "el('div','',r==='a'?acl(L,x):r==='d'?fill(L('Failed on {b} of {n} players’ Macs.','{n} 位玩家中有 {b} 位无法运行。','Non si avvia per {b} giocatori su {n}.','Не запустилась у {b} из {n} игроков.','{n}人中{b}人のプレイヤーのMacで動きませんでした。'),x)" \
+    ":fill(L('Broken since {s}, players report.','玩家反馈：仅在 {s} 之前运行良好。','Secondo i giocatori funzionava solo prima di {s}.','По отчётам игроков, хорошо работала только до {s}.','プレイヤーのレポートでは、{s}より前でのみ快適に動作します。'),{s:since(L,x.since)})));" \
     "r!=='s'&&b.append(...away(L,el,'MSCXWarnBtn'));" \
-    "const c=el('button','MSCXWarnClose','×'),t=L('Dismiss','关闭','Chiudi','Закрыть');c.title=t;c.setAttribute&&c.setAttribute('aria-label',t);" \
+    "const c=el('button','MSCXWarnClose','×'),t=L('Dismiss','关闭','Chiudi','Закрыть','閉じる');c.title=t;c.setAttribute&&c.setAttribute('aria-label',t);" \
     "c.onclick=()=>{const s=gone();s[x.id]=r;try{G.localStorage.setItem(W,JSON.stringify(s))}catch(e){}e.style.display='none'};" \
     "e.replaceChildren(b,c);e.style.display=''}})();"
 
@@ -558,55 +563,55 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     ".MSCXBar>div{left:0;width:100%;animation:MSCXFade 1.2s ease-in-out infinite alternate}}" \
     "@keyframes MSCXFade{from{opacity:.35}to{opacity:1}}\""
 
-// Labels both panels (native and Wine) show, as npL(en, zh, it, ru) calls.
-#define NP_L_OFF "npL(\"Off\",\"关闭\",\"Disattivato\",\"Выкл.\")"
-#define NP_L_AUTO "npL(\"Automatic\",\"自动\",\"Automatico\",\"Автоматически\")"
+// Labels both panels (native and Wine) show, as npL(en, zh, it, ru, ja) calls.
+#define NP_L_OFF "npL(\"Off\",\"关闭\",\"Disattivato\",\"Выкл.\",\"オフ\")"
+#define NP_L_AUTO "npL(\"Automatic\",\"自动\",\"Automatico\",\"Автоматически\",\"自動\")"
 #define NP_L_PO_TITLE "npL(\"Performance Overlay\"," \
     "\"性能叠加层\"," \
-    "\"Overlay prestazioni\",\"Оверлей производительности\")"
+    "\"Overlay prestazioni\",\"Оверлей производительности\",\"パフォーマンスオーバーレイ\")"
 #define NP_L_PO_OPTIONS "[{data:\"0\",label:" NP_L_OFF "},{data:\"fps\",label:\"FPS\"}," \
-    "{data:\"summary\",label:npL(\"Summary\",\"摘要\",\"Riepilogo\",\"Сводка\")}," \
-    "{data:\"detailed\",label:npL(\"Detailed\",\"详细\",\"Dettagliato\",\"Подробно\")}," \
-    "{data:\"hud\",label:npL(\"Metal HUD\",\"Metal 性能监视器\",\"Metal HUD\",\"Metal HUD\")}]"
+    "{data:\"summary\",label:npL(\"Summary\",\"摘要\",\"Riepilogo\",\"Сводка\",\"概要\")}," \
+    "{data:\"detailed\",label:npL(\"Detailed\",\"详细\",\"Dettagliato\",\"Подробно\",\"詳細\")}," \
+    "{data:\"hud\",label:npL(\"Metal HUD\",\"Metal 性能监视器\",\"Metal HUD\",\"Metal HUD\",\"Metal HUD\")}]"
 #define NP_L_FL_TITLE "npL(\"FPS Limit\"," \
-    "\"帧率限制\",\"Limite FPS\",\"Ограничение FPS\")"
-#define NP_L_FL_SWITCH "npL(\"Enable\",\"启用\",\"Attiva\",\"Включить\")"
-#define NP_L_FL_COOL "npL(\"Lower FPS when the Mac runs hot\",\"Mac 过热时降低帧率\",\"Riduci gli FPS se il Mac si scalda\",\"Снижать FPS при перегреве Mac\")"
+    "\"帧率限制\",\"Limite FPS\",\"Ограничение FPS\",\"フレームレートの上限\")"
+#define NP_L_FL_SWITCH "npL(\"Enable\",\"启用\",\"Attiva\",\"Включить\",\"有効にする\")"
+#define NP_L_FL_COOL "npL(\"Lower FPS when the Mac runs hot\",\"Mac 过热时降低帧率\",\"Riduci gli FPS se il Mac si scalda\",\"Снижать FPS при перегреве Mac\",\"Macが熱いときはFPSを下げる\")"
 #define NP_L_SQ_TITLE "npL(\"Scaling Filter\"," \
     "\"缩放滤镜\"," \
-    "\"Filtro di scala\",\"Фильтр масштабирования\")"
+    "\"Filtro di scala\",\"Фильтр масштабирования\",\"スケーリングフィルタ\")"
 #define NP_L_SQ_REST \
-    "{data:\"linear\",label:npL(\"Linear (smooth)\",\"线性（平滑）\",\"Lineare (morbido)\",\"Линейный (плавный)\")}," \
+    "{data:\"linear\",label:npL(\"Linear (smooth)\",\"线性（平滑）\",\"Lineare (morbido)\",\"Линейный (плавный)\",\"リニア（なめらか）\")}," \
     "{data:\"nearest\",label:npL(\"Nearest (sharp pixels at any scale)\",\"最近邻（任何比例都保持锐利像素）\"," \
-    "\"Nearest (pixel nitidi a qualsiasi scala)\",\"Ближайший (чёткие пиксели при любом масштабе)\")}," \
+    "\"Nearest (pixel nitidi a qualsiasi scala)\",\"Ближайший (чёткие пиксели при любом масштабе)\",\"ニアレスト（どの倍率でもピクセルがくっきり）\")}," \
     "{data:\"integer\",label:npL(\"Integer (sharp at exact 2x or 3x, smooth otherwise)\"," \
-    "\"整数（正好 2 倍或 3 倍时锐利，其他比例平滑）\",\"Intero (nitido a 2x o 3x esatti, morbido altrimenti)\",\"Целочисленный (чёткий ровно при 2x или 3x, иначе плавный)\")}"
-#define NP_L_CONTROLLERS "npL(\"Controllers\",\"控制器\",\"Controller\",\"Контроллеры\")"
+    "\"整数（正好 2 倍或 3 倍时锐利，其他比例平滑）\",\"Intero (nitido a 2x o 3x esatti, morbido altrimenti)\",\"Целочисленный (чёткий ровно при 2x или 3x, иначе плавный)\",\"整数倍（ちょうど2倍か3倍でくっきり、それ以外はなめらか）\")}"
+#define NP_L_CONTROLLERS "npL(\"Controllers\",\"控制器\",\"Controller\",\"Контроллеры\",\"コントローラ\")"
 
-// Info tips beside the labels, as npL(en, zh, it, ru): what each setting does, from the code
+// Info tips beside the labels, as npL(en, zh, it, ru, ja): what each setting does, from the code
 // that acts on it (overlay-shim, compat_run.sh, native-shim).
-#define NP_TIP_PO "npL(\"Shows live stats in the game's top-left corner. FPS is the frame rate alone, Summary adds frame time, CPU, GPU, memory and battery, Detailed adds a frame-time graph, and Metal HUD is Apple's own overlay.\",\"在游戏左上角显示实时数据。FPS 只显示帧率，摘要还会显示帧时间、CPU、GPU、内存和电池，详细会再加上帧时间图，Metal 性能监视器是 Apple 自带的叠加层。\",\"Mostra dati in tempo reale nell'angolo in alto a sinistra del gioco. FPS mostra solo i fotogrammi al secondo, Riepilogo aggiunge tempo per fotogramma, CPU, GPU, memoria e batteria, Dettagliato aggiunge un grafico dei tempi e Metal HUD è l'overlay di Apple.\",\"Показывает данные в реальном времени в левом верхнем углу игры. FPS показывает только частоту кадров, «Сводка» добавляет время кадра, CPU, GPU, память и батарею, «Подробно» добавляет график времени кадра, а Metal HUD это собственный оверлей Apple.\")"
-#define NP_TIP_FL "npL(\"Caps the game at this many frames per second, from 15 up to your display's refresh rate, and syncs frames to the display. OpenGL games ignore it.\",\"把游戏限制在这个帧率，范围从 15 到显示器的刷新率，并让画面与显示器同步。OpenGL 游戏不受影响。\",\"Limita il gioco a questi fotogrammi al secondo, da 15 fino alla frequenza dello schermo, e sincronizza i fotogrammi con lo schermo. Non ha effetto sui giochi OpenGL.\",\"Ограничивает игру этим числом кадров в секунду, от 15 до частоты обновления дисплея, и синхронизирует кадры с дисплеем. На игры с OpenGL не действует.\")"
-#define NP_TIP_FL_SWITCH "npL(\"Turns the cap on or off. Off keeps the slider's value, so turning it back on brings back the same cap.\",\"打开或关闭帧率限制。关闭后滑块的数值会保留，再次打开时恢复同样的限制。\",\"Attiva o disattiva il limite. Da disattivato il valore del cursore resta, così riattivandolo torna lo stesso limite.\",\"Включает или выключает ограничение. Значение ползунка при выключении сохраняется, и после включения вернётся то же ограничение.\")"
-#define NP_TIP_FL_COOL "npL(\"When macOS reports the Mac as seriously hot, the cap drops to about 3/4 of your limit (of the display's refresh rate with no limit), and to about 1/2 when critically hot, never below 30 FPS. It goes back up once the Mac has been cooler for 30 seconds.\",\"当 macOS 报告 Mac 温度严重偏高时，帧率上限降到你所设限制的约 3/4（未设限制时按显示器刷新率计算），温度达到危险时降到约 1/2，但不低于 30 FPS。Mac 降温持续 30 秒后恢复原来的限制。\",\"Quando macOS segnala il Mac molto caldo, il limite scende a circa 3/4 del tuo (della frequenza dello schermo se non c'è limite) e a circa 1/2 quando è critico, mai sotto 30 FPS. Torna su dopo che il Mac è rimasto più fresco per 30 secondi.\",\"Когда macOS сообщает о сильном нагреве Mac, предел снижается примерно до 3/4 вашего ограничения (или частоты дисплея, если ограничения нет), а при критическом нагреве примерно до 1/2, но не ниже 30 FPS. Прежний предел возвращается, когда Mac 30 секунд остаётся прохладнее.\")"
-#define NP_TIP_SQ_WINE "npL(\"When the game draws fewer pixels than your screen has, this picks how the picture is stretched to fill it. Automatic keeps the pixels sharp and square while High Resolution is off.\",\"游戏画面的像素少于屏幕时，这里决定如何拉伸画面铺满屏幕。自动：关闭高分辨率时保持像素锐利方正。\",\"Quando il gioco disegna meno pixel di quanti ne ha lo schermo, sceglie come allargare l'immagine. Automatico mantiene i pixel nitidi e quadrati con Alta risoluzione disattivata.\",\"Когда игра рисует меньше пикселей, чем у экрана, здесь выбирается, как растянуть картинку. «Авто» сохраняет пиксели чёткими и квадратными, пока высокое разрешение выключено.\")"
-#define NP_TIP_SQ_NAT "npL(\"When the game draws fewer pixels than your screen has, this picks how the picture is stretched to fill it. Automatic keeps what the game sets, which is smooth by default.\",\"游戏画面的像素少于屏幕时，这里决定如何拉伸画面铺满屏幕。自动：沿用游戏的设置，默认是平滑。\",\"Quando il gioco disegna meno pixel di quanti ne ha lo schermo, sceglie come allargare l'immagine. Automatico lascia l'impostazione del gioco, morbida in modo predefinito.\",\"Когда игра рисует меньше пикселей, чем у экрана, здесь выбирается, как растянуть картинку. «Автоматически» оставляет настройку игры, по умолчанию плавную.\")"
-#define NP_TIP_FG "npL(\"Adds made-up frames between the game's real frames so motion looks smoother. Each real frame waits up to half a frame longer, so controls respond a little later.\",\"在游戏的真实帧之间插入生成的帧，让画面更流畅。每个真实帧最多会晚半帧显示，所以操作响应会稍慢。\",\"Aggiunge fotogrammi generati tra quelli reali del gioco per un movimento più fluido. Ogni fotogramma reale arriva fino a mezzo fotogramma dopo, quindi i comandi rispondono un po' più tardi.\",\"Добавляет сгенерированные кадры между настоящими, чтобы движение было плавнее. Каждый настоящий кадр показывается позже, до половины кадра, поэтому управление откликается чуть медленнее.\")"
-#define NP_TIP_FG_MODE "npL(\"2x adds one frame between each pair of real frames and 3x adds two. Adaptive adds as many as fit before the next real frame, up to three, to fill the display's refresh rate.\",\"2x 在每两帧真实画面之间插入一帧，3x 插入两帧。自适应会在下一真实帧之前尽量多插，最多三帧，以补足显示器刷新率。\",\"2x aggiunge un fotogramma tra ogni coppia di fotogrammi reali e 3x ne aggiunge due. Adattiva ne aggiunge quanti ne entrano prima del prossimo reale, fino a tre, per arrivare alla frequenza dello schermo.\",\"2x добавляет один кадр между каждой парой настоящих, 3x добавляет два. «Адаптивный» добавляет столько, сколько помещается до следующего настоящего кадра, до трёх, чтобы добрать до частоты дисплея.\")"
-#define NP_TIP_FG_QUALITY "npL(\"How finely motion is measured between frames. Performance is lightest on the graphics chip, and Quality is the most accurate and the heaviest.\",\"决定帧间运动测量的精细程度。性能对显卡负担最小，画质最准确但负担最大。\",\"Quanto finemente si misura il movimento tra i fotogrammi. Prestazioni pesa meno sulla grafica, Qualità è la più precisa e la più pesante.\",\"Насколько точно измеряется движение между кадрами. «Производительность» меньше всего нагружает графику, «Качество» точнее всего, но нагружает сильнее всего.\")"
-#define NP_TIP_FG_UI "npL(\"Parts that are the same in both real frames, like a HUD or menu, are copied as they are and never warped. Where the motion guess is unsure, the nearest real frame is used.\",\"两帧真实画面中相同的部分（如 HUD 或菜单）会原样保留，不做变形。运动估计不确定的地方使用最近的真实帧。\",\"Le parti uguali nei due fotogrammi reali, come HUD o menu, vengono copiate così come sono, senza deformarle. Dove la stima del movimento è incerta si usa il fotogramma reale più vicino.\",\"Части, одинаковые в обоих настоящих кадрах, например HUD или меню, копируются как есть, без искажений. Там, где оценка движения неуверенная, берётся ближайший настоящий кадр.\")"
-#define NP_TIP_FG_FALLBACK "npL(\"When motion is too fast to follow, the nearest real frame is shown in place of each made-up one, so fast scenes don't smear.\",\"运动太快无法跟踪时，用最近的真实帧代替生成的帧，避免快速场景出现拖影。\",\"Quando il movimento è troppo veloce da seguire, al posto di ogni fotogramma generato si mostra quello reale più vicino, così le scene rapide non si impastano.\",\"Когда движение слишком быстрое, вместо каждого сгенерированного кадра показывается ближайший настоящий, и быстрые сцены не смазываются.\")"
-#define NP_TIP_FG_ENGINE "npL(\"Built-in optical flow is Bridgeplay's own method and follows the Mode. MetalFX uses Apple's frame interpolation on macOS 26 or later and adds one frame per real frame whatever the Mode.\",\"内置光流是 Bridgeplay 自己的方法，按模式插帧。MetalFX 使用 Apple 的插帧功能（需要 macOS 26 或更高版本），无论模式如何，每个真实帧只插一帧。\",\"Flusso ottico integrato è il metodo di Bridgeplay e segue la Modalità. MetalFX usa l'interpolazione di Apple su macOS 26 o successivo e aggiunge un fotogramma per ogni reale, qualunque sia la Modalità.\",\"Встроенный оптический поток это собственный метод Bridgeplay, он следует режиму. MetalFX использует интерполяцию кадров Apple на macOS 26 и новее и добавляет один кадр на каждый настоящий при любом режиме.\")"
-#define NP_TIP_GFX "npL(\"How the game's Windows graphics (DirectX) are turned into Metal for your Mac. Automatic uses what Bridgeplay set for this game; try another one if the game crashes or draws wrong.\",\"决定如何把游戏的 Windows 图形（DirectX）转换为 Mac 的 Metal。自动会使用 Bridgeplay 为这款游戏设定的方式；游戏崩溃或画面错误时可以换一个试试。\",\"Come la grafica Windows del gioco (DirectX) viene tradotta in Metal per il Mac. Automatico usa quanto impostato da Bridgeplay per questo gioco; provane un altro se il gioco va in crash o si vede male.\",\"Как графика Windows (DirectX) игры переводится в Metal для Mac. «Автоматически» использует вариант, заданный Bridgeplay для этой игры; попробуйте другой, если игра вылетает или рисует неправильно.\")"
-#define NP_TIP_DLSS "npL(\"Lets games that offer NVIDIA DLSS turn it on, with Apple's MetalFX doing the upscaling.\",\"让支持 NVIDIA DLSS 的游戏可以开启它，由 Apple 的 MetalFX 完成放大。\",\"Permette ai giochi con NVIDIA DLSS di attivarlo, con l'upscaling fatto da MetalFX di Apple.\",\"Позволяет играм с NVIDIA DLSS включить его, а масштабирование выполняет MetalFX от Apple.\")"
-#define NP_TIP_NVAPI "npL(\"Tells the game it runs on an NVIDIA GeForce RTX 4090, since games offer DLSS only on NVIDIA cards. Some games then take NVIDIA-only paths and crash.\",\"告诉游戏它运行在 NVIDIA GeForce RTX 4090 上，因为游戏只在 NVIDIA 显卡上提供 DLSS。有些游戏因此走 NVIDIA 专用路径而崩溃。\",\"Fa credere al gioco di girare su una NVIDIA GeForce RTX 4090, perché i giochi offrono DLSS solo su schede NVIDIA. Alcuni giochi così usano percorsi solo NVIDIA e vanno in crash.\",\"Сообщает игре, что она работает на NVIDIA GeForce RTX 4090, ведь игры предлагают DLSS только на картах NVIDIA. Некоторые игры из-за этого идут по путям только для NVIDIA и вылетают.\")"
-#define NP_TIP_RETINA "npL(\"On, the game draws at your screen's full Retina resolution. Off, it draws at half the width and height and is scaled up, which runs faster and looks softer.\",\"开启时，游戏以屏幕完整的 Retina 分辨率绘制。关闭时以一半的宽度和高度绘制再放大，运行更快但画面更柔和。\",\"Attiva, il gioco disegna alla piena risoluzione Retina dello schermo. Disattiva, disegna a metà larghezza e altezza e viene ingrandito, più veloce e più morbido.\",\"Включено: игра рисует в полном Retina-разрешении экрана. Выключено: рисует в половину ширины и высоты и растягивается, это быстрее, но мягче.\")"
-#define NP_TIP_AVX "npL(\"Tells the game your processor has AVX and AVX2, which Rosetta translates for Apple chips. Some games need this to start; it is on by default.\",\"告诉游戏处理器支持 AVX 和 AVX2，由 Rosetta 为 Apple 芯片转译。有些游戏需要它才能启动，默认开启。\",\"Dice al gioco che il processore ha AVX e AVX2, tradotte da Rosetta per i chip Apple. Alcuni giochi ne hanno bisogno per avviarsi; è attivo in modo predefinito.\",\"Сообщает игре, что процессор поддерживает AVX и AVX2, которые Rosetta переводит для чипов Apple. Некоторым играм это нужно для запуска; включено по умолчанию.\")"
-#define NP_TIP_MSYNC "npL(\"A faster way for the game's threads to wait for each other. It is on by default where supported.\",\"让游戏的各个线程更快地互相等待的方式。在支持时默认开启。\",\"Un modo più rapido con cui i thread del gioco si aspettano a vicenda. È attivo in modo predefinito dove è supportato.\",\"Более быстрый способ, которым потоки игры ждут друг друга. Включено по умолчанию там, где поддерживается.\")"
-#define NP_TIP_METALFX "npL(\"The game draws at a lower resolution and Apple's MetalFX scales it up to the window by this factor. A higher factor runs faster and looks softer.\",\"游戏以较低分辨率绘制，再由 Apple 的 MetalFX 按此倍数放大到窗口大小。倍数越高运行越快，画面越柔和。\",\"Il gioco disegna a una risoluzione più bassa e MetalFX di Apple la ingrandisce alla finestra di questo fattore. Un fattore più alto è più veloce e più morbido.\",\"Игра рисует в меньшем разрешении, а MetalFX от Apple увеличивает картинку до окна в это число раз. Чем больше множитель, тем быстрее и мягче.\")"
-#define NP_TIP_CM "npL(\"Automatic lets the game read your controllers directly. Steam Input remapping may hide controllers that Steam filters, as well as Switch controllers. Mac Steam does not provide a virtual controller to Wine, so the game may stop seeing the controller. Use the last option if the game sees one pad twice.\",\"自动：游戏直接读取手柄。使用 Steam 输入改键可能会隐藏 Steam 过滤的手柄以及 Switch 手柄。Mac 版 Steam 不会向 Wine 提供虚拟手柄，因此游戏可能无法识别手柄。如果游戏把一个手柄识别成两个，请使用最后一个选项。\",\"Automatico: il gioco legge direttamente i controller. La rimappatura di Steam Input può nascondere i controller filtrati da Steam e quelli per Switch. Steam per Mac non fornisce un controller virtuale a Wine, quindi il gioco potrebbe non rilevare il controller. Usa l’ultima opzione se il gioco rileva due volte lo stesso controller.\",\"Автоматически: игра читает контроллеры напрямую. Переназначение через Steam Input может скрыть контроллеры, отфильтрованные Steam, и контроллеры Switch. Steam для Mac не предоставляет Wine виртуальный контроллер, поэтому игра может перестать видеть контроллер. Последний вариант подходит, если игра видит один контроллер дважды.\")"
-#define NP_TIP_X87 "npL(\"Runs old-style x87 math at lower precision, which is faster. On by default; turn it off if the game acts oddly.\",\"以较低精度运行旧式 x87 数学运算，速度更快。默认开启；游戏表现异常时请关闭。\",\"Esegue i calcoli x87 di vecchio tipo con precisione ridotta, più veloce. Attivo in modo predefinito; disattivalo se il gioco si comporta in modo strano.\",\"Выполняет старые вычисления x87 с меньшей точностью, это быстрее. Включено по умолчанию; отключите, если игра ведёт себя странно.\")"
-#define NP_TIP_PAD "npL(\"Raw HID suits Unity, SDL and Unreal games, and GameController suits games that use Apple's controller framework. Automatic picks Raw HID for Unity games and both for the rest.\",\"Raw HID 适合 Unity、SDL 和 Unreal 游戏，GameController 适合使用 Apple 手柄框架的游戏。自动：Unity 游戏用 Raw HID，其他游戏两者都用。\",\"Raw HID va bene per i giochi Unity, SDL e Unreal, GameController per i giochi che usano il framework controller di Apple. Automatico sceglie Raw HID per i giochi Unity ed entrambi per gli altri.\",\"Raw HID подходит для игр на Unity, SDL и Unreal, GameController для игр, использующих фреймворк контроллеров Apple. «Автоматически» выбирает Raw HID для игр на Unity и оба варианта для остальных.\")"
+#define NP_TIP_PO "npL(\"Shows live stats in the game's top-left corner. FPS is the frame rate alone, Summary adds frame time, CPU, GPU, memory and battery, Detailed adds a frame-time graph, and Metal HUD is Apple's own overlay.\",\"在游戏左上角显示实时数据。FPS 只显示帧率，摘要还会显示帧时间、CPU、GPU、内存和电池，详细会再加上帧时间图，Metal 性能监视器是 Apple 自带的叠加层。\",\"Mostra dati in tempo reale nell'angolo in alto a sinistra del gioco. FPS mostra solo i fotogrammi al secondo, Riepilogo aggiunge tempo per fotogramma, CPU, GPU, memoria e batteria, Dettagliato aggiunge un grafico dei tempi e Metal HUD è l'overlay di Apple.\",\"Показывает данные в реальном времени в левом верхнем углу игры. FPS показывает только частоту кадров, «Сводка» добавляет время кадра, CPU, GPU, память и батарею, «Подробно» добавляет график времени кадра, а Metal HUD это собственный оверлей Apple.\",\"ゲームの左上に今の状態を表示します。「FPS」はフレームレートだけ、「概要」はフレーム時間、CPU、GPU、メモリ、バッテリーを追加し、「詳細」はフレーム時間のグラフを追加します。「Metal HUD」はApple自身のオーバーレイです。\")"
+#define NP_TIP_FL "npL(\"Caps the game at this many frames per second, from 15 up to your display's refresh rate, and syncs frames to the display. OpenGL games ignore it.\",\"把游戏限制在这个帧率，范围从 15 到显示器的刷新率，并让画面与显示器同步。OpenGL 游戏不受影响。\",\"Limita il gioco a questi fotogrammi al secondo, da 15 fino alla frequenza dello schermo, e sincronizza i fotogrammi con lo schermo. Non ha effetto sui giochi OpenGL.\",\"Ограничивает игру этим числом кадров в секунду, от 15 до частоты обновления дисплея, и синхронизирует кадры с дисплеем. На игры с OpenGL не действует.\",\"ゲームを1秒あたりこのフレーム数までに制限し（15からディスプレイのリフレッシュレートまで）、フレームをディスプレイに合わせます。OpenGLのゲームには効きません。\")"
+#define NP_TIP_FL_SWITCH "npL(\"Turns the cap on or off. Off keeps the slider's value, so turning it back on brings back the same cap.\",\"打开或关闭帧率限制。关闭后滑块的数值会保留，再次打开时恢复同样的限制。\",\"Attiva o disattiva il limite. Da disattivato il valore del cursore resta, così riattivandolo torna lo stesso limite.\",\"Включает или выключает ограничение. Значение ползунка при выключении сохраняется, и после включения вернётся то же ограничение.\",\"上限をオンまたはオフにします。オフにしてもスライダの値は残るので、オンに戻すと同じ上限になります。\")"
+#define NP_TIP_FL_COOL "npL(\"When macOS reports the Mac as seriously hot, the cap drops to about 3/4 of your limit (of the display's refresh rate with no limit), and to about 1/2 when critically hot, never below 30 FPS. It goes back up once the Mac has been cooler for 30 seconds.\",\"当 macOS 报告 Mac 温度严重偏高时，帧率上限降到你所设限制的约 3/4（未设限制时按显示器刷新率计算），温度达到危险时降到约 1/2，但不低于 30 FPS。Mac 降温持续 30 秒后恢复原来的限制。\",\"Quando macOS segnala il Mac molto caldo, il limite scende a circa 3/4 del tuo (della frequenza dello schermo se non c'è limite) e a circa 1/2 quando è critico, mai sotto 30 FPS. Torna su dopo che il Mac è rimasto più fresco per 30 secondi.\",\"Когда macOS сообщает о сильном нагреве Mac, предел снижается примерно до 3/4 вашего ограничения (или частоты дисплея, если ограничения нет), а при критическом нагреве примерно до 1/2, но не ниже 30 FPS. Прежний предел возвращается, когда Mac 30 секунд остаётся прохладнее.\",\"macOSがMacの温度をかなり高いと報告すると、上限は設定値の約3/4に（上限がないときはディスプレイのリフレッシュレートの約3/4に）、危険なほど高いときは約1/2に下がります。30 FPSより下にはなりません。Macが30秒間冷えた状態が続くと元に戻ります。\")"
+#define NP_TIP_SQ_WINE "npL(\"When the game draws fewer pixels than your screen has, this picks how the picture is stretched to fill it. Automatic keeps the pixels sharp and square while High Resolution is off.\",\"游戏画面的像素少于屏幕时，这里决定如何拉伸画面铺满屏幕。自动：关闭高分辨率时保持像素锐利方正。\",\"Quando il gioco disegna meno pixel di quanti ne ha lo schermo, sceglie come allargare l'immagine. Automatico mantiene i pixel nitidi e quadrati con Alta risoluzione disattivata.\",\"Когда игра рисует меньше пикселей, чем у экрана, здесь выбирается, как растянуть картинку. «Авто» сохраняет пиксели чёткими и квадратными, пока высокое разрешение выключено.\",\"ゲームが描くピクセルが画面より少ないとき、画面いっぱいに引き伸ばす方法を選びます。「自動」は、高解像度がオフのあいだピクセルをくっきりした正方形に保ちます。\")"
+#define NP_TIP_SQ_NAT "npL(\"When the game draws fewer pixels than your screen has, this picks how the picture is stretched to fill it. Automatic keeps what the game sets, which is smooth by default.\",\"游戏画面的像素少于屏幕时，这里决定如何拉伸画面铺满屏幕。自动：沿用游戏的设置，默认是平滑。\",\"Quando il gioco disegna meno pixel di quanti ne ha lo schermo, sceglie come allargare l'immagine. Automatico lascia l'impostazione del gioco, morbida in modo predefinito.\",\"Когда игра рисует меньше пикселей, чем у экрана, здесь выбирается, как растянуть картинку. «Автоматически» оставляет настройку игры, по умолчанию плавную.\",\"ゲームが描くピクセルが画面より少ないとき、画面いっぱいに引き伸ばす方法を選びます。「自動」はゲームの設定のままで、デフォルトではなめらかです。\")"
+#define NP_TIP_FG "npL(\"Adds made-up frames between the game's real frames so motion looks smoother. Each real frame waits up to half a frame longer, so controls respond a little later.\",\"在游戏的真实帧之间插入生成的帧，让画面更流畅。每个真实帧最多会晚半帧显示，所以操作响应会稍慢。\",\"Aggiunge fotogrammi generati tra quelli reali del gioco per un movimento più fluido. Ogni fotogramma reale arriva fino a mezzo fotogramma dopo, quindi i comandi rispondono un po' più tardi.\",\"Добавляет сгенерированные кадры между настоящими, чтобы движение было плавнее. Каждый настоящий кадр показывается позже, до половины кадра, поэтому управление откликается чуть медленнее.\",\"ゲーム本来のフレームのあいだに生成したフレームを入れ、動きをなめらかにします。本来のフレームは最大で半フレーム遅れて表示されるため、操作の反応が少し遅くなります。\")"
+#define NP_TIP_FG_MODE "npL(\"2x adds one frame between each pair of real frames and 3x adds two. Adaptive adds as many as fit before the next real frame, up to three, to fill the display's refresh rate.\",\"2x 在每两帧真实画面之间插入一帧，3x 插入两帧。自适应会在下一真实帧之前尽量多插，最多三帧，以补足显示器刷新率。\",\"2x aggiunge un fotogramma tra ogni coppia di fotogrammi reali e 3x ne aggiunge due. Adattiva ne aggiunge quanti ne entrano prima del prossimo reale, fino a tre, per arrivare alla frequenza dello schermo.\",\"2x добавляет один кадр между каждой парой настоящих, 3x добавляет два. «Адаптивный» добавляет столько, сколько помещается до следующего настоящего кадра, до трёх, чтобы добрать до частоты дисплея.\",\"2xは本来のフレームのあいだに1フレーム、3xは2フレームを入れます。「アダプティブ」は次の本来のフレームまでに入るだけ（最大3フレーム）入れて、ディスプレイのリフレッシュレートまで埋めます。\")"
+#define NP_TIP_FG_QUALITY "npL(\"How finely motion is measured between frames. Performance is lightest on the graphics chip, and Quality is the most accurate and the heaviest.\",\"决定帧间运动测量的精细程度。性能对显卡负担最小，画质最准确但负担最大。\",\"Quanto finemente si misura il movimento tra i fotogrammi. Prestazioni pesa meno sulla grafica, Qualità è la più precisa e la più pesante.\",\"Насколько точно измеряется движение между кадрами. «Производительность» меньше всего нагружает графику, «Качество» точнее всего, но нагружает сильнее всего.\",\"フレーム間の動きをどれだけ細かく測るかを決めます。「パフォーマンス」はグラフィックスチップへの負荷がいちばん軽く、「品質」はいちばん正確で、いちばん重くなります。\")"
+#define NP_TIP_FG_UI "npL(\"Parts that are the same in both real frames, like a HUD or menu, are copied as they are and never warped. Where the motion guess is unsure, the nearest real frame is used.\",\"两帧真实画面中相同的部分（如 HUD 或菜单）会原样保留，不做变形。运动估计不确定的地方使用最近的真实帧。\",\"Le parti uguali nei due fotogrammi reali, come HUD o menu, vengono copiate così come sono, senza deformarle. Dove la stima del movimento è incerta si usa il fotogramma reale più vicino.\",\"Части, одинаковые в обоих настоящих кадрах, например HUD или меню, копируются как есть, без искажений. Там, где оценка движения неуверенная, берётся ближайший настоящий кадр.\",\"HUDやメニューのように前後の本来のフレームで同じ部分は、変形させずにそのままコピーします。動きの推定が不確かなところは、いちばん近い本来のフレームを使います。\")"
+#define NP_TIP_FG_FALLBACK "npL(\"When motion is too fast to follow, the nearest real frame is shown in place of each made-up one, so fast scenes don't smear.\",\"运动太快无法跟踪时，用最近的真实帧代替生成的帧，避免快速场景出现拖影。\",\"Quando il movimento è troppo veloce da seguire, al posto di ogni fotogramma generato si mostra quello reale più vicino, così le scene rapide non si impastano.\",\"Когда движение слишком быстрое, вместо каждого сгенерированного кадра показывается ближайший настоящий, и быстрые сцены не смазываются.\",\"動きが速すぎて追えないときは、生成したフレームの代わりにいちばん近い本来のフレームを表示するので、速い場面がにじみません。\")"
+#define NP_TIP_FG_ENGINE "npL(\"Built-in optical flow is Bridgeplay's own method and follows the Mode. MetalFX uses Apple's frame interpolation on macOS 26 or later and adds one frame per real frame whatever the Mode.\",\"内置光流是 Bridgeplay 自己的方法，按模式插帧。MetalFX 使用 Apple 的插帧功能（需要 macOS 26 或更高版本），无论模式如何，每个真实帧只插一帧。\",\"Flusso ottico integrato è il metodo di Bridgeplay e segue la Modalità. MetalFX usa l'interpolazione di Apple su macOS 26 o successivo e aggiunge un fotogramma per ogni reale, qualunque sia la Modalità.\",\"Встроенный оптический поток это собственный метод Bridgeplay, он следует режиму. MetalFX использует интерполяцию кадров Apple на macOS 26 и новее и добавляет один кадр на каждый настоящий при любом режиме.\",\"「内蔵のオプティカルフロー」はBridgeplay独自の方法で、「モード」に従います。MetalFXはmacOS 26以降でAppleのフレーム補間を使い、「モード」にかかわらず本来のフレーム1つにつき1フレームを入れます。\")"
+#define NP_TIP_GFX "npL(\"How the game's Windows graphics (DirectX) are turned into Metal for your Mac. Automatic uses what Bridgeplay set for this game; try another one if the game crashes or draws wrong.\",\"决定如何把游戏的 Windows 图形（DirectX）转换为 Mac 的 Metal。自动会使用 Bridgeplay 为这款游戏设定的方式；游戏崩溃或画面错误时可以换一个试试。\",\"Come la grafica Windows del gioco (DirectX) viene tradotta in Metal per il Mac. Automatico usa quanto impostato da Bridgeplay per questo gioco; provane un altro se il gioco va in crash o si vede male.\",\"Как графика Windows (DirectX) игры переводится в Metal для Mac. «Автоматически» использует вариант, заданный Bridgeplay для этой игры; попробуйте другой, если игра вылетает или рисует неправильно.\",\"ゲームのWindows用グラフィックス（DirectX）を、MacのMetalにどう変換するかを決めます。「自動」はBridgeplayがこのゲームに設定した方法を使います。ゲームがクラッシュしたり表示がおかしかったりするときは、ほかの方法を試してください。\")"
+#define NP_TIP_DLSS "npL(\"Lets games that offer NVIDIA DLSS turn it on, with Apple's MetalFX doing the upscaling.\",\"让支持 NVIDIA DLSS 的游戏可以开启它，由 Apple 的 MetalFX 完成放大。\",\"Permette ai giochi con NVIDIA DLSS di attivarlo, con l'upscaling fatto da MetalFX di Apple.\",\"Позволяет играм с NVIDIA DLSS включить его, а масштабирование выполняет MetalFX от Apple.\",\"NVIDIA DLSSに対応したゲームでDLSSをオンにできるようにします。アップスケーリングはAppleのMetalFXが行います。\")"
+#define NP_TIP_NVAPI "npL(\"Tells the game it runs on an NVIDIA GeForce RTX 4090, since games offer DLSS only on NVIDIA cards. Some games then take NVIDIA-only paths and crash.\",\"告诉游戏它运行在 NVIDIA GeForce RTX 4090 上，因为游戏只在 NVIDIA 显卡上提供 DLSS。有些游戏因此走 NVIDIA 专用路径而崩溃。\",\"Fa credere al gioco di girare su una NVIDIA GeForce RTX 4090, perché i giochi offrono DLSS solo su schede NVIDIA. Alcuni giochi così usano percorsi solo NVIDIA e vanno in crash.\",\"Сообщает игре, что она работает на NVIDIA GeForce RTX 4090, ведь игры предлагают DLSS только на картах NVIDIA. Некоторые игры из-за этого идут по путям только для NVIDIA и вылетают.\",\"ゲームはNVIDIAのカードでしかDLSSを選べないため、NVIDIA GeForce RTX 4090で動いているとゲームに伝えます。その結果、NVIDIA専用の処理を使ってクラッシュするゲームもあります。\")"
+#define NP_TIP_RETINA "npL(\"On, the game draws at your screen's full Retina resolution. Off, it draws at half the width and height and is scaled up, which runs faster and looks softer.\",\"开启时，游戏以屏幕完整的 Retina 分辨率绘制。关闭时以一半的宽度和高度绘制再放大，运行更快但画面更柔和。\",\"Attiva, il gioco disegna alla piena risoluzione Retina dello schermo. Disattiva, disegna a metà larghezza e altezza e viene ingrandito, più veloce e più morbido.\",\"Включено: игра рисует в полном Retina-разрешении экрана. Выключено: рисует в половину ширины и высоты и растягивается, это быстрее, но мягче.\",\"オンにすると、ゲームは画面のフルRetina解像度で描画します。オフにすると幅と高さを半分にして描画し、拡大します。速く動きますが、やわらかい見た目になります。\")"
+#define NP_TIP_AVX "npL(\"Tells the game your processor has AVX and AVX2, which Rosetta translates for Apple chips. Some games need this to start; it is on by default.\",\"告诉游戏处理器支持 AVX 和 AVX2，由 Rosetta 为 Apple 芯片转译。有些游戏需要它才能启动，默认开启。\",\"Dice al gioco che il processore ha AVX e AVX2, tradotte da Rosetta per i chip Apple. Alcuni giochi ne hanno bisogno per avviarsi; è attivo in modo predefinito.\",\"Сообщает игре, что процессор поддерживает AVX и AVX2, которые Rosetta переводит для чипов Apple. Некоторым играм это нужно для запуска; включено по умолчанию.\",\"プロセッサがAVXとAVX2に対応しているとゲームに伝えます。これらはRosettaがAppleのチップ向けに変換します。起動にこれが必要なゲームがあり、デフォルトでオンです。\")"
+#define NP_TIP_MSYNC "npL(\"A faster way for the game's threads to wait for each other. It is on by default where supported.\",\"让游戏的各个线程更快地互相等待的方式。在支持时默认开启。\",\"Un modo più rapido con cui i thread del gioco si aspettano a vicenda. È attivo in modo predefinito dove è supportato.\",\"Более быстрый способ, которым потоки игры ждут друг друга. Включено по умолчанию там, где поддерживается.\",\"ゲームのスレッドどうしが待ち合わせる、より速い方法です。対応している環境ではデフォルトでオンです。\")"
+#define NP_TIP_METALFX "npL(\"The game draws at a lower resolution and Apple's MetalFX scales it up to the window by this factor. A higher factor runs faster and looks softer.\",\"游戏以较低分辨率绘制，再由 Apple 的 MetalFX 按此倍数放大到窗口大小。倍数越高运行越快，画面越柔和。\",\"Il gioco disegna a una risoluzione più bassa e MetalFX di Apple la ingrandisce alla finestra di questo fattore. Un fattore più alto è più veloce e più morbido.\",\"Игра рисует в меньшем разрешении, а MetalFX от Apple увеличивает картинку до окна в это число раз. Чем больше множитель, тем быстрее и мягче.\",\"ゲームは低い解像度で描画し、AppleのMetalFXがこの倍率でウインドウの大きさまで拡大します。倍率が高いほど速く動きますが、やわらかい見た目になります。\")"
+#define NP_TIP_CM "npL(\"Automatic lets the game read your controllers directly. Steam Input remapping may hide controllers that Steam filters, as well as Switch controllers. Mac Steam does not provide a virtual controller to Wine, so the game may stop seeing the controller. Use the last option if the game sees one pad twice.\",\"自动：游戏直接读取手柄。使用 Steam 输入改键可能会隐藏 Steam 过滤的手柄以及 Switch 手柄。Mac 版 Steam 不会向 Wine 提供虚拟手柄，因此游戏可能无法识别手柄。如果游戏把一个手柄识别成两个，请使用最后一个选项。\",\"Automatico: il gioco legge direttamente i controller. La rimappatura di Steam Input può nascondere i controller filtrati da Steam e quelli per Switch. Steam per Mac non fornisce un controller virtuale a Wine, quindi il gioco potrebbe non rilevare il controller. Usa l’ultima opzione se il gioco rileva due volte lo stesso controller.\",\"Автоматически: игра читает контроллеры напрямую. Переназначение через Steam Input может скрыть контроллеры, отфильтрованные Steam, и контроллеры Switch. Steam для Mac не предоставляет Wine виртуальный контроллер, поэтому игра может перестать видеть контроллер. Последний вариант подходит, если игра видит один контроллер дважды.\",\"「自動」ではゲームがコントローラを直接読み取ります。Steam Inputの割り当てを使うと、Steamが除外するコントローラやSwitchのコントローラが見えなくなることがあります。Mac版SteamはWineに仮想コントローラを提供しないため、ゲームからコントローラが見えなくなることがあります。ゲームが1台のコントローラを2台と認識するときは、最後の選択肢を使ってください。\")"
+#define NP_TIP_X87 "npL(\"Runs old-style x87 math at lower precision, which is faster. On by default; turn it off if the game acts oddly.\",\"以较低精度运行旧式 x87 数学运算，速度更快。默认开启；游戏表现异常时请关闭。\",\"Esegue i calcoli x87 di vecchio tipo con precisione ridotta, più veloce. Attivo in modo predefinito; disattivalo se il gioco si comporta in modo strano.\",\"Выполняет старые вычисления x87 с меньшей точностью, это быстрее. Включено по умолчанию; отключите, если игра ведёт себя странно.\",\"古い形式のx87の計算を低い精度で実行し、速くします。デフォルトでオンです。ゲームの動きがおかしいときはオフにしてください。\")"
+#define NP_TIP_PAD "npL(\"Raw HID suits Unity, SDL and Unreal games, and GameController suits games that use Apple's controller framework. Automatic picks Raw HID for Unity games and both for the rest.\",\"Raw HID 适合 Unity、SDL 和 Unreal 游戏，GameController 适合使用 Apple 手柄框架的游戏。自动：Unity 游戏用 Raw HID，其他游戏两者都用。\",\"Raw HID va bene per i giochi Unity, SDL e Unreal, GameController per i giochi che usano il framework controller di Apple. Automatico sceglie Raw HID per i giochi Unity ed entrambi per gli altri.\",\"Raw HID подходит для игр на Unity, SDL и Unreal, GameController для игр, использующих фреймворк контроллеров Apple. «Автоматически» выбирает Raw HID для игр на Unity и оба варианта для остальных.\",\"「Raw HID」はUnity、SDL、Unrealのゲームに、「GameController」はAppleのコントローラのフレームワークを使うゲームに向いています。「自動」はUnityのゲームではRaw HIDを、それ以外では両方を使います。\")"
 
 // FEX runs arm64 Wine, which has no D3DMetal and never runs under Rosetta.
 #define NP_CX_OPTIONS_BODY(ARG, RT, BARREL, SLIDER) \
@@ -615,8 +620,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     /* MSCXApply hands in its own writer, to run several changes into one write. */ \
     "W=" ARG ".write||((a,b)=>SteamClient.Apps.SetAppLaunchOptions(a,b))," \
     "fex=" NP_FEX_TOOLS ".indexOf(t.strCompatToolName||\"" NP_FALLBACK_TOOL "\")>=0," \
-    "npZh=" NP_WEB_IS_ZH ",npIt=" NP_WEB_IS_IT ",npRu=" NP_WEB_IS_RU "," \
-    "npL=(en,zh,it,ru)=>npZh?zh:npIt&&it?it:npRu&&ru?ru:en," \
+    "npZh=" NP_WEB_IS_ZH ",npIt=" NP_WEB_IS_IT ",npRu=" NP_WEB_IS_RU ",npJa=" NP_WEB_IS_JA "," \
+    "npL=(en,zh,it,ru,ja)=>npZh?zh:npIt&&it?it:npRu&&ru?ru:npJa&&ja?ja:en," \
     NP_CX_LAUNCH_PARSE \
     "nat=t.unAppID<2147483648&&(t.vecPlatforms||[]).indexOf(\"osx\")>=0&&!t.strCompatToolName," \
     "wv=w=>w.value===null?o.slice(w.start,w.end):w.value," \
@@ -684,7 +689,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "onMouseEnter:e=>{const w=e.currentTarget;w.getAttribute(\"data-open\")!==\"p\"&&ts(w,0)}," \
     "onMouseLeave:e=>{const w=e.currentTarget;w.getAttribute(\"data-open\")===\"y\"&&th(w.ownerDocument)},children:[" \
     "(0," RT ".jsx)(\"button\",{type:\"button\",className:\"MSCXTipB\"," \
-    "\"aria-label\":npL(\"About \",\"关于\",\"Informazioni su \",\"Подробнее: \")+l,\"aria-describedby\":id," \
+    "\"aria-label\":npL(\"About \",\"关于\",\"Informazioni su \",\"Подробнее: \",\"説明：\")+l,\"aria-describedby\":id," \
     "onClick:e=>{e.preventDefault();e.stopPropagation();const w=tw(e);" \
     "w.getAttribute(\"data-open\")===\"p\"?th(w.ownerDocument):ts(w,1)}," \
     "onKeyDown:e=>{const w=tw(e);if(e.key!==\"Escape\"||!w.getAttribute(\"data-open\"))return;" \
@@ -704,20 +709,20 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "fz=x=>{x=(x||\"\").toLowerCase();return x===\"1\"?\"2\":/^(0|off|false|no)?$/.test(x)?\"0\":x}," \
     "fo=fz(ev(\"BRIDGEPLAY_FRAMEGEN\"))!==\"0\"," \
     "FG=()=>(0," RT ".jsxs)(" BARREL ".XY,{label:I(npL(\"Frame Generation\"," \
-    "\"帧生成\",\"Generazione fotogrammi\",\"Генерация кадров\")," NP_TIP_FG "),children:[" \
-    "H(npL(\"Experimental. Adds input lag.\",\"实验功能，会增加输入延迟。\",\"Sperimentale. Aumenta la latenza dei comandi.\",\"Экспериментальная функция. Повышает задержку ввода.\")),D(\"BRIDGEPLAY_FRAMEGEN\",I(npL(\"Mode\",\"模式\",\"Modalit\\u00e0\",\"Режим\")," NP_TIP_FG_MODE "),[{data:\"0\",label:" NP_L_OFF "},{data:\"2\",label:\"2x\"}," \
+    "\"帧生成\",\"Generazione fotogrammi\",\"Генерация кадров\",\"フレーム生成\")," NP_TIP_FG "),children:[" \
+    "H(npL(\"Experimental. Adds input lag.\",\"实验功能，会增加输入延迟。\",\"Sperimentale. Aumenta la latenza dei comandi.\",\"Экспериментальная функция. Повышает задержку ввода.\",\"試験運用。入力の遅れが増えます。\")),D(\"BRIDGEPLAY_FRAMEGEN\",I(npL(\"Mode\",\"模式\",\"Modalit\\u00e0\",\"Режим\",\"モード\")," NP_TIP_FG_MODE "),[{data:\"0\",label:" NP_L_OFF "},{data:\"2\",label:\"2x\"}," \
     "{data:\"3\",label:\"3x\"},{data:\"adaptive\",label:npL(\"Adaptive (fills to display refresh)\"," \
-    "\"自适应（补足到显示器刷新率）\",\"Adattiva (arriva alla frequenza dello schermo)\",\"Адаптивный (добирает до частоты обновления дисплея)\")}],fz)," \
-    "fo&&D(\"BRIDGEPLAY_FRAMEGEN_QUALITY\",I(npL(\"Quality\",\"画质\",\"Qualit\\u00e0\",\"Качество\")," NP_TIP_FG_QUALITY ")," \
-    "[{data:\"performance\",label:npL(\"Performance\",\"性能\",\"Prestazioni\",\"Производительность\")}," \
-    "{data:\"balanced\",label:npL(\"Balanced\",\"均衡\",\"Bilanciato\",\"Сбалансированно\")}," \
-    "{data:\"quality\",label:npL(\"Quality\",\"画质\",\"Qualit\\u00e0\",\"Качество\")}],lc(\"balanced\"))," \
+    "\"自适应（补足到显示器刷新率）\",\"Adattiva (arriva alla frequenza dello schermo)\",\"Адаптивный (добирает до частоты обновления дисплея)\",\"アダプティブ（ディスプレイのリフレッシュレートまで埋める）\")}],fz)," \
+    "fo&&D(\"BRIDGEPLAY_FRAMEGEN_QUALITY\",I(npL(\"Quality\",\"画质\",\"Qualit\\u00e0\",\"Качество\",\"品質\")," NP_TIP_FG_QUALITY ")," \
+    "[{data:\"performance\",label:npL(\"Performance\",\"性能\",\"Prestazioni\",\"Производительность\",\"パフォーマンス\")}," \
+    "{data:\"balanced\",label:npL(\"Balanced\",\"均衡\",\"Bilanciato\",\"Сбалансированно\",\"バランス\")}," \
+    "{data:\"quality\",label:npL(\"Quality\",\"画质\",\"Qualit\\u00e0\",\"Качество\",\"品質\")}],lc(\"balanced\"))," \
     "fo&&T([\"BRIDGEPLAY_FRAMEGEN_UI\"],I(npL(\"Keep HUD and menus sharp\"," \
-    "\"保持 HUD 和菜单清晰\",\"Mantieni nitidi HUD e menu\",\"Сохранять чёткость HUD и меню\")," NP_TIP_FG_UI "),\"1\",\"0\")," \
+    "\"保持 HUD 和菜单清晰\",\"Mantieni nitidi HUD e menu\",\"Сохранять чёткость HUD и меню\",\"HUDとメニューをくっきり保つ\")," NP_TIP_FG_UI "),\"1\",\"0\")," \
     "fo&&T([\"BRIDGEPLAY_FRAMEGEN_FALLBACK\"],I(npL(\"Skip blurry frames in fast motion\"," \
-    "\"快速运动时跳过模糊帧\",\"Salta i fotogrammi sfocati nei movimenti rapidi\",\"Пропускать смазанные кадры при быстром движении\")," NP_TIP_FG_FALLBACK "),\"1\",\"0\")," \
-    "fo&&D(\"BRIDGEPLAY_FRAMEGEN_ENGINE\",I(npL(\"Engine\",\"引擎\",\"Motore\",\"Движок\")," NP_TIP_FG_ENGINE ")," \
-    "[{data:\"own\",label:npL(\"Built-in optical flow\",\"内置光流\",\"Flusso ottico integrato\",\"Встроенный оптический поток\")}," \
+    "\"快速运动时跳过模糊帧\",\"Salta i fotogrammi sfocati nei movimenti rapidi\",\"Пропускать смазанные кадры при быстром движении\",\"速い動きでにじむフレームを飛ばす\")," NP_TIP_FG_FALLBACK "),\"1\",\"0\")," \
+    "fo&&D(\"BRIDGEPLAY_FRAMEGEN_ENGINE\",I(npL(\"Engine\",\"引擎\",\"Motore\",\"Движок\",\"エンジン\")," NP_TIP_FG_ENGINE ")," \
+    "[{data:\"own\",label:npL(\"Built-in optical flow\",\"内置光流\",\"Flusso ottico integrato\",\"Встроенный оптический поток\",\"内蔵のオプティカルフロー\")}," \
     "{data:\"metalfx\",label:\"MetalFX\"}],lc(\"own\"))]},\"fgn\")," \
     /* The performance overlay and Apple's Metal HUD are one choice, so only one of them \
        is ever on screen. The Metal HUD wins in overlay-shim when both come from the confs. */ \
@@ -759,7 +764,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     /* The filter Core Animation scales the game's frames to the screen with. 0 leaves it as \
        Wine (nearest with High Resolution off) or a native game (linear) sets it. */ \
     "sq=x=>{x=(x||\"\").toLowerCase();return/^(linear|nearest|integer)$/.test(x)?x:\"0\"}," \
-    "SQ=(l,O)=>(0," RT ".jsxs)(" BARREL ".XY,{label:l,children:[H(npL(\"Applies below display resolution.\",\"游戏分辨率低于屏幕分辨率时生效。\",\"Si applica sotto la risoluzione dello schermo.\",\"Для игр с разрешением ниже экранного.\")),(0," RT ".jsx)(" BARREL ".m,{rgOptions:O," \
+    "SQ=(l,O)=>(0," RT ".jsxs)(" BARREL ".XY,{label:l,children:[H(npL(\"Applies below display resolution.\",\"游戏分辨率低于屏幕分辨率时生效。\",\"Si applica sotto la risoluzione dello schermo.\",\"Для игр с разрешением ниже экранного.\",\"ディスプレイの解像度より低いときに効きます。\")),(0," RT ".jsx)(" BARREL ".m,{rgOptions:O," \
     "selectedOption:sq(ev(\"BRIDGEPLAY_SCALING_FILTER\"))," \
     "onChange:v=>s([[\"BRIDGEPLAY_SCALING_FILTER\",sq(dv(\"BRIDGEPLAY_SCALING_FILTER\"))===v.data?\"\":v.data]])})]},\"scf\")," \
     /* A toggle that is on unless set to "0" (upstream 1.2.0: AVX2, FEX x87 precision). */ \
@@ -806,11 +811,11 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "PO(I(" NP_L_PO_TITLE "," NP_TIP_PO ")," NP_L_PO_OPTIONS ")," \
     "FL(I(" NP_L_FL_TITLE "," NP_TIP_FL "),I(" NP_L_FL_SWITCH "," NP_TIP_FL_SWITCH "))," \
     "SQ(I(" NP_L_SQ_TITLE "," NP_TIP_SQ_NAT "),[" \
-    "{data:\"0\",label:npL(\"Automatic (as the game sets it)\",\"自动（沿用游戏的设置）\",\"Automatico (come lo imposta il gioco)\",\"Автоматически (как задано в игре)\")}," \
+    "{data:\"0\",label:npL(\"Automatic (as the game sets it)\",\"自动（沿用游戏的设置）\",\"Automatico (come lo imposta il gioco)\",\"Автоматически (как задано в игре)\",\"自動（ゲームの設定のまま）\")}," \
     NP_L_SQ_REST "]),FG()," \
     "(0," RT ".jsx)(" BARREL ".XY,{label:" NP_L_CONTROLLERS ",children:" \
-    "D(\"NP_PAD_MODE\",I(npL(\"Controller layer\",\"控制器层\",\"Livello controller\",\"Слой контроллера\")," NP_TIP_PAD "),[{data:\"\",label:" NP_L_AUTO "}," \
-    "{data:\"hid\",label:npL(\"Raw HID (Unity, SDL, Unreal)\",\"Raw HID（Unity、SDL、Unreal）\",\"Raw HID (Unity, SDL, Unreal)\",\"Raw HID (Unity, SDL, Unreal)\")}," \
+    "D(\"NP_PAD_MODE\",I(npL(\"Controller layer\",\"控制器层\",\"Livello controller\",\"Слой контроллера\",\"コントローラのレイヤ\")," NP_TIP_PAD "),[{data:\"\",label:" NP_L_AUTO "}," \
+    "{data:\"hid\",label:npL(\"Raw HID (Unity, SDL, Unreal)\",\"Raw HID（Unity、SDL、Unreal）\",\"Raw HID (Unity, SDL, Unreal)\",\"Raw HID (Unity, SDL, Unreal)\",\"Raw HID（Unity、SDL、Unreal）\")}," \
     "{data:\"gc\",label:\"GameController\"},{data:\"off\",label:" NP_L_OFF "}],lc(\"\"))},\"ctl\")" \
     "]})});" \
     "return(0," RT ".jsx)(\"div\",{className:\"MSCXPanel\",children:(0," RT ".jsxs)(" RT ".Fragment,{children:[" \
@@ -818,7 +823,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "typeof MSCXVerdictFor==\"function\"&&MSCXVerdictFor(t.unAppID)&&(0," RT ".jsx)(\"div\",{className:\"MSCXRow\"," \
     "ref:e=>e&&MSCXVerdictRow(e,t.unAppID)},\"npverdict\")," \
     "typeof MSCXPrefixRow==\"function\"&&(0," RT ".jsx)(\"div\",{className:\"MSCXRow\",ref:e=>e&&MSCXPrefixRow(e,t.unAppID)},\"npstate\")," \
-    "(0," RT ".jsxs)(" BARREL ".XY,{label:I(npL(\"Graphics\",\"图形\",\"Grafica\",\"Графика\")," NP_TIP_GFX "),children:[" \
+    "(0," RT ".jsxs)(" BARREL ".XY,{label:I(npL(\"Graphics\",\"图形\",\"Grafica\",\"Графика\",\"グラフィックス\")," NP_TIP_GFX "),children:[" \
     "(0," RT ".jsx)(" BARREL ".m,{rgOptions:B,selectedOption:b," \
     "onChange:v=>s([[\"CX_GRAPHICS_BACKEND\",v.data],[\"BRIDGEPLAY_BACKEND\",\"\"]]" \
     ".concat(\"\"===v.data||\"d3dmetal\"===v.data?[]:[[\"D3DM_ENABLE_METALFX\",\"\"],[\"BRIDGEPLAY_NVAPI\",\"\"]])" \
@@ -827,27 +832,27 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     ".concat(\"dxmt\"===v.data?[]:[[\"DXMT_ENABLE_NVEXT\",\"\"]]))})," \
     "dm&&T([\"D3DM_ENABLE_METALFX\"],I(\"DLSS\"," NP_TIP_DLSS "),\"1\")," \
     /* NVAPI=1 is a shipped default; off writes BRIDGEPLAY_NVAPI=0, which wins over every conf. */ \
-    "dm&&T([\"BRIDGEPLAY_NVAPI\"],I(npL(\"NVIDIA GPU for DLSS\",\"为 DLSS 报告 NVIDIA GPU\",\"GPU NVIDIA per DLSS\",\"GPU NVIDIA для DLSS\")," NP_TIP_NVAPI "),\"1\",\"0\")," \
-    "dm&&H(npL(\"Turn off if the game crashes.\",\"游戏崩溃时请关闭。\",\"Disattiva se il gioco va in crash.\",\"Отключите при вылетах.\"))," \
+    "dm&&T([\"BRIDGEPLAY_NVAPI\"],I(npL(\"NVIDIA GPU for DLSS\",\"为 DLSS 报告 NVIDIA GPU\",\"GPU NVIDIA per DLSS\",\"GPU NVIDIA для DLSS\",\"DLSS用にNVIDIAのGPUとして報告\")," NP_TIP_NVAPI "),\"1\",\"0\")," \
+    "dm&&H(npL(\"Turn off if the game crashes.\",\"游戏崩溃时请关闭。\",\"Disattiva se il gioco va in crash.\",\"Отключите при вылетах.\",\"ゲームがクラッシュする場合はオフにしてください。\"))," \
     "\"dxmt\"===b&&T([\"DXMT_ENABLE_NVEXT\"],I(\"DLSS\"," NP_TIP_DLSS "),\"1\")," \
-    "T([\"BRIDGEPLAY_RETINA\"],I(npL(\"High Resolution\",\"高分辨率\",\"Alta risoluzione\",\"Высокое разрешение\")," NP_TIP_RETINA "),\"1\",\"0\")" \
+    "T([\"BRIDGEPLAY_RETINA\"],I(npL(\"High Resolution\",\"高分辨率\",\"Alta risoluzione\",\"Высокое разрешение\",\"高解像度\")," NP_TIP_RETINA "),\"1\",\"0\")" \
     "]},\"gfx\")," \
     "PO(I(" NP_L_PO_TITLE "," NP_TIP_PO ")," NP_L_PO_OPTIONS ")," \
     "FL(I(" NP_L_FL_TITLE "," NP_TIP_FL "),I(" NP_L_FL_SWITCH "," NP_TIP_FL_SWITCH ")," \
     "T([\"BRIDGEPLAY_SUSTAINED\"],I(" NP_L_FL_COOL "," NP_TIP_FL_COOL "),\"1\",\"0\"))," \
     "SQ(I(" NP_L_SQ_TITLE "," NP_TIP_SQ_WINE "),[" \
     "{data:\"0\",label:npL(\"Automatic (sharp with High Resolution off)\"," \
-    "\"自动（关闭高分辨率时保持锐利）\",\"Automatico (nitido con Alta risoluzione disattivata)\",\"Авто (чётко при выключенном высоком разрешении)\")}," \
+    "\"自动（关闭高分辨率时保持锐利）\",\"Automatico (nitido con Alta risoluzione disattivata)\",\"Авто (чётко при выключенном высоком разрешении)\",\"自動（高解像度がオフのときはくっきり）\")}," \
     NP_L_SQ_REST "])," \
     "FG()," \
     /* Controller mode: three choices over two settings. Automatic is raw controllers on \
        (unset or 1) and hidraw left on; Steam Input remapping is raw off, with hidraw as \
        saved; twice is raw on and hidraw off. A pick writes only the settings it changes. */ \
-    "(0," RT ".jsx)(" BARREL ".XY,{label:npL(\"Controller\",\"控制器\",\"Controller\",\"Контроллер\"),children:" \
-    "(0," RT ".jsx)(" BARREL ".m,{label:I(npL(\"Controller mode\",\"控制器模式\",\"Modalit\\u00e0 controller\",\"Режим контроллера\")," NP_TIP_CM ")," \
-    "strClassName:\"MSCXDrop\",rgOptions:[{data:\"\",label:npL(\"Automatic (recommended)\",\"自动（推荐）\",\"Automatico (consigliato)\",\"Автоматически (рекомендуется)\")}," \
-    "{data:\"steam\",label:npL(\"Use Steam Input remapping\",\"使用 Steam 输入改键\",\"Usa la rimappatura di Steam Input\",\"Переназначение через Steam Input\")}," \
-    "{data:\"twice\",label:npL(\"Fix a pad that shows up twice\",\"修复重复出现的手柄\",\"Correggi un controller che appare due volte\",\"Исправить двойной контроллер\")}]," \
+    "(0," RT ".jsx)(" BARREL ".XY,{label:npL(\"Controller\",\"控制器\",\"Controller\",\"Контроллер\",\"コントローラ\"),children:" \
+    "(0," RT ".jsx)(" BARREL ".m,{label:I(npL(\"Controller mode\",\"控制器模式\",\"Modalit\\u00e0 controller\",\"Режим контроллера\",\"コントローラのモード\")," NP_TIP_CM ")," \
+    "strClassName:\"MSCXDrop\",rgOptions:[{data:\"\",label:npL(\"Automatic (recommended)\",\"自动（推荐）\",\"Automatico (consigliato)\",\"Автоматически (рекомендуется)\",\"自動（推奨）\")}," \
+    "{data:\"steam\",label:npL(\"Use Steam Input remapping\",\"使用 Steam 输入改键\",\"Usa la rimappatura di Steam Input\",\"Переназначение через Steam Input\",\"Steam Inputの割り当てを使う\")}," \
+    "{data:\"twice\",label:npL(\"Fix a pad that shows up twice\",\"修复重复出现的手柄\",\"Correggi un controller che appare due volte\",\"Исправить двойной контроллер\",\"二重に認識されるコントローラを直す\")}]," \
     "selectedOption:cm,onChange:v=>{if(v.data===cm)return;const ro=v.data!==\"steam\",ho=v.data===\"twice\",ps=[];" \
     "rw(ev(\"BRIDGEPLAY_RAW_CONTROLLERS\"))!==ro&&ps.push(tv(\"BRIDGEPLAY_RAW_CONTROLLERS\",rw,ro));" \
     "ro&&hd(ev(\"BRIDGEPLAY_DISABLE_HIDRAW\"))!==ho&&ps.push(tv(\"BRIDGEPLAY_DISABLE_HIDRAW\",hd,ho));" \
@@ -855,8 +860,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     /* Expert settings, in a group that starts closed unless one of its settings is set, for \
        this game in its launch options or its own conf, or the player opened it this session. */ \
     "(0," RT ".jsxs)(\"details\",{className:\"MSCXAdv\",open:ao,onToggle:e=>{AO[t.unAppID]=!!e.target.open},children:[" \
-    "(0," RT ".jsx)(\"summary\",{children:npL(\"Advanced\",\"高级\",\"Avanzate\",\"Дополнительно\")})," \
-    "\"steam\"===cm&&T([\"BRIDGEPLAY_DISABLE_HIDRAW\"],npL(\"Disable hidraw while remapping\",\"改键时禁用 hidraw\",\"Disattiva hidraw durante la rimappatura\",\"Отключить hidraw при переназначении\"),\"1\",\"0\")," \
+    "(0," RT ".jsx)(\"summary\",{children:npL(\"Advanced\",\"高级\",\"Avanzate\",\"Дополнительно\",\"詳細設定\")})," \
+    "\"steam\"===cm&&T([\"BRIDGEPLAY_DISABLE_HIDRAW\"],npL(\"Disable hidraw while remapping\",\"改键时禁用 hidraw\",\"Disattiva hidraw durante la rimappatura\",\"Отключить hidraw при переназначении\",\"割り当て中はhidrawを無効にする\"),\"1\",\"0\")," \
     "!fex&&X(\"ROSETTA_ADVERTISE_AVX\",I(\"AVX2\"," NP_TIP_AVX "))," \
     "T([\"WINEMSYNC\"],I(\"MSync\"," NP_TIP_MSYNC "),\"1\",\"0\")," \
     "dx&&(0," RT ".jsx)(" BARREL ".XY," \
@@ -868,11 +873,11 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "children:X(\"FEX_X87REDUCEDPRECISION\"," \
     "I(npL(\"Reduced x87 precision\"," \
     "\"降低 x87 精度\"," \
-    "\"Precisione x87 ridotta\",\"Пониженная точность x87\")," NP_TIP_X87 "))},\"fex\")" \
+    "\"Precisione x87 ridotta\",\"Пониженная точность x87\",\"x87の精度を下げる\")," NP_TIP_X87 "))},\"fex\")" \
     "]},\"adv\")," \
     "OV.length>0&&(0," RT ".jsx)(\"div\",{className:\"MSCXBtns\",children:(0," RT ".jsx)(\"button\",{className:\"MSCXBtn\"," \
     "onClick:()=>s(OV.map(k=>[k,\"DXMT_CONFIG\"===k?fx(\"\"):\"\"]))," \
-    "children:npL(\"Use Bridgeplay defaults\",\"使用 Bridgeplay 默认设置\",\"Usa le impostazioni predefinite di Bridgeplay\",\"Использовать настройки Bridgeplay по умолчанию\")})},\"npdef\")" \
+    "children:npL(\"Use Bridgeplay defaults\",\"使用 Bridgeplay 默认设置\",\"Usa le impostazioni predefinite di Bridgeplay\",\"Использовать настройки Bridgeplay по умолчанию\",\"Bridgeplayのデフォルトを使う\")})},\"npdef\")" \
     "]})})}"
 
 // Find the slider by its original name in webpack's barrel despite export renames.

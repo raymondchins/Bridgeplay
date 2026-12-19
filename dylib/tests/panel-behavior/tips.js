@@ -156,6 +156,10 @@ for (const form of Object.keys(FORMS)) {
   const rcool = walk(ru.render({ details: details('') })).find(n => n.props.label === 'Снижать FPS при перегреве Mac');
   t.ok(!!rcool && /^Когда macOS/.test(parts(rcool.props.tip).text.props.children) &&
        parts(rcool.props.tip).button.props['aria-label'] === 'Подробнее: Снижать FPS при перегреве Mac', 'the tips follow the panel\'s language');
+  const ja = panel(emit, form, Object.assign(Object.create(globalThis), { document: { documentElement: { lang: 'ja' } } }));
+  const jcool = walk(ja.render({ details: details('') })).find(n => n.props.label === 'Macが熱いときはFPSを下げる');
+  t.ok(!!jcool && /^macOSがMac/.test(parts(jcool.props.tip).text.props.children) &&
+       parts(jcool.props.tip).button.props['aria-label'] === '説明：Macが熱いときはFPSを下げる', 'and Japanese');
   delete globalThis.MSCXFx;
   failed += t.failed;
 }

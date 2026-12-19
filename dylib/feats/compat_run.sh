@@ -2978,6 +2978,7 @@ alert_language() {
         case "$al_line" in
           (en | en-*) echo en ;;
           (it | it-*) echo it ;;
+          (ja | ja-*) echo ja ;;
           (ru | ru-*) echo ru ;;
           (zh-hans | zh-hans-* | zh-cn | zh-sg) echo zh-Hans ;;
           (*) continue ;;
@@ -3017,10 +3018,10 @@ alert_text() {
   printf '%s' "$at_out$at_text"
 }
 
-# Two sentences, with the space Chinese goes without.
+# Two sentences, with the space Chinese and Japanese go without.
 alert_join() {
   if [ -z "$1" ] || [ -z "$2" ]; then printf '%s' "$1$2"
-  elif [ "${np_alert_lang:-en}" = zh-Hans ]; then printf '%s%s' "$1" "$2"
+  elif [ "${np_alert_lang:-en}" = zh-Hans ] || [ "${np_alert_lang:-en}" = ja ]; then printf '%s%s' "$1" "$2"
   else printf '%s %s' "$1" "$2"; fi
 }
 

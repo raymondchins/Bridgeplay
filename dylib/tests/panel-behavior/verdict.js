@@ -184,6 +184,9 @@ try {
   ctx.document.documentElement.lang = 'ru';
   t.ok(texts(row(1001))[1] === 'Хорошо работает на 9 из 11 Mac', 'Russian');
   t.ok(texts(warn(1006))[0] === 'Перед загрузкой', 'the Russian warning too');
+  ctx.document.documentElement.lang = 'ja';
+  t.ok(texts(row(1001))[1] === '11台中9台のMacで快適に動作', 'Japanese');
+  t.ok(texts(warn(1006))[0] === 'ダウンロードする前に', 'the Japanese warning too');
   ctx.document.documentElement.lang = 'en';
 
   // A verdict over 30 days old is dropped; anti-cheat names stay.
