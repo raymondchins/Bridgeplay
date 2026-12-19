@@ -518,7 +518,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@のダウンロード。"
+            "value" : "ダウンロード：%@。"
           }
         },
         "ru" : {
@@ -2183,7 +2183,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld件のバックアップは「Backups」に残ります。"
+            "value" : "%lld件のバックアップは「バックアップ」タブに残ります。"
           }
         },
         "ru" : {
@@ -2407,7 +2407,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "1件のバックアップは「Backups」に残ります。"
+            "value" : "1件のバックアップは「バックアップ」タブに残ります。"
           }
         },
         "ru" : {
@@ -2857,7 +2857,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ARM64でゲームを初めて起動すると、新しいプレフィックスを作ります。セーブデータは引き継がれ、古いプレフィックスは「Backups」に残ります。"
+            "value" : "ARM64でゲームを初めて起動すると、新しいプレフィックスを作ります。セーブデータは引き継がれ、古いプレフィックスは「バックアップ」タブに残ります。"
           }
         },
         "ru" : {
@@ -3025,7 +3025,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "1秒あたりのフレーム数を、15からディスプレイのリフレッシュレートまでのスライダーで決めます（Steam Deckと同じ）。ゲームがディスプレイを待つのでフレームが均等に表示され、動きがなめらかになり、バッテリーの消費も減ります。ゲーム専用のディスプレイでは高い値がそのリフレッシュレートとして扱われ、ディスプレイ自体のリフレッシュレートは変わりません。"
+            "value" : "1秒あたりのフレーム数を、15からディスプレイのリフレッシュレートまでのスライダで決めます（Steam Deckと同じ）。ゲームがディスプレイを待つのでフレームが均等に表示され、動きがなめらかになり、バッテリーの消費も減ります。ゲーム専用のディスプレイでは高い値がそのリフレッシュレートとして扱われ、ディスプレイ自体のリフレッシュレートは変わりません。"
           }
         },
         "ru" : {
@@ -3473,7 +3473,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "中国語・日本語・韓国語のフォントを追加中"
+            "value" : "中国語、日本語、韓国語のフォントを追加中"
           }
         },
         "ru" : {
@@ -4765,7 +4765,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Mac版SteamにはWindowsのゲーム用の仮想ゲームパッドがないため、「自動」ではゲームがコントローラを直接読み取ります。「Steam Inputの割り当てを使う」は、Steamでボタンを割り当て直すときだけ使ってください。「二重に表示されるコントローラを直す」は、ゲームが1台のコントローラを2台と認識したり、コントローラを無視したりするときに余分なほうを隠します。"
+            "value" : "Mac版SteamにはWindowsのゲーム用の仮想ゲームパッドがないため、「自動」ではゲームがコントローラを直接読み取ります。「Steam Inputの割り当てを使う」は、Steamでボタンを割り当て直すときだけ使ってください。「二重に認識されるコントローラを直す」は、ゲームが1台のコントローラを2台と認識したり、コントローラを無視したりするときに余分なほうを隠します。"
           }
         },
         "ru" : {
@@ -5409,7 +5409,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steamクライアントのアップデートを止めています"
+            "value" : "Steamクライアントのアップデートを停止中"
           }
         },
         "ru" : {
@@ -5750,7 +5750,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridgeplayが%@を読み込めません。ウイルス対策やエンドポイント保護のアプリ がブロックしているかもしれません。ファイルを許可するかBridgeplay.appを除外してから、Bridgeplayをインストールし直してください。"
+            "value" : "Bridgeplayが%@を読み込めません。ウイルス対策やエンドポイント保護のアプリがブロックしているかもしれません。ファイルを許可するかBridgeplay.appを除外してから、Bridgeplayをインストールし直してください。"
           }
         },
         "ru" : {
@@ -6058,7 +6058,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridgeplayはこの値を知りません。"
+            "value" : "Bridgeplayが認識できない値です。"
           }
         },
         "ru" : {
@@ -6450,7 +6450,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridgeplayの%@がありません。ウイルス対策やエンドポイント保護のアプリ が隔離したかもしれません。ファイルを復元または許可するかBridgeplay.appを除外してから、Bridgeplayをインストールし直してください。"
+            "value" : "Bridgeplayの%@がありません。ウイルス対策やエンドポイント保護のアプリが隔離したかもしれません。ファイルを復元または許可するかBridgeplay.appを除外してから、Bridgeplayをインストールし直してください。"
           }
         },
         "ru" : {
@@ -6646,7 +6646,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steamを閉じると、Bridgeplayは自分を元に戻します。"
+            "value" : "Steamを閉じると、BridgeplayはSteamに自動で戻ります。"
           }
         },
         "ru" : {
@@ -6870,7 +6870,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridgeplayの%@が、ピン留めしたチェックサムと一致しません。ウイルス対策やエンドポイント保護のアプリ が変更したかもしれません。ファイルを許可するかBridgeplay.appを除外してから、Bridgeplayをインストールし直してください。"
+            "value" : "Bridgeplayの%@が、ピン留めしたチェックサムと一致しません。ウイルス対策やエンドポイント保護のアプリが変更したかもしれません。ファイルを許可するかBridgeplay.appを除外してから、Bridgeplayをインストールし直してください。"
           }
         },
         "ru" : {
@@ -6898,7 +6898,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プレイ中に左上に出るBridgeplayのオーバーレイです。「FPS」はフレームレートだけ、「概要」はフレーム時間・CPU・GPU・メモリ・バッテリーを1行で追加し、「詳細」はフレーム時間のグラフ付きのパネルを表示します。「Apple Metal HUD」は代わりにAppleのオーバーレイを表示します。デフォルトはオフです。ゲームの実行中にOption＋Command＋Pを押すと、ゲームの右側にBridgeplayのクイック設定が開きます。オーバーレイ、フレームレートの上限、スケーリングフィルタはすぐに変わり、そのゲーム用に保存されます。矢印キーかクリックで操作し、Escキーで閉じます。"
+            "value" : "プレイ中に左上に出るBridgeplayのオーバーレイです。「FPS」はフレームレートだけ、「概要」はフレーム時間、CPU、GPU、メモリ、バッテリーを1行で追加し、「詳細」はフレーム時間のグラフ付きのパネルを表示します。「Apple Metal HUD」は代わりにAppleのオーバーレイを表示します。デフォルトはオフです。ゲームの実行中にOption＋Command＋Pを押すと、ゲームの右側にBridgeplayのクイック設定が開きます。オーバーレイ、フレームレートの上限、スケーリングフィルタはすぐに変わり、そのゲーム用に保存されます。矢印キーかクリックで操作し、Escキーで閉じます。"
           }
         },
         "ru" : {
@@ -8499,7 +8499,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "準備ができたら、コントローラを接続・許可・テストできます。"
+            "value" : "準備ができたら、コントローラを接続、許可、テストできます。"
           }
         },
         "ru" : {
@@ -8527,7 +8527,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コントローラを接続・許可・テストします。"
+            "value" : "コントローラを接続、許可、テストします。"
           }
         },
         "ru" : {
@@ -8667,7 +8667,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "コントローラのレイヤー"
+            "value" : "コントローラのレイヤ"
           }
         },
         "ru" : {
@@ -9171,7 +9171,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@のプレフィックスのテンプレートを片付けられませんでした：%2$@更新するともう一度試します。"
+            "value" : "%1$@のプレフィックスのテンプレートを片付けられませんでした：%2$@ 「更新」を押すともう一度試します。"
           }
         },
         "ru" : {
@@ -9311,7 +9311,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プレフィックスのテンプレート%1$@を削除できませんでした：%2$@更新するともう一度試します。"
+            "value" : "プレフィックスのテンプレート%1$@を削除できませんでした：%2$@ 「更新」を押すともう一度試します。"
           }
         },
         "ru" : {
@@ -10836,7 +10836,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steamと同じ表示にしています。変更は次にゲームを起動したときに適用されます。迷ったら設定はそのままに：Bridgeplayがゲームごとに合うものを選びます。"
+            "value" : "Steamと同じ表示にしています。変更は次にゲームを起動したときに適用されます。迷ったら設定はそのままにしてください。Bridgeplayがゲームごとに合うものを選びます。"
           }
         },
         "ru" : {
@@ -12410,7 +12410,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲームの初期設定"
+            "value" : "ゲームのデフォルト"
           }
         },
         "ru" : {
@@ -13120,7 +13120,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "知っておくこと"
+            "value" : "知っておきたいこと"
           }
         },
         "ru" : {
@@ -13400,7 +13400,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%1$@はどう動きましたか？· %2$@"
+            "value" : "%1$@はどう動きましたか？ · %2$@"
           }
         },
         "ru" : {
@@ -14946,7 +14946,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "残しました"
+            "value" : "残るもの"
           }
         },
         "ru" : {
@@ -15002,7 +15002,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最後にプレイ：%@"
+            "value" : "前回のプレイ：%@"
           }
         },
         "ru" : {
@@ -15030,7 +15030,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "最後にプレイ：%1$@、%2$@"
+            "value" : "前回のプレイ：%1$@（%2$@）"
           }
         },
         "ru" : {
@@ -15230,7 +15230,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ランチャーまたはアンチチート"
+            "value" : "ランチャまたはアンチチート"
           }
         },
         "ru" : {
@@ -15258,7 +15258,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ベータ版をやめています"
+            "value" : "安定版に切り替え中"
           }
         },
         "ru" : {
@@ -15678,7 +15678,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "バックアップを探しています"
+            "value" : "バックアップを検索中"
           }
         },
         "ru" : {
@@ -15706,7 +15706,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲームを探しています"
+            "value" : "ゲームを検索中"
           }
         },
         "ru" : {
@@ -15734,7 +15734,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "プレフィックスを探しています"
+            "value" : "プレフィックスを検索中"
           }
         },
         "ru" : {
@@ -16380,7 +16380,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld件をゴミ箱に入れる"
+            "value" : "%lld項目をゴミ箱に入れる"
           }
         },
         "ru" : {
@@ -16942,7 +16942,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "速いDirect3D 11には%@が必要です。"
+            "value" : "Direct3D 11を速く動かすには%@が必要です。"
           }
         },
         "ru" : {
@@ -17026,7 +17026,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "macOS 26.5、またはSteamでそのRosettaのツールが必要です。"
+            "value" : "macOS 26.5が必要です。または、SteamでこのCrossOverのRosettaツールを選んでください。"
           }
         },
         "ru" : {
@@ -17110,7 +17110,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "しない"
+            "value" : "なし"
           }
         },
         "ru" : {
@@ -18207,7 +18207,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "デフォルトはオフで、上限はありません。オンにするとスライダーの値が適用されます。もう一度オフにしても、スライダーの値は残ります。"
+            "value" : "デフォルトはオフで、上限はありません。オンにするとスライダの値が適用されます。もう一度オフにしても、スライダの値は残ります。"
           }
         },
         "ru" : {
@@ -19498,7 +19498,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "パフォーマンスオーバーレイ（ゲーム中に ⌥⌘Pでこれらのクイック設定が開きます）"
+            "value" : "パフォーマンスオーバーレイ（ゲーム中に⌥⌘Pでこれらのクイック設定が開きます）"
           }
         },
         "ru" : {
@@ -20406,7 +20406,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steamを終了してください。Bridgeplayは新しいBridgeplayのフォルダへのファイルの移動を自分で終え、もう一度Steamに自分を追加します。"
+            "value" : "Steamを終了してください。Bridgeplayは新しいBridgeplayのフォルダへのファイルの移動を自動で終え、そのあとSteamに自動で戻ります。"
           }
         },
         "ru" : {
@@ -20490,7 +20490,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲームを終了してください。Bridgeplayは新しいBridgeplayのフォルダへのファイルの移動を自分で終えます。"
+            "value" : "ゲームを終了してください。Bridgeplayは新しいBridgeplayのフォルダへのファイルの移動を自動で終えます。"
           }
         },
         "ru" : {
@@ -20658,7 +20658,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%@から準備完了。"
+            "value" : "準備完了（%@）。"
           }
         },
         "ru" : {
@@ -21669,7 +21669,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "お気に入りから削除"
+            "value" : "お気に入りから取り除く"
           }
         },
         "ru" : {
@@ -21865,7 +21865,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ファイルを取り除いています"
+            "value" : "ファイルを除去中"
           }
         },
         "ru" : {
@@ -22313,7 +22313,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "レポートはBridgeplayのGitHub Discussionsで公開され、互換性リストに集計されます。各レポートには、ゲーム、どう動いたか、あなたが書いた内容、Macのモデル・チップ・GPUコア数・メモリ・ディスプレイ、バッテリー駆動・低電力モード・高温だったかどうか、macOS・Bridgeplay・Steamのバージョン、エンジン・バックエンド・高解像度の設定、起動がどう終わったか、ゲームのログが含まれます。ホームフォルダ、ユーザ名とコンピュータ名、Steamのアカウント名、Steam ID、メールアドレスは、先にログから取り除かれます。GitHubのアカウントは不要です。ランダムなインストールIDも送信されます。サーバはこれを送信回数の制限に使い、そこから作ったゲームごとに異なるコードを公開します。そのため、1つのゲームについてのあなたのレポートは1回として数えられ、あなたのゲームどうしが結び付けられることはありません。ID自体が公開されることはありません。サーバには、ほかのWebサイトと同じように、あなたのIPアドレスが見えます。"
+            "value" : "レポートはBridgeplayのGitHub Discussionsで公開され、互換性リストに集計されます。各レポートには、ゲーム、どう動いたか、あなたが書いた内容、Macの情報（モデル、チップ、GPUコア数、メモリ、ディスプレイ）、バッテリー駆動か、低電力モードか、高温だったか、バージョン（macOS、Bridgeplay、Steam）、設定（エンジン、バックエンド、高解像度）、起動がどう終わったか、ゲームのログが含まれます。ホームフォルダ、ユーザ名とコンピュータ名、Steamのアカウント名、Steam ID、メールアドレスは、先にログから取り除かれます。GitHubのアカウントは不要です。ランダムなインストールIDも送信されます。サーバはこれを送信回数の制限に使い、そこから作ったゲームごとに異なるコードを公開します。そのため、1つのゲームについてのあなたのレポートは1回として数えられ、あなたのゲームどうしが結び付けられることはありません。ID自体が公開されることはありません。サーバには、ほかのWebサイトと同じように、あなたのIPアドレスが見えます。"
           }
         },
         "ru" : {
@@ -22509,7 +22509,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲームの初期設定をすべてリセットしますか？"
+            "value" : "ゲームのデフォルトをすべてリセットしますか？"
           }
         },
         "ru" : {
@@ -23013,7 +23013,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steamを元に戻しています"
+            "value" : "Steamを復元中"
           }
         },
         "ru" : {
@@ -24929,7 +24929,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "「自動」かDXMTのときに表示されます。ディスプレイより低い解像度で描画し、MetalFXで1.5×、1.72×、2×、3× に拡大します。「オフ」ではゲームで設定した解像度のままです。"
+            "value" : "「自動」かDXMTのときに表示されます。ディスプレイより低い解像度で描画し、MetalFXで1.5×、1.72×、2×、3×に拡大します。「オフ」ではゲームで設定した解像度のままです。"
           }
         },
         "ru" : {
@@ -25293,7 +25293,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "なめらか"
+            "value" : "快適"
           }
         },
         "ru" : {
@@ -25321,7 +25321,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "残りはすべてなめらかに"
+            "value" : "残りはすべて快適"
           }
         },
         "ru" : {
@@ -25942,7 +25942,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "SteamクライアントのアップデートでBridgeplayが動かなくなることがあります。Steamの新しいバージョンにBridgeplayが対応するのを待ちたくない場合は、Steamクライアントのアップデートを受け取らない代わりに、Steamクライアントの自動アップデートを止めることができます。Steamのセキュリティ修正も受け取れなくなります。"
+            "value" : "SteamクライアントのアップデートでBridgeplayが動かなくなることがあります。Bridgeplayが新しいSteamに対応するのを待ちたくない場合は、Steamクライアントの自動アップデートを止められます。ただし、Steamのアップデートもセキュリティ修正も受け取れなくなります。"
           }
         },
         "ru" : {
@@ -26530,7 +26530,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steamが起動時に閉じてしまいました。"
+            "value" : "Steamが起動するたびに終了してしまいました。"
           }
         },
         "ru" : {
@@ -26984,7 +26984,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steamがアップデートされたため、BridgeplayはSteamに自分を戻しました。"
+            "value" : "Steamがアップデートされたため、BridgeplayをSteamに戻しました。"
           }
         },
         "ru" : {
@@ -27516,7 +27516,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "まだ必要です。「インストール」を押してもう一度試してください。"
+            "value" : "まだ必要です。「インストール」を押してもう一度お試しください。"
           }
         },
         "ru" : {
@@ -27796,7 +27796,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "止まりました"
+            "value" : "終了"
           }
         },
         "ru" : {
@@ -27824,7 +27824,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld分後に止まりました"
+            "value" : "%lld分で終了"
           }
         },
         "ru" : {
@@ -27852,7 +27852,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "%lld秒後に止まりました"
+            "value" : "%lld秒で終了"
           }
         },
         "ru" : {
@@ -28020,7 +28020,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Steamを止めています"
+            "value" : "Steamを停止中"
           }
         },
         "ru" : {
@@ -28048,7 +28048,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "残っているWineのプロセスを止めています"
+            "value" : "残っているWineのプロセスを停止中"
           }
         },
         "ru" : {
@@ -28076,7 +28076,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "止めています…"
+            "value" : "停止中…"
           }
         },
         "ru" : {
@@ -29877,7 +29877,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "古いプレフィックスは、ゴミ箱に入れるまで「Backups」に残ります。"
+            "value" : "古いプレフィックスは、ゴミ箱に入れるまで「バックアップ」タブに残ります。"
           }
         },
         "ru" : {
@@ -32171,7 +32171,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用済み"
+            "value" : "最終使用"
           }
         },
         "ru" : {
@@ -32535,7 +32535,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ウインドウを待っています…"
+            "value" : "ウインドウを待機中…"
           }
         },
         "ru" : {
@@ -32619,7 +32619,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "何が効きましたか？任意、公開されます。"
+            "value" : "何が効きましたか？（任意・公開されます）"
           }
         },
         "ru" : {
@@ -32675,7 +32675,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "何が問題でしたか？任意、公開されます。"
+            "value" : "何が問題でしたか？（任意・公開されます）"
           }
         },
         "ru" : {
@@ -33243,7 +33243,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ゲームの初期設定"
+            "value" : "ゲームのデフォルト"
           }
         },
         "ru" : {
@@ -33299,7 +33299,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "あなたのゲーム修正"
+            "value" : "自分で追加したゲーム修正"
           }
         },
         "ru" : {
@@ -33355,7 +33355,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "あなたのゲーム修正は%@に保管しました。"
+            "value" : "自分で追加したゲーム修正は%@に保管しました。"
           }
         },
         "ru" : {

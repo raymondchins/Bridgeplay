@@ -461,9 +461,9 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "'Funzionava solo prima di {s}','Хорошо работала только до {s}','{s}より前でのみ快適に動作')" \
     ":x.v==='m'?L('Mixed: {p} good, {i} with issues, {b} failed','不一：{p} 良好，{i} 有问题，{b} 失败'," \
     "'Misti: {p} bene, {i} problemi, {b} falliti','Смешанно: хорошо {p}, проблемы {i}, сбой {b}','まちまち：良好{p}、問題あり{i}、失敗{b}')" \
-    ":x.p?L('One report: ran well','仅 1 份报告：运行良好','Una segnalazione: funziona bene','Один отчёт: работает хорошо','報告1件：快適に動作')" \
-    ":x.i?L('One report: had issues','仅 1 份报告：有问题','Una segnalazione: con problemi','Один отчёт: с проблемами','報告1件：問題あり')" \
-    ":L('One report: did not run','仅 1 份报告：无法运行','Una segnalazione: non si avvia','Один отчёт: не запускается','報告1件：動作せず')," \
+    ":x.p?L('One report: ran well','仅 1 份报告：运行良好','Una segnalazione: funziona bene','Один отчёт: работает хорошо','レポート1件：快適に動作')" \
+    ":x.i?L('One report: had issues','仅 1 份报告：有问题','Una segnalazione: con problemi','Один отчёт: с проблемами','レポート1件：問題あり')" \
+    ":L('One report: did not run','仅 1 份报告：无法运行','Una segnalazione: non si avvia','Один отчёт: не запускается','レポート1件：動作せず')," \
     "Object.assign({s:since(L,x.since)},x))," \
     "dim=(L,x)=>(x.v==='p'||x.v==='d'||x.v==='s'?fill(L('{p} good · {i} with issues · {b} failed','{p} 良好 · {i} 有问题 · {b} 失败','{p} bene · {i} problemi · {b} falliti','хорошо: {p} · проблемы: {i} · сбой: {b}','良好{p} · 問題あり{i} · 失敗{b}'),x)+' · ':'')" \
     "+(x.days<1?L('updated today','今天更新','aggiornato oggi','обновлено сегодня','今日更新'):x.days<2?L('updated 1 day ago','1 天前更新','aggiornato 1 giorno fa','обновлено 1 день назад','1日前に更新')" \
@@ -489,7 +489,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "G.MSCXVerdictFor=info;" \
     "G.MSCXVerdictRow=(e,id)=>{if(e.npVerdict===id)return;e.npVerdict=id;const x=info(id),d=e.ownerDocument;" \
     "if(!x||!d){e.style.display='none';return}css(d);const L=tr(lang()),el=mk(d),k=[];" \
-    "x.v&&k.push(el('div','MSCXVerdictHead',L('Players report','玩家反馈','Segnalazioni dei giocatori','Отчёты игроков','プレイヤーの報告'))," \
+    "x.v&&k.push(el('div','MSCXVerdictHead',L('Players report','玩家反馈','Segnalazioni dei giocatori','Отчёты игроков','プレイヤーのレポート'))," \
     "el('div','MSCXVerdictMain',main(L,x)),el('div','MSCXVerdictDim',dim(L,x)));" \
     "const a=acl(L,x);a&&k.push(el('div','MSCXVerdictNote',a));(x.hard||x.v==='d')&&k.push(...away(L,el,'MSCXBtn'));" \
     "e.style.flexDirection='column';e.style.gap='4px';e.replaceChildren(...k);e.style.display=k.length?'':'none'};" \
@@ -503,7 +503,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "e.className='MSCXWarn';e.setAttribute&&e.setAttribute('role','note');" \
     "b.append(el('div','MSCXWarnHead',L('Before you download','下载前请注意','Prima di scaricare','Перед загрузкой','ダウンロードする前に'))," \
     "el('div','',r==='a'?acl(L,x):r==='d'?fill(L('Failed on {b} of {n} players’ Macs.','{n} 位玩家中有 {b} 位无法运行。','Non si avvia per {b} giocatori su {n}.','Не запустилась у {b} из {n} игроков.','{n}人中{b}人のプレイヤーのMacで動きませんでした。'),x)" \
-    ":fill(L('Broken since {s}, players report.','玩家反馈：仅在 {s} 之前运行良好。','Secondo i giocatori funzionava solo prima di {s}.','По отчётам игроков, хорошо работала только до {s}.','プレイヤーの報告では、{s}より前でのみ快適に動作します。'),{s:since(L,x.since)})));" \
+    ":fill(L('Broken since {s}, players report.','玩家反馈：仅在 {s} 之前运行良好。','Secondo i giocatori funzionava solo prima di {s}.','По отчётам игроков, хорошо работала только до {s}.','プレイヤーのレポートでは、{s}より前でのみ快適に動作します。'),{s:since(L,x.since)})));" \
     "r!=='s'&&b.append(...away(L,el,'MSCXWarnBtn'));" \
     "const c=el('button','MSCXWarnClose','×'),t=L('Dismiss','关闭','Chiudi','Закрыть','閉じる');c.title=t;c.setAttribute&&c.setAttribute('aria-label',t);" \
     "c.onclick=()=>{const s=gone();s[x.id]=r;try{G.localStorage.setItem(W,JSON.stringify(s))}catch(e){}e.style.display='none'};" \
@@ -574,7 +574,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "{data:\"detailed\",label:npL(\"Detailed\",\"详细\",\"Dettagliato\",\"Подробно\",\"詳細\")}," \
     "{data:\"hud\",label:npL(\"Metal HUD\",\"Metal 性能监视器\",\"Metal HUD\",\"Metal HUD\",\"Metal HUD\")}]"
 #define NP_L_FL_TITLE "npL(\"FPS Limit\"," \
-    "\"帧率限制\",\"Limite FPS\",\"Ограничение FPS\",\"FPSの上限\")"
+    "\"帧率限制\",\"Limite FPS\",\"Ограничение FPS\",\"フレームレートの上限\")"
 #define NP_L_FL_SWITCH "npL(\"Enable\",\"启用\",\"Attiva\",\"Включить\",\"有効にする\")"
 #define NP_L_FL_COOL "npL(\"Lower FPS when the Mac runs hot\",\"Mac 过热时降低帧率\",\"Riduci gli FPS se il Mac si scalda\",\"Снижать FPS при перегреве Mac\",\"Macが熱いときはFPSを下げる\")"
 #define NP_L_SQ_TITLE "npL(\"Scaling Filter\"," \
@@ -590,9 +590,9 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
 
 // Info tips beside the labels, as npL(en, zh, it, ru, ja): what each setting does, from the code
 // that acts on it (overlay-shim, compat_run.sh, native-shim).
-#define NP_TIP_PO "npL(\"Shows live stats in the game's top-left corner. FPS is the frame rate alone, Summary adds frame time, CPU, GPU, memory and battery, Detailed adds a frame-time graph, and Metal HUD is Apple's own overlay.\",\"在游戏左上角显示实时数据。FPS 只显示帧率，摘要还会显示帧时间、CPU、GPU、内存和电池，详细会再加上帧时间图，Metal 性能监视器是 Apple 自带的叠加层。\",\"Mostra dati in tempo reale nell'angolo in alto a sinistra del gioco. FPS mostra solo i fotogrammi al secondo, Riepilogo aggiunge tempo per fotogramma, CPU, GPU, memoria e batteria, Dettagliato aggiunge un grafico dei tempi e Metal HUD è l'overlay di Apple.\",\"Показывает данные в реальном времени в левом верхнем углу игры. FPS показывает только частоту кадров, «Сводка» добавляет время кадра, CPU, GPU, память и батарею, «Подробно» добавляет график времени кадра, а Metal HUD это собственный оверлей Apple.\",\"ゲームの左上に今の状態を表示します。「FPS」はフレームレートだけ、「概要」はフレーム時間・CPU・GPU・メモリ・バッテリーを追加し、「詳細」はフレーム時間のグラフを追加します。「Metal HUD」はApple自身のオーバーレイです。\")"
+#define NP_TIP_PO "npL(\"Shows live stats in the game's top-left corner. FPS is the frame rate alone, Summary adds frame time, CPU, GPU, memory and battery, Detailed adds a frame-time graph, and Metal HUD is Apple's own overlay.\",\"在游戏左上角显示实时数据。FPS 只显示帧率，摘要还会显示帧时间、CPU、GPU、内存和电池，详细会再加上帧时间图，Metal 性能监视器是 Apple 自带的叠加层。\",\"Mostra dati in tempo reale nell'angolo in alto a sinistra del gioco. FPS mostra solo i fotogrammi al secondo, Riepilogo aggiunge tempo per fotogramma, CPU, GPU, memoria e batteria, Dettagliato aggiunge un grafico dei tempi e Metal HUD è l'overlay di Apple.\",\"Показывает данные в реальном времени в левом верхнем углу игры. FPS показывает только частоту кадров, «Сводка» добавляет время кадра, CPU, GPU, память и батарею, «Подробно» добавляет график времени кадра, а Metal HUD это собственный оверлей Apple.\",\"ゲームの左上に今の状態を表示します。「FPS」はフレームレートだけ、「概要」はフレーム時間、CPU、GPU、メモリ、バッテリーを追加し、「詳細」はフレーム時間のグラフを追加します。「Metal HUD」はApple自身のオーバーレイです。\")"
 #define NP_TIP_FL "npL(\"Caps the game at this many frames per second, from 15 up to your display's refresh rate, and syncs frames to the display. OpenGL games ignore it.\",\"把游戏限制在这个帧率，范围从 15 到显示器的刷新率，并让画面与显示器同步。OpenGL 游戏不受影响。\",\"Limita il gioco a questi fotogrammi al secondo, da 15 fino alla frequenza dello schermo, e sincronizza i fotogrammi con lo schermo. Non ha effetto sui giochi OpenGL.\",\"Ограничивает игру этим числом кадров в секунду, от 15 до частоты обновления дисплея, и синхронизирует кадры с дисплеем. На игры с OpenGL не действует.\",\"ゲームを1秒あたりこのフレーム数までに制限し（15からディスプレイのリフレッシュレートまで）、フレームをディスプレイに合わせます。OpenGLのゲームには効きません。\")"
-#define NP_TIP_FL_SWITCH "npL(\"Turns the cap on or off. Off keeps the slider's value, so turning it back on brings back the same cap.\",\"打开或关闭帧率限制。关闭后滑块的数值会保留，再次打开时恢复同样的限制。\",\"Attiva o disattiva il limite. Da disattivato il valore del cursore resta, così riattivandolo torna lo stesso limite.\",\"Включает или выключает ограничение. Значение ползунка при выключении сохраняется, и после включения вернётся то же ограничение.\",\"上限をオンまたはオフにします。オフにしてもスライダーの値は残るので、オンに戻すと同じ上限になります。\")"
+#define NP_TIP_FL_SWITCH "npL(\"Turns the cap on or off. Off keeps the slider's value, so turning it back on brings back the same cap.\",\"打开或关闭帧率限制。关闭后滑块的数值会保留，再次打开时恢复同样的限制。\",\"Attiva o disattiva il limite. Da disattivato il valore del cursore resta, così riattivandolo torna lo stesso limite.\",\"Включает или выключает ограничение. Значение ползунка при выключении сохраняется, и после включения вернётся то же ограничение.\",\"上限をオンまたはオフにします。オフにしてもスライダの値は残るので、オンに戻すと同じ上限になります。\")"
 #define NP_TIP_FL_COOL "npL(\"When macOS reports the Mac as seriously hot, the cap drops to about 3/4 of your limit (of the display's refresh rate with no limit), and to about 1/2 when critically hot, never below 30 FPS. It goes back up once the Mac has been cooler for 30 seconds.\",\"当 macOS 报告 Mac 温度严重偏高时，帧率上限降到你所设限制的约 3/4（未设限制时按显示器刷新率计算），温度达到危险时降到约 1/2，但不低于 30 FPS。Mac 降温持续 30 秒后恢复原来的限制。\",\"Quando macOS segnala il Mac molto caldo, il limite scende a circa 3/4 del tuo (della frequenza dello schermo se non c'è limite) e a circa 1/2 quando è critico, mai sotto 30 FPS. Torna su dopo che il Mac è rimasto più fresco per 30 secondi.\",\"Когда macOS сообщает о сильном нагреве Mac, предел снижается примерно до 3/4 вашего ограничения (или частоты дисплея, если ограничения нет), а при критическом нагреве примерно до 1/2, но не ниже 30 FPS. Прежний предел возвращается, когда Mac 30 секунд остаётся прохладнее.\",\"macOSがMacの温度をかなり高いと報告すると、上限は設定値の約3/4に（上限がないときはディスプレイのリフレッシュレートの約3/4に）、危険なほど高いときは約1/2に下がります。30 FPSより下にはなりません。Macが30秒間冷えた状態が続くと元に戻ります。\")"
 #define NP_TIP_SQ_WINE "npL(\"When the game draws fewer pixels than your screen has, this picks how the picture is stretched to fill it. Automatic keeps the pixels sharp and square while High Resolution is off.\",\"游戏画面的像素少于屏幕时，这里决定如何拉伸画面铺满屏幕。自动：关闭高分辨率时保持像素锐利方正。\",\"Quando il gioco disegna meno pixel di quanti ne ha lo schermo, sceglie come allargare l'immagine. Automatico mantiene i pixel nitidi e quadrati con Alta risoluzione disattivata.\",\"Когда игра рисует меньше пикселей, чем у экрана, здесь выбирается, как растянуть картинку. «Авто» сохраняет пиксели чёткими и квадратными, пока высокое разрешение выключено.\",\"ゲームが描くピクセルが画面より少ないとき、画面いっぱいに引き伸ばす方法を選びます。「自動」は、高解像度がオフのあいだピクセルをくっきりした正方形に保ちます。\")"
 #define NP_TIP_SQ_NAT "npL(\"When the game draws fewer pixels than your screen has, this picks how the picture is stretched to fill it. Automatic keeps what the game sets, which is smooth by default.\",\"游戏画面的像素少于屏幕时，这里决定如何拉伸画面铺满屏幕。自动：沿用游戏的设置，默认是平滑。\",\"Quando il gioco disegna meno pixel di quanti ne ha lo schermo, sceglie come allargare l'immagine. Automatico lascia l'impostazione del gioco, morbida in modo predefinito.\",\"Когда игра рисует меньше пикселей, чем у экрана, здесь выбирается, как растянуть картинку. «Автоматически» оставляет настройку игры, по умолчанию плавную.\",\"ゲームが描くピクセルが画面より少ないとき、画面いっぱいに引き伸ばす方法を選びます。「自動」はゲームの設定のままで、デフォルトではなめらかです。\")"
@@ -814,7 +814,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "{data:\"0\",label:npL(\"Automatic (as the game sets it)\",\"自动（沿用游戏的设置）\",\"Automatico (come lo imposta il gioco)\",\"Автоматически (как задано в игре)\",\"自動（ゲームの設定のまま）\")}," \
     NP_L_SQ_REST "]),FG()," \
     "(0," RT ".jsx)(" BARREL ".XY,{label:" NP_L_CONTROLLERS ",children:" \
-    "D(\"NP_PAD_MODE\",I(npL(\"Controller layer\",\"控制器层\",\"Livello controller\",\"Слой контроллера\",\"コントローラのレイヤー\")," NP_TIP_PAD "),[{data:\"\",label:" NP_L_AUTO "}," \
+    "D(\"NP_PAD_MODE\",I(npL(\"Controller layer\",\"控制器层\",\"Livello controller\",\"Слой контроллера\",\"コントローラのレイヤ\")," NP_TIP_PAD "),[{data:\"\",label:" NP_L_AUTO "}," \
     "{data:\"hid\",label:npL(\"Raw HID (Unity, SDL, Unreal)\",\"Raw HID（Unity、SDL、Unreal）\",\"Raw HID (Unity, SDL, Unreal)\",\"Raw HID (Unity, SDL, Unreal)\",\"Raw HID（Unity、SDL、Unreal）\")}," \
     "{data:\"gc\",label:\"GameController\"},{data:\"off\",label:" NP_L_OFF "}],lc(\"\"))},\"ctl\")" \
     "]})});" \
@@ -852,7 +852,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "(0," RT ".jsx)(" BARREL ".m,{label:I(npL(\"Controller mode\",\"控制器模式\",\"Modalit\\u00e0 controller\",\"Режим контроллера\",\"コントローラのモード\")," NP_TIP_CM ")," \
     "strClassName:\"MSCXDrop\",rgOptions:[{data:\"\",label:npL(\"Automatic (recommended)\",\"自动（推荐）\",\"Automatico (consigliato)\",\"Автоматически (рекомендуется)\",\"自動（推奨）\")}," \
     "{data:\"steam\",label:npL(\"Use Steam Input remapping\",\"使用 Steam 输入改键\",\"Usa la rimappatura di Steam Input\",\"Переназначение через Steam Input\",\"Steam Inputの割り当てを使う\")}," \
-    "{data:\"twice\",label:npL(\"Fix a pad that shows up twice\",\"修复重复出现的手柄\",\"Correggi un controller che appare due volte\",\"Исправить двойной контроллер\",\"二重に表示されるコントローラを直す\")}]," \
+    "{data:\"twice\",label:npL(\"Fix a pad that shows up twice\",\"修复重复出现的手柄\",\"Correggi un controller che appare due volte\",\"Исправить двойной контроллер\",\"二重に認識されるコントローラを直す\")}]," \
     "selectedOption:cm,onChange:v=>{if(v.data===cm)return;const ro=v.data!==\"steam\",ho=v.data===\"twice\",ps=[];" \
     "rw(ev(\"BRIDGEPLAY_RAW_CONTROLLERS\"))!==ro&&ps.push(tv(\"BRIDGEPLAY_RAW_CONTROLLERS\",rw,ro));" \
     "ro&&hd(ev(\"BRIDGEPLAY_DISABLE_HIDRAW\"))!==ho&&ps.push(tv(\"BRIDGEPLAY_DISABLE_HIDRAW\",hd,ho));" \

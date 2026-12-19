@@ -682,7 +682,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "終了"
+            "value" : "完了"
           }
         },
         "ru" : {
@@ -1361,7 +1361,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "確認"
+            "value" : "内容の確認"
           }
         },
         "ru" : {
@@ -1417,7 +1417,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridgeplayを設定中"
+            "value" : "Bridgeplayをセットアップ中"
           }
         },
         "ru" : {
@@ -1931,7 +1931,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "このリリースには、新しいmacOSかAppleシリコンのMacが必要です。"
+            "value" : "このリリースには、より新しいmacOSと、Appleシリコン搭載のMacが必要です。"
           }
         },
         "ru" : {

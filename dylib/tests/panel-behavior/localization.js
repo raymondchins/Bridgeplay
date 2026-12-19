@@ -31,7 +31,7 @@ for (const form of Object.keys(FORMS)) {
       assert.equal(dropdowns[1].props.rgOptions[0].label, t('Off', '关闭', 'Disattivato', 'Выкл.', 'オフ'));
       assert(nodes.some(n => n.props.label === t('Performance Overlay', '性能叠加层', 'Overlay prestazioni', 'Оверлей производительности', 'パフォーマンスオーバーレイ')));
       assert(nodes.some(n => n.props.label === t('FPS Limit',
-        '帧率限制', 'Limite FPS', 'Ограничение FPS', 'FPSの上限')));
+        '帧率限制', 'Limite FPS', 'Ограничение FPS', 'フレームレートの上限')));
       assert(nodes.some(n => n.props.label === t('Scaling Filter',
         '缩放滤镜',
         'Filtro di scala', 'Фильтр масштабирования', 'スケーリングフィルタ')));
@@ -59,7 +59,7 @@ for (const form of Object.keys(FORMS)) {
       assert.deepEqual(pad.props.rgOptions.map(o => o.label), [
         t('Automatic (recommended)', '自动（推荐）', 'Automatico (consigliato)', 'Автоматически (рекомендуется)', '自動（推奨）'),
         t('Use Steam Input remapping', '使用 Steam 输入改键', 'Usa la rimappatura di Steam Input', 'Переназначение через Steam Input', 'Steam Inputの割り当てを使う'),
-        t('Fix a pad that shows up twice', '修复重复出现的手柄', 'Correggi un controller che appare due volte', 'Исправить двойной контроллер', '二重に表示されるコントローラを直す')]);
+        t('Fix a pad that shows up twice', '修复重复出现的手柄', 'Correggi un controller che appare due volte', 'Исправить двойной контроллер', '二重に認識されるコントローラを直す')]);
       pad.props.onChange({ data: 'steam' });
       assert.equal(written.at(-1).opts, 'BRIDGEPLAY_RAW_CONTROLLERS=0 CX_GRAPHICS_BACKEND=dxmt %command%');
       dropdowns[1].props.onChange({ data: 'hud' });
@@ -82,7 +82,7 @@ for (const form of Object.keys(FORMS)) {
         .props.children.at(-1).props.rgOptions[0].label,
         t('Automatic (as the game sets it)', '自动（沿用游戏的设置）', 'Automatico (come lo imposta il gioco)', 'Автоматически (как задано в игре)', '自動（ゲームの設定のまま）'));
       assert(label(t('Controllers', '控制器', 'Controller', 'Контроллеры', 'コントローラ')));
-      assert.deepEqual(label(t('Controller layer', '控制器层', 'Livello controller', 'Слой контроллера', 'コントローラのレイヤー')).props.rgOptions.map(o => [o.data, o.label]),
+      assert.deepEqual(label(t('Controller layer', '控制器层', 'Livello controller', 'Слой контроллера', 'コントローラのレイヤ')).props.rgOptions.map(o => [o.data, o.label]),
         [['', t('Automatic', '自动', 'Automatico', 'Автоматически', '自動')],
          ['hid', t('Raw HID (Unity, SDL, Unreal)', 'Raw HID（Unity、SDL、Unreal）', 'Raw HID (Unity, SDL, Unreal)', 'Raw HID (Unity, SDL, Unreal)', 'Raw HID（Unity、SDL、Unreal）')],
          ['gc', 'GameController'], ['off', t('Off', '关闭', 'Disattivato', 'Выкл.', 'オフ')]]);
