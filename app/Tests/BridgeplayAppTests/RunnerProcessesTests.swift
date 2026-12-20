@@ -98,6 +98,64 @@ struct RunnerProcessesTests {
                                          launching: { throw RunnerInstaller.ProcessListFailed() }) == nil)
     }
 
+    @Test("A run script that outlived Steam with only wineserver left is a leftover (#6899)")
+    func serverLeftAfterSteam() throws {
+        let runners = try scratchDirectory("runner-outlived")
+        defer { try? FileManager.default.removeItem(at: runners) }
+        try FileManager.default.createDirectory(at: runners.appending(path: "crossover-winecx-11.17"), withIntermediateDirectories: true)
+        let servers = [Self.process(10, "wineserver"), Self.process(11, "wineserver")]
+
+        let left = try #require(RunnerInstaller.activity(in: runners, processes: { _ in servers },
+                                                         launching: { "winecx-11.17" }, steamOpen: { false }))
+        #expect(left.launching && left.outlivedSteam && left.isLeftover)
+        #expect(left.refusal(step: "s", plain: "p", named: "n").busyRunner == left)
+
+        let steam = try #require(RunnerInstaller.activity(in: runners, processes: { _ in servers },
+                                                          launching: { "winecx-11.17" }, steamOpen: { true }))
+        #expect(!steam.isLeftover)
+
+        // A Windows program beside the server may be the game: never a leftover while a script runs.
+        let game = try #require(RunnerInstaller.activity(in: runners, processes: { _ in servers + [Self.process(12, "Game.exe")] },
+                                                         launching: { "winecx-11.17" },
+                                                         steamOpen: { Issue.record("Steam was asked"); return false }))
+        #expect(!game.isLeftover)
+
+        let arm64 = RunnerActivity(build: "b", processes: [Self.process(1, "wineserver-arm64")], launching: true)
+        var closed = arm64
+        closed.noteSteam(open: { false })
+        #expect(closed.isLeftover)
+    }
+
+    @Test("Stopping a server whose script outlived Steam waits for the script, without SIGKILL")
+    func stopsServerLeftAfterSteam() throws {
+        var confirmed = RunnerActivity(build: "winecx-11.17", processes: [Self.process(10, "wineserver")], launching: true)
+        confirmed.noteSteam(open: { false })
+        let scriptOnly = RunnerActivity(build: "winecx-11.17", launching: true)
+
+        let ends = Signals()
+        var looks = 0
+        try RunnerInstaller.stopLeftovers(confirmed, steamRunning: { false }, busy: {
+            looks += 1
+            return ends.all.isEmpty ? confirmed : (looks < 4 ? scriptOnly : nil)
+        }, signal: ends.add, pause: {})
+        #expect(ends.kinds == [SIGTERM])
+
+        // A script that stays is left to the retry, which looks again; gone pids get no SIGKILL.
+        let stays = Signals()
+        try RunnerInstaller.stopLeftovers(confirmed, steamRunning: { false },
+                                          busy: { stays.all.isEmpty ? confirmed : scriptOnly },
+                                          signal: stays.add, pause: {}, patience: 3)
+        #expect(stays.kinds == [SIGTERM])
+
+        // A plain leftover keeps the old rule: a run script showing up means a game is starting.
+        let plain = Signals()
+        #expect(throws: StepFailure.self) {
+            try RunnerInstaller.stopLeftovers(Self.leftover, steamRunning: { false },
+                                              busy: { plain.all.isEmpty ? Self.leftover : scriptOnly },
+                                              signal: plain.add, pause: {})
+        }
+    }
+
     @Test("The refusal names what runs, and only leftovers carry an offer")
     func refusalNamesProcesses() {
         let named = Self.leftover.refusal(step: "Repair Steam", plain: "plain", named: "named: \(Self.leftover.names).")

@@ -7,6 +7,9 @@ struct RunnerProcess: Sendable, Hashable {
     let pid: pid_t
     let name: String
     let build: String
+
+    // Wine's server runs no Windows program of its own.
+    var isServer: Bool { ["wineserver", "wineserver-arm64", "wineserver-x86"].contains(name) }
 }
 
 // What keeps the runners busy: Wine processes running from a clone, a Steam run script
@@ -15,9 +18,17 @@ struct RunnerActivity: Sendable, Equatable {
     let build: String
     var processes: [RunnerProcess] = []
     var launching = false
+    // A run script is live with Steam closed and only Wine's server is left: the script's
+    // teardown is waiting on that server, and nothing starts a game without Steam (#6899).
+    var outlivedSteam = false
 
     // Wine processes while no run script is live: what a game that has quit left behind.
-    var isLeftover: Bool { !launching && !processes.isEmpty }
+    var isLeftover: Bool { !processes.isEmpty && (!launching || outlivedSteam) }
+
+    // Steam is only asked when the rest already fits, and a failed check counts as open.
+    mutating func noteSteam(open: () -> Bool) {
+        outlivedSteam = launching && !processes.isEmpty && processes.allSatisfy(\.isServer) && !open()
+    }
 
     var names: String {
         var seen = Set<String>()
@@ -62,7 +73,8 @@ extension RunnerInstaller {
     static func activity(
         in runners: URL = SupportPaths.runners,
         processes: (URL) -> [RunnerProcess]? = { RunnerInstaller.processes(in: $0) },
-        launching: () throws -> String? = { try RunnerInstaller.launchingScript() }
+        launching: () throws -> String? = { try RunnerInstaller.launchingScript() },
+        steamOpen: () -> Bool = { SteamBundle.mayBeRunningForThisUser }
     ) -> RunnerActivity? {
         // When ps cannot say whether a run script is live, a game may be starting: its Wine
         // processes are then never taken for leftovers.
@@ -80,7 +92,9 @@ extension RunnerInstaller {
                 .map { RunnerActivity(build: $0, launching: maybeStarting) }
         }
         if let first = found.first {
-            return RunnerActivity(build: first.build, processes: found, launching: maybeStarting)
+            var busy = RunnerActivity(build: first.build, processes: found, launching: maybeStarting)
+            busy.noteSteam(open: steamOpen)
+            return busy
         }
         return starting.map { RunnerActivity(build: $0, launching: true) }
     }
@@ -168,13 +182,21 @@ extension RunnerInstaller {
             for _ in 0..<patience {
                 pause()
                 guard let now = busy() else { return }
-                if now.launching || steamRunning() { throw refused }
+                if steamRunning() { throw refused }
+                // Only the run script is left, ending now that its server has gone. The confirmed
+                // pids are not signalled again: they may have been reused.
+                if confirmed.outlivedSteam, now.launching, now.processes.isEmpty {
+                    current.processes = []
+                    continue
+                }
+                if now.launching, !now.isLeftover { throw refused }
                 // ps failed, so nothing can be signalled safely.
                 guard !now.processes.isEmpty else { throw notStopped() }
                 let left = now.processes.filter(confirmed.processes.contains)
                 if left.isEmpty { return }
                 current.processes = left
             }
+            guard !current.processes.isEmpty else { return }
             AppLog.note("leftover Wine processes still running after signal \(sig): \(current.names)")
         }
         throw notStopped()

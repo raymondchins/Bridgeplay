@@ -117,6 +117,7 @@ struct SteamInstallerTests {
         runnerIsRunning: (@Sendable (URL) -> Bool)? = nil,
         launchingBuild: (URL) -> String? = { _ in nil },
         runnerProcesses: (String, URL) -> [RunnerProcess] = { _, _ in [] },
+        steamOpen: @escaping () -> Bool = { false },
         stopClient: SteamInstaller.ClientStopper? = nil,
         verifyRunner: (RunnerBuild, URL) throws -> Void = { _, _ in },
         register: SteamInstaller.BundleRegistrar? = nil,
@@ -144,6 +145,7 @@ struct SteamInstallerTests {
             runnerIsRunning: runnerIsRunning ?? { _ in running },
             runnerProcesses: runnerProcesses,
             launchingBuild: launchingBuild,
+            steamOpen: steamOpen,
             verifyRunner: verifyRunner,
             patchRunner: { build, root, bridge in
                 guard arm64Update != nil else { return }
@@ -1772,6 +1774,30 @@ struct SteamInstallerTests {
         #expect(error.detail.contains("wineserver") && error.detail.contains("notepad.exe"))
         #expect(error.detail.contains("98.0.0.1") && error.detail.contains("99.0.0.2"))
         #expect(calls.stops == 0)
+    }
+
+    @Test("A wineserver whose run script outlived Steam is offered for stopping (#6899)")
+    func offersServerLeftWithSteamClosed() async throws {
+        let work = try scratchDirectory("install-server-left")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        try FileManager.default.createDirectory(
+            at: SupportPaths.clonedRoot(forBuild: "winecx-11.17", runners: fixture.support.appending(path: "runners"))
+                .appending(path: "lib/wine"),
+            withIntermediateDirectories: true)
+        let servers: (String, URL) -> [RunnerProcess] = { build, _ in
+            [RunnerProcess(pid: 10, name: "wineserver", build: build), RunnerProcess(pid: 11, name: "wineserver", build: build)]
+        }
+        for steamOpen in [false, true] {
+            let calls = Calls()
+            let error = try #require(throws: StepFailure.self) {
+                try install(fixture, calls: calls, running: true, launchingBuild: { _ in "winecx-11.17" },
+                            runnerProcesses: servers, steamOpen: { steamOpen })
+            }
+            #expect(error.busyRunner?.isLeftover == !steamOpen)
+            #expect(error.detail.contains("left over") == !steamOpen)
+            #expect(calls.stops == 0)
+        }
     }
 
     @Test("Steam setup leaves FEX uninstalled unless the user opted in")

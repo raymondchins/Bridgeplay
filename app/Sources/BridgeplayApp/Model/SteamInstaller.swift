@@ -120,6 +120,7 @@ enum SteamInstaller {
         runnerIsRunning: @Sendable (URL) -> Bool = { RunnerInstaller.isRunning(from: $0) },
         runnerProcesses: (String, URL) -> [RunnerProcess] = { RunnerInstaller.processes(under: [($0, $1)]) ?? [] },
         launchingBuild: (URL) -> String? = { RunnerInstaller.launchingBuild(tools: SupportPaths.Steam.ourTools(in: $0)) },
+        steamOpen: () -> Bool = { SteamBundle.mayBeRunningForThisUser },
         verifyRunner: (RunnerBuild, URL) throws -> Void = RunnerInstaller.verifyClone,
         patchRunner: (RunnerBuild, URL, URL) throws -> Void = { build, root, bridge in
             _ = try NtdllPatcher.stage(build: build, runnerRoot: root, bridge: bridge)
@@ -179,8 +180,9 @@ enum SteamInstaller {
             }
             if let first = running.first {
                 // Every busy clone's processes, so Status offers to stop all it names.
-                let busy = RunnerActivity(build: first.id, processes: running.flatMap { runnerProcesses($0.id, $0.root) },
+                var busy = RunnerActivity(build: first.id, processes: running.flatMap { runnerProcesses($0.id, $0.root) },
                                           launching: starting != nil)
+                busy.noteSteam(open: steamOpen)
                 throw busy.refusal(
                     step: step,
                     plain: String(localized: "A game or Wine tool is running on build \(first.id). Quit it before updating Bridgeplay."),
