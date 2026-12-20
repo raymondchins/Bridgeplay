@@ -59,9 +59,14 @@ minutes, most of it GStreamer's first plugin scan.
 
 ```sh
 runner="$HOME/Library/Application Support/bridgeplay/runners/crossover-winecx-11.17/CrossOver"
-winegstreamer-patch/test.sh "$runner"    # the runtime's DLLs: NV12 not offered, 3 of 3 fail
+# Baseline: the recipe above without the patch line, stripped into scratch/runtime-gst/stock/.
+winegstreamer-patch/test.sh "$runner" scratch/runtime-gst/stock/winegstreamer-winecx-11.17.dll \
+    scratch/runtime-gst/stock/winegstreamer-winecx-11.17-i386.dll    # NV12 not offered, 3 of 3 fail
 winegstreamer-patch/test.sh "$runner" scratch/runtime-gst/winegstreamer-winecx-11.17.dll \
     scratch/runtime-gst/winegstreamer-winecx-11.17-i386.dll
 ```
+
+An engine set up by Bridgeplay already has the patched DLLs, so `test.sh "$runner"` without DLL
+arguments tests the patch, not the runtime's decoder.
 
 `FORCE=1` also sets NV12 on a decoder that does not list it and decodes anyway.
