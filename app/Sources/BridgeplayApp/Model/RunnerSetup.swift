@@ -54,6 +54,7 @@ enum RunnerSetup {
         stage: (RunnerBuild, URL, URL) throws -> [WineArch] = {
             try NtdllPatcher.stage(build: $0, runnerRoot: $1, bridge: $2)
         },
+        stageBridge: (URL) throws -> Void = { _ = try BridgePayload.stageMissing(in: $0) },
         patch: (RunnerBuild, URL, URL) throws -> RunnerPatcher.Outcome = {
             try RunnerPatcher.install(build: $0, root: $1, bridge: $2)
         },
@@ -77,6 +78,7 @@ enum RunnerSetup {
         let staged = try stage(build, root, bridge)
 
         report(.patching)
+        try stageBridge(bridge)
         var outcome = Outcome(staged: staged, installed: try patch(build, root, bridge))
         outcome.toolsChanged = try CompatToolList.sync(
             runners: runners, bridge: bridge, file: toolList, compatTools: compatTools
