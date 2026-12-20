@@ -65,6 +65,18 @@ struct RunnerProcessesTests {
         #expect(found == [Self.process(10, "wineserver"), Self.process(11, "explorer.exe")])
         #expect(RunnerInstaller.processes(in: runners, ps: "/nonexistent/ps") == nil)
         #expect(RunnerInstaller.processes(in: dir.appending(path: "none"), ps: "/nonexistent/ps") == [])
+
+        // A game on its own loader copy in launchers/ runs outside every clone (#6899).
+        let launchers = dir.appending(path: "launchers")
+        let game = launchers.appending(path: "4150720/wine.app/Contents/MacOS/wine").path(percentEncoded: false)
+        try fm.createDirectory(at: launchers, withIntermediateDirectories: true)
+        let gamePS = dir.appending(path: "ps-game")
+        try "#!/bin/sh\nprintf '  20 %s\\n' \"\(game)\"\n".write(to: gamePS, atomically: true, encoding: .utf8)
+        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gamePS.path(percentEncoded: false))
+        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: gamePS.path(percentEncoded: false), steamOpen: { false }))
+        #expect(!RunnerInstaller.gameMayRun(launchers: launchers, ps: ps.path(percentEncoded: false), steamOpen: { false }))
+        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: "/nonexistent/ps", steamOpen: { false }))
+        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: ps.path(percentEncoded: false), steamOpen: { true }))
     }
 
     @Test("Only Wine processes with no run script live count as leftovers")
@@ -106,36 +118,36 @@ struct RunnerProcessesTests {
         let servers = [Self.process(10, "wineserver"), Self.process(11, "wineserver")]
 
         let left = try #require(RunnerInstaller.activity(in: runners, processes: { _ in servers },
-                                                         launching: { "winecx-11.17" }, steamOpen: { false }))
+                                                         launching: { "winecx-11.17" }, gameMayRun: { false }))
         #expect(left.launching && left.outlivedSteam && left.isLeftover)
         #expect(left.refusal(step: "s", plain: "p", named: "n").busyRunner == left)
 
         let steam = try #require(RunnerInstaller.activity(in: runners, processes: { _ in servers },
-                                                          launching: { "winecx-11.17" }, steamOpen: { true }))
+                                                          launching: { "winecx-11.17" }, gameMayRun: { true }))
         #expect(!steam.isLeftover)
 
         // A Windows program beside the server may be the game: never a leftover while a script runs.
         let game = try #require(RunnerInstaller.activity(in: runners, processes: { _ in servers + [Self.process(12, "Game.exe")] },
                                                          launching: { "winecx-11.17" },
-                                                         steamOpen: { Issue.record("Steam was asked"); return false }))
+                                                         gameMayRun: { Issue.record("Steam was asked"); return false }))
         #expect(!game.isLeftover)
 
         // A failed script check is not a script that outlived Steam: it stays fail-closed.
         let unknown = try #require(RunnerInstaller.activity(in: runners, processes: { _ in servers },
                                                             launching: { throw CocoaError(.fileReadUnknown) },
-                                                            steamOpen: { Issue.record("Steam was asked"); return false }))
+                                                            gameMayRun: { Issue.record("Steam was asked"); return false }))
         #expect(unknown.launching && !unknown.outlivedSteam && !unknown.isLeftover)
 
         let arm64 = RunnerActivity(build: "b", processes: [Self.process(1, "wineserver-arm64")], launching: true)
         var closed = arm64
-        closed.noteSteam(open: { false })
+        closed.noteSteam(gameMayRun: { false })
         #expect(closed.isLeftover)
     }
 
     @Test("Stopping a server whose script outlived Steam waits for the script, without SIGKILL")
     func stopsServerLeftAfterSteam() throws {
         var confirmed = RunnerActivity(build: "winecx-11.17", processes: [Self.process(10, "wineserver")], launching: true)
-        confirmed.noteSteam(open: { false })
+        confirmed.noteSteam(gameMayRun: { false })
         let scriptOnly = RunnerActivity(build: "winecx-11.17", launching: true)
 
         let ends = Signals()

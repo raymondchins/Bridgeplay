@@ -117,7 +117,7 @@ struct SteamInstallerTests {
         runnerIsRunning: (@Sendable (URL) -> Bool)? = nil,
         launchingBuild: (URL) -> String? = { _ in nil },
         runnerProcesses: (String, URL) -> [RunnerProcess] = { _, _ in [] },
-        steamOpen: @escaping () -> Bool = { false },
+        gameMayRun: @escaping () -> Bool = { false },
         stopClient: SteamInstaller.ClientStopper? = nil,
         verifyRunner: (RunnerBuild, URL) throws -> Void = { _, _ in },
         register: SteamInstaller.BundleRegistrar? = nil,
@@ -145,7 +145,7 @@ struct SteamInstallerTests {
             runnerIsRunning: runnerIsRunning ?? { _ in running },
             runnerProcesses: runnerProcesses,
             launchingBuild: launchingBuild,
-            steamOpen: steamOpen,
+            gameMayRun: gameMayRun,
             verifyRunner: verifyRunner,
             patchRunner: { build, root, bridge in
                 guard arm64Update != nil else { return }
@@ -1792,7 +1792,7 @@ struct SteamInstallerTests {
             let calls = Calls()
             let error = try #require(throws: StepFailure.self) {
                 try install(fixture, calls: calls, running: true, launchingBuild: { _ in "winecx-11.17" },
-                            runnerProcesses: servers, steamOpen: { steamOpen })
+                            runnerProcesses: servers, gameMayRun: { steamOpen })
             }
             #expect(error.busyRunner?.isLeftover == !steamOpen)
             #expect(error.detail.contains("left over") == !steamOpen)
