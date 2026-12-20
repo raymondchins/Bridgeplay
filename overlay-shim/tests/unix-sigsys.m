@@ -19,6 +19,9 @@ int main(void)
 }
 #else
 
+#define UNIX_SIGSYS_NO_INTERPOSE
+#import "../unix_sigsys.m"
+
 struct test_linux_utsname {
 	char sysname[65];
 	char nodename[65];
@@ -47,6 +50,26 @@ static void handler_b(int sig, siginfo_t *info, void *uc)
 	called_b++;
 }
 
+static int test_low_rsp_forwards(void)
+{
+	called_a = 0;
+	__atomic_store_n(&orig_unix_sigsys, handler_a, __ATOMIC_RELEASE);
+
+	ucontext_t uc;
+	_STRUCT_MCONTEXT64 mctx;
+	memset(&uc, 0, sizeof(uc));
+	memset(&mctx, 0, sizeof(mctx));
+	uc.uc_mcontext = &mctx;
+	mctx.__ss.__rsp = 0x00100000ULL;
+	mctx.__ss.__rax = 0x3f;
+	mctx.__ss.__rdi = 0;
+
+	unix_sigsys_handler(SIGSYS, NULL, &uc);
+	CHECK(called_a == 1, "expected low-rsp SIGSYS to forward to orig handler");
+	printf("low-rsp    forwarded SIGSYS to Wine handler\n");
+	return 0;
+}
+
 static int run_child(const char *mode)
 {
 	struct sigaction sa_a;
@@ -62,12 +85,20 @@ static int run_child(const char *mode)
 	if (strcmp(mode, "off") == 0) {
 		CHECK(cur.sa_sigaction == handler_a,
 		      "expected unwrapped handler_a when disabled");
-		printf("off        sigaction(SIGSYS) left handler unwrapped\n");
+		long ret = 0;
+		__asm__ volatile(
+		    "movq $0x99, %%rax\n"
+		    "syscall\n"
+		    "movq %%rax, %0\n"
+		    : "=r"(ret)
+		    :
+		    : "rax", "rcx", "r11", "memory");
+		(void)ret;
+		CHECK(called_a == 1, "expected SIGSYS to reach handler_a when disabled");
+		printf("off        SIGSYS reached app handler directly\n");
 		return 0;
 	}
 
-	// Enabled: query returns handler_a (not the internal wrapper), and installing
-	// handler_b returns handler_a in oact.
 	CHECK(cur.sa_sigaction == handler_a,
 	      "expected query oact.sa_sigaction == handler_a");
 
@@ -81,15 +112,7 @@ static int run_child(const char *mode)
 	CHECK(prev.sa_sigaction == handler_a,
 	      "expected oact.sa_sigaction == handler_a on replace");
 
-	// Fetch the actual installed wrapper via a second sigaction(NULL, &cur) bypass:
-	// since our interpose restores orig_unix_sigsys in oact, invoke via raise? No,
-	// we can test forwarding and high-stack emulation through a raw syscall or
-	// by verifying the wrapper behavior via a second sigaction? Wait: sigaction(NULL)
-	// returns handler_b because unix_sigsys_sigaction restores prev!
-	// So test the wrapper directly by triggering SIGSYS with a real x86_64 syscall?
-	// Wait: on macOS, syscall(0x3f) on the normal stack (>= 0x100000000) triggers SIGSYS!
-	// Even better: check query returns handler_b, and test uname via a real
-	// high-stack syscall with rax=0x3f!
+	// Exercise the wrapper via raw x86_64 syscalls on the normal (>= 4 GB) stack.
 	memset(&cur, 0, sizeof(cur));
 	CHECK(sigaction(SIGSYS, NULL, &cur) == 0, "sigaction(query b) failed");
 	CHECK(cur.sa_sigaction == handler_b,
@@ -108,20 +131,36 @@ static int run_child(const char *mode)
 	    : "rax", "rdi", "rcx", "r11", "memory");
 	CHECK(ret == 0, "expected emulated sys_uname return 0, got %ld", ret);
 	CHECK(strcmp(uts.sysname, "Linux") == 0, "expected sysname=Linux, got %s", uts.sysname);
+	CHECK(strcmp(uts.nodename, "localhost") == 0,
+	      "expected nodename=localhost, got %s", uts.nodename);
+	CHECK(strcmp(uts.release, "6.6.0") == 0, "expected release=6.6.0, got %s", uts.release);
 	CHECK(strcmp(uts.machine, "x86_64") == 0, "expected machine=x86_64, got %s", uts.machine);
 	CHECK(called_b == 0, "expected handler_b not called for high-stack sys_uname");
 
-	long efault = 0;
+	long efault_null = 0;
 	__asm__ volatile(
 	    "movq $0x3f, %%rax\n"
 	    "xorq %%rdi, %%rdi\n"
 	    "syscall\n"
 	    "movq %%rax, %0\n"
-	    : "=r"(efault)
+	    : "=r"(efault_null)
 	    :
 	    : "rax", "rdi", "rcx", "r11", "memory");
-	CHECK(efault == -14, "expected -EFAULT (-14) for null utsname, got %ld", efault);
+	CHECK(efault_null == -14, "expected -EFAULT (-14) for null utsname, got %ld", efault_null);
 	CHECK(called_b == 0, "expected handler_b not called for null sys_uname");
+
+	long efault_bad = 0;
+	uint64_t bad_addr = 0xdeadbeef0000ULL;
+	__asm__ volatile(
+	    "movq $0x3f, %%rax\n"
+	    "movq %1, %%rdi\n"
+	    "syscall\n"
+	    "movq %%rax, %0\n"
+	    : "=r"(efault_bad)
+	    : "r"(bad_addr)
+	    : "rax", "rdi", "rcx", "r11", "memory");
+	CHECK(efault_bad == -14, "expected -EFAULT (-14) for unmapped utsname, got %ld", efault_bad);
+	CHECK(called_b == 0, "expected handler_b not called for unmapped sys_uname");
 
 	long enosys = 0;
 	__asm__ volatile(
@@ -134,7 +173,7 @@ static int run_child(const char *mode)
 	CHECK(enosys == -38, "expected -ENOSYS (-38) for other syscall, got %ld", enosys);
 	CHECK(called_b == 0, "expected handler_b not called for high-stack syscall");
 
-	printf("on         oact preserved, sys_uname -> Linux/0, other -> -38\n");
+	printf("on         oact preserved, sys_uname -> Linux/localhost/0, bad rdi -> -14, other -> -38\n");
 	return 0;
 }
 
@@ -163,6 +202,9 @@ int main(int argc, char **argv)
 {
 	if (argc == 3 && strcmp(argv[1], "--child") == 0)
 		return run_child(argv[2]);
+
+	if (test_low_rsp_forwards() != 0)
+		return 1;
 
 	const char *shim = getenv("NOTPROTON_OVERLAY_SHIM");
 	CHECK(shim != NULL && shim[0] != '\0', "NOTPROTON_OVERLAY_SHIM is not set");

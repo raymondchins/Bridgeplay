@@ -6282,7 +6282,7 @@ if [ -n "\$STEAM_DYLD_INSERT_LIBRARIES" ]; then
   fi
 elif [ -f "\$shim" ] && { wants "\$NOTPROTON_FRAMEGEN" || wants "\$NOTPROTON_PERF_OVERLAY" ||
   { wants "\$NOTPROTON_FPS_LIMIT" && [ "\$NOTPROTON_FPS_LIMIT_OFF" != 1 ]; } || wants "\$NOTPROTON_SCALING_FILTER" ||
-  wants "\$NOTPROTON_BENCH" || [ "\$NOTPROTON_SUSTAINED" = 1 ] || wants "\$NOTPROTON_UNIX_SIGSYS"; }; then
+  wants "\$NOTPROTON_BENCH" || [ "\$NOTPROTON_SUSTAINED" = 1 ] || [ "\$NOTPROTON_UNIX_SIGSYS" = 1 ]; }; then
   # Frame generation, the performance overlay, the frame rate limit, the scaling filter,
   # frame-time capture and Cool and steady live in the shim, so it loads without the Steam overlay too.
   export DYLD_INSERT_LIBRARIES="\$shim"
