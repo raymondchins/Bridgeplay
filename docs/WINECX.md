@@ -152,6 +152,7 @@ lib/wine/x86_64-unix/win32u.so                    11.17, 11.23: NVIDIA driver ve
 lib/wine/x86_64-windows/wined3d.dll               11.17, 11.23: driver version (wined3d-patch/)
 lib/wine/x86_64-unix/winecoreaudio.so             11.17, 11.23: render buffer (winecoreaudio-patch/)
 lib/wine/{x86_64,i386}-windows/mmdevapi.dll       11.17, 11.23: follows the system's default device, replacing the archive's (Default audio device)
+lib/wine/{x86_64,i386}-windows/winegstreamer.dll  11.17: H.264 decoder lists NV12, replacing the archive's (H.264 decoder NV12 output)
 lib/wine/{x86_64,i386}-windows/winmm.dll          11.23: reroute mapped endpoints after initialization (Default audio device)
 lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll       11.17, 11.23 (nvapi-shim/)
 lib/notproton-backends/rockstar-shim/x86_64-windows/{version,dxgx}.dll   11.17, 11.23 (rockstar-shim/)
@@ -383,6 +384,24 @@ Checked 2026-11-20 with Deadlock on 11.17: with the game's own output device set
 default, its audio moved to a newly created output within 4 s of it becoming the macOS default
 and back again; with the runtime's mmdevapi it stayed where it was. A game that picks a fixed
 device in its own settings (Deadlock's `sound_device_override`) keeps that device, as on Windows.
+
+## H.264 decoder NV12 output
+
+winecx's H.264 decoder MFT (`dlls/winegstreamer/video_decoder.c`, `transform_GetOutputAvailableType`)
+carries "CW HACK 26265": on Darwin it skips NV12 when listing output types (logging
+`Skipping NV12 output format`) and lists YV12 twice in its place. `SetOutputType` still accepts
+NV12 and nothing else in the decoder is macOS-specific. Unreal Engine 5's Electra media player
+takes only NV12 from the decoder, so intro videos played black with sound.
+
+11.17 ships `winegstreamer-winecx-11.17{,-i386}.dll` as `lib/wine/{x86_64,i386}-windows/winegstreamer.dll`:
+winecx `e0aa380`'s PE halves with `winegstreamer-patch/winecx-11.17-offer-nv12.patch`, which
+removes the hack, so the list is upstream Wine's (NV12, YV12, IYUV, I420, YUY2). The unix half
+`winegstreamer.so` is the runtime's. Built and tested as in `winegstreamer-patch/README.md`;
+the pins are the release's `media`. 11.23 and 11.15 keep the runtime's own.
+
+This covers system-memory output. With a D3D11 device manager the decoder's samples are
+textures, and NV12 still fails there on D3DMetal, with or without the patch: D3DMetal refuses
+the NV12 staging texture mfplat's DXGI buffer copies through. Details in the patch README.
 
 ## Building the 11.23 files
 
@@ -662,6 +681,8 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `ntdll-winecx-11.17.so` | `ntdll-patch/runtime-1117/build.sh` and patch 0007 | `1fabfea57929894f26f9c55776afd38e8a08b8127d234ff4da3c96f457a1d435` | `FreeEngineWinecx.v1117.loader` |
 | `mfreadwrite-winecx-11.17.dll` | `mfreadwrite-patch/` | `d2402f6d53d2ede8cfeb34c3a4041e07f8f8a4d89f395099a836c39c1b5f424a` | `FreeEngineWinecx.v1117.media` |
 | `mfreadwrite-winecx-11.17-i386.dll` | `mfreadwrite-patch/` | `740b1f0573ffd6a4acabcb3429b9592115c4e8c35af0be305f2b5242524b528c` | `FreeEngineWinecx.v1117.media` |
+| `winegstreamer-winecx-11.17.dll` | `winegstreamer-patch/` | `28a3026174987f7d2bd7d7630e2e8ea6ca376e5a5c293a35f41f7f810ab52a3a` | `FreeEngineWinecx.v1117.media` |
+| `winegstreamer-winecx-11.17-i386.dll` | `winegstreamer-patch/` | `4eceaf082616ced69fb976c8d406e927548399ef777d917b7e88690fd5d887e9` | `FreeEngineWinecx.v1117.media` |
 | `mmdevapi-winecx-11.17.dll` | `mmdevapi-patch/` | `02fe4297e27f072f97936588405a93367ff64f7141b77a24cfbffd3cd4c0833f` | `FreeEngineWinecx.v1117.audio` |
 | `mmdevapi-winecx-11.17-i386.dll` | `mmdevapi-patch/` | `b74a092860c7ae3a212b8b6d34d6bdf0ea0a10f371868deea10aab96818d0c18` | `FreeEngineWinecx.v1117.audio` |
 | `ws2_32-winecx-11.17.dll` | `ws2_32-patch/` | `cb0a5670ce6dbf949ed25cca54e9f1c4930cd4c2ade895836d518d3d9073079c` | `FreeEngineWinecx.v1117.network` |

@@ -116,13 +116,17 @@ below for the current archive's name and sha256).
     mfreadwrite-winecx-11.17.dll  mfreadwrite-patch/winecx-11.17-shared-output.patch
                                   (adapted from Adam Franke's winecx-gptk patch 0008)
     mfreadwrite-winecx-11.17-i386.dll (same patch)
+    winegstreamer-winecx-11.17.dll winegstreamer-patch/winecx-11.17-offer-nv12.patch
+    winegstreamer-winecx-11.17-i386.dll (same patch)
 
-    WineCX 11.17 with Bridgeplay patches (11.17-bp.1), modified 2026-12-13, LGPL-2.1-or-later
+    WineCX 11.17 with Bridgeplay patches (11.17-bp.1), modified 2026-12-20, LGPL-2.1-or-later
     6c428002e99937837c9ebc408d4ab8f6ec73172003e880e517c1691410e13403  winebus-winecx-11.17.sys
     119cd426e830583c80d420507acb258f70c6b243788900758da1cd0c3689ef9b  winecoreaudio-winecx-11.17.so
     1fabfea57929894f26f9c55776afd38e8a08b8127d234ff4da3c96f457a1d435  ntdll-winecx-11.17.so
     d2402f6d53d2ede8cfeb34c3a4041e07f8f8a4d89f395099a836c39c1b5f424a  mfreadwrite-winecx-11.17.dll
     740b1f0573ffd6a4acabcb3429b9592115c4e8c35af0be305f2b5242524b528c  mfreadwrite-winecx-11.17-i386.dll
+    28a3026174987f7d2bd7d7630e2e8ea6ca376e5a5c293a35f41f7f810ab52a3a  winegstreamer-winecx-11.17.dll
+    4eceaf082616ced69fb976c8d406e927548399ef777d917b7e88690fd5d887e9  winegstreamer-winecx-11.17-i386.dll
 
     mmdevapi-winecx-11.17.dll     mmdevapi-patch/winecx-follow-system-default.patch
     mmdevapi-winecx-11.17-i386.dll   (same patch)

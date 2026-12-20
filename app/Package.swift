@@ -55,6 +55,8 @@ let package = Package(
                 .copy("Resources/ntdll-winecx-11.17.so"),
                 .copy("Resources/mfreadwrite-winecx-11.17.dll"),
                 .copy("Resources/mfreadwrite-winecx-11.17-i386.dll"),
+                .copy("Resources/winegstreamer-winecx-11.17.dll"),
+                .copy("Resources/winegstreamer-winecx-11.17-i386.dll"),
                 .copy("Resources/ws2_32-winecx-11.17.dll"),
                 .copy("Resources/kernel32-winecx-11.17.dll"),
                 .copy("Resources/kernelbase-winecx-11.17.dll"),
