@@ -93,7 +93,8 @@ extension RunnerInstaller {
         }
         if let first = found.first {
             var busy = RunnerActivity(build: first.build, processes: found, launching: maybeStarting)
-            busy.noteSteam(open: steamOpen)
+            // Only a script ps found can have outlived Steam; a failed check stays a maybe-start.
+            if starting != nil { busy.noteSteam(open: steamOpen) }
             return busy
         }
         return starting.map { RunnerActivity(build: $0, launching: true) }
@@ -171,34 +172,38 @@ extension RunnerInstaller {
         let refused = StepFailure(step: stopStep, detail: String(localized: "A game is starting or Steam is open, so Bridgeplay stopped nothing."))
         guard var current = busy() else { return }
         guard current.isLeftover, !steamRunning() else { throw refused }
-        func notStopped() -> StepFailure {
-            StepFailure(step: stopStep, detail: String(localized: "Could not stop \(current.names). Restart the Mac to end the leftover processes."))
+        func notStopped(_ names: String) -> StepFailure {
+            StepFailure(step: stopStep, detail: String(localized: "Could not stop \(names). Restart the Mac to end the leftover processes."))
         }
         // Only confirmed pids the last look still found under a clone get a signal.
         current.processes = current.processes.filter(confirmed.processes.contains)
         for sig in [SIGTERM, SIGKILL] {
             guard !current.processes.isEmpty else { return }
             for process in current.processes { signal(process.pid, sig) }
+            var scriptLeft = false
             for _ in 0..<patience {
                 pause()
                 guard let now = busy() else { return }
                 if steamRunning() { throw refused }
-                // Only the run script is left, ending now that its server has gone. The confirmed
-                // pids are not signalled again: they may have been reused.
-                if confirmed.outlivedSteam, now.launching, now.processes.isEmpty {
+                // Only the run script is left, ending now that its server has gone.
+                scriptLeft = confirmed.outlivedSteam && now.launching && now.processes.isEmpty
+                if scriptLeft {
                     current.processes = []
                     continue
                 }
                 if now.launching, !now.isLeftover { throw refused }
                 // ps failed, so nothing can be signalled safely.
-                guard !now.processes.isEmpty else { throw notStopped() }
-                let left = now.processes.filter(confirmed.processes.contains)
+                guard !now.processes.isEmpty else { throw notStopped(current.names) }
+                // A pid that has gone is never signalled again: it may have been reused.
+                let left = now.processes.filter(current.processes.contains)
                 if left.isEmpty { return }
                 current.processes = left
             }
+            // The server has gone, but its run script never ended.
+            if scriptLeft { throw notStopped(confirmed.names) }
             guard !current.processes.isEmpty else { return }
             AppLog.note("leftover Wine processes still running after signal \(sig): \(current.names)")
         }
-        throw notStopped()
+        throw notStopped(current.names)
     }
 }

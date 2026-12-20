@@ -120,6 +120,12 @@ struct RunnerProcessesTests {
                                                          steamOpen: { Issue.record("Steam was asked"); return false }))
         #expect(!game.isLeftover)
 
+        // A failed script check is not a script that outlived Steam: it stays fail-closed.
+        let unknown = try #require(RunnerInstaller.activity(in: runners, processes: { _ in servers },
+                                                            launching: { throw CocoaError(.fileReadUnknown) },
+                                                            steamOpen: { Issue.record("Steam was asked"); return false }))
+        #expect(unknown.launching && !unknown.outlivedSteam && !unknown.isLeftover)
+
         let arm64 = RunnerActivity(build: "b", processes: [Self.process(1, "wineserver-arm64")], launching: true)
         var closed = arm64
         closed.noteSteam(open: { false })
@@ -140,12 +146,25 @@ struct RunnerProcessesTests {
         }, signal: ends.add, pause: {})
         #expect(ends.kinds == [SIGTERM])
 
-        // A script that stays is left to the retry, which looks again; gone pids get no SIGKILL.
+        // A script that never ends is reported, and the gone pids get no SIGKILL.
         let stays = Signals()
-        try RunnerInstaller.stopLeftovers(confirmed, steamRunning: { false },
-                                          busy: { stays.all.isEmpty ? confirmed : scriptOnly },
-                                          signal: stays.add, pause: {}, patience: 3)
+        let stuck = #expect(throws: StepFailure.self) {
+            try RunnerInstaller.stopLeftovers(confirmed, steamRunning: { false },
+                                              busy: { stays.all.isEmpty ? confirmed : scriptOnly },
+                                              signal: stays.add, pause: {}, patience: 3)
+        }
+        #expect(stuck?.detail.contains("wineserver") == true)
         #expect(stays.kinds == [SIGTERM])
+
+        // A pid that went away and shows up again may have been reused: it gets no signal.
+        let reused = Signals()
+        var polls = 0
+        try RunnerInstaller.stopLeftovers(confirmed, steamRunning: { false }, busy: {
+            guard !reused.all.isEmpty else { return confirmed }
+            polls += 1
+            return polls == 1 ? scriptOnly : confirmed
+        }, signal: reused.add, pause: {}, patience: 3)
+        #expect(reused.kinds == [SIGTERM])
 
         // A plain leftover keeps the old rule: a run script showing up means a game is starting.
         let plain = Signals()
