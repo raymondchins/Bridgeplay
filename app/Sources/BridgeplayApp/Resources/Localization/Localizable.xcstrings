@@ -20245,6 +20245,28 @@
         }
       }
     },
+    "Steam Input handles this controller, so it can't be tested here. Try it in Steam's controller settings or in a game." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Questo controller è gestito da Steam Input, quindi non si può testare qui. Provalo nelle impostazioni controller di Steam o in un gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Этим контроллером управляет Steam Input, поэтому проверить его здесь нельзя. Проверьте его в настройках контроллера Steam или в игре."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "此手柄由 Steam 输入处理，无法在此处测试。请在 Steam 的控制器设置或游戏中试用。"
+          }
+        }
+      }
+    },
     "Steam account" : {
       "localizations" : {
         "it" : {
