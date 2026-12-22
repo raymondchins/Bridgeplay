@@ -621,12 +621,12 @@ APP_TESTS := app/Tests
 # Build the tests, then link Sparkle where the rpath expects it. Build products only.
 app-tests:
 	@if [ ! -d $(APP_TESTS) ]; then $(call SKIP,app-tests,$(APP_TESTS)); exit 0; fi; \
-	touch app/Package.swift; cd app && swift build --build-tests && \
+	touch app/Package.swift && cd app && swift build --build-tests && \
 	bin=$$(swift build --show-bin-path) && \
 	if [ -d "$$bin/PackageFrameworks" ] && [ -d "$$bin/Sparkle.framework" ] && \
 		[ ! -e "$$bin/PackageFrameworks/Sparkle.framework" ]; then \
 		ln -s ../Sparkle.framework "$$bin/PackageFrameworks/Sparkle.framework"; fi && \
-	swift test
+	swift test --skip-build
 
 PANEL_TESTS := dylib/tests/panel-behavior
 

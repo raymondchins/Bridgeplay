@@ -8,20 +8,25 @@ import Testing
 @Suite("Steam installer", .serialized)
 struct SteamInstallerTests {
 
-    private func stockBundle(into work: URL) async throws -> URL {
+    // Stage the pinned bundle and compile the probe once. Tests mutate only their own copies.
+    private static let seed = URL.temporaryDirectory.appending(path: "np-install-seed-\(UUID())")
+    private static let template = Task { () throws -> URL in
+        try FileManager.default.createDirectory(at: seed, withIntermediateDirectories: false)
+        atexit { try? FileManager.default.removeItem(at: SteamInstallerTests.seed) }
         let manifest = try ValvePackageManifest.bundled()
         let bundle = try #require(manifest.bundle)
+        try makePayload(in: seed)
         return try await SteamRepair.stage(
             bundle,
             bases: manifest.bases,
-            downloads: try isolatedValveDownloads(in: work),
-            work: work.appending(path: "staging")
+            downloads: try isolatedValveDownloads(in: seed),
+            work: seed.appending(path: "staging")
         )
     }
 
     // A stand-in payload rather than the shipped one, so the tests do not depend on make
     // having been run. The dylib has to be a real Mach-O because it gets signed.
-    private func payload(in work: URL) throws -> InstallPayload.Located {
+    private static func makePayload(in work: URL) throws {
         let root = work.appending(path: "payload")
         let signatureDir = root.appending(path: "signatures/macos.arm64")
         try FileManager.default.createDirectory(at: signatureDir, withIntermediateDirectories: true)
@@ -51,8 +56,6 @@ struct SteamInstallerTests {
         try FileManager.default.createDirectory(at: altFonts, withIntermediateDirectories: true)
         try Data("arial".utf8).write(to: root.appending(path: "fonts/arial.ttf"))
         try Data("alt arial".utf8).write(to: altFonts.appending(path: "arial.ttf"))
-
-        return try InstallPayload.locate(root: root)
     }
 
     private struct Fixture {
@@ -78,12 +81,35 @@ struct SteamInstallerTests {
     }
 
     private func fixture(into work: URL) async throws -> Fixture {
-        Fixture(
+        let stock = try await Self.template.value
+        let staging = work.appending(path: "staging")
+        let app = staging.appending(path: stock.lastPathComponent)
+        let payload = work.appending(path: "payload")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: stock, to: app)
+        try FileManager.default.copyItem(at: Self.seed.appending(path: "payload"), to: payload)
+        return Fixture(
             work: work,
-            app: try await stockBundle(into: work),
-            payload: try payload(in: work),
+            app: app,
+            payload: try InstallPayload.locate(root: payload),
             support: work.appending(path: "support")
         )
+    }
+
+    @Test("Installer fixtures isolate mutations to the app and payload")
+    func isolatedFixtures() async throws {
+        let work = try scratchDirectory("install-isolation")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let first = try await fixture(into: work)
+        let plist = try Data(contentsOf: first.plist)
+        let dylib = try Data(contentsOf: first.payload.dylib)
+        try Data("changed".utf8).write(to: first.plist)
+        try Data("changed".utf8).write(to: first.payload.dylib)
+        let next = work.appending(path: "next")
+        try FileManager.default.createDirectory(at: next, withIntermediateDirectories: false)
+        let second = try await fixture(into: next)
+        #expect(try Data(contentsOf: second.plist) == plist)
+        #expect(try Data(contentsOf: second.payload.dylib) == dylib)
     }
 
     // The registrar and stopper a test uses: record the call, do nothing.
