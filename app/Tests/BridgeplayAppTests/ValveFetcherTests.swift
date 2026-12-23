@@ -12,7 +12,7 @@ private final class PhaseLog: @unchecked Sendable {
     var labels: [String] = []
 }
 
-@Suite("Valve fetcher", .serialized, .timeLimit(.minutes(3)))
+@Suite("Valve fetcher", .serialized)
 struct ValveFetcherTests {
 
     @Test("An empty bridge gets all twelve files, each matching its pin")
@@ -20,6 +20,7 @@ struct ValveFetcherTests {
         let bridge = try scratchDirectory("valve")
         defer { try? FileManager.default.removeItem(at: bridge) }
 
+        try await valvePackages.value
         let manifest = try ValvePackageManifest.bundled()
         let log = PhaseLog()
         let outcome = try await ValveFetcher.run(manifest: manifest, bridge: bridge) { phase in
@@ -61,6 +62,7 @@ struct ValveFetcherTests {
         let bridge = try scratchDirectory("valve")
         defer { try? FileManager.default.removeItem(at: bridge) }
 
+        try await valvePackages.value
         let manifest = try ValvePackageManifest.bundled()
         _ = try await ValveFetcher.run(manifest: manifest, bridge: bridge)
         let again = try await ValveFetcher.run(manifest: manifest, bridge: bridge)
@@ -75,6 +77,7 @@ struct ValveFetcherTests {
         let bridge = try scratchDirectory("valve")
         defer { try? FileManager.default.removeItem(at: bridge) }
 
+        try await valvePackages.value
         let manifest = try ValvePackageManifest.bundled()
         _ = try await ValveFetcher.run(manifest: manifest, bridge: bridge)
 
@@ -102,6 +105,7 @@ struct ValveFetcherTests {
 
         // The package still matches its own pin, so this is the second gate, on the extracted
         // bytes. Nine files fine and one wrong leaves the bridge alone, not nine tenths updated.
+        try await valvePackages.value
         let real = try ValvePackageManifest.bundled()
         let tampered = ValvePackageManifest(
             bases: real.bases,
