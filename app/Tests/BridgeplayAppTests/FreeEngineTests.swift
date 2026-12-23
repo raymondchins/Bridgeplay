@@ -272,7 +272,7 @@ struct FreeEngineTests {
     // Downloads the real tarball into Bridgeplay's engine cache (where the app and the other
     // real-archive tests look for it) unless it is already there. NOTPROTON_OFFLINE=1 skips
     // the download, and the test then runs only against a cached copy.
-    @Test("The real DXMT master tarball downloads, matches every pin and installs as natives", .timeLimit(.minutes(3)))
+    @Test("The real DXMT master tarball downloads, matches every pin and installs as natives", .timeLimit(.minutes(5)))
     func downloadsAndUnpacksRealDxmt() async throws {
         let dxmt = FreeEngine.current.renderer
         let cached = FreeEngine.downloads.appending(path: dxmt.archive)
