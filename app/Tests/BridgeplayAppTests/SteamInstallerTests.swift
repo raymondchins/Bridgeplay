@@ -4,8 +4,8 @@ import Testing
 @testable import BridgeplayApp
 
 // Run against a real pinned Valve bundle staged into scratch, not /Applications/Steam.app.
-// The chain seals a dylib inside a bundle inside another signature. Serialized, one cache.
-@Suite("Steam installer", .serialized)
+// The chain seals a dylib inside a bundle inside another signature.
+@Suite("Steam installer")
 struct SteamInstallerTests {
 
     // Stage the pinned bundle and compile the probe once. Tests mutate only their own copies.
@@ -19,7 +19,7 @@ struct SteamInstallerTests {
         return try await SteamRepair.stage(
             bundle,
             bases: manifest.bases,
-            downloads: try isolatedValveDownloads(in: seed),
+            downloads: try await isolatedValveDownloads(in: seed),
             work: seed.appending(path: "staging")
         )
     }

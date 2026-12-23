@@ -12,7 +12,7 @@ private final class PhaseLog: @unchecked Sendable {
     var labels: [String] = []
 }
 
-@Suite("Valve fetcher", .serialized)
+@Suite("Valve fetcher", .serialized, .timeLimit(.minutes(3)))
 struct ValveFetcherTests {
 
     @Test("An empty bridge gets all twelve files, each matching its pin")
