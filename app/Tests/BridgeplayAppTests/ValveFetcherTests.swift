@@ -195,7 +195,7 @@ struct ValveFetcherTests {
         )
     }
 
-    @Test("A package whose bytes do not match its pin is refused, and nothing is installed")
+    @Test("A package whose bytes do not match its pin is refused, and nothing is installed", .timeLimit(.minutes(5)))
     func refusesAPackageThatFailsItsPin() async throws {
         let bridge = try scratchDirectory("valve")
         let downloads = try scratchDirectory("valve")
