@@ -1147,6 +1147,11 @@ benchcheck:
 benchabcheck:
 	@python3 -I scripts/tests/bench-ab.py
 
+# scripts/check forgets a pass when anything the check read changes
+.PHONY: check-memory
+check-memory:
+	python3 -I scripts/tests/check-memory.py
+
 # Offline tests for the Steam build canary's manifest, state and download handling.
 steamcanarycheck:
 	@if [ ! -f scripts/tests/steam-canary.py ]; then $(call SKIP,steamcanarycheck,scripts/tests/steam-canary.py); exit 0; fi; \
@@ -1160,7 +1165,7 @@ CI_CHECKS := mincheck l10ncheck arm64-build-check \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
 	activatecheck breakercheck clientgatecheck pauselistcheck inputmonitorcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck fallbackcheck \
-	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests hwglcheck \
+	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck check-memory np-native-tests native-shim-tests hwglcheck \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a
@@ -1169,7 +1174,9 @@ CI_CHECKS := mincheck l10ncheck arm64-build-check \
 CI_CHECKS_BUILT := mincheck l10ncheck app-tests stablecheck betacheck
 CI_CHECKS_SOURCE := $(filter-out $(CI_CHECKS_BUILT),$(CI_CHECKS))
 
-.PHONY: ci-checks ci-checks-built ci-checks-source
+.PHONY: ci-checks ci-checks-built ci-checks-source ci-checks-source-list
+ci-checks-source-list:   # for scripts/check
+	@echo $(filter $(CI_CHECKS_SOURCE),$(CI_CHECKS_ORDERED))
 ci-checks-built:
 	@$(MAKE) -s ci-checks CI_CHECKS="$(CI_CHECKS_BUILT)"
 ci-checks-source:
