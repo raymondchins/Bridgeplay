@@ -43,7 +43,7 @@ FILES = {
 ALL = {"scriptcheck", "runcheck", "shell", "copied", "moved", "compiled", "absent", "filled", "listed", "fails", "skips"}
 
 with tempfile.TemporaryDirectory() as tmp:
-    repo, tools = Path(tmp).resolve() / "repo", Path(tmp).resolve() / "bin"
+    repo, tools, packages = (Path(tmp).resolve() / name for name in ("repo", "bin", "site-packages"))
     for name, text in FILES.items():
         (repo / name).parent.mkdir(parents=True, exist_ok=True)
         (repo / name).write_text(text)
@@ -52,10 +52,12 @@ with tempfile.TemporaryDirectory() as tmp:
     (repo / ".gitignore").write_text("out/\n")
     subprocess.run(["git", "init", "-q", repo], check=True)
     tools.mkdir()
+    packages.mkdir()
     tool = tools / "fixture-tool"
     tool.write_text("#!/bin/sh\nexit 0\n")
     tool.chmod(0o755)
-    env = os.environ | {"BRIDGEPLAY_CHECK_HOME": f"{tmp}/home", "PATH": f"{tools}:{os.environ['PATH']}"}
+    env = os.environ | {"BRIDGEPLAY_CHECK_HOME": f"{tmp}/home", "PATH": f"{tools}:{os.environ['PATH']}",
+                        "PYTHONPATH": str(packages)}
     problems = []
 
     def expect(what, ran, code=0, **more):
@@ -116,6 +118,8 @@ with tempfile.TemporaryDirectory() as tmp:
     expect("a tool that can't be run any more", ALL, 1)
     tool.chmod(0o755)
     expect("with it", ())
+    (packages / "capstone").mkdir()
+    expect("a Python package installed", ALL)
     Path(tmp, "home").chmod(0o755)
     expect("a cache open to others", (), 1)
     Path(tmp, "home").chmod(0o700)

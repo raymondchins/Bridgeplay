@@ -103,7 +103,8 @@ def environment():
             return [path, os.path.realpath(path), s.st_mode, s.st_size, s.st_mtime_ns]
         return [path]
     system = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")   # these change only with macOS
-    folders = [f for f in env["PATH"].split(":") if f not in system and os.path.isdir(f)]
+    packages = [p for p in sys.path if p.endswith("site-packages")]   # some checks import what is installed there
+    folders = [f for f in (*env["PATH"].split(":"), *packages) if f not in system and os.path.isdir(f)]
     xcodes = [env.get("DEVELOPER_DIR", ""), "/var/db/xcode_select_link", "/Library/Developer/CommandLineTools",
               *(f"/Applications/{x}.app/Contents/Developer" for x in ("Xcode-beta", "Xcode"))]
     tools = [*(f"{f}/{name}" for f in folders for name in sorted(os.listdir(f))),
