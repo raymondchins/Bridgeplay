@@ -57,7 +57,7 @@ with tempfile.TemporaryDirectory() as tmp:
     tool.write_text("#!/bin/sh\nexit 0\n")
     tool.chmod(0o755)
     env = os.environ | {"BRIDGEPLAY_CHECK_HOME": f"{tmp}/home", "PATH": f"{tools}:{os.environ['PATH']}",
-                        "PYTHONPATH": str(packages)}
+                        "PYTHONPATH": str(packages), "CHECK_JOBS": "8"}
     problems = []
 
     def expect(what, ran, code=0, **more):
@@ -72,6 +72,7 @@ with tempfile.TemporaryDirectory() as tmp:
     expect("the first run", ALL)
     expect("nothing changed", ())
     expect("a variable of the caller changes nothing", (), CFLAGS="-Dint=")
+    expect("another number of jobs", ALL, CHECK_JOBS="2")
     write("unrelated.txt", "y\n")
     expect("a file no check opened", ())
     write("data/read.txt", "bad\n")

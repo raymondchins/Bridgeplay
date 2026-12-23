@@ -96,6 +96,7 @@ def environment():
     """The variables a check gets, and a digest of them and of the tools behind them. No other variable reaches a check,
     and no settings of the user (run() gives it an empty home) or of Git's system file."""
     env = {k: os.environ[k] for k in ("USER", "LOGNAME", "TMPDIR", "PATH", "DEVELOPER_DIR") if k in os.environ}
+    env |= {"LANG": "en_US.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "CHECK_JOBS": str((JOBS + 1) // 2)}
 
     def stat(path):
         with contextlib.suppress(OSError):
@@ -111,7 +112,7 @@ def environment():
              *(f"{x}/{name}" for x in xcodes for name in ("usr/bin/xcodebuild", "usr/bin/clang", "../version.plist")),
              "/System/Library/CoreServices/SystemVersion.plist", "/etc/localtime"]
     key = digest(Path(__file__).read_text(), str(datetime.date.today()), env, [stat(t) for t in tools])
-    return {**env, "LANG": "en_US.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "CHECK_JOBS": str((JOBS + 1) // 2)}, key
+    return env, key
 
 
 def stop(processes):
@@ -180,9 +181,9 @@ def main():
         sys.exit(f"Other users can get into {HOME}, so the passes in it can't be trusted. Delete it and try again")
     start = time.monotonic()
     env, key = environment()
+    tree = checkout()
     checks = ["scriptcheck", "runcheck",
               *subprocess.check_output(["make", "-s", "ci-checks-source-list"], cwd=ROOT, env=env, text=True).split()]
-    tree = checkout()
     shared = common(key, tree)
     if all(passed(c, shared, tree) for c in checks):
         return print(f"ok: all {len(checks)} checks already passed on these files")
@@ -225,8 +226,8 @@ def main():
         signal.signal(signal.SIGINT, interrupted)
         signal.signal(signal.SIGTERM, interrupted)
         # Only this copy is tested, so an edit made during the run can't end up under a pass
-        tree = copy_checkout(tree, work / "tree")
-        shared = common(key, tree)
+        if copy_checkout(tree, work / "tree") != tree:
+            sys.exit("==> the files changed just now: run it again")
         todo = [c for c in checks if not passed(c, shared, tree)]
         print(f"==> {len(todo)} of {len(checks)} checks to run, the rest already passed on the same input", flush=True)
         with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
