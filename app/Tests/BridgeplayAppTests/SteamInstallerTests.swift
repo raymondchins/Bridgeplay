@@ -129,6 +129,14 @@ struct SteamInstallerTests {
         func lookAtRunners() -> Int { lock.lock(); defer { lock.unlock() }; runnerLooks += 1; return runnerLooks }
     }
 
+    // An unattended install turns keychain prompts off for the whole process, and an ad-hoc
+    // install refuses to sign meanwhile. So the first kind waits until it is alone.
+    nonisolated(unsafe) private static let prompts = {
+        let lock = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
+        pthread_rwlock_init(lock, nil)
+        return lock
+    }()
+
     private func install(
         _ fixture: Fixture,
         version: String = "9.9.9-test",
@@ -151,6 +159,8 @@ struct SteamInstallerTests {
         steamClosed: (() -> Bool)? = nil,
         recordSignature: (String?) -> Void = { _ in }
     ) throws -> InstallOutcome {
+        _ = unattended ? pthread_rwlock_wrlock(Self.prompts) : pthread_rwlock_rdlock(Self.prompts)
+        defer { pthread_rwlock_unlock(Self.prompts) }
         let outcome = try SteamInstaller.run(
             payload: fixture.payload,
             version: version,
