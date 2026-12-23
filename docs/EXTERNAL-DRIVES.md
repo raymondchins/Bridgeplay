@@ -4,8 +4,12 @@ Bridgeplay is tested with Steam libraries on APFS. Each game has a Wine prefix n
 uses symbolic links, which exFAT and FAT don't have. On such a drive the game stops with
 "This library can't hold the prefix".
 
-If you can erase the drive, format it as APFS in Disk Utility. If you can't, for example because
-you also use it on a Windows PC, keep the drive as it is and put an APFS disk image on it.
+If you can erase the drive, format it as APFS in Disk Utility. This deletes everything on it, so
+first copy what you want to keep to another disk, including game folders, `steamapps/compatdata`
+and local saves, and check the copy.
+
+If you can't erase it, for example because you also use it on a Windows PC, keep the drive as it
+is and put an APFS disk image on it.
 
 ## Set it up
 

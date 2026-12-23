@@ -92,7 +92,7 @@ The Setup Assistant's graphics download carries Apple's Game Porting Toolkit red
 | Mac | Apple Silicon, M1 or later. Intel Macs are not supported. |
 | macOS | 26 or later ([macOS version guide](https://bridgeplay.dev/guides/macos-version-requirements)) |
 | Steam | A Steam account. Windows games install from Steam as usual. |
-| Drive | A Steam library on APFS. For an exFAT drive, see [docs/EXTERNAL-DRIVES.md](docs/EXTERNAL-DRIVES.md). |
+| Drive | Windows games need a Steam library on APFS or HFS+. For an exFAT drive, see [docs/EXTERNAL-DRIVES.md](docs/EXTERNAL-DRIVES.md). |
 | Download | About 630 MB: a 22 MB disk image, then about 610 MB that the Setup Assistant fetches: the WineCX engine (461 MB), Valve's Steam files (101 MB) and Apple's graphics with DXMT and DXVK (47 MB). Installing Rosetta 2 and Steam, and signing in to Steam, need internet. |
 
 ## Guides and help
