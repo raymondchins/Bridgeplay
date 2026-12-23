@@ -31,6 +31,7 @@ if [ -z "$half" ]; then
 	first=$!
 	sh "$0" 2 >"$work/2" 2>&1 &
 	second=$!
+	trap 'kill "$first" "$second" 2>/dev/null; wait; exit 130' INT TERM
 	rc=0
 	wait "$first" || rc=1
 	wait "$second" || rc=1

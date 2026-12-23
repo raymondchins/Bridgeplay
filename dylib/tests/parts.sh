@@ -19,10 +19,12 @@ if [ "$(cat "${PARTS_DIR:-/nonexistent}/parent" 2>/dev/null)" != "$PPID" ]; then
 	export PARTS_DIR
 	echo $$ > "$PARTS_DIR/parent"
 	trap 'rm -rf "$PARTS_DIR"' EXIT
-	trap 'exit 130' INT TERM
+	pids=""
+	# shellcheck disable=SC2086 # one word per process ID
+	trap 'kill $pids 2>/dev/null; wait; exit 130' INT TERM
 	copies=${CHECK_JOBS:-$(getconf _NPROCESSORS_ONLN)}
 	[ "$copies" -le 12 ] || copies=12
-	pids="" started=$copies
+	started=$copies
 	while [ "$copies" -gt 0 ]; do
 		sh "$0" "$@" > "$PARTS_DIR/copy.$copies" 2>&1 &
 		pids="$pids $!"
