@@ -322,10 +322,8 @@ scriptcheck:
 	@if ! command -v shellcheck >/dev/null 2>&1; then \
 		$(call SKIP,scriptcheck,shellcheck); exit 0; fi; \
 	if [ -z "$(strip $(SCRIPTS))" ]; then $(call SKIP,scriptcheck,a git checkout); exit 0; fi; \
-	for s in $(SCRIPTS); do \
-		shellcheck "$$s" || exit 1; \
-		case "$$(head -n 1 "$$s")" in *bash*) bash -n "$$s" ;; *) sh -n "$$s" ;; esac || exit 1; \
-	done; \
+	printf '%s\n' $(SCRIPTS) | xargs -n 1 -P $(CHECK_JOBS) sh -c 'shellcheck "$$1" || exit 1; \
+		case "$$(head -n 1 "$$1")" in *bash*) bash -n "$$1" ;; *) sh -n "$$1" ;; esac || exit 1' sh || exit 1; \
 	echo "==> scriptcheck: $(words $(SCRIPTS)) scripts lint and parse clean"
 
 COMPATCHECK := $(OUT_DIR)/compatcheck
@@ -1181,9 +1179,9 @@ ci-checks-source:
 # once all have finished. The slowest start first.
 CHECK_JOBS ?= $(shell sysctl -n hw.ncpu 2>/dev/null || echo 4)
 CHECK_LOGS := $(OUT_DIR)/check-logs
-CI_CHECKS_FIRST := app-tests panel-behavior launchercheck gamefixescheck
+CI_CHECKS_FIRST := betacheck app-tests gamefixescheck stablecheck seedcheck native-installercheck warmcheck fallbackcheck
 CI_SKIP_PATTERN := ^==> [^ ]*: .*skipped
-CI_CHECKS_ORDERED := $(filter $(CI_CHECKS_FIRST),$(CI_CHECKS)) $(filter-out $(CI_CHECKS_FIRST),$(CI_CHECKS))
+CI_CHECKS_ORDERED := $(filter $(CI_CHECKS),$(CI_CHECKS_FIRST)) $(filter-out $(CI_CHECKS_FIRST),$(CI_CHECKS))
 
 ci-checks:
 	@rm -rf $(CHECK_LOGS) && mkdir -p $(CHECK_LOGS); \
@@ -1203,10 +1201,11 @@ ci-checks:
 	if [ -n "$$skipped" ]; then exit 2; fi; \
 	echo "==> ci-checks: all $(words $(CI_CHECKS)) checks passed"
 
-# One check for ci-checks: always succeeds, leaving the exit status and seconds in <check>.rc
+# One check for ci-checks: always succeeds, leaving the exit status and seconds in <check>.rc.
+# It always runs whole (PART=), and a suite that splits itself into parts gets half the jobs.
 ci-run/%:
 	@start=$$(date +%s); rc=0; \
-	$(MAKE) -s $* >$(CHECK_LOGS)/$*.log 2>&1 </dev/null || rc=$$?; \
+	$(MAKE) -s $* PART= CHECK_JOBS=$$((($(CHECK_JOBS) + 1) / 2)) >$(CHECK_LOGS)/$*.log 2>&1 </dev/null || rc=$$?; \
 	secs=$$(($$(date +%s) - start)); \
 	echo "$$rc $$secs" >$(CHECK_LOGS)/$*.rc; \
 	if [ $$rc -ne 0 ]; then echo "--> $* FAILED in $${secs}s"; \
