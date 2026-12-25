@@ -156,18 +156,36 @@ struct RunnerProcessesTests {
         ))
         #expect(leftoverActivity.outlivedSteam && leftoverActivity.isLeftover)
 
-        // Real leftover where wineserver itself is under launchers/: excluded from the game check.
+        // Direct launcher execution (without a shell prefix) and /./ path normalization also guard.
+        let directLauncherPS = try fakePS("ps-direct-launcher", script: """
+            #!/bin/sh
+            case "$*" in
+            *comm=*)
+                printf '  10 %s/CrossOver/bin/wineserver\\n' "\(root)"
+                ;;
+            *-p*)
+                printf '10 %s/CrossOver/bin/wineserver\\n' "\(root)"
+                ;;
+            *)
+                printf '%s/4150720/./My Game.app/Contents/MacOS/launcher\\n' "\(launcherRoot)"
+                ;;
+            esac
+            """)
+        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: directLauncherPS, steamOpen: { false }))
+
+        // Real leftover where wineserver itself is under launchers/: excluded from the game check
+        // (including wineserver-arm64 and wineserver-x86).
         let launcherServerPS = try fakePS("ps-launcher-server", script: """
             #!/bin/sh
             case "$*" in
             *comm=*)
-                printf '  10 %s/4150720/My Game.app/Contents/MacOS/wineserver\\n' "\(launcherRoot)"
+                printf '  10 %s/4150720/My Game.app/Contents/MacOS/wineserver\\n  11 %s/4150720/My Game.app/Contents/MacOS/wineserver-arm64\\n  12 %s/4150720/My Game.app/Contents/MacOS/wineserver-x86\\n' "\(launcherRoot)" "\(launcherRoot)" "\(launcherRoot)"
                 ;;
             *-p*)
-                printf '10 %s/4150720/My Game.app/Contents/MacOS/wineserver\\n' "\(launcherRoot)"
+                printf '10 %s/4150720/My Game.app/Contents/MacOS/wineserver\\n11 %s/4150720/My Game.app/Contents/MacOS/wineserver-arm64\\n12 %s/4150720/My Game.app/Contents/MacOS/wineserver-x86\\n' "\(launcherRoot)" "\(launcherRoot)" "\(launcherRoot)"
                 ;;
             *)
-                printf '%s/4150720/My Game.app/Contents/MacOS/wineserver\\n' "\(launcherRoot)"
+                printf '%s/4150720/My Game.app/Contents/MacOS/wineserver\\n%s/4150720/My Game.app/Contents/MacOS/wineserver-arm64\\n%s/4150720/My Game.app/Contents/MacOS/wineserver-x86\\n' "\(launcherRoot)" "\(launcherRoot)" "\(launcherRoot)"
                 ;;
             esac
             """)

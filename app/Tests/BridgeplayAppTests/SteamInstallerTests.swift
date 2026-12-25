@@ -115,8 +115,8 @@ struct SteamInstallerTests {
         afterPatch: () throws -> Void = {},
         refusedResets: [String] = [],
         runnerIsRunning: (@Sendable (URL) -> Bool)? = nil,
-        launchingBuild: (URL) -> String? = { _ in nil },
-        runnerProcesses: (String, URL) -> [RunnerProcess] = { _, _ in [] },
+        launchingBuild: (URL) throws -> String? = { _ in nil },
+        runnerProcesses: (String, URL) -> [RunnerProcess]? = { _, _ in [] },
         gameMayRun: @escaping () -> Bool = { false },
         stopClient: SteamInstaller.ClientStopper? = nil,
         verifyRunner: (RunnerBuild, URL) throws -> Void = { _, _ in },
@@ -1798,6 +1798,24 @@ struct SteamInstallerTests {
             #expect(error.detail.contains("left over") == !steamOpen)
             #expect(calls.stops == 0)
         }
+
+        // A failed run-script check or process lookup stays fail-closed (never offered as a leftover).
+        let blindLaunch = try #require(throws: StepFailure.self) {
+            try install(fixture, running: true, launchingBuild: { _ in throw RunnerInstaller.ProcessListFailed() },
+                        runnerProcesses: servers, gameMayRun: { false })
+        }
+        #expect(blindLaunch.busyRunner?.isLeftover == false)
+
+        try FileManager.default.createDirectory(
+            at: SupportPaths.clonedRoot(forBuild: "99.0.0.2", runners: fixture.support.appending(path: "runners"))
+                .appending(path: "lib/wine"),
+            withIntermediateDirectories: true)
+        let partialUnknown = try #require(throws: StepFailure.self) {
+            try install(fixture, running: true, launchingBuild: { _ in "winecx-11.17" },
+                        runnerProcesses: { build, root in build == "winecx-11.17" ? servers(build, root) : nil },
+                        gameMayRun: { false })
+        }
+        #expect(partialUnknown.busyRunner == nil)
     }
 
     @Test("Steam setup leaves FEX uninstalled unless the user opted in")
