@@ -18,8 +18,10 @@ struct RunnerActivity: Sendable, Equatable {
     let build: String
     var processes: [RunnerProcess] = []
     var launching = false
-    // A run script is live with Steam closed, no game loader running from launchers/ and only
-    // Wine's server left: the script's teardown is waiting on that server (#6899).
+    // ps could not list the clone's processes, so `processes` is empty because we do not know.
+    var processesUnknown = false
+    // A run script is live with Steam closed, no game or launcher shell running from launchers/
+    // and only Wine's server left: the script's teardown is waiting on that server (#6899).
     var outlivedSteam = false
 
     // Wine processes while no run script is live: what a game that has quit left behind.
@@ -89,7 +91,7 @@ extension RunnerInstaller {
         guard let found = processes(runners) else {
             // ps failed: count every clone as busy, as isRunning does, without names.
             return (RunnerStore.clonedBuilds(in: runners).first ?? starting)
-                .map { RunnerActivity(build: $0, launching: maybeStarting) }
+                .map { RunnerActivity(build: $0, launching: maybeStarting, processesUnknown: true) }
         }
         if let first = found.first {
             var busy = RunnerActivity(build: first.build, processes: found, launching: maybeStarting)
@@ -100,11 +102,47 @@ extension RunnerInstaller {
         return starting.map { RunnerActivity(build: $0, launching: true) }
     }
 
-    // Steam is open, or a game runs on its own loader copy in launchers/<appid>, which the clones'
-    // process list never shows. A failed ps counts as a game running.
+    // Steam is open, a launcher shell is live (it stays up for the whole game even after Wine
+    // renames the game process to a Windows path, and exits before teardown), or a non-server
+    // process is running from launchers/<appid>. A failed ps counts as a game running.
     static func gameMayRun(launchers: URL = SupportPaths.launchers, ps: String = "/bin/ps",
                            steamOpen: () -> Bool = { SteamBundle.mayBeRunningForThisUser }) -> Bool {
-        steamOpen() || (processes(under: [(build: "", root: launchers)], ps: ps).map { !$0.isEmpty } ?? true)
+        if steamOpen() { return true }
+        if launcherShellRunning(in: launchers, ps: ps) { return true }
+        return processes(under: [(build: "", root: launchers)], ps: ps)
+            .map { $0.contains { !$0.isServer } } ?? true
+    }
+
+    // Matches launchers/<appid>/.../MacOS/launcher in full process arguments, either directly or
+    // as a shell's script argument. Returns true when ps fails so a live game is never stopped.
+    static func launcherShellRunning(in launchers: URL, ps: String = "/bin/ps") -> Bool {
+        guard let result = try? Shell.run(ps, ["-axww", "-o", "args="]), result.succeeded
+        else { return true }
+        let prefixes = rootPrefixes(launchers)
+        func runsLauncher(_ command: Substring) -> Bool {
+            for prefix in prefixes where command.hasPrefix(prefix) {
+                let rest = command.dropFirst(prefix.count)
+                var search = rest.startIndex
+                while let range = rest[search...].range(of: "/MacOS/launcher") {
+                    if range.lowerBound > rest.startIndex,
+                       range.upperBound == rest.endIndex || rest[range.upperBound] == " " || rest[range.upperBound] == "\t" {
+                        return true
+                    }
+                    search = range.upperBound
+                }
+            }
+            return false
+        }
+        return result.stdout.split(separator: "\n").contains { raw in
+            var line = raw.trimmingCharacters(in: .whitespaces)
+            while line.contains("/./") { line = line.replacingOccurrences(of: "/./", with: "/") }
+            let sub = Substring(line)
+            if runsLauncher(sub) { return true }
+            guard let space = sub.firstIndex(where: { $0 == " " || $0 == "\t" }),
+                  ["sh", "bash", "dash", "zsh"].contains(sub[..<space].split(separator: "/").last ?? "")
+            else { return false }
+            return runsLauncher(sub[space...].drop { $0 == " " || $0 == "\t" })
+        }
     }
 
     // The processes running from any clone in `runners`, or nil when ps fails.
@@ -192,6 +230,9 @@ extension RunnerInstaller {
                 pause()
                 guard let now = busy() else { return }
                 if steamRunning() { throw refused }
+                let names = current.processes.isEmpty ? confirmed.names : current.names
+                // ps failed, so we cannot tell whether the targets are gone or signal them safely.
+                if now.processesUnknown { throw notStopped(names) }
                 // Only the run script is left, ending now that its server has gone.
                 scriptLeft = confirmed.outlivedSteam && now.launching && now.processes.isEmpty
                 if scriptLeft {
@@ -199,8 +240,7 @@ extension RunnerInstaller {
                     continue
                 }
                 if now.launching, !now.isLeftover { throw refused }
-                // ps failed, so nothing can be signalled safely.
-                guard !now.processes.isEmpty else { throw notStopped(current.names) }
+                guard !now.processes.isEmpty else { throw notStopped(names) }
                 // A pid that has gone is never signalled again: it may have been reused.
                 let left = now.processes.filter(current.processes.contains)
                 if left.isEmpty { return }

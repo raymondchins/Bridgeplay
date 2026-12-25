@@ -65,18 +65,125 @@ struct RunnerProcessesTests {
         #expect(found == [Self.process(10, "wineserver"), Self.process(11, "explorer.exe")])
         #expect(RunnerInstaller.processes(in: runners, ps: "/nonexistent/ps") == nil)
         #expect(RunnerInstaller.processes(in: dir.appending(path: "none"), ps: "/nonexistent/ps") == [])
+    }
 
-        // A game on its own loader copy in launchers/ runs outside every clone (#6899).
+    @Test("Game guard sees the launcher shell after Wine renames the game, and ignores leftover wineserver")
+    func gameMayRunDetectsLauncherShellAndExcludesServer() throws {
+        let fm = FileManager.default
+        let dir = URL(filePath: try scratchDirectory("runner-game-guard").path(percentEncoded: false)).resolvingSymlinksInPath()
+        defer { try? fm.removeItem(at: dir) }
+        let runners = dir.appending(path: "runners")
+        let root = runners.appending(path: "crossover-winecx-11.17").path(percentEncoded: false)
         let launchers = dir.appending(path: "launchers")
-        let game = launchers.appending(path: "4150720/wine.app/Contents/MacOS/wine").path(percentEncoded: false)
+        let launcherRoot = launchers.path(percentEncoded: false)
+        try fm.createDirectory(atPath: root, withIntermediateDirectories: true)
         try fm.createDirectory(at: launchers, withIntermediateDirectories: true)
-        let gamePS = dir.appending(path: "ps-game")
-        try "#!/bin/sh\nprintf '  20 %s\\n' \"\(game)\"\n".write(to: gamePS, atomically: true, encoding: .utf8)
-        try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: gamePS.path(percentEncoded: false))
-        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: gamePS.path(percentEncoded: false), steamOpen: { false }))
-        #expect(!RunnerInstaller.gameMayRun(launchers: launchers, ps: ps.path(percentEncoded: false), steamOpen: { false }))
+
+        func fakePS(_ name: String, script: String) throws -> String {
+            let url = dir.appending(path: name)
+            try script.write(to: url, atomically: true, encoding: .utf8)
+            try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.path(percentEncoded: false))
+            return url.path(percentEncoded: false)
+        }
+
+        // Realistic running game after Steam force-quit: Wine renamed the game process to a Windows
+        // path, wineserver is on the engine path, and the launcher shell stays alive in args=.
+        let runningGamePS = try fakePS("ps-running-game", script: """
+            #!/bin/sh
+            case "$*" in
+            *comm=*)
+                printf '  10 %s/CrossOver/bin/wineserver\\n  20 /bin/sh\\n  21 S:\\\\SteamLibrary\\\\steamapps\\\\common\\\\My Game\\\\Game.exe\\n' "\(root)"
+                ;;
+            *-p*)
+                printf '10 %s/CrossOver/bin/wineserver\\n' "\(root)"
+                ;;
+            *)
+                printf '%s/CrossOver/bin/wineserver\\n/bin/sh %s/4150720/My Game.app/Contents/MacOS/launcher S:\\\\SteamLibrary\\\\steamapps\\\\common\\\\My Game\\\\Game.exe\\nS:\\\\SteamLibrary\\\\steamapps\\\\common\\\\My Game\\\\Game.exe -fullscreen\\n' "\(root)" "\(launcherRoot)"
+                ;;
+            esac
+            """)
+        let foundProcesses = try #require(RunnerInstaller.processes(in: runners, ps: runningGamePS))
+        #expect(foundProcesses == [Self.process(10, "wineserver")])
+        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: runningGamePS, steamOpen: { false }))
+        let liveActivity = try #require(RunnerInstaller.activity(
+            in: runners,
+            processes: { RunnerInstaller.processes(in: $0, ps: runningGamePS) },
+            launching: { "winecx-11.17" },
+            gameMayRun: { RunnerInstaller.gameMayRun(launchers: launchers, ps: runningGamePS, steamOpen: { false }) }
+        ))
+        #expect(!liveActivity.outlivedSteam && !liveActivity.isLeftover)
+
+        // Setup / early launch before the launcher shell or before Wine renames the loader:
+        // a non-server process under launchers/ still counts as a game running.
+        let earlyLoaderPS = try fakePS("ps-early-loader", script: """
+            #!/bin/sh
+            case "$*" in
+            *comm=*)
+                printf '  10 %s/CrossOver/bin/wineserver\\n  20 %s/4150720/My Game.app/Contents/MacOS/wine\\n' "\(root)" "\(launcherRoot)"
+                ;;
+            *-p*)
+                printf '20 %s/4150720/My Game.app/Contents/MacOS/wine\\n' "\(launcherRoot)"
+                ;;
+            *)
+                printf '%s/CrossOver/bin/wineserver\\n%s/4150720/My Game.app/Contents/MacOS/wine\\n' "\(root)" "\(launcherRoot)"
+                ;;
+            esac
+            """)
+        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: earlyLoaderPS, steamOpen: { false }))
+
+        // Teardown leftover: launcher shell has exited, only wineserver remains on the engine path,
+        // and unrelated tools referencing launchers/ paths do not trigger the guard.
+        let engineLeftoverPS = try fakePS("ps-engine-leftover", script: """
+            #!/bin/sh
+            case "$*" in
+            *comm=*)
+                printf '  10 %s/CrossOver/bin/wineserver\\n  30 /usr/bin/tail\\n' "\(root)"
+                ;;
+            *-p*)
+                printf '10 %s/CrossOver/bin/wineserver\\n' "\(root)"
+                ;;
+            *)
+                printf '%s/CrossOver/bin/wineserver\\ntail -f %s/4150720/bridgeplay-wine.log\\ncat %s/4150720/My Game.app/Contents/MacOS/launcher\\n' "\(root)" "\(launcherRoot)" "\(launcherRoot)"
+                ;;
+            esac
+            """)
+        #expect(!RunnerInstaller.gameMayRun(launchers: launchers, ps: engineLeftoverPS, steamOpen: { false }))
+        let leftoverActivity = try #require(RunnerInstaller.activity(
+            in: runners,
+            processes: { RunnerInstaller.processes(in: $0, ps: engineLeftoverPS) },
+            launching: { "winecx-11.17" },
+            gameMayRun: { RunnerInstaller.gameMayRun(launchers: launchers, ps: engineLeftoverPS, steamOpen: { false }) }
+        ))
+        #expect(leftoverActivity.outlivedSteam && leftoverActivity.isLeftover)
+
+        // Real leftover where wineserver itself is under launchers/: excluded from the game check.
+        let launcherServerPS = try fakePS("ps-launcher-server", script: """
+            #!/bin/sh
+            case "$*" in
+            *comm=*)
+                printf '  10 %s/4150720/My Game.app/Contents/MacOS/wineserver\\n' "\(launcherRoot)"
+                ;;
+            *-p*)
+                printf '10 %s/4150720/My Game.app/Contents/MacOS/wineserver\\n' "\(launcherRoot)"
+                ;;
+            *)
+                printf '%s/4150720/My Game.app/Contents/MacOS/wineserver\\n' "\(launcherRoot)"
+                ;;
+            esac
+            """)
+        #expect(!RunnerInstaller.gameMayRun(launchers: launchers, ps: launcherServerPS, steamOpen: { false }))
+
+        // Failed ps (either args= or comm=) stays fail-closed, and open Steam always guards.
+        let failCommPS = try fakePS("ps-fail-comm", script: """
+            #!/bin/sh
+            case "$*" in
+            *comm=*) exit 1 ;;
+            *) printf '%s/CrossOver/bin/wineserver\\n' "\(root)" ;;
+            esac
+            """)
+        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: failCommPS, steamOpen: { false }))
         #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: "/nonexistent/ps", steamOpen: { false }))
-        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: ps.path(percentEncoded: false), steamOpen: { true }))
+        #expect(RunnerInstaller.gameMayRun(launchers: launchers, ps: engineLeftoverPS, steamOpen: { true }))
     }
 
     @Test("Only Wine processes with no run script live count as leftovers")
@@ -98,7 +205,9 @@ struct RunnerProcessesTests {
 
         // ps failing still counts the clone as busy, but nothing is offered for stopping.
         let unknown = try #require(RunnerInstaller.activity(in: runners, processes: { _ in nil }, launching: { nil }))
-        #expect(unknown.build == "winecx-11.17" && !unknown.isLeftover)
+        #expect(unknown.build == "winecx-11.17" && unknown.processesUnknown && !unknown.isLeftover)
+        let unknownWithScript = try #require(RunnerInstaller.activity(in: runners, processes: { _ in nil }, launching: { "winecx-11.17" }))
+        #expect(unknownWithScript.launching && unknownWithScript.processesUnknown && !unknownWithScript.isLeftover)
 
         #expect(RunnerInstaller.activity(in: runners, processes: { _ in [] }, launching: { nil }) == nil)
 
@@ -177,6 +286,33 @@ struct RunnerProcessesTests {
             return polls == 1 ? scriptOnly : confirmed
         }, signal: reused.add, pause: {}, patience: 3)
         #expect(reused.kinds == [SIGTERM])
+
+        // A failed ps during the stop loop is never mistaken for "only the script is left".
+        let psFailed = RunnerActivity(build: "winecx-11.17", launching: true, processesUnknown: true)
+        let failedSignals = Signals()
+        var failedPolls = 0
+        let failedStop = #expect(throws: StepFailure.self) {
+            try RunnerInstaller.stopLeftovers(confirmed, steamRunning: { false }, busy: {
+                guard !failedSignals.all.isEmpty else { return confirmed }
+                failedPolls += 1
+                return failedPolls == 1 ? psFailed : confirmed
+            }, signal: failedSignals.add, pause: {}, patience: 3)
+        }
+        #expect(failedStop?.detail.contains("wineserver") == true)
+        #expect(failedSignals.kinds == [SIGTERM])
+
+        // A failed ps after the server exited also reports the failure with the confirmed name.
+        let lateFailSignals = Signals()
+        var latePolls = 0
+        let lateFail = #expect(throws: StepFailure.self) {
+            try RunnerInstaller.stopLeftovers(confirmed, steamRunning: { false }, busy: {
+                guard !lateFailSignals.all.isEmpty else { return confirmed }
+                latePolls += 1
+                return latePolls == 1 ? scriptOnly : psFailed
+            }, signal: lateFailSignals.add, pause: {}, patience: 3)
+        }
+        #expect(lateFail?.detail.contains("wineserver") == true)
+        #expect(lateFailSignals.kinds == [SIGTERM])
 
         // A plain leftover keeps the old rule: a run script showing up means a game is starting.
         let plain = Signals()
