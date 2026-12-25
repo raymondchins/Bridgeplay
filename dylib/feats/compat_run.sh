@@ -1429,6 +1429,7 @@ restore_stock_dll() {
 #   .NAME.bridgeplay-old     a copy being taken away, checked after it was renamed there
 # A link or folder at any of these names leaves them all alone. lock_prefix_folder holds a lock
 # on dxgi.dll.bridgeplay-lock, so two launches never write in one system32 or syswow64 at once.
+# Where that lock can't be had, dxgi.dll is left alone and the other DLLs are staged without it.
 
 # Enters folder $1 of the current one. The folder's inode is compared before and after, so
 # a link, even one swapped in between, is refused.
@@ -1488,8 +1489,8 @@ swap_put() {
   case "$2" in ''|*/*) return 1 ;; esac
   [ -f "$1" ] && swap_plain "$2" && swap_plain "$sp_new" || return 1
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
-  # Where the folder can't be locked the DLL is still staged, as only dxgi.dll has a backup.
-  lock_prefix_folder || true
+  # Without the lock, a name of this launch's own keeps it off another launch's new file.
+  lock_prefix_folder || sp_new="$sp_new.$$"
   if rm -f "$sp_new" && (umask 022; set -C; cat "$1" > "$sp_new") 2>> "$log" \
     && mv -f -h "$sp_new" "$2" 2>> "$log"; then
     graphics_log "staged ${1#"$CX_ROOT/"} as ${swap_dir:+$swap_dir/}$2"

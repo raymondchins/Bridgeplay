@@ -3200,10 +3200,13 @@ is "a linked lock leaves dxgi.dll and the link's target alone and falls back" "d
 
 # Two launches on one prefix. The first stops with its new d3d11.dll written and not yet
 # renamed; the second must wait instead of taking that file away.
-for folder in system32 syswow64; do
+# Where the lock can't be had, here for a folder at its name, neither waits.
+for where in system32 syswow64 "syswow64 without a lock"; do
+	folder=${where%% *}
 	new_case
 	full_engine
 	first=$case_dir
+	[ "$where" = "$folder" ] || mkdir "$first/data/pfx/drive_c/windows/$folder/dxgi.dll.bridgeplay-lock"
 	new_case
 	full_engine
 	second=$case_dir
@@ -3235,7 +3238,7 @@ mv() {
 	rm -f "$work/held"
 	wait "$holder" "$waiter"
 	functions=$real_functions
-	is "two launches in one $folder at once both keep DXVK" "dxvk/dxvk" \
+	is "two launches in one $where at once both keep DXVK" "dxvk/dxvk" \
 		"$(sed -n 's/^backend=//p' "$first/out")/$(got backend)"
 	is "and leave no new file behind" "" "$(find "$first/data/pfx" -name '*bridgeplay-new*')"
 done
