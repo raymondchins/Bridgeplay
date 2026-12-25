@@ -1488,12 +1488,13 @@ swap_put() {
   return 1
 }
 
-# Renames $1 over $2, or with $3 "absent" only where nothing is. A hard link can't replace a
-# file; mv -n is for volumes without hard links.
+# Renames $1 over $2, or with $3 "absent" only where nothing is. ln -n never replaces a file
+# or follows a link. mv -n is for volumes without hard links: it looks before it renames, so
+# a file that turns up between the two is still lost there.
 swap_place() {
   [ "$3" = absent ] || { mv -f -h "$1" "$2"; return; }
-  if ln "$1" "$2"; then rm -f "$1"; return; fi
-  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n "$1" "$2" && [ ! -e "$1" ]
+  if ln -n "$1" "$2"; then rm -f "$1"; [ -f "$2" ]; return; fi
+  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n -h "$1" "$2" && [ ! -e "$1" ]
 }
 
 # Writes the lines after $1 to file $1, the same way.

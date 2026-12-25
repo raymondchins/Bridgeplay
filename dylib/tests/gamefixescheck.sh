@@ -3401,6 +3401,16 @@ rc=0; sw_run "ln() { return 1; }; $drop$install" || rc=$?
 is "and keeps a dropped DLL too" "1/mod dxgi/player dxgi" \
 	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")"
 
+# So is a link to a folder, and nothing is written through it.
+for no_links in "" "ln() { return 1; }; "; do
+	sw_reset
+	rm -rf "$sw/outside"
+	mkdir "$sw/outside"
+	rc=0; sw_run "${no_links}cat() { command ln -s ../outside dxgi.dll; command cat \"\$@\"; }; $install" || rc=$?
+	is "a link to a folder dropped in${no_links:+, without hard links,} fails the install and stays" "1/link//player dxgi" \
+		"$([ "$rc" = 0 ] && echo 0 || echo 1)/$([ -L "$sw/sys/dxgi.dll" ] && echo link)/$(ls -A "$sw/outside")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")"
+done
+
 # A file set aside when a launch stopped: one the journal lists goes, any other comes back.
 sw_reset
 sw_run "$install"
