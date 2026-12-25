@@ -10,7 +10,7 @@ for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
 	prefix_enter prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_owned swap_take swap_recover \
 	swap_install swap_restore swap_pending stage_system_dxgi stage_prefix_folder \
-	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_other_name hwgl_fs hwgl_is hwgl_record_load hwgl_record_save hwgl_swap_at hwgl_swap_path hwgl_swap_paths hwgl_swap hwgl_swap_back hwgl_swap_foreign hwgl_recover hwgl_shim_exact hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
+	backend_inputs swap_place activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_other_name hwgl_fs hwgl_is hwgl_record_load hwgl_record_save hwgl_swap_at hwgl_swap_path hwgl_swap_paths hwgl_swap hwgl_swap_back hwgl_swap_foreign hwgl_recover hwgl_shim_exact hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -3271,6 +3271,7 @@ sw_crash() {
 		}
 		mv() { hit; command mv "$@"; }
 		rm() { hit; command rm "$@"; }
+		ln() { hit; command ln "$@"; }
 		cat() { hit; command cat "$@"; }
 		'"$2") > /dev/null 2>&1
 }
@@ -3376,6 +3377,29 @@ while :; do
 	is "and the install then finishes, with no backup" "dxmt dxgi|-|$dxmt_sum,|-|0" "$(sw_state)"
 	k=$((k + 1))
 done
+
+# A DLL that turns up while the name is free, as from a mod installer, is never replaced.
+drop='cat() { printf "mod dxgi\n" > dxgi.dll; command cat "$@"; }; '
+sw_reset
+rc=0; sw_run "$drop$install" || rc=$?
+is "a DLL dropped in during an install is kept, and so is the backup" "1/mod dxgi/player dxgi/0" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")/$(sw_state | cut -d '|' -f 5)"
+command rm "$sw/sys/dxgi.dll"
+sw_run "$recover"
+is "once it is gone the player's file comes back" "$undone" "$(sw_state)"
+sw_reset "stock dxgi"
+rc=0; sw_run "$drop$install" || rc=$?
+is "one dropped in while our copy is replaced is kept" "1/mod dxgi|-" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state | cut -d '|' -f 1,2)"
+sw_run "$install"
+is "and the next install backs it up" "dxmt dxgi|mod dxgi|$dxmt_sum,|-|0" "$(sw_state)"
+sw_reset
+sw_run "ln() { return 1; }; $install"
+is "a volume without hard links still gets the install" "$installed" "$(sw_state)"
+sw_reset
+rc=0; sw_run "ln() { return 1; }; $drop$install" || rc=$?
+is "and keeps a dropped DLL too" "1/mod dxgi/player dxgi" \
+	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")"
 
 # A file set aside when a launch stopped: one the journal lists goes, any other comes back.
 sw_reset

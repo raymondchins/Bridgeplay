@@ -1473,18 +1473,27 @@ swap_shas() {
 
 # Puts a copy of $1 at $2: a new file is made and renamed over $2, so a link is never
 # written through. A regular file left at the new file's name by an interrupted launch is ours.
+# With $3 "absent" a file that turned up at $2 is kept and the status is 1.
 swap_put() {
   sp_new=".$2.bridgeplay-new"
   case "$2" in ''|*/*) return 1 ;; esac
   [ -f "$1" ] && swap_plain "$2" && swap_plain "$sp_new" || return 1
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
   if rm -f "$sp_new" && (umask 022; set -C; cat "$1" > "$sp_new") 2>> "$log" \
-    && mv -f -h "$sp_new" "$2" 2>> "$log"; then
+    && swap_place "$sp_new" "$2" "$3" 2>> "$log"; then
     graphics_log "staged ${1#"$CX_ROOT/"} as ${swap_dir:+$swap_dir/}$2"
     return 0
   fi
   rm -f "$sp_new" 2>/dev/null || true
   return 1
+}
+
+# Renames $1 over $2, or with $3 "absent" only where nothing is. A hard link can't replace a
+# file; mv -n is for volumes without hard links.
+swap_place() {
+  [ "$3" = absent ] || { mv -f -h "$1" "$2"; return; }
+  if ln "$1" "$2"; then rm -f "$1"; return; fi
+  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n "$1" "$2" && [ ! -e "$1" ]
 }
 
 # Writes the lines after $1 to file $1, the same way.
@@ -1631,7 +1640,7 @@ swap_install() {
     return 1
   fi
   # shellcheck disable=SC2086 # one sha256 per word
-  if swap_note "$si_note" $si_prior "$si_new" && swap_put "$2" "$1" && swap_note "$si_note" "$si_new" \
+  if swap_note "$si_note" $si_prior "$si_new" && swap_put "$2" "$1" absent && swap_note "$si_note" "$si_new" \
     && rm -f "$1.bridgeplay-journal"; then
     return 0
   fi
