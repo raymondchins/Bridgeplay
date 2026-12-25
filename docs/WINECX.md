@@ -578,7 +578,7 @@ cd ntdll-patch
 python3 resolve.py ../Libraries/Wine          # self-tests against PINNED
 ./build.sh   ../Libraries/Wine/lib/wine/x86_64-windows/ntdll.dll winecx-<11.17|11.15>
 ./build32.sh ../Libraries/Wine/lib/wine/i386-windows/ntdll.dll  winecx-<11.17|11.15>
-python3 apply.py <ntdll.dll> <out> <detour bin>   # patched hashes
+python3 apply.py <ntdll.dll> <out> <detour bin>   # adds the build's `fixes`, prints the patched hash
 ```
 
 A new or bumped engine also needs the 32-bit smoke test in [ntdll-patch/AGENTS.md](../ntdll-patch/AGENTS.md).

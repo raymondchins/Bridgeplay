@@ -202,13 +202,14 @@ def check(data, pin):
     return None
 
 
-def pinned(resolve_py):
-    """resolve.py's PINNED table, read without importing it (that needs capstone)."""
-    tree = ast.parse(pathlib.Path(resolve_py).read_text())
+def pinned(source, name='PINNED'):
+    """resolve.py's PINNED table, or another literal one, read without importing the file
+    (that needs capstone)."""
+    tree = ast.parse(pathlib.Path(source).read_text())
     for n in tree.body:
-        if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == 'PINNED':
+        if isinstance(n, ast.Assign) and getattr(n.targets[0], 'id', '') == name:
             return ast.literal_eval(n.value)
-    raise SystemExit(f"{resolve_py}: no PINNED table")
+    raise SystemExit(f"{source}: no {name} table")
 
 
 def string_end(t, k):
