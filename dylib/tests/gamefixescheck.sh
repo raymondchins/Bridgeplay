@@ -8,7 +8,7 @@ functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
 	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	prefix_enter prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_owned swap_take swap_recover \
+	prefix_enter prefix_folder lock_prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_owned swap_take swap_recover \
 	swap_install swap_restore swap_pending stage_system_dxgi stage_prefix_folder \
 	backend_inputs activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_other_name hwgl_fs hwgl_is hwgl_record_load hwgl_record_save hwgl_swap_at hwgl_swap_path hwgl_swap_paths hwgl_swap hwgl_swap_back hwgl_swap_foreign hwgl_recover hwgl_shim_exact hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
@@ -3197,6 +3197,48 @@ ln -s "$case_dir/victim" "$dll.bridgeplay-lock"
 launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
 is "a linked lock leaves dxgi.dll and the link's target alone and falls back" "d3dmetal/player DLL/victim/no" \
 	"$(got backend)/$(cat "$dll")/$(cat "$case_dir/victim")/$([ -e "$dll.bridgeplay-orig" ] && echo yes || echo no)"
+
+# Two launches on one prefix. The first stops with its new d3d11.dll written and not yet
+# renamed; the second must wait instead of taking that file away.
+for folder in system32 syswow64; do
+	new_case
+	full_engine
+	first=$case_dir
+	new_case
+	full_engine
+	second=$case_dir
+	# shellcheck disable=SC2031 # $functions as the rockstar subshell found it
+	real_functions=$functions
+	# Only a launch with FIXTURE_HOLD stops. It gives up after 10 seconds.
+	# shellcheck disable=SC2031
+	functions="$functions
+mv() {
+	case \"\${PWD##*/}/\$*\" in
+		\"\${FIXTURE_HOLD:-none}/\"*.d3d11.dll.bridgeplay-new*)
+			: > \"\$FIXTURE_HELD\"
+			tries=0
+			while [ -e \"\$FIXTURE_HELD\" ] && [ \"\$tries\" -lt 100 ]; do sleep 0.1; tries=\$((tries + 1)); done ;;
+	esac
+	command mv \"\$@\"
+}"
+	case_dir=$first
+	launch waitforexitandrun "$first/game/game.exe" BRIDGEPLAY_BACKEND=dxvk \
+		FIXTURE_HOLD="$folder" FIXTURE_HELD="$work/held" &
+	holder=$!
+	while [ ! -e "$work/held" ] && kill -0 "$holder" 2>/dev/null; do sleep 0.1; done
+	case_dir=$second fixture_compat="$first/data" fixture_prefix="$first/data/pfx"
+	launch waitforexitandrun "$second/game/game.exe" BRIDGEPLAY_BACKEND=dxvk &
+	waiter=$!
+	unset fixture_compat fixture_prefix
+	tries=0
+	while kill -0 "$waiter" 2>/dev/null && [ "$tries" -lt 30 ]; do sleep 0.1; tries=$((tries + 1)); done
+	rm -f "$work/held"
+	wait "$holder" "$waiter"
+	functions=$real_functions
+	is "two launches in one $folder at once both keep DXVK" "dxvk/dxvk" \
+		"$(sed -n 's/^backend=//p' "$first/out")/$(got backend)"
+	is "and leave no new file behind" "" "$(find "$first/data/pfx" -name '*bridgeplay-new*')"
+done
 
 # A library on another volume: steamapps/compatdata links there, the game's own folder and
 # prefix are regular. DXMT still runs, and the user's DLL is saved and restored inside the

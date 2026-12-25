@@ -1427,8 +1427,8 @@ restore_stock_dll() {
 #                            journal alone, and running it again changes nothing
 #   .NAME.bridgeplay-new     a new file, made with an exclusive create and renamed over
 #   .NAME.bridgeplay-old     a copy being taken away, checked after it was renamed there
-# A link or folder at any of these names leaves them all alone. stage_system_dxgi holds a lock
-# on dxgi.dll.bridgeplay-lock, so two launches never swap in one system32 at once.
+# A link or folder at any of these names leaves them all alone. lock_prefix_folder holds a lock
+# on dxgi.dll.bridgeplay-lock, so two launches never write in one system32 or syswow64 at once.
 
 # Enters folder $1 of the current one. The folder's inode is compared before and after, so
 # a link, even one swapped in between, is refused.
@@ -1442,8 +1442,18 @@ prefix_enter() {
 # Enters drive_c/windows/$1 of the prefix activate_backend resolved. Run it in a subshell.
 prefix_folder() {
   swap_dir=$1
+  folder_locked=""
   [ -n "$stage_pfx" ] && CDPATH='' cd "$stage_pfx" 2>/dev/null && [ "$(pwd -P)" = "$stage_pfx" ] \
     && prefix_enter drive_c && prefix_enter windows && prefix_enter "$1"
+}
+
+# One launch at a time in the current folder, whichever compatdata or macOS user it comes from.
+# Taken before the first write and held until the subshell in that folder ends.
+lock_prefix_folder() {
+  case "$folder_locked" in yes) return 0 ;; no) return 1 ;; esac
+  folder_locked=no
+  rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock && /usr/bin/lockf -s -t 30 4 || return 1
+  folder_locked=yes
 }
 
 # Prints ok, missing or linked for drive_c/windows/$1 of the resolved prefix.
@@ -1478,6 +1488,8 @@ swap_put() {
   case "$2" in ''|*/*) return 1 ;; esac
   [ -f "$1" ] && swap_plain "$2" && swap_plain "$sp_new" || return 1
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
+  # Where the folder can't be locked the DLL is still staged, as only dxgi.dll has a backup.
+  lock_prefix_folder || true
   if rm -f "$sp_new" && (umask 022; set -C; cat "$1" > "$sp_new") 2>> "$log" \
     && mv -f -h "$sp_new" "$2" 2>> "$log"; then
     graphics_log "staged ${1#"$CX_ROOT/"} as ${swap_dir:+$swap_dir/}$2"
@@ -1664,8 +1676,7 @@ swap_pending() {
 # back over a copy of ours. Only DXMT sets the player's own dxgi.dll aside: for any other
 # backend it stays, and status 2 says the backend uses the builtin.
 stage_system_dxgi() {
-  # One launch at a time in this system32, whichever compatdata or macOS user it comes from.
-  rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock && /usr/bin/lockf -s -t 30 4 || return 1
+  lock_prefix_folder || return 1
   sd_stock="$backend_root/wine-stock/$np_win64/dxgi.dll"
   [ -f "$sd_stock" ] && [ ! -L "$sd_stock" ] || sd_stock="$CX_ROOT/lib/wine/$np_win64/dxgi.dll"
   [ -f "$sd_stock" ] && [ ! -L "$sd_stock" ] || sd_stock=""
