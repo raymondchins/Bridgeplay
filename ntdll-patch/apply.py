@@ -41,6 +41,37 @@ PAYLOAD_BY_CLEAN_SHA = {
     "49396e7ad804a5345b1b968d02fdb6697ddbb7428e61e20e62806c50c37589d1": "detour32-winehq-11.15.bin",
 }
 
+# In-place rewrites of Wine's own code as (rva, old, new), copied from the `fixes` of the same
+# NtdllPatch in the app, which says what they do. tests/test_apply.py compares the two.
+FIXES_BY_PAYLOAD = {
+    "detour2-winecx-11.17.bin": [
+        (0x3eed4,
+         "498b0a498b420849c742100000000048894108498b0a48890881fa00010000746b89d083"
+         "c201418b4a184d89da48894cc440",
+         "498b0a498b42084889410848890881fa00010000747689d083c201418b4a1848894cc440"
+         "49c74210000000004d89da0f1f00"),
+        (0x3ef90,
+         "e965ffffff",
+         "e95affffff"),
+        (0x3f074,
+         "4d8b4108418b491849c74110000000004c894008498b01498900",
+         "4d8b4108418b49184c89400849890049c74110000000000f1f00"),
+    ],
+    "detour32-winecx-11.17.bin": [
+        (0x394af,
+         "8b068b5604c74608000000008950048b0689028b85f0fbffff3d000100000f849d000000"
+         "89c283c0018985f0fbffff8b760c89b495f4fbffff",
+         "8b068b560489500489028b85f0fbffff3d000100000f84a600000089c283c0018985f0fb"
+         "ffff8b460c898495f4fbffffc74608000000006690"),
+        (0x395b1,
+         "e928ffffff",
+         "e91fffffff"),
+        (0x3967f,
+         "8b5f048b4f0cc74708000000008958048b078903",
+         "8b5f048b4f0c8958048903c74708000000006690"),
+    ],
+}
+
 KNOWN_MACHINES = (0x8664, 0x14c, 0xaa64)
 
 
@@ -119,6 +150,14 @@ def main():
         d[bm_off:bm_off + len(patch)] = patch
         hooks.append((site, bm_off, rel, stolen))
 
+    fixes = FIXES_BY_PAYLOAD.get(known_payload, [])
+    for rva, old, new in fixes:
+        old, new = bytes.fromhex(old), bytes.fromhex(new)
+        off = pe.off(rva)
+        if len(new) != len(old) or d[off:off + len(old)] != old:
+            raise SystemExit(f"unexpected fix site at {rva:#x}: {d[off:off + len(old)].hex()}")
+        d[off:off + len(new)] = new
+
     # patch in memory and write once, like a pro
     tmp = dst + ".tmp"
     with open(tmp, "wb") as f:
@@ -131,6 +170,9 @@ def main():
     for site, bm_off, rel, stolen in hooks:
         print(f"  hook {site['hookRVA']:#x} (off {bm_off:#x}) branch rel {rel:#x} to cave "
               f"entry, stolen {stolen.hex()}")
+    for rva, old, _ in fixes:
+        print(f"  fix {rva:#x}, {len(old) // 2} bytes rewritten")
+    print(f"  sha256 {hashlib.sha256(d).hexdigest()}")
 
 
 if __name__ == "__main__":
