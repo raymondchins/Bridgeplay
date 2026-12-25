@@ -37,6 +37,9 @@ class Fixes(unittest.TestCase):
     def test_apply_writes_the_fixes_the_app_does(self):
         fixes = swift_fixes()
         self.assertTrue(fixes)
+        for payload, sites in fixes.items():
+            for rva, old, new in sites:
+                self.assertEqual(len(old), len(new), f'{payload} {rva:#x}')
         self.assertEqual(shimcheck.pinned(HERE.parent / 'apply.py', 'FIXES_BY_PAYLOAD'), fixes)
 
 

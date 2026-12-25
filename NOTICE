@@ -135,7 +135,9 @@ below for the current archive's name and sha256).
 
 All files above are in app/Sources/BridgeplayApp/Resources/. The engine's ntdll
 is patched at setup with detours built from ntdll-patch/ (detour*.bin in the
-same folder). nvapi64-shim.dll is Bridgeplay's own code, built from nvapi-shim/.
+same folder), and WineCX 11.17's also with in-place rewrites of
+RtlWakeAddressAll and RtlWakeAddressSingle (FIXES_BY_PAYLOAD in
+ntdll-patch/apply.py). nvapi64-shim.dll is Bridgeplay's own code, built from nvapi-shim/.
 version-rockstar-shim.dll is Bridgeplay's own code, built from rockstar-shim/.
 opengl32-hwgl-shim.dll is hwgl by Ishayu
 (https://github.com/Ishayu/homeworld-remastered-macos-fix, commit 9507114), MIT
