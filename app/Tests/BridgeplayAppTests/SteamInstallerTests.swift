@@ -4,8 +4,8 @@ import Testing
 @testable import BridgeplayApp
 
 // Run against a real pinned Valve bundle staged into scratch, not /Applications/Steam.app.
-// The chain seals a dylib inside a bundle inside another signature. Serialized, one cache.
-@Suite("Steam installer", .serialized)
+// The chain seals a dylib inside a bundle inside another signature.
+@Suite("Steam installer")
 struct SteamInstallerTests {
 
     // Stage the pinned bundle and compile the probe once. Tests mutate only their own copies.
@@ -19,7 +19,7 @@ struct SteamInstallerTests {
         return try await SteamRepair.stage(
             bundle,
             bases: manifest.bases,
-            downloads: try isolatedValveDownloads(in: seed),
+            downloads: try await isolatedValveDownloads(in: seed),
             work: seed.appending(path: "staging")
         )
     }
@@ -129,6 +129,14 @@ struct SteamInstallerTests {
         func lookAtRunners() -> Int { lock.lock(); defer { lock.unlock() }; runnerLooks += 1; return runnerLooks }
     }
 
+    // An unattended install turns keychain prompts off for the whole process, and an ad-hoc
+    // install refuses to sign meanwhile. So the first kind waits until it is alone.
+    nonisolated(unsafe) private static let prompts = {
+        let lock = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
+        pthread_rwlock_init(lock, nil)
+        return lock
+    }()
+
     private func install(
         _ fixture: Fixture,
         version: String = "9.9.9-test",
@@ -152,6 +160,8 @@ struct SteamInstallerTests {
         steamClosed: (() -> Bool)? = nil,
         recordSignature: (String?) -> Void = { _ in }
     ) throws -> InstallOutcome {
+        _ = unattended ? pthread_rwlock_wrlock(Self.prompts) : pthread_rwlock_rdlock(Self.prompts)
+        defer { pthread_rwlock_unlock(Self.prompts) }
         let outcome = try SteamInstaller.run(
             payload: fixture.payload,
             version: version,
