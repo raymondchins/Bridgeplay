@@ -206,6 +206,7 @@ and `time:` lines of each Play for an old script and the current one.
 
 | Command | Runs |
 |---|---|
+| `scripts/check` | On a Mac, between edits: the source checks and lint your change can affect. The others already passed on the same input, in this worktree or another |
 | `make ci-checks` | Every check the `app` workflow runs. The list is `CI_CHECKS` in the Makefile |
 | `make scriptcheck runcheck` | shellcheck over the build scripts and the run script; the `lint` workflow, also on Linux |
 | `make app-tests` | The Swift tests |
