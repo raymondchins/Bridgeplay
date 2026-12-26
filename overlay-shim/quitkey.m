@@ -76,7 +76,9 @@ static void quit_install(void)
 
 static void quitkey_init(void)
 {
-	const char *off = getenv("BRIDGEPLAY_COMMAND_Q");
+	const char *off = getenv("NOTPROTON_COMMAND_Q");
+	if (off == NULL)
+		off = getenv("BRIDGEPLAY_COMMAND_Q");
 	quit_enabled = off == NULL || strcmp(off, "0") != 0;
 	if (!quit_enabled && !sidebar_wanted())
 		return;
