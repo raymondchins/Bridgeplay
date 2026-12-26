@@ -209,15 +209,7 @@ public struct InstallerRelease: Sendable, Equatable {
         var request = URLRequest(url: self.archiveURL)
         request.timeoutInterval = 60
 
-        let temporary: URL
-        let response: URLResponse
-        do {
-            (temporary, response) = try await InstallerFileDownload.run(request, total: archiveLength, control: control, progress: progress)
-        } catch is CancellationError {
-            throw CancellationError()
-        } catch {
-            throw InstallerError.networkFailure(error.localizedDescription)
-        }
+        let (temporary, response) = try await InstallerFileDownload.run(request, total: archiveLength, control: control, progress: progress)
         defer { try? FileManager.default.removeItem(at: temporary) }
 
         // 206: a resumed download (InstallerFileDownload).
