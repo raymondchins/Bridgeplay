@@ -4059,6 +4059,7 @@ stage_save() {
   cp -p "$1" "$2" 2>/dev/null || true
   save_flags=$(stat -f %Sf "$2" 2>/dev/null) || save_flags=
   # chmod -E can't read the word ls puts on an inherited entry.
+  # shellcheck disable=SC2012 # find can't print an access list
   save_access=$(ls -lde "$2" 2>/dev/null | sed -n 's/^ *[0-9][0-9]*: //p' | sed 's/ inherited / /')
   unlock_file "$2"
   chmod u+rw "$2" 2>/dev/null || true
@@ -4071,6 +4072,7 @@ unlock_file() {
 }
 
 protect_save() {
+  # shellcheck disable=SC2216 # chmod -E reads the list from stdin
   [ -z "$save_access" ] || printf '%s\n' "$save_access" | chmod -E "$1" 2>> "$log" || true
   for flag in uchg uappnd; do
     case ",$save_flags," in
