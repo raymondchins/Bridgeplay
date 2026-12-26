@@ -16,7 +16,15 @@ case "$retry" in
   *set_up_prefix_contents*refuse_broken_prefix*broken_rebuilt*) ;;
   *) echo "FAIL: the broken-prefix retry block was not found in $SRC"; exit 1 ;;
 esac
+real_body=$body
 body="$body"'
+mount() {
+	case "$fs" in
+		"") ;;
+		//*) printf "%s\n" "$fs" ;;
+		*) printf "/dev/%s on %s (%s, local)\n" "$(stat -f %Sd "$STEAM_COMPAT_DATA_PATH")" "${STEAM_COMPAT_DATA_PATH%/steamapps/*}" "$fs" ;;
+	esac
+}
 # Both take English text with {1} for $3, which these fill in as the alert would.
 filled() { case "$1" in *"{1}"*) printf "%s" "${1%%"{1}"*}$2${1#*"{1}"}" ;; *) printf "%s" "$1" ;; esac; }
 notify_user() { printf "%s|%s\n" "$1" "$(filled "$2" "${3:-}")" >> "$notes"; }
@@ -48,7 +56,7 @@ run() { # run NEW FS [APPID]: the game's prefix is in Library Two
 	: > "$work/notes"
 	env log="$work/log" notes="$work/notes" client_root="$client" body="$body" fs="$2" \
 		STEAM_COMPAT_DATA_PATH="$two/steamapps/compatdata/42" prefix_was_new="$1" app_id="${3:-42}" \
-		sh -ec 'eval "$body"; volume_type() { [ -z "$fs" ] || echo "$fs /Volumes/Drive"; }
+		sh -ec 'eval "$body"
 			note_prefix_volume; note_other_prefixes'
 }
 
@@ -86,8 +94,16 @@ is "the same folder through a link is skipped" "" "$(cat "$work/notes")"
 rm "$two/steamapps/compatdata/42/pfx/system.reg"
 
 echo "== file system"
+mounts="//lee@nas/Media on $two (smbfs, nodev, nosuid)
+/dev/diskFixture on $work (apfs, local)
+//lee@nas/Other on $two/steamapps/compatdata/4 (nfs, nodev)"
+run 1 "$mounts"
+has "the nested SMB mount keeps its spaces" "volume: compatdata on smbfs ($two)" "$work/log"
+has "a new prefix on SMB notifies" "Games on smbfs may freeze." "$work/notes"
+run 0 "$mounts"
+is "an existing SMB prefix does not notify" "" "$(cat "$work/notes")"
 run 0 apfs
-has "APFS is logged" "volume: compatdata on apfs (/Volumes/Drive)" "$work/log"
+has "APFS is logged" "volume: compatdata on apfs ($two)" "$work/log"
 lacks "APFS is not warned about" "not APFS" "$work/log"
 run 0 hfs
 lacks "HFS+ is not warned about" "not APFS" "$work/log"
@@ -108,7 +124,7 @@ check_prefix() { # check_prefix FS [FREE_KB]: prints the exit status
 	env log="$work/log" notes="$work/notes" body="$body" fs="$1" WINEPREFIX="$pfx" rebuild="${rebuild:-}" \
 		verb="${verb:-waitforexitandrun}" \
 		STEAM_COMPAT_DATA_PATH="$two/steamapps/compatdata/42" \
-		free="${2:-99999999}" sh -c 'eval "$body"; volume_type() { [ -z "$fs" ] || echo "$fs /Volumes/Drive"; }
+		free="${2:-99999999}" sh -c 'eval "$body"
 			df() { printf "Filesystem 1024-blocks Used Available\n/dev/disk3 1 1 %s\n" "$free"; }
 			refuse_broken_prefix; echo "rebuilt=${broken_rebuilt:-0}" >> "$log"' && echo 0 || echo $?
 }
@@ -202,7 +218,7 @@ is "a finished 32-bit side launches" 0 "$(check_prefix apfs)"
 rm -rf "$pfx/dosdevices" "$pfx/drive_c"
 
 echo "== the real mount table"
-real=$(env body="$body" sh -ec 'eval "$body"; volume_type /')
+real=$(env body="$real_body" sh -ec 'eval "$body"; volume_type /')
 case "$real" in apfs\ /*|hfs\ /*) ok "/ is read as \"$real\"" ;; *) bad "/ reads as a file system and mount point" "apfs /" "$real" ;; esac
 
 [ "$fails" -eq 0 ] || exit 1

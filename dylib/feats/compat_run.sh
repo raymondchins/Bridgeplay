@@ -3884,8 +3884,22 @@ claim_prefix() {
 # Wine prefixes are only tested on APFS (and HFS+). Every run logs the file system so a
 # report from an exFAT or network library says so; a new prefix there also tells the player.
 volume_type() {
-  device=$(stat -f %Sd "$1" 2>/dev/null) || return 1
-  mount | sed -n "s|^/dev/$device on \(.*\) (\([^,)]*\).*|\2 \1|p" | head -1
+  path=$(CDPATH='' cd -P "$1" 2>/dev/null && pwd -P) || return 1
+  device=$(stat -f %Sd "$path" 2>/dev/null) || device=""
+  # Network shares have no /dev entry. Match the deepest enclosing mount instead.
+  mount | prefix_path="$path/" awk -v disk="/dev/$device" '
+    match($0, / \([^()]*\)$/) {
+      point = substr($0, 1, RSTART - 1)
+      sub(/^.* on \//, "/", point)
+      fs = substr($0, RSTART + 2)
+      sub(/[,)].*/, "", fs)
+      if ($1 == disk) { result = fs " " point; exit }
+      if (index(ENVIRON["prefix_path"], point "/") == 1 && length(point) > longest) {
+        longest = length(point)
+        result = fs " " point
+      }
+    }
+    END { if (result != "") print result }'
 }
 
 note_prefix_volume() {
