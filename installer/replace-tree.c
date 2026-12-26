@@ -327,11 +327,18 @@ static int run_txn(int argc, char **argv)
     return rc == 0 ? 0 : 1;
 }
 
+static int gone(pid_t pid)
+{
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    return proc_pidpath(pid, path, sizeof path) <= 0 && errno == ESRCH;
+}
+
 // Match InstallerService.blocksInstall. ps flattens argv and loses empty arguments.
 static int idle(pid_t pid)
 {
     char path[PROC_PIDPATHINFO_MAXSIZE];
-    if (pid <= 0 || proc_pidpath(pid, path, sizeof path) <= 0) return 1;
+    if (pid <= 0) return 1;
+    if (proc_pidpath(pid, path, sizeof path) <= 0) return !gone(pid);
     const char *name = strrchr(path, '/');
     if (name && !strcmp(name, "/Autoupdate"))
         return strstr(path, "/Bridgeplay.app/") || strstr(path, "/com.bridgeplay.Bridgeplay/");
@@ -339,7 +346,7 @@ static int idle(pid_t pid)
 
     int mib[] = { CTL_KERN, KERN_PROCARGS2, pid };
     size_t size = 0;
-    if (sysctl(mib, 3, NULL, &size, NULL, 0) || size <= sizeof(int)) return 1;
+    if (sysctl(mib, 3, NULL, &size, NULL, 0) || size <= sizeof(int)) return !gone(pid);
     char *buf = malloc(size);
     if (!buf) return 1;
     int blocked = 1;
@@ -354,7 +361,7 @@ static int idle(pid_t pid)
             blocked = 0;
     }
     free(buf);
-    return blocked;
+    return blocked && !gone(pid);
 }
 
 int main(int argc, char **argv)

@@ -42,6 +42,7 @@ int main(void) { alarm(10); write(1, "ready\n", 6); pause(); }' | xcrun clang -x
         kill "$child"
         wait "$child" 2>/dev/null || true
         trap - EXIT
+        "$replace_helper" idle "$child" # one that has exited since pgrep
         [ "$blocked" = "$expected" ]
     }
     check_process 0 --background-check
@@ -162,7 +163,8 @@ target="$root/applications/Bridgeplay.app"
 app_txn="$root/applications/.Bridgeplay.app.replace-$(id -u)"
 backup="$root/applications/.Bridgeplay.app.previous"
 (
-    mkdir -p "$target/Contents"
+    mkdir -p "$target/Contents/MacOS"
+    install -m 755 /dev/null "$target/Contents/MacOS/BridgeplayApp"
     plist="$target/Contents/Info.plist"
     cp "$here/Bridgeplay.app/Contents/Info.plist" "$plist"
     # shellcheck disable=SC2329 # called by publish_app
@@ -170,6 +172,11 @@ backup="$root/applications/.Bridgeplay.app.previous"
     publish_app "$here/Bridgeplay.app" "$target"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 36' "$plist"
     if (publish_app "$here/Bridgeplay.app" "$target"); then echo 'accepted downgrade'; exit 1; fi
+    chmod -x "$target/Contents/MacOS/BridgeplayApp"
+    publish_app "$here/Bridgeplay.app" "$target"
+    chmod +x "$target/Contents/MacOS/BridgeplayApp"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion unknown' "$plist"
+    publish_app "$here/Bridgeplay.app" "$target"
     /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 34' -c 'Set :BridgeplayChannel beta' "$plist"
     if (publish_app "$here/Bridgeplay.app" "$target"); then echo 'lost beta'; exit 1; fi
     appcast="$root/appcast.xml"

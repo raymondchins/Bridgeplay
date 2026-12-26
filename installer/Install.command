@@ -135,9 +135,12 @@ check_update() {
     if ! check_app_path "$target"; then
         die "Identitas Bridgeplay.app lama tidak bisa diperiksa. Pindahkan app itu dari Applications, lalu coba lagi."
     fi
-    current=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$target/Contents/Info.plist") || return 1
+    # A damaged app can't open, so replace it whatever its version.
+    [ -x "$target/Contents/MacOS/BridgeplayApp" ] || return 0
+    current=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$target/Contents/Info.plist") || return 0
+    [[ "$current" =~ ^[0-9]+$ ]] || return 0
     offered=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$source/Contents/Info.plist") || return 1
-    [[ "$current" =~ ^[0-9]+$ && "$offered" =~ ^[0-9]+$ ]] && [ "$offered" -ge "$current" ] || return 1
+    [[ "$offered" =~ ^[0-9]+$ ]] && [ "$offered" -ge "$current" ] || return 1
     if [ "$offered" -eq "$current" ]; then
         current=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$target/Contents/Info.plist") || return 1
         offered=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$source/Contents/Info.plist") || return 1
@@ -362,22 +365,22 @@ if [ "$install_app" = 1 ]; then
     if is_beta "$app_target"; then
         if [ -z "$app_tmp" ]; then app_tmp=$(mktemp -d) || exit 1; fi
         appcast="$app_tmp/appcast.xml"
-        curl -fL --connect-timeout 20 --max-time 60 -o "$appcast" "${app_url%/*}/appcast.xml" || appcast=""
+        curl -fL --retry 3 --connect-timeout 20 --max-time 60 -o "$appcast" "${app_url%/*}/appcast.xml" || appcast=""
     fi
     if check_update "$app_src" "$app_target"; then
         say "Memasang Bridgeplay..."
+        # quit is asynchronous: wait until the app has gone before its bundle is removed.
+        osascript -e 'tell application id "com.bridgeplay.Bridgeplay" to quit' >/dev/null 2>&1 || true
+        waited=0
+        while app_running; do
+            [ "$waited" -lt 30 ] || die "Bridgeplay masih berjalan. Tutup Bridgeplay dulu, lalu jalankan Install.command lagi."
+            sleep 1
+            waited=$((waited + 1))
+        done
     else
         say "Versi Bridgeplay yang terpasang tetap dipertahankan."
         app_src='' app_target=''
     fi
-    # quit is asynchronous: wait until the app has gone before its bundle is removed.
-    osascript -e 'tell application id "com.bridgeplay.Bridgeplay" to quit' >/dev/null 2>&1 || true
-    waited=0
-    while app_running; do
-        [ "$waited" -lt 30 ] || die "Bridgeplay masih berjalan. Tutup Bridgeplay dulu, lalu jalankan Install.command lagi."
-        sleep 1
-        waited=$((waited + 1))
-    done
 else
     app_src='' app_target=''
 fi
