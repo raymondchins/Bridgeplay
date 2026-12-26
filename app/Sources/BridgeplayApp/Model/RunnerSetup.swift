@@ -36,14 +36,16 @@ enum RunnerSetup {
         try CrossOverLicense.requireValid(for: install)
 
         report(.cloning)
-        let build = try RunnerInstaller.clone(from: install, replacingExisting: replacingExisting)
-        return try prepare(build, report: report)
+        let build = try RunnerInstaller.supportedBuild(for: install)
+        return try prepare(build, copying: install, replacingExisting: replacingExisting, report: report)
     }
 
     static let prepareStep = String(localized: "Set up compatibility tool")
 
     static func prepare(
         _ build: RunnerBuild,
+        copying install: CrossOverInstall? = nil,
+        replacingExisting: Bool = false,
         runners: URL = SupportPaths.runners,
         bridge: URL = SupportPaths.bridge,
         toolList: URL = SupportPaths.toolList,
@@ -60,26 +62,38 @@ enum RunnerSetup {
         },
         report: @Sendable (Phase) -> Void = { _ in }
     ) throws -> Outcome {
-        guard RunnerInstaller.hasClone(forBuild: build.id, runners: runners) else {
+        func patchCopy(at root: URL) throws -> Outcome {
+            let status = license(root)
+            guard status.licensed else {
+                throw StepFailure(step: String(localized: "Verify CrossOver license"), detail: status.detail)
+            }
+            try verify(build, root)
+            report(.staging)
+            let staged = try stage(build, root, bridge)
+            report(.patching)
+            try stageBridge(bridge)
+            return Outcome(staged: staged, installed: try patch(build, root, bridge))
+        }
+
+        var prepared: Outcome?
+        if let install {
+            _ = try RunnerInstaller.clone(from: install, replacingExisting: replacingExisting, runners: runners,
+                prepareStaged: { root in
+                    prepared = try patchCopy(at: root)
+                    try verify(build, root)
+                    let problems = RunnerPatcher.verify(build: build, root: root, bridge: bridge)
+                    guard problems.isEmpty else {
+                        throw StepFailure(step: RunnerPatcher.step, detail: problems.joined(separator: "\n"))
+                    }
+                })
+        } else if !RunnerInstaller.hasClone(forBuild: build.id, runners: runners) {
             throw StepFailure(
                 step: prepareStep, detail: String(localized: "Build \(build.displayVersion) has not been set up.")
             )
         }
 
         let root = SupportPaths.clonedRoot(forBuild: build.id, runners: runners)
-        let status = license(root)
-        guard status.licensed else {
-            throw StepFailure(step: String(localized: "Verify CrossOver license"), detail: status.detail)
-        }
-
-        try verify(build, root)
-
-        report(.staging)
-        let staged = try stage(build, root, bridge)
-
-        report(.patching)
-        try stageBridge(bridge)
-        var outcome = Outcome(staged: staged, installed: try patch(build, root, bridge))
+        var outcome = try prepared ?? patchCopy(at: root)
         outcome.toolsChanged = try CompatToolList.sync(
             runners: runners, bridge: bridge, file: toolList, compatTools: compatTools
         )

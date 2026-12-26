@@ -7,6 +7,16 @@ enum RunnerInstaller {
 
     static let step = String(localized: "Copy CrossOver's engine")
 
+    static func supportedBuild(for install: CrossOverInstall) throws -> RunnerBuild {
+        guard case .supported(let build) = install.support else {
+            throw StepFailure(
+                step: step,
+                detail: String(localized: "\(install.name) is not a supported build. Supported: \(SupportedRunners.versionList).")
+            )
+        }
+        return build
+    }
+
     static func clone(
         from install: CrossOverInstall,
         replacingExisting: Bool = false,
@@ -14,13 +24,7 @@ enum RunnerInstaller {
         prepareStaged: (URL) throws -> Void = { _ in },
         running: (URL) -> Bool = { RunnerInstaller.isRunning(from: $0) }
     ) throws -> RunnerBuild {
-        guard case .supported(let build) = install.support else {
-            throw StepFailure(
-                step: step,
-                detail: String(localized: "\(install.name) is not a supported build. Supported: \(SupportedRunners.versionList).")
-            )
-        }
-
+        let build = try supportedBuild(for: install)
         let fm = FileManager.default
         let target = SupportPaths.runnerRoot(forBuild: build.id, runners: runners)
 

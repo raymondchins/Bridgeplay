@@ -7,6 +7,19 @@ import Testing
 // The chain seals a dylib inside a bundle inside another signature.
 @Suite("Steam installer")
 struct SteamInstallerTests {
+    @Test func backgroundResetWarning() {
+        let defaults = scratchDefaults()
+        let failed = SteamInstaller.resetInputAccess(["ListenEvent"], reset: { $0 }, defaults: defaults)
+        #expect(failed == ["ListenEvent"])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["ListenEvent"])
+        #expect(SteamInstaller.resetInputAccess([], reset: { _ in [] }, defaults: defaults) == [])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["ListenEvent"])
+        #expect(SteamInstaller.resetInputAccess(["ListenEvent"], reset: { _ in [] }, defaults: defaults) == [])
+        #expect(defaults.object(forKey: "steamInputResetFailures") == nil)
+        defaults.set(["PostEvent", "ListenEvent"], forKey: "steamInputResetFailures")
+        #expect(SteamInstaller.resetInputAccess(["ListenEvent"], reset: { _ in [] }, defaults: defaults) == ["PostEvent"])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["PostEvent"])
+    }
 
     // Stage the pinned bundle and compile the probe once. Tests mutate only their own copies.
     private static let seed = URL.temporaryDirectory.appending(path: "np-install-seed-\(UUID())")
@@ -1908,7 +1921,8 @@ struct SteamInstallerTests {
         let config = work.appending(path: "config.vdf")
         let queue = work.appending(path: "queue")
         try EngineSwitchTests.config.write(to: config, atomically: true, encoding: .utf8)
-        try EngineSwitch.enqueue(option.id, for: "374320", queue: queue) { tools.contains { $0.name == option.id } }
+        try EngineSwitch.enqueue(option.id, for: "374320", queue: queue,
+                                 arm64Ready: { tools.contains { $0.name == option.id } })
         #expect(try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false }, platforms: { EngineSwitchTests.platforms }))
         let text = try String(contentsOf: config, encoding: .utf8)
         #expect(EngineSwitch.currentTool(appID: "374320", config: text, pending: [:]) == option.id)

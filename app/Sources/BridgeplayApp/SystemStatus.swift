@@ -109,29 +109,43 @@ enum FreeEngineStatus {
     // Each free engine is judged against its own pins.
     static func isCurrent(_ install: CrossOverInstall) -> Bool {
         guard let id = buildID(of: install) else { return false }
-        if id == FreeEngine.current.build { return FreeEngine.hasRenderer(root: install.crossOverRoot) }
+        return isCurrent(build: id, root: install.crossOverRoot)
+    }
+
+    private static func isCurrent(build id: String, root: URL) -> Bool {
+        if id == FreeEngine.current.build { return FreeEngine.hasRenderer(root: root) }
         if let release = FreeEngineWinecx.release(build: id) {
-            return FreeEngineWinecx.hasBackends(root: install.crossOverRoot, release: release)
+            return FreeEngineWinecx.hasBackends(root: root, release: release)
         }
         if let release = FreeEngineArm64.release(build: id) {
-            return FreeEngineArm64.isCurrent(root: install.crossOverRoot, release: release)
+            return FreeEngineArm64.isCurrent(root: root, release: release)
         }
         return false
     }
 
-    static func capture(_ installs: [CrossOverInstall]) -> (current: Set<String>, gptkSource: String?, hasWinecx: Bool) {
+    static func capture(
+        _ installs: [CrossOverInstall], runners: URL = SupportPaths.runners,
+        sourceCurrent: (CrossOverInstall) -> Bool = isCurrent
+    ) -> (current: Set<String>, gptkSource: String?, hasWinecx: Bool) {
         var current: Set<String> = []
-        var gptk: String?
-        var hasWinecx = false
+        var winecxRoots: [URL] = []
         for install in installs where install.isFree {
             guard let id = buildID(of: install) else { continue }
-            if isCurrent(install) { current.insert(id) }
+            let runner = SupportPaths.clonedRoot(forBuild: id, runners: runners)
+            let checkRunner = (id == FreeEngine.current.build || FreeEngineWinecx.release(build: id) != nil)
+                && RunnerInstaller.hasClone(forBuild: id, runners: runners)
+            if sourceCurrent(install), !checkRunner || isCurrent(build: id, root: runner) {
+                current.insert(id)
+            }
             if FreeEngineWinecx.release(build: id) != nil {
-                hasWinecx = true
-                if gptk == nil { gptk = WinecxD3DMetal.linkedSource(root: install.crossOverRoot) }
+                winecxRoots.append(install.crossOverRoot)
             }
         }
-        return (current, gptk, hasWinecx)
+        for release in FreeEngineWinecx.releases where RunnerInstaller.hasClone(forBuild: release.build, runners: runners) {
+            winecxRoots.append(SupportPaths.clonedRoot(forBuild: release.build, runners: runners))
+        }
+        let linked = winecxRoots.compactMap { WinecxD3DMetal.linkedSource(root: $0) }
+        return (current, linked.count == winecxRoots.count ? linked.first : nil, !winecxRoots.isEmpty)
     }
 
     static func state(build: String, installs: [CrossOverInstall], current: Set<String>) -> FreeEngineState {
@@ -370,6 +384,28 @@ final class SystemStatus {
         }
     }
 
+    nonisolated static func removalBlock(_ build: String, defaultTool: String?, installed: @autoclosure () -> [String],
+                                         compatTools: URL = SupportPaths.Steam.compatTools,
+                                         runners: URL = SupportPaths.runners) -> String? {
+        guard let release = FreeEngineWinecx.release(build: build) else { return nil }
+        if release.runner.tools.contains(where: { $0.name == defaultTool }) {
+            return String(localized: "Choose another default engine before removing this version.")
+        }
+        guard let defaultTool, EngineSwitch.isArm64(defaultTool),
+              FreeEngineWinecx.upgradePath.contains(where: { $0.build == build }) else { return nil }
+        // Match fallback_tool in compat_run.sh after the runner list is rebuilt.
+        for other in FreeEngineWinecx.upgradePath where other.build != build {
+            guard let name = other.runner.tools.first?.name, installed().contains(name) else { continue }
+            let run = compatTools.appending(path: name).appending(path: "run")
+            let root = SupportPaths.clonedRoot(forBuild: other.build, runners: runners)
+            var directory: ObjCBool = false
+            if FileManager.default.isExecutableFile(atPath: run.path),
+               FileManager.default.fileExists(atPath: root.appending(path: "lib/wine/x86_64-unix").path,
+                                              isDirectory: &directory), directory.boolValue { return nil }
+        }
+        return String(localized: "Keep a standard WineCX version installed. ARM64 needs it for DirectX 12 games.")
+    }
+
     private(set) var pendingRemoval: String?
 
     func requestBuildRemoval(_ build: String) {
@@ -390,23 +426,24 @@ final class SystemStatus {
             defer { lock.release() }
             try await requireUnblockedContent()
             let changed = try await Task.detached(priority: .userInitiated) {
-                if let release = FreeEngineArm64.release(build: build) {
-                    return try Self.withUnusedArm64Engine(release) {
-                        let changed = try RunnerInstaller.removeClone(forBuild: build)
+                let arm64 = FreeEngineArm64.release(build: build)
+                guard let runner = arm64?.runner ?? FreeEngineWinecx.release(build: build)?.runner else {
+                    return try RunnerInstaller.removeClone(forBuild: build)
+                }
+                // Before Steam's first run there is no config, so no game can use a WineCX copy yet.
+                if arm64 == nil, !FileManager.default.fileExists(atPath: SteamDefaultTool.config.path) {
+                    return try RunnerInstaller.removeClone(forBuild: build)
+                }
+                return try Self.withUnusedEngine(runner) {
+                    let changed = try RunnerInstaller.removeClone(forBuild: build)
+                    if let release = arm64 {
                         let bundle = FreeEngineArm64.bundle(for: release)
                         if FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) {
                             try FileManager.default.removeItem(at: bundle)
                         }
-                        return changed
                     }
+                    return changed
                 }
-                if let release = FreeEngineWinecx.release(build: build),
-                   FileManager.default.fileExists(atPath: SteamDefaultTool.config.path),
-                   let current = SteamDefaultTool.current(in: try String(contentsOf: SteamDefaultTool.config, encoding: .utf8)),
-                   release.runner.tools.contains(where: { $0.name == current.name }) {
-                    throw StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
-                }
-                return try RunnerInstaller.removeClone(forBuild: build)
             }.value
             let removed = String(localized: "Removed build \(SupportedRunners.displayVersion(forID: build)).")
             return changed && SteamBundle.isRunning ? "\(removed) \(Self.toolsRestartHint)" : removed
@@ -414,33 +451,44 @@ final class SystemStatus {
     }
 
     // Choices can be queued even while the caller holds the installation lock.
-    nonisolated static func withUnusedArm64Engine(
-        _ release: Arm64Release, config: URL = SteamDefaultTool.config, queue: URL = EngineSwitch.queueFile,
+    nonisolated static func withUnusedEngine(
+        _ runner: RunnerBuild, config: URL = SteamDefaultTool.config, queue: URL = EngineSwitch.queueFile,
+        installedTitle: (String) -> String? = PrefixStore.installedTitle,
         remove: () throws -> Bool
     ) throws -> Bool {
         try EngineSwitch.withQueueLock(queue) {
             let text = try String(contentsOf: config, encoding: .utf8)
-            let tools = Set(release.runner.tools.map(\.name))
+            let tools = Set(runner.tools.map(\.name))
             let inUse = StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
             // An unrecognized default layout cannot prove the engine is unused.
             if let current = SteamDefaultTool.current(in: text) {
+                if let reason = removalBlock(runner.id, defaultTool: current.name, installed: CompatToolList.installed().map(\.name)) {
+                    throw StepFailure(step: RunnerInstaller.removeStep, detail: reason)
+                }
                 guard !tools.contains(current.name) else { throw inUse }
             } else if tools.contains(where: { text.contains("\"\($0)\"") }) {
                 throw inUse
             }
             // A queued switch away does not release a mapping still active in Steam.
-            guard SteamDefaultTool.updated(text, tool: "") != nil,
-                  EngineSwitch.games(using: tools, config: text, pending: [:]).isEmpty else { throw inUse }
+            guard SteamDefaultTool.updated(text, tool: "") != nil else { throw inUse }
+            var games = Set(EngineSwitch.games(using: tools, config: text, pending: [:]))
 
             // The display reader treats an unreadable queue as empty. Only a missing file is safe here.
             do {
                 let data = try Data(contentsOf: queue)
                 guard let choices = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw inUse }
-                for choice in choices.values {
+                for (appID, choice) in choices {
                     let tool = (choice as? [String: Any])?["tool"] ?? choice
-                    guard tool is NSNull || (tool as? String).map({ !tools.contains($0) }) == true else { throw inUse }
+                    if tool is NSNull { continue }
+                    guard let name = tool as? String else { throw inUse }
+                    if tools.contains(name) { games.insert(appID) }
                 }
             } catch CocoaError.fileReadNoSuchFile {}
+            // Steam can keep the choice of a game that was uninstalled, which nobody can change.
+            let titles = games.compactMap(installedTitle).sorted()
+            guard titles.isEmpty else {
+                throw StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Still used by \(titles.formatted(.list(type: .and))). Change Run With for these games. If you already did, quit Steam first."))
+            }
             return try remove()
         }
     }
@@ -858,7 +906,7 @@ final class SystemStatus {
         return tool
     }
 
-    static let rescanStep = String(localized: "Look for the Game Porting Toolkit")
+    nonisolated static let rescanStep = String(localized: "Look for the Game Porting Toolkit")
 
     // Looks for a Game Porting Toolkit again and links or unlinks it in the WineCX engine
     // and in the runner copied from it, so both always carry the same Direct3D. With none on
@@ -903,7 +951,7 @@ final class SystemStatus {
         located: () -> WinecxD3DMetal.Payload? = { WinecxD3DMetal.locate() },
         downloads: () -> [URL] = { GPTKImport.candidates() },
         importImage: (URL) throws -> WinecxD3DMetal.Payload = { try GPTKImport.importImage($0) },
-        relink: () -> String? = { SystemStatus.relinkGameportingToolkit() },
+        relink: () throws -> String? = { try SystemStatus.relinkGameportingToolkit() },
         hasEngine: () -> Bool = { FreeEngineStatus.capture(CrossOverSource.discover()).hasWinecx }
     ) -> ToolkitAdded {
         var added = ToolkitAdded()
@@ -915,7 +963,12 @@ final class SystemStatus {
                 added.failure = error.localizedDescription
             }
         }
-        added.linked = relink()
+        do {
+            added.linked = try relink()
+        } catch {
+            added.failure = error.localizedDescription
+            return added
+        }
         if added.linked == nil, let payload = located() {
             // With a WineCX Engine installed (as Status counts it), no link means the link failed.
             if hasEngine() {
@@ -939,13 +992,22 @@ final class SystemStatus {
     nonisolated static func relinkGameportingToolkit(
         engines: URL = SupportPaths.engines,
         runners: URL = SupportPaths.runners,
-        roots: [URL] = WinecxD3DMetal.searchRoots()
-    ) -> String? {
+        roots: [URL] = WinecxD3DMetal.searchRoots(),
+        refresh: (URL, [URL]) -> WinecxD3DMetal.Payload? = { WinecxD3DMetal.refresh(root: $0, roots: $1) }
+    ) throws -> String? {
         var linked: String?
-        for root in winecxTrees(engines: engines, runners: runners) {
-            if let payload = WinecxD3DMetal.refresh(root: root, roots: roots) {
+        var failed: [String] = []
+        for root in winecxTrees(engines: engines, runners: runners)
+            where FileManager.default.fileExists(atPath: root.appending(path: "lib/wine").path(percentEncoded: false)) {
+            if let payload = refresh(root, roots) {
                 linked = linked ?? payload.libRoot.standardizedFileURL.path(percentEncoded: false)
+            } else {
+                failed.append(root.path(percentEncoded: false))
             }
+        }
+        if !failed.isEmpty, WinecxD3DMetal.locate(in: roots) != nil {
+            let message = String(localized: "It couldn't be linked into the installed WineCX Engine.")
+            throw StepFailure(step: rescanStep, detail: ([message] + failed).joined(separator: "\n"))
         }
         return linked
     }
@@ -1070,20 +1132,9 @@ final class SystemStatus {
         NSWorkspace.shared.open(inputMonitoringPane)
     }
 
-    private static let controllerResetFailuresKey = "steamInputResetFailures"
-
     // What macOS refused to reset after the last install changed Steam's signature. Kept
     // across launches: until it is fixed, controllers stay silently blocked.
-    var controllerResetFailures: [String] = UserDefaults.standard.stringArray(forKey: SystemStatus.controllerResetFailuresKey) ?? [] {
-        didSet {
-            if controllerResetFailures.isEmpty {
-                UserDefaults.standard.removeObject(forKey: Self.controllerResetFailuresKey)
-            } else {
-                UserDefaults.standard.set(controllerResetFailures, forKey: Self.controllerResetFailuresKey)
-                AppLog.note("controller permission: macOS kept \(controllerResetFailures.joined(separator: ", ")) for Steam")
-            }
-        }
-    }
+    var controllerResetFailures: [String] = UserDefaults.standard.stringArray(forKey: SteamInstaller.controllerResetFailuresKey) ?? []
 
     // MARK: Signing identity
 
@@ -1226,7 +1277,7 @@ final class SystemStatus {
         }
         let version = AppVersion.bundled
         let seen = await Task.detached(priority: .utility) { SteamPatchKeeper.capture(bundledVersion: version) }.value
-        // Repair Steam may have paused the keeper while it waited.
+        // Repair Steam or an uninstall may have paused the keeper while it waited.
         let paused = UserDefaults.standard.bool(forKey: SteamPatchKeeper.pausedKey)
         let installBlocked = snapshot?.installContent.blocksInstallation == true
         let decision = SteamPatchKeeper.decide(SteamPatchKeeper.Inputs(
@@ -1288,9 +1339,7 @@ final class SystemStatus {
                       retryAfterStoppingLeftovers: { await self.repairSteam() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            let result = try await SteamRepair.run(report: { progress($0.label) })
-            UserDefaults.standard.set(true, forKey: SteamPatchKeeper.pausedKey)
-            AppLog.note("patch keeper: paused until Bridgeplay is installed again")
+            let result = try await SteamRepair.run(onRestored: { SteamPatchKeeper.pause() }, report: { progress($0.label) })
 
             var parts = [String(localized: "Steam restored to its original state.")]
             if result.stoppedClient { parts.append(Self.restartHint) }
@@ -1302,7 +1351,7 @@ final class SystemStatus {
         await perform(from: String(localized: "Resetting Steam's controller permission")) { _ in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            let failed = SteamInstaller.failedInputAccessResets()
+            let failed = SteamInstaller.resetInputAccess(SteamInstaller.inputAccessServices)
             controllerResetFailures = failed
             guard failed.isEmpty else {
                 throw StepFailure(

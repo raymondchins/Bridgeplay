@@ -99,10 +99,16 @@ struct UninstallPaths: Sendable {
         return found.filter(Self.exists)
     }
 
-    // Libraries whose drive is not connected: their folder and the one holding it are both
-    // gone. A library deleted from a connected drive has nothing left to check.
+    // A deleted folder on a connected drive has nothing left to check.
     func unreachableLibraries() -> [SteamLibrary] {
-        libraries.filter { !Self.exists($0.root) && !Self.exists($0.root.deletingLastPathComponent()) }
+        libraries.filter { library in
+            guard !Self.isDirectory(library.root) else { return false }
+            // A library can be a link to a folder on another drive.
+            let link = try? FileManager.default.destinationOfSymbolicLink(atPath: library.root.plainPath)
+            let target = link.map { URL(filePath: $0, relativeTo: library.root.deletingLastPathComponent()).absoluteURL }
+            let parent = (target ?? library.root).deletingLastPathComponent()
+            return parent.plainPath == "/Volumes" || !Self.isDirectory(parent)
+        }
     }
 
     // Other accounts with a home folder. Their Bridgeplay files are theirs to remove, and
@@ -151,6 +157,9 @@ struct UninstallPlan: Sendable {
     static func make(
         paths: UninstallPaths,
         steamModified: @Sendable (URL) -> Bool = { (try? SteamModifications.inspect($0)) == .modified },
+        awaitsRestore: @Sendable (URL) -> Bool = {
+            (try? SteamModifications.inspect($0)) == .clean && SteamModifications.awaitsRestore($0)
+        },
         keptOffline: @Sendable () -> Bool = {
             guard let bundle = try? ValvePackageManifest.bundled().bundle else { return false }
             return SteamRepair.keptArchive(bundle, in: SupportPaths.steamRestore) != nil
@@ -161,14 +170,20 @@ struct UninstallPlan: Sendable {
         let remove = owned.filter(UninstallPaths.exists).map { UninstallItem(url: $0, bytes: measure($0)) }
         let prefixes = PrefixStore.all(libraries: paths.libraries, userdata: paths.userdata)
             .map { UninstallPrefix(prefix: $0, bytes: measure($0.root)) }
-        // Uninstall.run restores every tracked copy, so the plan names the modified ones.
+        // Uninstall.run restores every tracked copy, so the plan names the ones that need it.
         let selected = paths.app.standardizedFileURL.path
-        let others = ((try? paths.modifications.paths()) ?? [])
+        let tracked = (try? paths.modifications.paths()) ?? []
+        let trackedPaths = Set(tracked.map(\.standardizedFileURL.path))
+        func restores(_ app: URL) -> Bool {
+            steamModified(app) || (trackedPaths.contains(app.standardizedFileURL.path)
+                && UninstallPaths.exists(app) && awaitsRestore(app))
+        }
+        let others = tracked
             .filter { $0.standardizedFileURL.path != selected }
-            .filter { UninstallPaths.exists($0) && steamModified($0) }
+            .filter { UninstallPaths.exists($0) && restores($0) }
         return UninstallPlan(
             remove: remove,
-            steamModified: steamModified(paths.app) || !others.isEmpty,
+            steamModified: restores(paths.app) || !others.isEmpty,
             otherSteamCopies: others,
             steamKeptOffline: keptOffline(),
             prefixes: prefixes,

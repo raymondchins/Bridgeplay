@@ -175,6 +175,34 @@ struct RunnerInstallerTests {
         return (install, build)
     }
 
+    @Test("A failed reinstall keeps the working copy and tool list")
+    func failedReinstallKeepsRunner() throws {
+        let runners = try makeRunners()
+        defer { try? FileManager.default.removeItem(at: runners) }
+        let (install, build) = try makeSupportedInstall(in: runners.appending(path: "src"))
+        _ = try RunnerInstaller.clone(from: install, runners: runners)
+        let live = SupportPaths.clonedRoot(forBuild: build.id, runners: runners)
+        let marker = live.appending(path: "working")
+        try Data().write(to: marker)
+        let tools = runners.appending(path: "tools")
+        #expect(throws: POSIXError(.ENOSPC)) {
+            try RunnerSetup.prepare(build, copying: install, replacingExisting: true, runners: runners,
+                bridge: runners.appending(path: "bridge"), toolList: tools, compatTools: runners.appending(path: "compat"),
+                license: { _ in .init(licensed: true, detail: "", diagnostic: "") },
+                stage: { _, _, _ in throw POSIXError(.ENOSPC) })
+        }
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        let failure = #expect(throws: StepFailure.self) {
+            try RunnerSetup.prepare(build, copying: install, replacingExisting: true, runners: runners,
+                bridge: runners.appending(path: "bridge"), toolList: tools, compatTools: runners.appending(path: "compat"),
+                license: { _ in .init(licensed: true, detail: "", diagnostic: "") },
+                stage: { _, _, _ in [] }, stageBridge: { _ in }, patch: { _, _, _ in .init() })
+        }
+        #expect(failure?.detail.contains("lsteamclient") == true)
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        #expect(!FileManager.default.fileExists(atPath: tools.path))
+    }
+
     @Test("A payload that never finished copying is replaced rather than kept")
     func partialCloneIsReplaced() throws {
         let runners = try makeRunners()

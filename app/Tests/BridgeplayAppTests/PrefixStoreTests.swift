@@ -747,4 +747,21 @@ struct PrefixStoreTests {
 
         #expect(PrefixStore.isInUse(prefix, root: root) == false)
     }
+
+    @Test func installedTitleCountsUnpluggedLibraries() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let here = PrefixStore.library(at: root.appending(path: "here"))
+        let away = PrefixStore.library(at: root.appending(path: "away"))
+        try FileManager.default.createDirectory(at: here.steamapps, withIntermediateDirectories: true)
+        try "\"AppState\"\n{\n\t\"name\"\t\t\"Portal\"\n}\n".write(
+            to: here.steamapps.appending(path: "appmanifest_400.acf"), atomically: true, encoding: .utf8)
+        #expect(PrefixStore.installedTitle("400", libraries: [here], listedApps: ["620"], userdata: root) == "Portal")
+        #expect(PrefixStore.installedTitle("620", libraries: [here], listedApps: ["620"], userdata: root) == nil)
+        try Data().write(to: here.steamapps.appending(path: "appmanifest_70.acf"))
+        #expect(PrefixStore.installedTitle("70", libraries: [here], listedApps: ["620"], userdata: root) == "App 70")
+        #expect(PrefixStore.installedTitle("620", libraries: [here, away], listedApps: ["620"], userdata: root) == "App 620")
+        // Uninstalled before the drive went away: Steam only kept its Run With choice.
+        #expect(PrefixStore.installedTitle("620", libraries: [here, away], listedApps: [], userdata: root) == nil)
+    }
 }

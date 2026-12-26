@@ -47,6 +47,7 @@ struct CrossOverRowTests {
         #expect(made.map(\.install?.id) == [preview.id, release.id])
         #expect(made.map(\.buildID) == [Self.preview.id, Self.release.id])
         #expect(made.allSatisfy { $0.copy == .ready && $0.canSetUp })
+        #expect(made.allSatisfy { !$0.replaceOnSetup })
     }
 
     @Test("An app with no copy yet can be set up, and its license shows on the row")
@@ -57,6 +58,7 @@ struct CrossOverRowTests {
 
         #expect(made.count == 1)
         #expect(made[0].copy == .none)
+        #expect(!made[0].replaceOnSetup)
         #expect(made[0].licensed == false)
         #expect(made[0].canSetUp)
     }
@@ -83,6 +85,7 @@ struct CrossOverRowTests {
         )
 
         #expect(made.map(\.copy) == [.unpatched, .damaged, .unsupported])
+        #expect(made.map(\.replaceOnSetup) == [true, true, false])
         #expect(made[2].buildID == "25.0.0.1")
         #expect(made[2].install == nil)
     }

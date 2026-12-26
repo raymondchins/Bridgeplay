@@ -55,6 +55,15 @@ struct SteamModifications: Sendable {
         if let legacyFile { try? FileManager.default.removeItem(at: legacyFile) }
     }
 
+    // For a tracked, clean bundle: true when an uninstall stopped between detaching it and
+    // restoring Valve's. Another tool's insert means the signature is that tool's.
+    static func awaitsRestore(
+        _ app: URL, verify: (URL) throws -> Void = { try SteamRepair.verifyValveSignature($0) }
+    ) -> Bool {
+        let insert = SteamBundle.currentInsert(at: SupportPaths.Steam.infoPlist(inBundle: app)) ?? ""
+        return insert.isEmpty && (try? verify(app)) == nil
+    }
+
     static func inspect(_ app: URL) throws -> State {
         let files = FileManager.default
         do {

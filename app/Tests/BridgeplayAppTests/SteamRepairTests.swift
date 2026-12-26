@@ -172,7 +172,7 @@ struct SteamRepairTests {
             _ = try await SteamRepair.run(
                 manifest: manifest, app: app, innerPlist: work.appending(path: "inner.plist"), updateBlocks: [],
                 backups: work.appending(path: "support/backups"), downloads: downloads, kept: nil,
-                modifications: modifications, stopClient: stopClient, register: { _ in },
+                modifications: modifications, stopClient: stopClient, steamClosed: { true }, steamRunningHere: { false }, register: { _ in },
                 busyRunner: busyRunner, report: report)
         }
     }
@@ -318,7 +318,7 @@ struct SteamRepairTests {
         _ = try await SteamRepair.run(
             app: app, innerPlist: work.appending(path: "inner.plist"), updateBlocks: [],
             backups: support.appending(path: "backups"), downloads: try await isolatedValveDownloads(in: work), kept: nil,
-            modifications: modifications, stopClient: { _, _ in false }, register: { _ in }, busyRunner: { nil })
+            modifications: modifications, stopClient: { _, _ in false }, steamClosed: { true }, steamRunningHere: { false }, register: { _ in }, busyRunner: { nil })
 
         #expect(try modifications.paths().isEmpty)
         try FileManager.default.moveItem(at: drive, to: work.appending(path: "disconnected"))
@@ -330,7 +330,7 @@ struct SteamRepairTests {
                                            steamConfig: work.appending(path: "config.vdf"),
                                            defaultToolBackup: support.appending(path: "backups/steam-default-tool.json"),
                                            files: [], steamRunning: { false }),
-            repair: { _, _ in Issue.record("A disconnected repaired copy needs no repair") },
+            repair: { _, _, _ in Issue.record("A disconnected repaired copy needs no repair") },
             stop: { _, _ in false })
 
         #expect(result.partialRemoval == nil)
@@ -345,7 +345,7 @@ struct SteamRepairTests {
         let host = work.appending(path: "host")
         let contents = host.appending(path: "Steam.app/Contents")
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        try Data("<plist/>".utf8).write(to: contents.appending(path: "Info.plist"))
+        try Data("<plist><dict/></plist>".utf8).write(to: contents.appending(path: "Info.plist"))
         let path = host.path(percentEncoded: false)
         try Shell.check("/usr/bin/tar", ["-czf", path + "/inner.tar.gz", "-C", path, "Steam.app"])
         try Shell.check("/usr/bin/zip", ["-q", "-j", path + "/package.zip", path + "/inner.tar.gz"])
@@ -355,6 +355,29 @@ struct SteamRepairTests {
             bundle: ValveBundle(file: "package.zip", sha256: try Digest.sha256(of: package),
                                 innerArchive: "inner.tar.gz", bundleName: "Steam.app"))
         return (manifest, package)
+    }
+
+    @Test func pauseBeforeCleanup() async throws {
+        let work = try scratchDirectory("repair-pause")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let (manifest, package) = try localPackage(in: work)
+        let app = work.appending(path: "Steam.app")
+        let cfg = work.appending(path: "steam.cfg")
+        try Data("BootStrapperInhibitUpdateOnLaunch=enable\nOther=1\n".utf8).write(to: cfg)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: cfg.path)
+        let log = Log()
+        let modifications = SteamModifications(file: work.appending(path: "tracked"), legacyRecord: work.appending(path: "record"))
+        await #expect(throws: (any Error).self) {
+            try await SteamRepair.run(
+                manifest: manifest, app: app, innerPlist: work.appending(path: "inner.plist"), updateBlocks: [cfg],
+                backups: work.appending(path: "backups"), downloads: work.appending(path: "downloads"),
+                kept: package.deletingLastPathComponent(), modifications: modifications,
+                verify: { _ in }, onRestored: { log.add("paused") },
+                stopClient: { _, _ in false }, steamClosed: { true }, steamRunningHere: { false }, register: { _ in }, busyRunner: { nil },
+                report: { if case .removingUpdateBlock = $0 { log.add("cleanup") } })
+        }
+        #expect(log.all.contains("cleanup"))
+        #expect(log.all == ["paused", "cleanup"])
     }
 
     @Test("A kept bundle stages with no host to download from")
@@ -532,7 +555,7 @@ struct SteamRepairTests {
         )
         try Data("stale".utf8).write(to: destination.appending(path: "Contents/MacOS/notproton.dylib"))
 
-        try SteamRepair.replace(destination, with: staged)
+        try SteamRepair.replace(destination, with: staged, steamClosed: { true })
 
         #expect(throws: Never.self) { try SteamRepair.verifyValveSignature(destination) }
         let plist = destination.appending(path: "Contents/Info.plist")
@@ -556,9 +579,23 @@ struct SteamRepairTests {
         try FileManager.default.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        try SteamRepair.replace(destination, with: staged)
+        try SteamRepair.replace(destination, with: staged, steamClosed: { true })
 
         #expect(throws: Never.self) { try SteamRepair.verifyValveSignature(destination) }
+    }
+
+    @Test func reopenedSteamKeepsOriginal() throws {
+        let work = try scratchDirectory("repair-reopened")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = work.appending(path: "Steam.app")
+        let staged = work.appending(path: "new.app")
+        try Data("old".utf8).write(to: app)
+        try Data("new".utf8).write(to: staged)
+        #expect(throws: SteamInstaller.ClientStarted.self) {
+            try SteamRepair.replace(app, with: staged, steamClosed: { false })
+        }
+        #expect(try Data(contentsOf: app) == Data("old".utf8))
+        #expect(!FileManager.default.fileExists(atPath: staged.path))
     }
 
     @Test("A copy onto another volume is checked before it replaces Steam")
@@ -584,14 +621,19 @@ struct SteamRepairTests {
 
         var checked: [URL] = []
         #expect(throws: StepFailure.self) {
-            try SteamRepair.replace(app, with: staged) {
+            try SteamRepair.replace(app, with: staged, verify: {
                 checked.append($0)
                 throw StepFailure(step: "test", detail: "altered by the copy")
-            }
+            })
         }
 
         #expect(checked.count == 1)
         #expect(checked.first?.deletingLastPathComponent().path == mount.path)
+        var opened = false
+        #expect(throws: SteamInstaller.ClientStarted.self) {
+            try SteamRepair.replace(app, with: staged, steamClosed: { !opened }, verify: { _ in opened = true })
+        }
+        #expect(opened)
         #expect(try String(contentsOf: app.appending(path: "marker"), encoding: .utf8) == "current")
         #expect(try FileManager.default.contentsOfDirectory(atPath: mount.path(percentEncoded: false))
             .filter { $0.hasPrefix(".Steam.app.") }.isEmpty)

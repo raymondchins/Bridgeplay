@@ -11661,6 +11661,28 @@
         }
       }
     },
+    "Keep a standard WineCX version installed. ARM64 needs it for DirectX 12 games." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantieni installata una versione standard di WineCX. ARM64 ne ha bisogno per i giochi DirectX 12."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оставьте установленной стандартную версию WineCX. Она нужна ARM64 для запуска игр с DirectX 12."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请保留一个标准版 WineCX。ARM64 需要它才能运行 DirectX 12 游戏。"
+          }
+        }
+      }
+    },
     "Keeping the shipped %@ failed. " : {
       "localizations" : {
         "it" : {
@@ -21721,6 +21743,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仍在启动…"
+          }
+        }
+      }
+    },
+    "Still used by %@. Change Run With for these games. If you already did, quit Steam first." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ancora usato da %@. Cambia «Avvia con» per questi giochi. Se l’hai già fatto, chiudi prima Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всё ещё используется: %@. Выберите для этих игр другой движок. Если вы это уже сделали, сначала закройте Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以下游戏仍在使用此引擎：%@。请为这些游戏选择其他引擎。如果已经更改，请先退出 Steam。"
           }
         }
       }
