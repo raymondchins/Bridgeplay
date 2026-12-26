@@ -1237,5 +1237,22 @@ check test "$(cat "$WINEPREFIX/drive_c/users/tester/AppData/save.sav")" = mine
 np_build=fixture
 USER=$saved_user
 
+# Without hard links a save is moved into place. A folder that appears at its name takes the
+# copy inside it, which must not count as published.
+spot=$(mktemp -d "$work/publish.XXXXXX")
+# shellcheck disable=SC2329 # publish_save calls these in place of ln and mv
+ln() { return 1; }
+printf one > "$spot/stage"
+check publish_save "$spot/stage" "$spot/a.sav"
+check test "$(cat "$spot/a.sav")" = one
+printf two > "$spot/stage"
+check test "$(publish_save "$spot/stage" "$spot/a.sav" && echo published || echo refused)" = refused
+check test "$(cat "$spot/a.sav")" = one
+# shellcheck disable=SC2329
+mv() { for destination; do :; done; mkdir "$destination"; command mv "$@"; }
+check test "$(publish_save "$spot/stage" "$spot/b.sav" && echo published || echo refused)" = refused
+unset -f ln mv
+check test -z "$(ls -A "$spot/b.sav")"
+
 printf 'seedcheck: %s failures\n' "$fails"
 test "$fails" -eq 0

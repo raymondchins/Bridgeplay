@@ -4048,7 +4048,11 @@ merge_user_dir() {
 # exFAT and some network shares have no hard links, which place_seed_entry needs for a file.
 publish_save() {
   place_seed_entry "$1" "$2" && return
-  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n "$1" "$2" && [ ! -e "$1" ]
+  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n "$1" "$2" && [ ! -e "$1" ] || return 1
+  [ -d "$2" ] || return 0
+  # A folder appeared at $2 and took the copy inside it.
+  rm -f "$2/${1##*/}"
+  return 1
 }
 
 # Steam Cloud stuff
