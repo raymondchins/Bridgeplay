@@ -78,6 +78,34 @@ struct SteamDefaultToolTests {
         return (dir, config, dir.appending(path: "backups/steam-default-tool.json"))
     }
 
+    @Test func uninstallReadFailures() throws {
+        let original = Self.config(Self.entry("bridgeplay-proton"))
+        let f = try files(original)
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        try FileManager.default.createDirectory(at: f.backup.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: f.backup)
+        #expect(throws: DecodingError.self) {
+            try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false })
+        }
+        #expect(try read(f.config) == original)
+        try Data(#"{"previous":{"name":"custom","config":"","priority":"75"}}"#.utf8).write(to: f.backup)
+        try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: f.backup.path)
+        #expect(throws: CocoaError.self) {
+            try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false })
+        }
+        #expect(try read(f.config) == original)
+        try FileManager.default.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f.backup.path)
+        #expect(try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false }))
+        #expect(try SteamDefaultTool.current(in: read(f.config))?.name == "custom")
+        try Data([0xff]).write(to: f.config)
+        #expect(throws: CocoaError.self) {
+            try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false })
+        }
+        #expect(throws: CocoaError.self) {
+            try SteamDefaultTool.removeGameEntries(in: f.config, steamRunning: { false })
+        }
+    }
+
     private func read(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
 
     @Test("Nothing is written while Steam runs, since Steam rewrites the file when it quits")

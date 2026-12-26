@@ -34,7 +34,17 @@ enum SteamDefaultTool {
     }
 
     static func readBackup(_ backup: URL = backup) -> Backup? {
-        (try? Data(contentsOf: backup)).flatMap { try? JSONDecoder().decode(Backup.self, from: $0) }
+        try? loadBackup(backup)
+    }
+
+    private static func loadBackup(_ file: URL) throws -> Backup? {
+        do { return try JSONDecoder().decode(Backup.self, from: Data(contentsOf: file)) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
+    }
+
+    private static func uninstallConfig(_ file: URL) throws -> String? {
+        do { return try String(contentsOf: file, encoding: .utf8) }
+        catch CocoaError.fileReadNoSuchFile { return nil }
     }
 
     private static func write(_ saved: Backup, to backup: URL) throws {
@@ -131,12 +141,12 @@ enum SteamDefaultTool {
         in file: URL = config, backup: URL = backup,
         steamRunning: () -> Bool = { SteamBundle.isRunningForThisUser }
     ) throws -> Bool {
-        guard let text = try? String(contentsOf: file, encoding: .utf8),
+        guard let text = try uninstallConfig(file),
               let mapping = current(in: text), ToolName.isOurs(mapping.name)
         else { return false }
-        guard !steamRunning() else { throw SteamRunning() }
-        let saved = readBackup(backup)
+        let saved = try loadBackup(backup)
         guard let result = replacingDefault(text, with: saved?.previous), result != text else { return false }
+        guard !steamRunning() else { throw SteamRunning() }
         try WriteRefused.catching(file) { try result.write(to: file, atomically: true, encoding: .utf8) }
         return true
     }
@@ -173,7 +183,7 @@ enum SteamDefaultTool {
         in file: URL = config,
         steamRunning: () -> Bool = { SteamBundle.isRunningForThisUser }
     ) throws -> Bool {
-        guard let text = try? String(contentsOf: file, encoding: .utf8),
+        guard let text = try uninstallConfig(file),
               let result = removingOurGameEntries(text)
         else { return false }
         guard !steamRunning() else { throw SteamRunning() }
