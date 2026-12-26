@@ -410,6 +410,7 @@ struct UninstallTests {
         )
 
         #expect(outcome.steamNeedsRedownload)
+        #expect(try layout.modifications.paths().isEmpty)
     }
 
     @Test("The command line names the path it could not write")
@@ -466,6 +467,15 @@ struct UninstallTests {
         }
         #expect(opened.value)
         #expect(FileManager.default.fileExists(atPath: layout.compatTool.path))
+        // A second try stops as well, after it has checked Steam.
+        await #expect(throws: (any Error).self) {
+            try await Uninstall.run(
+                app: layout.app, innerPlist: layout.innerPlist, updateBlocks: [layout.updateBlock],
+                legacyCompat: layout.legacyCompat, compatTools: layout.compatTools,
+                directories: [layout.support], libraries: [], modifications: layout.modifications,
+                lockFolder: layout.root, leftovers: leftovers,
+                repair: { _, _ in }, stop: { _, _ in false })
+        }
         // Trying again finishes, and still says that Steam needs a new download.
         let outcome = try await Uninstall.run(
             app: layout.app, innerPlist: layout.innerPlist, updateBlocks: [layout.updateBlock],

@@ -152,6 +152,8 @@ enum Uninstall {
         var steamInstalled = false
         var restored = true
         var missing: [URL] = []
+        // Without Valve's signature: recorded until the end, so a try after a failure still says so.
+        var unsigned: [URL] = []
         var failures: [any Error] = []
 
         for target in targets {
@@ -164,13 +166,14 @@ enum Uninstall {
                     if tracked.contains(target) { missing.append(target) }
                     continue
                 case .absent, .clean:
-                    if tracked.contains(target), try !modifications.retireIfClean(target) {
-                        throw StepFailure(step: step, detail: String(localized: "Steam could not be fully restored. Please run Repair Steam again."))
-                    }
+                    guard tracked.contains(target) else { continue }
                     // An earlier try that stopped half way left Steam detached without Valve's signature.
-                    if tracked.contains(target), state == .clean, (try? verifySignature(target)) == nil {
+                    if state == .clean, (try? verifySignature(target)) == nil {
                         steamInstalled = true
                         restored = false
+                        unsigned.append(target)
+                    } else if try !modifications.retireIfClean(target) {
+                        throw StepFailure(step: step, detail: String(localized: "Steam could not be fully restored. Please run Repair Steam again."))
                     }
                     continue
                 case .modified: break
@@ -181,6 +184,7 @@ enum Uninstall {
                 report(.detaching)
                 _ = try detach(from: target, innerPlist: innerPlist, updateBlocks: updateBlocks)
                 steamInstalled = true
+                var signed = true
                 do {
                     if let repair {
                         try await repair(target) { report(.restoring($0)) }
@@ -193,7 +197,12 @@ enum Uninstall {
                     }
                 } catch let error as SteamInstaller.ClientStarted {
                     throw error
-                } catch { restored = false }
+                } catch { signed = false }
+                if !signed, try SteamModifications.inspect(target) == .clean {
+                    restored = false
+                    unsigned.append(target)
+                    continue
+                }
                 guard try modifications.retireIfClean(target) else {
                     throw StepFailure(step: step, detail: String(localized: "Steam could not be fully restored. Please run Repair Steam again."))
                 }
@@ -268,16 +277,17 @@ enum Uninstall {
             directories: directories + leftovers.files + leftovers.launchAgents
         )
         leftovers.forgetSigning()
-        // The record of modified bundles is kept while one is out of reach, so a later
-        // removal still finds it.
-        if missing.isEmpty, try modifications.paths().isEmpty {
-            removed += try removeItems([modifications.file] + [modifications.legacyFile].compactMap { $0 })
-        }
         removed += try removeSteamDLLLinks(to: legacyCompat, in: libraries)
         let templateFailures = RunnerInstaller.removePrefixTemplates(
             keeping: [], libraries: libraries, removingFolder: true)
         if !templateFailures.isEmpty {
             throw StepFailure(step: step, detail: templateFailures.map(\.detail).joined(separator: "\n"))
+        }
+        for target in unsigned { try modifications.retireIfClean(target) }
+        // The record of modified bundles is kept while one is out of reach, so a later
+        // removal still finds it.
+        if missing.isEmpty, try modifications.paths().isEmpty {
+            removed += try removeItems([modifications.file] + [modifications.legacyFile].compactMap { $0 })
         }
         report(.finished)
         return UninstallOutcome(
