@@ -1432,9 +1432,10 @@ restore_stock_dll() {
 #   NAME.bridgeplay-journal  the swap in flight, written before its first step and removed
 #                            after its last; swap_recover finishes or undoes it from the
 #                            journal alone, and running it again changes nothing
-#   .NAME.bridgeplay-new     a new file, made with an exclusive create and renamed over
+#   .NAME.bridgeplay-new     a new file, made with an exclusive create and renamed to NAME
 #                            (.NAME.bridgeplay-new.PID in a folder that can't be locked)
 #   .NAME.bridgeplay-old     a copy being taken away, checked after it was renamed there
+# Any of the player's files, and every copy put at an empty NAME, is moved with swap_move only.
 # A link or folder at any of these names leaves them all alone. lock_prefix_folder holds a lock
 # on dxgi.dll.bridgeplay-lock, so two launches never swap graphics DLLs in one folder at once.
 # A folder that can't be locked at all has its dxgi.dll left alone and the other DLLs staged
@@ -1530,7 +1531,20 @@ swap_put() {
   return 1
 }
 
-# Writes the lines after $1 to file $1, the same way.
+# Renames $1 to $2 only where nothing is, in one step: a file, link or folder at $2 stays as it
+# is, however late it turned up. A volume that can't do that (exFAT, FAT) gets no move at all.
+swap_move() {
+  hwgl_fs move "$1" "$2" 2>> "$log" && return 0
+  case $? in
+    3) sm_why="something is there already" ;;
+    4) sm_why="the volume can't rename a file without replacing one" ;;
+    *) sm_why="the rename failed" ;;
+  esac
+  graphics_log "could not move ${swap_dir:+$swap_dir/}$1 to $2: $sm_why"
+  return 1
+}
+
+# Writes the lines after $1 to file $1, replacing it the way swap_put does.
 swap_note() {
   sn_file=$1
   shift
@@ -1560,20 +1574,20 @@ swap_owned() {
 swap_take() {
   st_old=".$1.bridgeplay-old"
   [ -e "$1" ] || [ -L "$1" ] || return 0
-  [ ! -e "$st_old" ] && [ ! -L "$st_old" ] || return 1
-  mv -n "$1" "$st_old" 2>> "$log" && [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  swap_move "$1" "$st_old" || return 1
   if st_sum=$(swap_sha "$st_old") && grep -qxF -- "$st_sum" "$1.bridgeplay-journal" 2>/dev/null; then
     rm -f "$st_old"
     return
   fi
-  mv -n "$st_old" "$1" 2>> "$log" || true
+  swap_move "$st_old" "$1" || true
   return 1
 }
 
 # Finishes or undoes the swap of $1 its journal records. An install is finished when its new
 # copy is at $1 and, if it set the player's file aside, that file is in its backup; any other
 # install is undone, the player's file renamed back and the record put back as it was. A
-# restore always goes forward. Status 1 leaves the files as they are.
+# restore goes forward, or is dropped when a move is refused. Status 1 leaves the player's
+# files as they are.
 swap_recover() {
   sr_orig=$1.bridgeplay-orig sr_note=$1.bridgeplay-staged sr_log=$1.bridgeplay-journal sr_old=".$1.bridgeplay-old"
   for sr_file in "$1" "$sr_orig" "$sr_note" "$sr_log" "$sr_old" ".$1.bridgeplay-new" \
@@ -1588,11 +1602,8 @@ swap_recover() {
   if [ -f "$sr_old" ]; then
     if sr_sum=$(swap_sha "$sr_old") && grep -qxF -- "$sr_sum" "$sr_log" 2>/dev/null; then
       rm -f "$sr_old" || return 1
-    elif [ ! -e "$1" ]; then
-      mv -n "$sr_old" "$1" 2>> "$log" && [ ! -e "$sr_old" ] || return 1
     else
-      graphics_log "${swap_dir:+$swap_dir/}$sr_old and $1 are both there, left alone"
-      return 1
+      swap_move "$sr_old" "$1" || return 1
     fi
   fi
   [ -f "$sr_log" ] || return 0
@@ -1611,8 +1622,7 @@ swap_recover() {
         swap_note "$sr_note" "$sr_new" || return 1
       else
         if [ "$sr_saved" = 1 ] && [ -f "$sr_orig" ]; then
-          [ ! -e "$1" ] || return 1
-          mv -n "$sr_orig" "$1" 2>> "$log" && [ ! -e "$sr_orig" ] || return 1
+          swap_move "$sr_orig" "$1" || return 1
           graphics_log "put the original ${swap_dir:+$swap_dir/}$1 back after an interrupted launch"
         fi
         if [ -n "$sr_prior" ]; then
@@ -1624,8 +1634,12 @@ swap_recover() {
       fi ;;
     restore:1)
       if [ -f "$sr_orig" ]; then
-        swap_take "$1" || return 1
-        rm -f "$sr_note" && mv -n "$sr_orig" "$1" 2>> "$log" && [ ! -e "$sr_orig" ] || return 1
+        # Kept, the journal would also stop the launches that need no restore, and name a file
+        # that turned up with our copy's bytes as ours.
+        if ! { swap_take "$1" && rm -f "$sr_note" && swap_move "$sr_orig" "$1"; }; then
+          rm -f "$sr_log"
+          return 1
+        fi
         graphics_log "restored the original ${swap_dir:+$swap_dir/}$1"
       else
         rm -f "$sr_note" || return 1
@@ -1662,21 +1676,21 @@ swap_install() {
   # The journal lists the copies this swap may take away: the record and the copy at $1.
   # shellcheck disable=SC2086 # one sha256 per word
   swap_note "$1.bridgeplay-journal" install "saved=$si_saved" "new=$si_new" $si_prior $si_at || return 1
-  if [ "$si_saved" = 1 ]; then
-    if mv -n "$1" "$si_orig" 2>> "$log" && [ ! -e "$1" ] && [ ! -L "$1" ]; then
-      graphics_log "saved the original ${swap_dir:+$swap_dir/}$1 as $si_orig"
-    else
-      swap_recover "$1" || true
-      return 1
-    fi
-  elif ! swap_take "$1"; then
-    swap_recover "$1" || true
+  if [ "$si_saved" = 1 ]; then swap_move "$1" "$si_orig"; else swap_take "$1"; fi || {
+    # Nothing was placed, so no file here is the new copy, even with its bytes.
+    rm -f "$1.bridgeplay-journal"
     return 1
-  fi
+  }
+  [ "$si_saved" = 0 ] || graphics_log "saved the original ${swap_dir:+$swap_dir/}$1 as $si_orig"
   # shellcheck disable=SC2086 # one sha256 per word
-  if swap_note "$si_note" $si_prior "$si_new" && swap_put "$2" "$1" && swap_note "$si_note" "$si_new" \
-    && rm -f "$1.bridgeplay-journal"; then
-    return 0
+  if swap_note "$si_note" $si_prior "$si_new" \
+    && (umask 022; set -C; cat "$2" > ".$1.bridgeplay-new") 2>> "$log" && swap_move ".$1.bridgeplay-new" "$1"; then
+    graphics_log "staged ${2#"$CX_ROOT/"} as ${swap_dir:+$swap_dir/}$1"
+    swap_note "$si_note" "$si_new" && rm -f "$1.bridgeplay-journal" && return 0
+  else
+    # Nothing at $1 is ours now, not even a file with the new copy's bytes: new=0 matches none.
+    swap_note "$1.bridgeplay-journal" install "saved=$si_saved" new=0 || [ ! -e "$1" ] \
+      || { rm -f "$si_note" "$1.bridgeplay-journal"; return 1; }
   fi
   swap_recover "$1" || true
   return 1
@@ -1695,9 +1709,9 @@ swap_restore() {
   swap_recover "$1"
 }
 
-# True while dxgi.dll in the current folder has a backup, record or swap of ours beside it.
+# True while dxgi.dll in the current folder has a backup, record, swap or file set aside beside it.
 swap_pending() {
-  for sp_file in "$1.bridgeplay-orig" "$1.bridgeplay-staged" "$1.bridgeplay-journal"; do
+  for sp_file in "$1.bridgeplay-orig" "$1.bridgeplay-staged" "$1.bridgeplay-journal" ".$1.bridgeplay-old"; do
     [ ! -e "$sp_file" ] && [ ! -L "$sp_file" ] || return 0
   done
   return 1
@@ -1798,8 +1812,8 @@ backend_inputs() {
       "$stage_pfx/drive_c/windows/syswow64/$name.dll" "$CX_ROOT/lib/wine/$np_win64/$name.dll" \
       "$CX_ROOT/lib/wine/i386-windows/$name.dll" 2>/dev/null || echo "$name -"
   done
-  for name in orig staged journal; do
-    stat -f '%N %d:%i:%z:%Fm:%Fc' "$stage_pfx/drive_c/windows/system32/dxgi.dll.bridgeplay-$name" 2>/dev/null || true
+  for name in dxgi.dll.bridgeplay-orig dxgi.dll.bridgeplay-staged dxgi.dll.bridgeplay-journal .dxgi.dll.bridgeplay-old; do
+    stat -f '%N %d:%i:%z:%Fm:%Fc' "$stage_pfx/drive_c/windows/system32/$name" 2>/dev/null || true
   done
   [ ! -d "$backend_root" ] || find "$backend_root" \( -type f -o -type l \) -exec stat -f '%N %d:%i:%z:%Fm:%Fc' {} + 2>/dev/null | LC_ALL=C sort
 }
