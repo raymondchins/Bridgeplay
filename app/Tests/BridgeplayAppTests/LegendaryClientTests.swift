@@ -6,13 +6,19 @@ import Testing
 struct LegendaryClientTests {
 
     /// A Legendary config folder with one installed game, so no test reads the developer's own.
-    private func makeConfig(in root: URL, installDir: URL, savePath: String?) throws -> URL {
+    private func makeConfig(in root: URL, installDir: URL, savePath: String?, include: String? = nil) throws -> URL {
         let dir = root.appending(path: "legendary-config")
         try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
         var entry: [String: Any] = ["app_name": "TestGame", "title": "Test Game", "install_path": installDir.plainPath]
         if let savePath { entry["save_path"] = savePath }
         try JSONSerialization.data(withJSONObject: ["TestGame": entry])
             .write(to: dir.appending(path: "installed.json"))
+        if let include {
+            try FileManager.default.createDirectory(at: dir.appending(path: "metadata"), withIntermediateDirectories: true)
+            let metadata = ["customAttributes": ["CloudIncludeList": ["value": include]]]
+            try JSONSerialization.data(withJSONObject: ["app_name": "TestGame", "metadata": metadata])
+                .write(to: dir.appending(path: "metadata/TestGame.json"))
+        }
         return dir
     }
 
@@ -321,7 +327,7 @@ struct LegendaryClientTests {
         let script = """
         #!/bin/sh
         if [ "$1" = "list-installed" ]; then
-          printf '[{"app_name":"TestGame","title":"Test Game","install_path":"%s","save_path":"%s"}]\n' \
+          printf '[{"app_name":"TestGame","title":"Test Game","install_path":"%s","save_path":"%s","executable":"Game.exe"}]\n' \
             "\(installDir.plainPath)" "\(installDir.plainPath)"
           exit 0
         fi
@@ -344,7 +350,7 @@ struct LegendaryClientTests {
                 mode: .downloadOnly,
                 backupRoot: backupRoot,
                 recoveryRoot: recoveryRoot,
-                configRoot: try makeConfig(in: root, installDir: installDir, savePath: installDir.plainPath)
+                configRoot: try makeConfig(in: root, installDir: installDir, savePath: installDir.plainPath, include: "*.dat")
             )
             Issue.record("Expected syncSaves to throw")
         } catch is LegendaryError {}
@@ -762,5 +768,84 @@ struct LegendaryClientTests {
             try await LegendaryTool.download(into: downloads) { _ in }
         }
         #expect(Digest.sha256IfPresent(tool) == LegendaryTool.sha256)
+    }
+
+    @Test("The Legendary install doesn't share a path with the Steam compatibility tool list")
+    func legendaryPathIsNotTheToolList() {
+        let legendary = SupportPaths.legendary.plainPath, list = SupportPaths.toolList.plainPath
+        #expect(legendary != list)
+        #expect(!legendary.hasPrefix(list + "/"))
+        #expect(!list.hasPrefix(legendary + "/"))
+    }
+
+    /// A game that keeps its saves beside its executable, with a fake Legendary that notes every sync.
+    private func makeInstallDirGame(folder: String, include: String?) throws -> (root: URL, install: URL, config: URL, client: LegendaryClient) {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "bp-installdir-\(UUID().uuidString)")
+        let install = root.appending(path: "game")
+        try fm.createDirectory(at: install.appending(path: "Saves"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appending(path: "pfx"), withIntermediateDirectories: true)
+        try Data("REGEDIT4\n".utf8).write(to: root.appending(path: "pfx/system.reg"))
+        for name in ["Game.exe", "slot.sav", "Saves/one.sav"] {
+            try Data(name.utf8).write(to: install.appending(path: name))
+        }
+        let fakeBin = root.appending(path: "fake-legendary.sh")
+        try writeScript("""
+        #!/bin/sh
+        case "$1" in
+          list-installed) printf '[{"app_name":"TestGame","title":"T","install_path":"%s","executable":"Game.exe"}]' "\(install.plainPath)" ;;
+          info) printf '{"game":{"cloud_saves_supported":true,"cloud_save_folder":"%s"}}' "\(folder)" ;;
+          *) touch "\(root.plainPath)/synced" ;;
+        esac
+        """, to: fakeBin)
+        let config = try makeConfig(in: root, installDir: install, savePath: nil, include: include)
+        return (root, install, config, LegendaryClient(binary: fakeBin))
+    }
+
+    @Test("A sync never runs where the download could delete the game", arguments: [
+        ("{InstallDir}/", nil, false),
+        ("{InstallDir}/", "*", false),
+        ("{InstallDir}/", "*.sav,", false),      // the empty pattern matches everything
+        ("{InstallDir}/", "*.sav", true),
+        ("{InstallDir}/Saves/", nil, true),
+    ] as [(String, String?, Bool)])
+    func syncRefusesUnprotectedGameFolder(folder: String, include: String?, allowed: Bool) async throws {
+        let g = try makeInstallDirGame(folder: folder, include: include)
+        defer { try? FileManager.default.removeItem(at: g.root) }
+        for mode in [LegendaryClient.SaveSyncMode.downloadOnly, .uploadOnly] {
+            let result = try await g.client.syncSaves(
+                appName: "TestGame", prefix: g.root.appending(path: "pfx"), accountID: "0123abcd", mode: mode,
+                backupRoot: g.root.appending(path: "backups"), recoveryRoot: g.root.appending(path: "recovery"),
+                configRoot: g.config
+            )
+            #expect(result == (allowed ? .synced : .skippedUnsafeFolder))
+        }
+        #expect(FileManager.default.fileExists(atPath: g.root.appending(path: "synced").plainPath) == allowed)
+    }
+
+    @Test("Uninstall backs up the saves in the game's folder", arguments: [
+        ("{InstallDir}/", "*.sav", ["Saves", "Saves/one.sav", "slot.sav"]),
+        ("{InstallDir}/Saves/", nil, ["one.sav"]),
+        ("{AppData}/TestGame", nil, nil),
+    ] as [(String, String?, [String]?)])
+    func backsUpSavesBeforeUninstall(folder: String, include: String?, expected: [String]?) async throws {
+        let g = try makeInstallDirGame(folder: folder, include: include)
+        defer { try? FileManager.default.removeItem(at: g.root) }
+        let backup = try await g.client.backUpSavesInGameFolder(
+            appName: "TestGame", accountID: "0123abcd", backupRoot: g.root.appending(path: "backups"), configRoot: g.config)
+        let files = try backup.map { try FileManager.default.subpathsOfDirectory(atPath: $0.plainPath).sorted() }
+        #expect(files == expected)
+    }
+
+    @Test("A failed backup stops the uninstall")
+    func failedBackupStopsUninstall() async throws {
+        let g = try makeInstallDirGame(folder: "{InstallDir}/Saves/", include: nil)
+        defer { try? FileManager.default.removeItem(at: g.root) }
+        let blocked = g.root.appending(path: "backups")
+        try Data().write(to: blocked)   // a file where the folder should go
+        await #expect(throws: LegendaryError.self) {
+            _ = try await g.client.backUpSavesInGameFolder(
+                appName: "TestGame", accountID: "0123abcd", backupRoot: blocked, configRoot: g.config)
+        }
     }
 }

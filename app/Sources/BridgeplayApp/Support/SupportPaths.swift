@@ -92,6 +92,8 @@ enum SupportPaths {
     static var epicPrefixes: URL { epic.appending(path: "prefixes") }
     static var epicSaveBackups: URL { epic.appending(path: "save-backups") }
     static var epicSaveRecovery: URL { epic.appending(path: "save-recovery") }
+    // Not under `tools`: that name is the compatibility tool list, a file.
+    static var legendary: URL { support.appending(path: "legendary/legendary") }
     static var standaloneRun: URL { support.appending(path: "standalone-run.sh") }
     static var defaultEpicGamesDir: URL { home.appending(path: "Games/Bridgeplay/Epic") }
 

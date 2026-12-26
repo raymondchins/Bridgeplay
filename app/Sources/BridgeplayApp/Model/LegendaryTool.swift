@@ -11,13 +11,10 @@ enum LegendaryTool {
     static let sha256 = "d87978321dba9cb731fab40c72f0a30bed55baca8b5341ab21024c5733cd837e"
     static let bases = [URL(string: "https://github.com/legendary-gl/legendary/releases/download/\(version)")!]
 
-    /// `LegendaryClient.findBinary` looks here first. Remove Everything deletes it with the support folder.
-    static var destination: URL { SupportPaths.support.appending(path: "tools/legendary") }
-
     typealias Obtain = @Sendable (_ downloads: URL) async throws -> URL
 
     static func install(
-        to destination: URL = destination,
+        to destination: URL = SupportPaths.legendary,
         downloads: URL = FreeEngine.downloads,
         obtain: Obtain
     ) async throws {

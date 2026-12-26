@@ -126,7 +126,7 @@ final class EpicModel {
         }
     }
 
-    func installLegendary(obtain: LegendaryTool.Obtain? = nil, to destination: URL = LegendaryTool.destination) async {
+    func installLegendary(obtain: LegendaryTool.Obtain? = nil, to destination: URL = SupportPaths.legendary) async {
         guard legendaryInstallStatus == nil else { return }
         legendaryInstallStatus = LegendaryTool.step
         errorMessage = nil
@@ -272,18 +272,23 @@ final class EpicModel {
             loadingOperations = max(0, loadingOperations - 1)
         }
 
+        let client = LegendaryClient(binary: binary)
+        var backupNote = ""
         do {
-            try await LegendaryClient(binary: binary).uninstall(
+            if let backup = try await client.backUpSavesInGameFolder(appName: game.appName, accountID: accountID) {
+                backupNote = " " + String(localized: "Saves from the game folder were backed up to \(backup.plainPath).")
+            }
+            try await client.uninstall(
                 appName: game.appName,
                 installPath: game.installPath
             )
             libraryGeneration &+= 1
             await refreshInstalledState()
-            statusMessage = String(localized: "Uninstalled \(game.title).")
+            statusMessage = String(localized: "Uninstalled \(game.title).") + backupNote
         } catch {
             libraryGeneration &+= 1
             await refreshInstalledState()
-            errorMessage = error.localizedDescription
+            errorMessage = error.localizedDescription + backupNote
             if case .uninstallIncomplete(let path, _) = error as? LegendaryError, !path.isEmpty {
                 errorFolder = path
             }
@@ -464,6 +469,8 @@ final class EpicModel {
                 errorMessage = String(localized: "Set up a WineCX engine in Status before syncing cloud saves.")
             case .skippedUnresolvedPath:
                 errorMessage = String(localized: "Could not determine the save folder for \(game.title) in this prefix.")
+            case .skippedUnsafeFolder:
+                errorMessage = String(localized: "Cloud saves for \(game.title) were not synced, because they are stored among the game's own files and a download could delete the game.")
             }
         } catch {
             recoveryRevision &+= 1

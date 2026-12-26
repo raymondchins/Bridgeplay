@@ -6718,6 +6718,28 @@
         }
       }
     },
+    "Cloud saves for %@ were not synced, because they are stored among the game's own files and a download could delete the game." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I salvataggi sul cloud di %@ non sono stati sincronizzati: si trovano tra i file del gioco e un download potrebbe eliminare il gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Облачные сохранения %@ не синхронизированы: они хранятся среди файлов игры, и загрузка могла бы удалить саму игру."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未同步 %@ 的云存档，因为存档与游戏自身的文件放在一起，下载可能会删除游戏。"
+          }
+        }
+      }
+    },
     "Cloud saves synced for %@." : {
       "localizations" : {
         "it" : {
@@ -15237,6 +15259,28 @@
         }
       }
     },
+    "Nothing was uninstalled, because saves in the game folder could not be backed up first: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Non è stato disinstallato nulla, perché non è stato possibile fare prima un backup dei salvataggi nella cartella del gioco: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ничего не удалено: не удалось сначала создать резервную копию сохранений в папке игры: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未卸载任何内容，因为无法先备份游戏文件夹中的存档：%@"
+          }
+        }
+      }
+    },
     "Notify Only" : {
       "localizations" : {
         "it" : {
@@ -16139,6 +16183,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "部分可用"
+          }
+        }
+      }
+    },
+    "Paste your authorization code first." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Incolla prima il codice di autorizzazione."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сначала вставьте код авторизации."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请先粘贴授权码。"
           }
         }
       }
@@ -19878,6 +19944,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "%@ 的存档"
+          }
+        }
+      }
+    },
+    "Saves from the game folder were backed up to %@." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I salvataggi nella cartella del gioco sono stati copiati in %@."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Сохранения из папки игры скопированы в %@."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "游戏文件夹中的存档已备份到 %@。"
           }
         }
       }
@@ -25364,24 +25452,24 @@
         }
       }
     },
-    "This deletes the downloaded game files. Your Wine prefix and local saves are kept." : {
+    "This deletes the downloaded game files. Your Wine prefix and the saves in it are kept. Saves inside the game's folder are backed up first when Bridgeplay can find them." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Verranno eliminati i file scaricati del gioco. Il prefisso Wine e i salvataggi locali verranno conservati."
+            "value" : "Verranno eliminati i file di gioco scaricati. Il prefisso Wine e i salvataggi al suo interno restano. Dei salvataggi nella cartella del gioco viene fatto prima un backup, se Bridgeplay riesce a trovarli."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Загруженные файлы игры будут удалены. Ваш префикс Wine и локальные сохранения останутся на месте."
+            "value" : "Загруженные файлы игры будут удалены. Префикс Wine и сохранения в нём останутся. Для сохранений в папке игры сначала создаётся резервная копия, если Bridgeplay сможет их найти."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "这将删除已下载的游戏文件。你的 Wine 前缀和本地存档将被保留。"
+            "value" : "这会删除已下载的游戏文件。你的 Wine 前缀及其中的存档会保留。如果 Bridgeplay 能找到游戏文件夹中的存档，会先将其备份。"
           }
         }
       }
@@ -27366,6 +27454,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "游戏自身设置中的 Vulkan"
+          }
+        }
+      }
+    },
+    "Wait for Epic Games to finish loading." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Attendi il caricamento di Epic Games."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Дождитесь загрузки Epic Games."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请等待 Epic Games 加载完成。"
           }
         }
       }

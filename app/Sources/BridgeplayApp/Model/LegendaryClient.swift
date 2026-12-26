@@ -263,6 +263,7 @@ enum SaveSyncResult: Equatable, Sendable {
     case skippedUnsupported
     case skippedNeedsEngine
     case skippedUnresolvedPath
+    case skippedUnsafeFolder
 }
 
 enum LegendaryError: LocalizedError, Equatable, Sendable {
@@ -277,6 +278,7 @@ enum LegendaryError: LocalizedError, Equatable, Sendable {
     case runnerFailed(code: Int32, message: String)
     case saveSyncIncomplete(String)
     case saveBackupFailed(String)
+    case uninstallBackupFailed(String)
     case saveRestoreFailed(backupPath: String, detail: String)
 
     var blocksLaunch: Bool {
@@ -324,6 +326,8 @@ enum LegendaryError: LocalizedError, Equatable, Sendable {
                 : String(localized: "Cloud save download did not complete; local saves were restored: \(detail)")
         case .saveBackupFailed(let detail):
             String(localized: "Cloud saves were not synced because local saves could not be backed up first: \(detail)")
+        case .uninstallBackupFailed(let detail):
+            String(localized: "Nothing was uninstalled, because saves in the game folder could not be backed up first: \(detail)")
         case .saveRestoreFailed(let backupPath, _):
             String(localized: "Cloud save sync failed and local saves could not be restored automatically. Your backup is kept at \(backupPath).")
         }
@@ -339,7 +343,7 @@ struct LegendaryClient: Sendable {
     static func findBinary(env: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = [
-            LegendaryTool.destination,
+            SupportPaths.legendary,
             SupportPaths.home.appending(path: ".local/bin/legendary"),
             URL(filePath: "/opt/homebrew/bin/legendary"),
             URL(filePath: "/usr/local/bin/legendary"),
@@ -697,6 +701,25 @@ struct LegendaryClient: Sendable {
         let game: GameSection?
     }
 
+    private enum CloudSaveTemplate {
+        case folder(String)
+        case none
+        case unknown
+    }
+
+    private func cloudSaveTemplate(appName: String, env: [String: String]) async -> CloudSaveTemplate {
+        guard let output = try? await runCapturingOutput(
+            executable: binary,
+            arguments: ["info", appName, "--offline", "--json"],
+            environment: env
+        ), output.exitCode == 0,
+              let info = try? JSONDecoder().decode(GameInfoPayload.self, from: Data(output.stdout.utf8)).game,
+              info.cloudSavesSupported != nil else { return .unknown }
+        // A null folder here means the title has no Windows cloud saves, not that metadata is missing.
+        let folder = info.cloudSaveFolder?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+        return folder.isEmpty ? .none : .folder(folder)
+    }
+
     private func resolveBoundSavePath(
         appName: String,
         prefix: URL,
@@ -708,18 +731,12 @@ struct LegendaryClient: Sendable {
 
         // 1. Prefer resolving CloudSaveFolder directly against Bridgeplay's selected prefix
         // so a stale save_path from another Wine prefix or another Epic account is never reused.
-        if let infoOut = try? await runCapturingOutput(
-            executable: binary,
-            arguments: ["info", appName, "--offline", "--json"],
-            environment: env
-        ), infoOut.exitCode == 0,
-           let payload = try? JSONDecoder().decode(GameInfoPayload.self, from: Data(infoOut.stdout.utf8)),
-           let info = payload.game, info.cloudSavesSupported != nil {
-            // A null folder here means the title has no Windows cloud saves, not that metadata is missing.
-            let folder = info.cloudSaveFolder?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-            guard !folder.isEmpty else {
-                return .unsupported
-            }
+        switch await cloudSaveTemplate(appName: appName, env: env) {
+        case .none:
+            return .unsupported
+        case .unknown:
+            break
+        case .folder(let folder):
             if let resolved = Self.resolveCloudSaveFolder(
                 folder,
                 prefix: prefix,
@@ -824,21 +841,115 @@ struct LegendaryClient: Sendable {
         return result
     }
 
+    // MARK: - Saves kept in the game's own folder
+
+    /// The file patterns Epic lists as a game's saves, or nil when it lists none.
+    private static func cloudIncludeFilter(appName: String, config: URL) -> [String]? {
+        struct Game: Decodable {
+            struct Metadata: Decodable {
+                struct Attribute: Decodable { let value: String? }
+                let customAttributes: [String: Attribute]?
+            }
+            let metadata: Metadata?
+        }
+        guard let data = try? Data(contentsOf: config.appending(path: "metadata/\(appName).json")),
+              let value = try? JSONDecoder().decode(Game.self, from: data)
+                  .metadata?.customAttributes?["CloudIncludeList"]?.value,
+              !value.isEmpty else { return nil }
+        return value.components(separatedBy: ",")
+    }
+
+    /// Legendary's own matching (`_filename_matches`), where an empty pattern matches every file.
+    static func matchesCloudFilter(_ path: String, _ patterns: [String]) -> Bool {
+        patterns.contains { pattern in
+            pattern.isEmpty || path.hasSuffix(pattern)
+                || (pattern.hasSuffix("/") && path.hasPrefix(pattern))
+                || fnmatch(pattern, path, 0) == 0
+        }
+    }
+
+    /// Before a download Legendary deletes every file in the save folder that the include filter matches,
+    /// or all of them without one. When that folder holds the game, the game would go too.
+    private static func downloadCouldDeleteGame(saveURL: URL, entry: LegendaryInstalledEntry, include: [String]?) -> Bool {
+        let installURL = URL(filePath: entry.installPath)
+        let executable = (entry.executable ?? "").replacingOccurrences(of: "\\", with: "/")
+        let exeURL = installURL.appending(path: executable)
+        guard isPath(installURL, withinOrEqual: saveURL) || isPath(exeURL, withinOrEqual: saveURL) else { return false }
+        guard let include, !executable.isEmpty else { return true }
+        let root = saveURL.standardizedFileURL.resolvingSymlinksInPath().plainPath
+        let exe = exeURL.standardizedFileURL.resolvingSymlinksInPath().plainPath
+        return !exe.hasPrefix(root + "/") || matchesCloudFilter(String(exe.dropFirst(root.count + 1)), include)
+    }
+
+    /// Uninstalling deletes every file the game shipped, even one the game has since saved over. Copies the
+    /// saves in the game's folder first; nil when Epic's data shows none there.
+    func backUpSavesInGameFolder(
+        appName: String,
+        accountID: String?,
+        backupRoot: URL = SupportPaths.epicSaveBackups,
+        configRoot: URL? = nil
+    ) async throws -> URL? {
+        let env = ProcessInfo.processInfo.environment
+        guard let entry = try await listInstalled().first(where: { $0.appName == appName }) else { return nil }
+        let installURL = URL(filePath: entry.installPath)
+        let found: URL? = switch await cloudSaveTemplate(appName: appName, env: env) {
+        case .none: nil
+        case .unknown: entry.savePath.flatMap { $0.isEmpty ? nil : URL(filePath: $0) }
+        case .folder(let folder) where folder.lowercased().hasPrefix("{installdir}"):
+            Self.resolveCloudSaveFolder(folder, prefix: installURL, installPath: installURL, accountID: accountID)
+        case .folder: nil
+        }
+        let fm = FileManager.default
+        guard let saveURL = found?.resolvingSymlinksInPath(), Self.isPath(saveURL, withinOrEqual: installURL),
+              fm.fileExists(atPath: saveURL.plainPath) else { return nil }
+
+        let include = Self.cloudIncludeFilter(
+            appName: appName, config: configRoot ?? Self.configDirectory(environment: env))
+        let backup = backupRoot.appending(
+            path: "\(SupportPaths.sanitizedEpicComponent(appName))-uninstall-\(UUID().uuidString)")
+        do {
+            // The whole folder, unless it holds the game: then only what Epic lists as saves.
+            guard Self.isPath(installURL, withinOrEqual: saveURL) else {
+                try fm.createDirectory(at: backupRoot, withIntermediateDirectories: true)
+                try fm.copyItem(at: saveURL, to: backup)
+                return backup
+            }
+            guard let include else {
+                AppLog.note("epic: \(appName) keeps saves among its own files and lists no patterns; none backed up")
+                return nil
+            }
+            let patterns = include.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            let saves = try fm.subpathsOfDirectory(atPath: saveURL.plainPath).filter { path in
+                var isDir: ObjCBool = false
+                return Self.matchesCloudFilter(path, patterns)
+                    && fm.fileExists(atPath: saveURL.appending(path: path).plainPath, isDirectory: &isDir) && !isDir.boolValue
+            }
+            for path in saves {
+                let target = backup.appending(path: path)
+                try fm.createDirectory(at: target.deletingLastPathComponent(), withIntermediateDirectories: true)
+                try fm.copyItem(at: saveURL.appending(path: path), to: target)
+            }
+            return saves.isEmpty ? nil : backup
+        } catch {
+            try? fm.removeItem(at: backup)
+            AppLog.note("epic: backup before uninstalling \(appName) failed: \(error.localizedDescription)")
+            throw LegendaryError.uninstallBackupFailed(error.localizedDescription)
+        }
+    }
+
     // MARK: - Private Legendary config
+
+    private static func configDirectory(environment: [String: String]) -> URL {
+        if let custom = environment["LEGENDARY_CONFIG_PATH"], !custom.isEmpty { return URL(filePath: custom) }
+        if let xdg = environment["XDG_CONFIG_HOME"], !xdg.isEmpty { return URL(filePath: xdg).appending(path: "legendary") }
+        return SupportPaths.home.appending(path: ".config/legendary")
+    }
 
     /// Legendary saves any save path it is given or works out to `installed.json`, which terminal use shares.
     /// Save syncs run on a config folder that links to the real one but has its own copy of that file.
     static func makePrivateConfig(environment: [String: String], configRoot: URL? = nil) throws -> URL {
         let fm = FileManager.default
-        let real: URL = if let configRoot {
-            configRoot
-        } else if let custom = environment["LEGENDARY_CONFIG_PATH"], !custom.isEmpty {
-            URL(filePath: custom)
-        } else if let xdg = environment["XDG_CONFIG_HOME"], !xdg.isEmpty {
-            URL(filePath: xdg).appending(path: "legendary")
-        } else {
-            SupportPaths.home.appending(path: ".config/legendary")
-        }
+        let real = configRoot ?? configDirectory(environment: environment)
         let dir = fm.temporaryDirectory.appending(path: "bp-epic-config-\(UUID().uuidString)")
         try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
         do {
@@ -970,6 +1081,14 @@ struct LegendaryClient: Sendable {
         case .resolved(let url, let install):
             saveURL = url
             installURL = install
+        }
+        if Self.downloadCouldDeleteGame(
+            saveURL: saveURL,
+            entry: installedEntry,
+            include: Self.cloudIncludeFilter(appName: appName, config: config)
+        ) {
+            AppLog.note("epic: not syncing \(appName): its save folder holds the game and no filter protects it")
+            return .skippedUnsafeFolder
         }
         try Self.setSavePath(saveURL.plainPath, forAppName: appName, inConfig: config)
 

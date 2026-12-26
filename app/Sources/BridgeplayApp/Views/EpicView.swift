@@ -59,7 +59,7 @@ struct EpicView: View {
     var body: some View {
         Group {
             if !epic.hasLoaded && epic.isLoading {
-                EpicSkeletonList()
+                SkeletonPage(label: String(localized: "Loading Epic Games"), hero: false)
             } else if epic.legendaryPath == nil {
                 missingLegendaryView
             } else if !epic.isSignedIn {
@@ -100,18 +100,32 @@ struct EpicView: View {
                     Button("Sign Out", systemImage: "rectangle.portrait.and.arrow.right") {
                         Task { await epic.signOut() }
                     }
-                    .disabled(epic.isLoading || epic.activeInstall != nil || epic.runningAppName != nil || epic.syncingAppName != nil)
+                    .disabled(busyReason != nil)
+                    .help(busyReason ?? String(localized: "Sign Out"))
                 }
 
                 Button("Refresh", systemImage: "arrow.clockwise") {
                     Task { await epic.refresh() }
                 }
                 .disabled(epic.isLoading)
+                .help(loadingReason ?? String(localized: "Refresh"))
             }
         }
         .task {
             if !epic.hasLoaded { await epic.refresh() }
         }
+    }
+
+    private var loadingReason: String? {
+        epic.isLoading ? String(localized: "Wait for Epic Games to finish loading.") : nil
+    }
+
+    private var busyReason: String? {
+        if epic.runningAppName != nil { return String(localized: "Wait for the running Epic game to exit.") }
+        if epic.syncingAppName != nil { return String(localized: "Wait for cloud save sync to finish.") }
+        if epic.activeInstall != nil { return String(localized: "Wait for the current installation to finish.") }
+        if epic.uninstallingAppName != nil { return String(localized: "Wait for uninstall to finish.") }
+        return loadingReason
     }
 
     private var missingLegendaryView: some View {
@@ -121,7 +135,7 @@ struct EpicView: View {
                 .foregroundStyle(BP.fg3)
                 .accessibilityHidden(true)
             Text("Install Legendary to use Epic Games")
-                .font(BP.sans(16, .semibold))
+                .font(BP.sans(20, .semibold))
                 .foregroundStyle(BP.fg)
             Text("Bridgeplay uses Legendary, a free and open-source app, to sign in to Epic Games and download your games. It is a 15 MB download from Legendary's GitHub page.")
                 .font(BP.sans(13))
@@ -160,7 +174,7 @@ struct EpicView: View {
                 .foregroundStyle(BP.fg3)
                 .accessibilityHidden(true)
             Text("Sign in to Epic Games")
-                .font(BP.sans(16, .semibold))
+                .font(BP.sans(20, .semibold))
                 .foregroundStyle(BP.fg)
             Text("Sign in inside Bridgeplay to capture your Epic authorization automatically, or paste the code manually from your browser.")
                 .font(BP.sans(13))
@@ -173,12 +187,12 @@ struct EpicView: View {
             }
             .buttonStyle(.pillLarge)
             .disabled(epic.isLoading)
+            .help(loadingReason ?? "")
 
             Button(showManualCode ? "Hide Manual Code" : "Or paste authorization code manually") {
                 showManualCode.toggle()
             }
-            .buttonStyle(.link)
-            .font(BP.sans(12))
+            .buttonStyle(.pillPlain)
 
             if showManualCode {
                 VStack(spacing: 10) {
@@ -199,6 +213,7 @@ struct EpicView: View {
                         }
                         .buttonStyle(.pillSecondary)
                         .disabled(authCode.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || epic.isLoading)
+                        .help(loadingReason ?? (authCode.isEmpty ? String(localized: "Paste your authorization code first.") : ""))
                     }
                 }
                 .padding(.top, 4)
@@ -618,7 +633,7 @@ private struct EpicGameRow: View {
             }
             Button("Cancel", role: .cancel) {}
         } message: {
-            Text("This deletes the downloaded game files. Your Wine prefix and local saves are kept.")
+            Text("This deletes the downloaded game files. Your Wine prefix and the saves in it are kept. Saves inside the game's folder are backed up first when Bridgeplay can find them.")
         }
     }
 }
@@ -661,47 +676,6 @@ private struct EpicCoverArt: View {
     }
 }
 
-private struct EpicSkeletonList: View {
-
-    var body: some View {
-        ScrollView {
-            VStack(spacing: 12) {
-                ForEach(0..<8, id: \.self) { index in
-                    HStack(spacing: 14) {
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(BP.raise2)
-                            .frame(width: 48, height: 64)
-
-                        VStack(alignment: .leading, spacing: 8) {
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(BP.raise2)
-                                .frame(width: index.isMultiple(of: 2) ? 240 : 180, height: 15)
-                            RoundedRectangle(cornerRadius: 4, style: .continuous)
-                                .fill(BP.chipFill)
-                                .frame(width: 110, height: 12)
-                        }
-
-                        Spacer(minLength: 0)
-
-                        RoundedRectangle(cornerRadius: 6, style: .continuous)
-                            .fill(BP.raise2)
-                            .frame(width: 72, height: 28)
-                    }
-                    .padding(.horizontal, 14)
-                    .padding(.vertical, 10)
-                    .background(BP.raise, in: RoundedRectangle(cornerRadius: BP.radius, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: BP.radius, style: .continuous).strokeBorder(BP.line, lineWidth: 1))
-                }
-            }
-            .padding(20)
-            .shimmer()
-        }
-        .scrollDisabled(true)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(String(localized: "Loading Epic Games"))
-    }
-}
-
 private struct EpicLoginSheet: View {
 
     let onCode: (String) -> Void
@@ -711,7 +685,7 @@ private struct EpicLoginSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text("Sign in to Epic Games")
-                    .font(BP.sans(14, .semibold))
+                    .font(BP.sans(17, .semibold))
                     .foregroundStyle(BP.fg)
                 Spacer()
                 Button("Cancel", action: onCancel)
@@ -724,7 +698,7 @@ private struct EpicLoginSheet: View {
 
             EpicLoginWebView(url: LegendaryClient.epicLoginURL, onCode: onCode)
         }
-        .frame(width: 520, height: 660)
+        .frame(width: 460, height: 540)
     }
 }
 
