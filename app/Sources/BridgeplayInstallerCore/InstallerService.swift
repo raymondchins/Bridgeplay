@@ -4,6 +4,7 @@ import Foundation
 public enum InstallationState: Sendable, Equatable {
     case notInstalled
     case updateAvailable(currentBuild: Int, currentVersion: String, release: InstallerRelease)
+    /// Also an app that is kept because the release is older or lacks its beta's changes.
     case upToDate(build: Int, version: String)
 
     public var isCurrent: Bool {
@@ -52,15 +53,10 @@ public struct InstallerService: Sendable {
         guard current.identifier == Self.bundleIdentifier else {
             throw InstallerError.otherAppInstalled(current.identifier)
         }
-        guard release.build >= current.build else {
-            throw InstallerError.downgrade(current: current.build, offered: release.build)
+        if release.build == current.build, release.shortVersion != current.version {
+            throw InstallerError.invalidInstallation("Its version number does not match its build number.")
         }
-        if release.build == current.build {
-            guard release.shortVersion == current.version else {
-                throw InstallerError.invalidInstallation("Its version number does not match its build number.")
-            }
-            return .upToDate(build: current.build, version: current.version)
-        }
+        guard current.canUpdate(to: release) else { return .upToDate(build: current.build, version: current.version) }
         return .updateAvailable(
             currentBuild: current.build, currentVersion: current.version, release: release
         )
@@ -150,8 +146,8 @@ public struct InstallerService: Sendable {
             guard current.identifier == Self.bundleIdentifier else {
                 throw InstallerError.otherAppInstalled(current.identifier)
             }
-            guard release.build > current.build else {
-                if release.build == current.build { throw InstallerError.alreadyCurrent }
+            if release.build == current.build { throw InstallerError.alreadyCurrent }
+            guard current.canUpdate(to: release) else {
                 throw InstallerError.downgrade(current: current.build, offered: release.build)
             }
         }
@@ -242,7 +238,8 @@ public struct InstallerService: Sendable {
               executableValues?.isExecutable == true else {
             throw InstallerError.invalidInstallation("Its app executable is missing or unsafe.")
         }
-        return BundleInfo(identifier: identifier, version: version, build: build)
+        let channel = (info["BridgeplayChannel"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return BundleInfo(identifier: identifier, version: version, build: build, beta: channel?.lowercased() == "beta")
     }
 
     private static func validateBundle(at url: URL, expectedBuild: Int, expectedVersion: String) throws {
@@ -361,6 +358,11 @@ public struct InstallerService: Sendable {
         let identifier: String
         let version: String
         let build: Int
+        let beta: Bool
+
+        func canUpdate(to release: InstallerRelease) -> Bool {
+            release.build > build && (!beta || release.containsBetas.contains(build))
+        }
     }
 }
 

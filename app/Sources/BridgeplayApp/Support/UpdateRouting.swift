@@ -2,6 +2,7 @@
 // the running build. Sparkle-free so it can be tested; AppUpdater feeds it Sparkle's events.
 
 import Foundation
+import BridgeplayInstallerCore
 
 enum UpdaterState: String, Equatable, Sendable {
     case stable, beta, leaving
@@ -124,41 +125,6 @@ struct UpdateRoute: Equatable, Sendable {
         if state != .stable && betaFeedFailed { notes.append("stable feed after a failed beta-feed check") }
         return UpdateRoute(state: state, feed: feed, feedURL: url, notes: notes)
     }
-}
-
-// F0.7: ascending beta builds and inclusive ranges, "81-85,87". Missing or empty is none.
-enum CatchUpList: Equatable, Sendable {
-    case missing
-    case list([ClosedRange<Int>])
-    case malformed
-
-    init(_ text: String?) {
-        guard let text else { self = .missing; return }
-        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        if trimmed.isEmpty { self = .list([]); return }
-        var ranges: [ClosedRange<Int>] = []
-        for token in trimmed.split(separator: ",", omittingEmptySubsequences: false) {
-            let parts = token.trimmingCharacters(in: .whitespaces)
-                .split(separator: "-", omittingEmptySubsequences: false)
-            let numbers = parts.map { part in part.allSatisfy(\.isASCIIDigit) ? Int(part) : nil }
-            guard (1...2).contains(numbers.count), let low = numbers.first ?? nil, let high = numbers.last ?? nil,
-                  low <= high, ranges.last.map({ $0.upperBound < low }) ?? true else {
-                self = .malformed
-                return
-            }
-            ranges.append(low...high)
-        }
-        self = .list(ranges)
-    }
-
-    func contains(_ build: Int) -> Bool {
-        if case .list(let ranges) = self { return ranges.contains { $0.contains(build) } }
-        return false
-    }
-}
-
-private extension Character {
-    var isASCIIDigit: Bool { isASCII && isNumber }
 }
 
 // One appcast item as the rules see it.

@@ -1,5 +1,6 @@
 import Foundation
 import Testing
+import BridgeplayInstallerCore
 @testable import BridgeplayApp
 
 private let stableFeed = "https://github.com/raymondchins/Bridgeplay/releases/latest/download/appcast.xml"
