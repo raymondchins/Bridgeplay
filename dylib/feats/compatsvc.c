@@ -17,6 +17,7 @@
 #include "compat.h"
 #include "prefixstate.h"
 #include "quicksettings.h"
+#include "webpatch.h"
 #include "webui.h"
 #include "../resolver/anchor.h"
 #include "../util/file.h"
@@ -490,12 +491,17 @@ static time_t steam_started(void) {
     return started;
 }
 
-// Polled by the page every couple of seconds; any appid in the request is ignored.
+// Zero collects pending changes. A game id reads back what the sidebar actually saved.
 static int take_quick_settings(uintptr_t request, uintptr_t response) {
-    (void)request;
+    uint32_t appid = request_appid(request);
     const char *home = np_home_dir();
     if (!home) return RESULT_FAIL;
     char dir[PATH_MAX], json[STATE_JSON_MAX];
+    if (appid) {
+        np_support_path(dir, sizeof dir, home, NULL);
+        if (!np_webpatch_quick_defaults(dir, appid, json, sizeof json)) return RESULT_FAIL;
+        return answer_json(response, appid, json);
+    }
     np_support_path(dir, sizeof dir, home, "quick-settings");
     int stale = 0;
     int apps = np_quick_settings_take(dir, steam_started(), json, sizeof json, &stale);

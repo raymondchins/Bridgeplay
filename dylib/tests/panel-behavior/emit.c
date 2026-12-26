@@ -28,6 +28,12 @@ static void put_panel(const char *body) {
 }
 
 int main(int argc, char **argv) {
+    if (argc == 3 && strcmp(argv[1], "quick-defaults") == 0) {
+        char json[2048];
+        if (!np_webpatch_quick_defaults(argv[2], 287700, json, sizeof json)) return 1;
+        puts(json);
+        return 0;
+    }
     int vite = argc >= 2 && strcmp(argv[1], "vite") == 0;
     int component = argc >= 2 && strcmp(argv[1], "component") == 0;
     if (vite || component || (argc >= 2 && strcmp(argv[1], "statement") == 0)) {

@@ -933,7 +933,11 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "for(const id of Object.keys(q||{}))w[id]={ch:Object.assign({},w[id]&&w[id].ch,q[id]),n:0};" \
     "for(const id of Object.keys(w)){let t=null;" \
     "try{t=await globalThis.window.appDetailsStore.RequestAppDetails(+id)}catch(e){}" \
-    "if(t){try{console.log(\"Bridgeplay: quick settings for app \"+id+\" saved: \"+MSCXApply(t,w[id].ch))}" \
+    "if(t){try{const f=globalThis.MSCXFx;if(f&&globalThis.MSCXRoute){" \
+    "const saved=JSON.parse(await globalThis.MSCXRoute(\"NotProton.TakeQuickSettings#1\",+id));" \
+    "for(const k of [\"a\",\"na\"])if(saved[k])(f[k]||={})[id]=saved[k]}}" \
+    "catch(e){console.warn(\"Bridgeplay: could not refresh quick settings\",e)}" \
+    "try{console.log(\"Bridgeplay: quick settings for app \"+id+\" saved: \"+MSCXApply(t,w[id].ch))}" \
     "catch(e){console.warn(\"Bridgeplay: quick settings for app \"+id+\" not saved\",e)}}" \
     "else if(++w[id].n<30)globalThis.MSCXSyncWait[id]=w[id];" \
     "else console.warn(\"Bridgeplay: quick settings for app \"+id+\" dropped, Steam has no details for it\")}}"
@@ -1664,6 +1668,21 @@ static int fx_json_apps(char *buf, size_t cap, size_t *len, const char *root,
         if (!fx_json_set(buf, cap, len, &app)) return 0;
     }
     return fx_cat(buf, cap, len, "}");
+}
+
+int np_webpatch_quick_defaults(const char *root, uint32_t appid, char *buf, size_t cap) {
+    char path[768];
+    size_t len = 0;
+    fx_set_t wine = {0}, native = {0};
+    snprintf(path, sizeof path, "%s/gamefixes-default/%u.conf", root, appid);
+    fx_read(path, &wine, 0);
+    snprintf(path, sizeof path, "%s/gamefixes/%u.conf", root, appid);
+    fx_read(path, &wine, 0);
+    snprintf(path, sizeof path, "%s/gamefixes/native/%u.conf", root, appid);
+    fx_read(path, &native, 1);
+    return fx_cat(buf, cap, &len, "{\"a\":") && fx_json_set(buf, cap, &len, &wine) &&
+           fx_cat(buf, cap, &len, ",\"na\":") && fx_json_set(buf, cap, &len, &native) &&
+           fx_cat(buf, cap, &len, "}");
 }
 
 static int fx_build(char *buf, size_t cap) {

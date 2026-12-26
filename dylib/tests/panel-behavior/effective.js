@@ -60,6 +60,14 @@ let failed = 0;
 const t0 = runner('chunk');
 let fx, legacyFx;
 try {
+  put('gamefixes-default/287700.conf', 'FPS_LIMIT=42\nSCALING_FILTER=linear\n');
+  put('gamefixes/287700.conf', 'BRIDGEPLAY_SCALING_FILTER=nearest\n');
+  put('gamefixes/native/287700.conf', 'NOTPROTON_FPS_LIMIT=55\n');
+  const saved = JSON.parse(execFileSync(emit, ['quick-defaults', np]));
+  t0.ok(saved.a.BRIDGEPLAY_SCALING_FILTER === 'nearest' && saved.a.BRIDGEPLAY_FPS_LIMIT === '42' &&
+        saved.na.BRIDGEPLAY_FPS_LIMIT === '55', 'quick settings reread both sets of per-game defaults');
+  for (const dir of ['gamefixes-default', 'gamefixes', 'gamefixes/native'])
+    fs.unlinkSync(path.join(np, dir, '287700.conf'));
   const readFx = () => {
     const out = execFileSync(emit, ['transform', chunk, 'bridgeplay-proton-winecx-11.17'],
                              { encoding: 'utf8', env: Object.assign({}, process.env, { HOME: home }) });
