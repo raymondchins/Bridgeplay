@@ -263,6 +263,19 @@ struct PinnedDownloadTests {
         #expect(try String(contentsOf: got, encoding: .utf8) == body)
     }
 
+    @Test("An archive the tests share is given up on when Valve stalls")
+    func sharedArchiveNeverHangs() async throws {
+        let work = try scratchDirectory("pinned")
+        defer { try? FileManager.default.removeItem(at: work) }
+
+        let failure = await #expect(throws: StepFailure.self) {
+            _ = try await valveArchive("stalled.zip", sha256: String(repeating: "0", count: 64),
+                                       bases: [URL(string: "https://trickle.invalid/")!], into: work, within: .seconds(1),
+                                       session: PinnedDownload.session(deadline: 600, protocols: [Trickle.self]))
+        }
+        #expect(failure?.detail.contains("did not arrive within 1.0 seconds") == true)
+    }
+
     @Test("A cached archive that fails its pin is fetched again and replaced")
     func replacesBadCache() async throws {
         let work = try scratchDirectory("pinned")

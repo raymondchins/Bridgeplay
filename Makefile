@@ -322,10 +322,8 @@ scriptcheck:
 	@if ! command -v shellcheck >/dev/null 2>&1; then \
 		$(call SKIP,scriptcheck,shellcheck); exit 0; fi; \
 	if [ -z "$(strip $(SCRIPTS))" ]; then $(call SKIP,scriptcheck,a git checkout); exit 0; fi; \
-	for s in $(SCRIPTS); do \
-		shellcheck "$$s" || exit 1; \
-		case "$$(head -n 1 "$$s")" in *bash*) bash -n "$$s" ;; *) sh -n "$$s" ;; esac || exit 1; \
-	done; \
+	printf '%s\n' $(SCRIPTS) | xargs -n 1 -P $(CHECK_JOBS) sh -c 'shellcheck "$$1" || exit 1; \
+		case "$$(head -n 1 "$$1")" in *bash*) bash -n "$$1" ;; *) sh -n "$$1" ;; esac || exit 1' sh || exit 1; \
 	echo "==> scriptcheck: $(words $(SCRIPTS)) scripts lint and parse clean"
 
 COMPATCHECK := $(OUT_DIR)/compatcheck
@@ -621,12 +619,12 @@ APP_TESTS := app/Tests
 # Build the tests, then link Sparkle where the rpath expects it. Build products only.
 app-tests:
 	@if [ ! -d $(APP_TESTS) ]; then $(call SKIP,app-tests,$(APP_TESTS)); exit 0; fi; \
-	touch app/Package.swift; cd app && swift build --build-tests && \
+	touch app/Package.swift && cd app && swift build --build-tests && \
 	bin=$$(swift build --show-bin-path) && \
 	if [ -d "$$bin/PackageFrameworks" ] && [ -d "$$bin/Sparkle.framework" ] && \
 		[ ! -e "$$bin/PackageFrameworks/Sparkle.framework" ]; then \
 		ln -s ../Sparkle.framework "$$bin/PackageFrameworks/Sparkle.framework"; fi && \
-	swift test
+	swift test --skip-build
 
 PANEL_TESTS := dylib/tests/panel-behavior
 
@@ -1149,6 +1147,11 @@ benchcheck:
 benchabcheck:
 	@python3 -I scripts/tests/bench-ab.py
 
+# scripts/check forgets a pass when anything the check read changes
+.PHONY: check-memory
+check-memory:
+	python3 -I scripts/tests/check-memory.py
+
 # Offline tests for the Steam build canary's manifest, state and download handling.
 steamcanarycheck:
 	@if [ ! -f scripts/tests/steam-canary.py ]; then $(call SKIP,steamcanarycheck,scripts/tests/steam-canary.py); exit 0; fi; \
@@ -1162,7 +1165,7 @@ CI_CHECKS := mincheck l10ncheck arm64-build-check \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
 	activatecheck breakercheck clientgatecheck pauselistcheck inputmonitorcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck fallbackcheck \
-	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck np-native-tests native-shim-tests hwglcheck \
+	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck check-memory np-native-tests native-shim-tests hwglcheck \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a
@@ -1171,7 +1174,9 @@ CI_CHECKS := mincheck l10ncheck arm64-build-check \
 CI_CHECKS_BUILT := mincheck l10ncheck app-tests stablecheck betacheck
 CI_CHECKS_SOURCE := $(filter-out $(CI_CHECKS_BUILT),$(CI_CHECKS))
 
-.PHONY: ci-checks ci-checks-built ci-checks-source
+.PHONY: ci-checks ci-checks-built ci-checks-source ci-checks-source-list
+ci-checks-source-list:   # for scripts/check
+	@echo $(filter $(CI_CHECKS_SOURCE),$(CI_CHECKS_ORDERED))
 ci-checks-built:
 	@$(MAKE) -s ci-checks CI_CHECKS="$(CI_CHECKS_BUILT)"
 ci-checks-source:
@@ -1181,9 +1186,9 @@ ci-checks-source:
 # once all have finished. The slowest start first.
 CHECK_JOBS ?= $(shell sysctl -n hw.ncpu 2>/dev/null || echo 4)
 CHECK_LOGS := $(OUT_DIR)/check-logs
-CI_CHECKS_FIRST := app-tests panel-behavior launchercheck gamefixescheck
+CI_CHECKS_FIRST := betacheck app-tests gamefixescheck stablecheck seedcheck native-installercheck warmcheck fallbackcheck
 CI_SKIP_PATTERN := ^==> [^ ]*: .*skipped
-CI_CHECKS_ORDERED := $(filter $(CI_CHECKS_FIRST),$(CI_CHECKS)) $(filter-out $(CI_CHECKS_FIRST),$(CI_CHECKS))
+CI_CHECKS_ORDERED := $(filter $(CI_CHECKS),$(CI_CHECKS_FIRST)) $(filter-out $(CI_CHECKS_FIRST),$(CI_CHECKS))
 
 ci-checks:
 	@rm -rf $(CHECK_LOGS) && mkdir -p $(CHECK_LOGS); \
@@ -1203,10 +1208,11 @@ ci-checks:
 	if [ -n "$$skipped" ]; then exit 2; fi; \
 	echo "==> ci-checks: all $(words $(CI_CHECKS)) checks passed"
 
-# One check for ci-checks: always succeeds, leaving the exit status and seconds in <check>.rc
+# One check for ci-checks: always succeeds, leaving the exit status and seconds in <check>.rc.
+# It always runs whole (PART=), and a suite that splits itself into parts gets half the jobs.
 ci-run/%:
 	@start=$$(date +%s); rc=0; \
-	$(MAKE) -s $* >$(CHECK_LOGS)/$*.log 2>&1 </dev/null || rc=$$?; \
+	$(MAKE) -s $* PART= CHECK_JOBS=$$((($(CHECK_JOBS) + 1) / 2)) >$(CHECK_LOGS)/$*.log 2>&1 </dev/null || rc=$$?; \
 	secs=$$(($$(date +%s) - start)); \
 	echo "$$rc $$secs" >$(CHECK_LOGS)/$*.rc; \
 	if [ $$rc -ne 0 ]; then echo "--> $* FAILED in $${secs}s"; \

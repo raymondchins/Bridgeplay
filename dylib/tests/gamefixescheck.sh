@@ -3,12 +3,14 @@
 set -e
 SRC="${1:-$(dirname "$0")/../feats/compat_run.sh}"
 [ -f "$SRC" ] || { echo "==> gamefixescheck: $SRC not present, skipped"; exit 0; }
+# shellcheck disable=SC1091 # linted on its own
+. "$(dirname "$0")/parts.sh"
 
 functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env \
 	load_gamefixes consume_sidebar_quick_settings resolve_msync graphics_log d3dmetal_engine backend_dlls managed_dlls backend_available dxmt_without_d3d12 \
-	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file restore_stock_dll \
-	prefix_enter prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_owned swap_take swap_recover \
+	backend_record pe_word pe_words pe_rva_offset pe_imports_d3d12 imports_d3d12 select_backend stage_backend_file backend_dll_copy restore_stock_dll \
+	prefix_enter prefix_folder lock_prefix_folder prefix_folder_state swap_plain swap_sha swap_shas swap_put swap_note swap_owned swap_take swap_recover \
 	swap_install swap_restore swap_pending stage_system_dxgi stage_prefix_folder \
 	backend_inputs swap_place activate_backend record_backend rockstar_shim_copy rockstar_put_back rockstar_dxgi_copy rockstar_note rockstar_shim_lock_fd rockstar_shim_in_use rockstar_shim_folders stage_rockstar_shim hwgl_shim_release hwgl_shim_folder hwgl_shim_recorded_folder hwgl_shim_other_name hwgl_fs hwgl_is hwgl_record_load hwgl_record_save hwgl_swap_at hwgl_swap_path hwgl_swap_paths hwgl_swap hwgl_swap_back hwgl_swap_foreign hwgl_recover hwgl_shim_exact hwgl_shim_unstage hwgl_shim_in_use hwgl_shim_prepare stage_hwgl_shim int2e_shim_copy stage_int2e_shim compose_dll_overrides; do
 	body=$(sed -n -e "/^$name() {\$/,/^}\$/p" -e "/^$name() (\$/,/^)\$/p" "$SRC")
@@ -198,7 +200,7 @@ pe_fixture() {
 	fi
 }
 
-echo "== parser: allow-list and rejections"
+if part "parser: allow-list and rejections"; then
 new_case
 full_engine
 default_conf '# shipped fix' '' '  DXVK_HUD=fps  ' "VKD3D_CONFIG=dxr$(printf '\r')" \
@@ -240,8 +242,9 @@ is "a rejected FRAMEGEN leaves frame generation unset" "<unset>" "$(got NOTPROTO
 has "PERF_OVERLAY must be a level" "rejected PERF_OVERLAY: not 0, fps, summary or detailed" "$case_dir/log"
 is "a rejected PERF_OVERLAY leaves the overlay unset" "<unset>" "$(got NOTPROTON_PERF_OVERLAY)"
 has "applied values are logged" "applied DXVK_HUD=fps from the default conf" "$case_dir/log"
+fi
 
-echo "== parser: ANTICHEAT"
+if part "parser: ANTICHEAT"; then
 new_case
 full_engine
 default_conf 'ANTICHEAT=eac'
@@ -256,8 +259,9 @@ launch waitforexitandrun "$case_dir/game/game.exe"
 is "an unknown anti-cheat id is not read" "" "$(got gamefix_anticheat)"
 has "an unknown anti-cheat id is rejected" "line 1 rejected ANTICHEAT: not eac, battleye" "$case_dir/log"
 has "ids are lower case" "line 2 rejected ANTICHEAT: not eac, battleye" "$case_dir/log"
+fi
 
-echo "== parser: ENGINE"
+if part "parser: ENGINE"; then
 new_case
 full_engine
 default_conf 'ENGINE=rosetta'
@@ -274,8 +278,9 @@ launch waitforexitandrun "$case_dir/game/game.exe"
 is "an unknown engine is not read" "rosetta" "$(got gamefix_engine)"
 has "an unknown engine is rejected" "line 1 rejected ENGINE: not arm64 or rosetta" "$case_dir/log"
 has "engine names are lower case" "line 2 rejected ENGINE: not arm64 or rosetta" "$case_dir/log"
+fi
 
-echo "== Bridgeplay ARM64: ARM64X backend DLLs go to system32"
+if part "Bridgeplay ARM64: ARM64X backend DLLs go to system32"; then
 new_case
 mkdir -p "$case_dir/engine/lib/wine/aarch64-windows"
 for dll in dxgi d3d10 d3d11 d3d10core d3d12 d3d9; do
@@ -303,8 +308,9 @@ pe_fixture "$case_dir/game/game.exe" 64 import
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "a D3D12 game falls to wined3d, there is no D3DMetal" "wined3d" "$(got backend)"
 unset fixture_win64
+fi
 
-echo "== precedence: launch options > user conf > default conf > auto > default"
+if part "precedence: launch options > user conf > default conf > auto > default"; then
 new_case
 full_engine
 default_conf 'DXVK_HUD=1' 'BACKEND=dxmt' 'WINEDEBUG=+loaddll' 'DLLOVERRIDES=xinput1_3=n,b;dinput8=n,b'
@@ -335,8 +341,9 @@ full_engine
 launch waitforexitandrun "$case_dir/game/game.exe" BRIDGEPLAY_BACKEND=metal
 is "an invalid BRIDGEPLAY_BACKEND falls through to auto" "dxmt" "$(got backend)"
 has "and is logged" "BRIDGEPLAY_BACKEND is not dxmt, dxvk, wined3d or d3dmetal, ignored" "$case_dir/log"
+fi
 
-echo "== auto-detect reads the import table"
+if part "auto-detect reads the import table"; then
 new_case
 full_engine
 pe_fixture "$case_dir/game/game.exe" 64 import
@@ -385,8 +392,9 @@ pe_fixture "$case_dir/game/game.exe" 64 import
 launch waitforexitandrun "$case_dir/game/game.exe"
 launch run "$case_dir/game/iscriptevaluator.exe"
 is "a helper keeps the backend the game last ran with" "wined3d" "$(got backend)"
+fi
 
-echo "== the Steam panel's CX_GRAPHICS_BACKEND"
+if part "the Steam panel's CX_GRAPHICS_BACKEND"; then
 new_case
 full_engine
 engine d3dmetal.enabled
@@ -410,8 +418,9 @@ for pair in wined3d:wined3d OpenGL:wined3d wine:wined3d; do
 	launch waitforexitandrun "$case_dir/game/game.exe" CX_GRAPHICS_BACKEND="${pair%%:*}"
 	is "without D3DMetal CX_GRAPHICS_BACKEND=${pair%%:*} is ${pair#*:}" "${pair#*:}" "$(got backend)"
 done
+fi
 
-echo "== fallback when the engine lacks a backend"
+if part "fallback when the engine lacks a backend"; then
 new_case
 engine dxmt/x86_64-windows/dxgi.dll dxmt/x86_64-windows/d3d11.dll dxmt/x86_64-windows/d3d10core.dll
 launch waitforexitandrun "$case_dir/game/game.exe" NOTPROTON_BACKEND=dxvk
@@ -440,8 +449,9 @@ is "and keeps every D3D DLL builtin, d3d10 and d3d12 too" "d3d10,d3d10core,d3d11
 launch waitforexitandrun "$case_dir/game/game.exe" NOTPROTON_BACKEND=d3dmetal CX_GRAPHICS_BACKEND=dxmt
 is "NOTPROTON_BACKEND=d3dmetal sets CX_GRAPHICS_BACKEND over the panel's" "d3dmetal" "$(got CX_GRAPHICS_BACKEND)"
 has "and says so" "CX_GRAPHICS_BACKEND=dxmt replaced by d3dmetal" "$case_dir/log"
+fi
 
-echo "== WineCX with D3DMetal linked as the builtin"
+if part "WineCX with D3DMetal linked as the builtin"; then
 new_case
 full_engine
 engine d3dmetal-linked "$stub"
@@ -643,8 +653,9 @@ launch waitforexitandrun "$case_dir/game/game.exe" NOTPROTON_BACKEND=dxmt
 chmod 700 "$case_dir/data/pfx/drive_c/windows/system32"
 is "a backend that cannot be staged falls back to d3dmetal" "d3dmetal" "$(got backend)"
 has "with the reason" "dxmt could not be staged, falling back to d3dmetal" "$case_dir/log"
+fi
 
-echo "== legacy layout"
+if part "legacy layout"; then
 new_case
 user_conf 'BACKEND=dxvk' 'DLLOVERRIDES=dinput8=n,b'
 cp "$case_dir/engine/lib/wine/x86_64-windows/dxgi.dll" "$case_dir/data/pfx/drive_c/windows/system32/dxgi.dll"
@@ -654,8 +665,9 @@ is "only the conf and the trio reach the overrides" "dinput8=n,b;$trio" "$(got W
 is "nothing is copied" "stock x86_64-windows dxgi" "$(sys system32 dxgi)"
 has "the ignored request is logged" "requested backend dxvk ignored" "$case_dir/log"
 is "the state file records it" "dxmt-builtin" "$(sed -n 1p "$case_dir/data/notproton-backend")"
+fi
 
-echo "== activation and switching"
+if part "activation and switching"; then
 new_case
 full_engine
 launch waitforexitandrun "$case_dir/game/game.exe"
@@ -690,8 +702,9 @@ launch waitforexitandrun "$case_dir/game/game.exe"
 chmod 700 "$case_dir/data/pfx/drive_c/windows/system32"
 is "a backend that cannot be staged falls back to wined3d" "wined3d" "$(got backend)"
 has "with the reason" "dxmt could not be staged, falling back to wined3d" "$case_dir/log"
+fi
 
-echo "== msync"
+if part "msync"; then
 new_case
 full_engine
 launch waitforexitandrun "$case_dir/game/game.exe"
@@ -716,8 +729,9 @@ printf 1 > "$case_dir/data/notproton-msync"
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "without the marker a conf MSYNC=1 keeps the carried-over value" "1 carried-over" "$(got WINEMSYNC) $(got msync_from)"
 has "and says why" "MSYNC=1 not applied, the engine has no .notproton-msync" "$case_dir/log"
+fi
 
-echo "== ARGS"
+if part "ARGS"; then
 new_case
 full_engine
 default_conf 'ARGS=-dx12'
@@ -742,8 +756,9 @@ is "ARGS come after the launch options' own arguments, split on spaces" \
 out=$(gamefix_args='' log=/dev/null append_args="$append_args" \
 	sh -ec 'eval "$append_args"; printf "[%s]" "$@"' sh /g/game.exe -novid)
 is "no ARGS leaves the command line alone" "[/g/game.exe][-novid]" "$out"
+fi
 
-echo "== EXE: skip a launcher that fails"
+if part "EXE: skip a launcher that fails"; then
 skip_functions=""
 for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_apply_env load_gamefixes \
 	kernel_anticheat_name find_kernel_anticheat launcher_needed find_in_game follow_file_links launcher_skip; do
@@ -998,8 +1013,9 @@ is "a conf accepts the placeholders" "-xres @DISPLAY_WIDTH@ -yres @DISPLAY_HEIGH
 fill_call=$(grep -n '^fill_display_args$' "$SRC" | cut -d: -f1)
 append_line=$(grep -n '^if \[ -n "\$gamefix_args" \]; then$' "$SRC" | cut -d: -f1)
 is "the run script fills them in just before it appends ARGS" "$((append_line - 1))" "${fill_call:-none}"
+fi
 
-echo "== RETINA"
+if part "RETINA"; then
 new_case
 full_engine
 user_conf 'RETINA=1'
@@ -1019,8 +1035,9 @@ is "a conf key takes the BRIDGEPLAY_ name" "1" "$(got NOTPROTON_RETINA)"
 is "and so does FRAMEGEN" "2" "$(got NOTPROTON_FRAMEGEN)"
 is "and so does HIDE_WINE_EXPORTS" "1" "$(got NOTPROTON_HIDE_WINE_EXPORTS)"
 has "BACKEND does not, it names no variable" "rejected BRIDGEPLAY_BACKEND: not on the allow-list" "$case_dir/log"
+fi
 
-echo "== FRAMEGEN"
+if part "FRAMEGEN"; then
 new_case
 full_engine
 user_conf 'FRAMEGEN=1'
@@ -1055,8 +1072,9 @@ full_engine
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "no conf leaves the quality to the shim" "<unset>" "$(got NOTPROTON_FRAMEGEN_QUALITY)"
 is "no conf leaves the performance overlay off" "<unset>" "$(got NOTPROTON_PERF_OVERLAY)"
+fi
 
-echo "== SCALING_FILTER"
+if part "SCALING_FILTER"; then
 for value in 0 linear nearest integer; do
 	new_case
 	full_engine
@@ -1084,8 +1102,9 @@ new_case
 full_engine
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "no conf leaves the filter alone" "<unset>" "$(got NOTPROTON_SCALING_FILTER)"
+fi
 
-echo "== FPS_LIMIT"
+if part "FPS_LIMIT"; then
 for value in 0 display half 10 30 60 144 360; do
 	new_case
 	full_engine
@@ -1115,7 +1134,8 @@ for bad in 5 9 361 400 1000 max 30fps -30; do
 	has "FPS_LIMIT=$bad is refused" "rejected FPS_LIMIT: not 0, display, half or 10 to 360" "$case_dir/log"
 	is "a refused FPS_LIMIT=$bad leaves no limit" "<unset>" "$(got NOTPROTON_FPS_LIMIT)"
 done
-echo "== SUSTAINED"
+fi
+if part "SUSTAINED"; then
 new_case
 full_engine
 user_conf 'SUSTAINED=1'
@@ -1141,7 +1161,8 @@ for bad in 2 on yes; do
 	has "SUSTAINED=$bad is refused" "rejected SUSTAINED: not 0 or 1" "$case_dir/log"
 	is "a refused SUSTAINED=$bad leaves it off" "<unset>" "$(got NOTPROTON_SUSTAINED)"
 done
-echo "== quick-settings promoted over launch options"
+fi
+if part "quick-settings promoted over launch options"; then
 # The in-game sidebar's pending change wins over launch options for the current run. The
 # file is left in place for the next relaunch (the Steam JS poller unlinks it when it runs),
 # so a user who never opens Steam Properties still gets the pick on the following launches.
@@ -1193,8 +1214,9 @@ ln -s "$case_dir/elsewhere.conf" "$case_dir/support/quick-settings/4242.conf"
 launch waitforexitandrun "$case_dir/game/game.exe"
 is "a symlinked pending file does not promote anything" "<unset>" "$(got NOTPROTON_FPS_LIMIT)"
 has "a symlinked pending file is logged as not regular" "not a regular file" "$case_dir/log"
+fi
 
-echo "== FPS_LIMIT_OFF"
+if part "FPS_LIMIT_OFF"; then
 for value in 0 1; do
 	new_case
 	full_engine
@@ -1219,8 +1241,9 @@ for bad in 2 yes on -1; do
 	has "FPS_LIMIT_OFF=$bad is refused" "rejected FPS_LIMIT_OFF: not 0 or 1" "$case_dir/log"
 	is "a refused FPS_LIMIT_OFF=$bad sets nothing" "<unset>" "$(got NOTPROTON_FPS_LIMIT_OFF)"
 done
+fi
 
-echo "== PERF_OVERLAY"
+if part "PERF_OVERLAY"; then
 for level in 0 fps summary detailed; do
 	new_case
 	full_engine
@@ -1241,7 +1264,8 @@ is "a launch option turns it off over the confs" "0" "$(got NOTPROTON_PERF_OVERL
 
 # The stub reports NOTPROTON_OVERLAY_SHIM, set beside DYLD_INSERT_LIBRARIES, since SIP strips DYLD_* from /bin/sh.
 # Without SIP (GitHub runners) dyld does load the shim into /bin/sh, so it is a real, empty arm64e dylib.
-echo "== the launcher loads the shim for frame generation and the performance overlay unless they are off"
+fi
+if part "the launcher loads the shim for frame generation and the performance overlay unless they are off"; then
 mkdir -p "$work/launcher/Contents/MacOS" "$work/launcher/home/Library/Application Support/bridgeplay"
 clang -dynamiclib -arch arm64e -arch arm64 -arch x86_64 -x c /dev/null \
 	-o "$work/launcher/home/Library/Application Support/bridgeplay/overlay-shim.dylib"
@@ -1297,8 +1321,9 @@ for spec in '0:none' 'yes:none' '1:shim'; do
 	case "$got_dyld" in *overlay-shim.dylib) got_dyld=shim ;; esac
 	is "NOTPROTON_SUSTAINED=$sus without the Steam overlay: $want" "$want" "$got_dyld"
 done
+fi
 
-echo "== the launcher receives the allow-listed variables"
+if part "the launcher receives the allow-listed variables"; then
 set --
 out=$(env -i PATH="$PATH" forward="$forward" VKD3D_CONFIG=dxr MVK_CONFIG_LOG_LEVEL=1 \
 	STAGING_SHARED_MEMORY=1 WINE_CPU_TOPOLOGY=4:0,1,2,3 WINE_LARGE_ADDRESS_AWARE=1 CX_FWD_COMPAT_GL_CTX=1 \
@@ -1306,8 +1331,9 @@ out=$(env -i PATH="$PATH" forward="$forward" VKD3D_CONFIG=dxr MVK_CONFIG_LOG_LEV
 	NOTPROTON_FRAMEGEN_FALLBACK=0 NOTPROTON_FRAMEGEN_ENGINE=metalfx NOTPROTON_FRAMEGENX=1 NOTPROTON_PERF_OVERLAY=summary NOTPROTON_FPS_LIMIT=30 NOTPROTON_FPS_LIMIT_OFF=1 NOTPROTON_SCALING_FILTER=nearest NOTPROTON_SUSTAINED=1 NOTPROTON_UNRELATED=1 sh -c 'set --; eval "$forward"; printf "%s\n" "$@"' | grep -v '^--env$' | LC_ALL=C sort | tr '\n' ' ')
 is "VKD3D_, MVK_, STAGING_, WINE_ topology and CX_FWD_COMPAT_GL_CTX variables are forwarded" \
 	"CX_FWD_COMPAT_GL_CTX=1 DXVK_HUD=fps MVK_CONFIG_LOG_LEVEL=1 NOTPROTON_FPS_LIMIT=30 NOTPROTON_FPS_LIMIT_OFF=1 NOTPROTON_FRAMEGEN=1 NOTPROTON_FRAMEGEN_ENGINE=metalfx NOTPROTON_FRAMEGEN_FALLBACK=0 NOTPROTON_FRAMEGEN_QUALITY=quality NOTPROTON_FRAMEGEN_UI=0 NOTPROTON_PERF_OVERLAY=summary NOTPROTON_SCALING_FILTER=nearest NOTPROTON_SUSTAINED=1 STAGING_SHARED_MEMORY=1 VKD3D_CONFIG=dxr WINE_CPU_TOPOLOGY=4:0,1,2,3 WINE_LARGE_ADDRESS_AWARE=1 " "$out"
+fi
 
-echo "== the wineserver directory self-heal"
+if part "the wineserver directory self-heal"; then
 heal=$(sed -n '/^heal_wine_tmp() {$/,/^}$/p' "$SRC")
 [ -n "$heal" ] || { echo "FAIL: heal_wine_tmp not found in $SRC"; exit 1; }
 first_wine=$(grep -nE '"\$WINE(LOADER|SERVER)" (-[kw]|wineboot|reg|"\$)' "$SRC" | head -1 | cut -d: -f1)
@@ -1343,8 +1369,9 @@ run_heal
 is "a file is left alone" "644" "$(stat -f %Lp "$wine_dir")"
 has "and is warned about" "is not a directory (Regular File), left alone" "$heal_log"
 rm "$wine_dir"
+fi
 
-echo "== layers: shipped and user defaults for every game"
+if part "layers: shipped and user defaults for every game"; then
 new_case
 full_engine
 global_conf() { printf '%s\n' "$@" > "$case_dir/support/gamefixes-default/default.conf"; }
@@ -1384,8 +1411,8 @@ is "the run script never uses command exec" "0" \
 # The game, its env -i start and caffeinate outlive staging; holding fd 5 they would keep the
 # ROCKSTAR_SHIM in-use mark after the run script ends.
 is "the game's launch does not inherit the in-use mark" "3" "$(grep -c '>> "$log" 2>&1 5>&- 6>&- &$' "$SRC" || true)"
+fi
 
-echo "== HWGL_SHIM stages hwgl-shim/ beside the game exe"
 hwgl_case() {
 	new_case
 	full_engine
@@ -1404,6 +1431,7 @@ hwgl_record() { set -- "$case_dir/game"/.bridgeplay-hwgl-shim.*.record; printf '
 beside_dll() { for f in "$exe_dir"/*; do [ ! -e "$f" ] || [ "${f##*/}" = opengl32.dll ] || printf '%s ' "${f##*/}"; done; }
 hwgl_overridden() { case "$(got WINEDLLOVERRIDES)" in *'opengl32=n,b'*) echo yes ;; *) echo no ;; esac; }
 
+if part "HWGL_SHIM stages hwgl-shim/ beside the game exe"; then
 hwgl_case
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
@@ -1465,7 +1493,9 @@ is "a link out of the game folder gets nothing" "no" "$(there "$case_dir/outside
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=../outside'
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 has "a folder with .. is rejected" "rejected HWGL_SHIM_DIR: not a relative folder" "$case_dir/log"
+fi
 
+if part "HWGL_SHIM keeps the player's own files"; then
 hwgl_case
 printf 'MZ my own build, hwgl: loaded\n' > "$exe_dir/opengl32.dll"
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
@@ -1510,8 +1540,8 @@ user_conf 'HWGL_SHIM=0'
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 is "a player's files with names like Bridgeplay's are never touched" "mine|mine too|no" \
 	"$(cat "$exe_dir/opengl32.dll.bridgeplay-new.12345" 2>/dev/null)|$(cat "$exe_dir/opengl32.dll.bridgeplay-old.12345" 2>/dev/null)|$(there "$exe_dir/opengl32.dll")"
+fi
 
-echo "== hwgl_swap moves one file at a time, journaled, and recovers from the journal alone"
 # A folder D, its record R and the engine's shim; swap_sh runs shell with the helper loaded.
 swap_case() {
 	swap_dir=$(mktemp -d "$work/swap.XXXXXX")
@@ -1544,6 +1574,7 @@ swap_state() {
 }
 # Each move, killed at each step, then recovered by a fresh run.
 for move in dll-backup engine-dll dll-none backup-dll; do
+	part "hwgl_swap recovers from the journal alone: $move" || continue
 	for step in none journaled taken placing placed; do
 		swap_case
 		case "$move" in
@@ -1571,6 +1602,7 @@ for move in dll-backup engine-dll dll-none backup-dll; do
 	done
 done
 
+if part "hwgl_swap refuses what is in its way"; then
 swap_case
 cp "$swap_dir/player.dll" "$sd/opengl32.dll"
 sha=$(sum_of "$swap_dir/player.dll")
@@ -1657,6 +1689,8 @@ cp "$swap_dir/player.dll" "$sd/opengl32.dll.bridgeplay-swap"
 printf 'D\nbackup %s\nmove backup dll %s\n' "$(sum_of "$swap_dir/player.dll")" "$(sum_of "$swap_dir/player.dll")" > "$swap_dir/game/R"
 swap_sh "$other; hwgl_recover \"\$sd\"" && got=recovered || got=refused
 is "an interrupted restore goes back to the backup beside another spelling" "recovered|- MZ_the_player - backup SUM;" "$got|$(swap_state)"
+fi
+if part "hwgl_swap finishes or undoes a stopped move"; then
 # A stage that fails puts back the player's DLL a killed launch had already set aside.
 hwgl_case
 printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
@@ -1718,8 +1752,11 @@ hwgl_swap \"\$sd\" dll backup $sha" && got=moved || got=refused
 is "a volume without exclusive renames is left alone" "refused|MZ_the_player - - no-record" "$got|$(swap_state)"
 has "and says so" "cannot move files without replacing them" "$swap_dir/log"
 
+fi
+
 # Through a launch: killed at each step of each move, the next launch leaves the player's DLL whole.
 for move in "dll backup" "engine dll" "dll none" "backup dll"; do
+	part "HWGL_SHIM: a launch killed during $move" || continue
 	for step in journaled taken placing placed; do
 		hwgl_case
 		printf 'a wrapper of its own\n' > "$exe_dir/opengl32.dll"
@@ -1738,6 +1775,7 @@ hwgl_swap_at() { case \"\$rec_move\" in \"$move \"*) [ \"\$1\" != $step ] || per
 	done
 done
 
+if part "HWGL_SHIM: a copy cut short, other folders and spellings"; then
 # Killed mid-copy of the shim, then maybe switched to an engine without it: the next launch
 # drops the cut-short copy and puts the player's DLL back.
 for next in same missing different; do
@@ -1793,7 +1831,9 @@ is "an identical player copy is not claimed" "no|no" \
 user_conf 'HWGL_SHIM=0'
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 is "disabling leaves that copy in place" "yes" "$(staged)"
+fi
 
+if part "HWGL_SHIM with several launches at once"; then
 hwgl_case
 printf 'original DLL\n' > "$exe_dir/opengl32.dll"
 user_conf 'HWGL_SHIM=0'
@@ -1852,7 +1892,9 @@ rm -f "$ready"
 wait "$holder"
 hwgl_launch waitforexitandrun "$case_dir/game/game.exe"
 is "the next launch restores the original once the in-use lock is gone" "original DLL" "$(cat "$exe_dir/opengl32.dll")"
+fi
 
+if part "HWGL_SHIM cleanup and recovery"; then
 hwgl_case
 printf 'original DLL\n' > "$exe_dir/opengl32.dll"
 user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
@@ -1980,8 +2022,8 @@ if [ -d "$recorded_exe_dir" ]; then
 	is "a case-only folder rename still restores the original DLL" "original DLL|no" \
 		"$(cat "$exe_dir/opengl32.dll")|$(there "$exe_dir/opengl32.dll.bridgeplay-orig")"
 fi
+fi
 
-echo "== ROCKSTAR_SHIM stages rockstar-shim/ next to Social Club and the game"
 rockstar_case() {
 	new_case
 	full_engine
@@ -1996,6 +2038,7 @@ rockstar_case() {
 rockstar_launch() {
 	launch "$@" STEAM_COMPAT_INSTALL_PATH="$case_dir/game"
 }
+if part "ROCKSTAR_SHIM stages rockstar-shim/ next to Social Club and the game"; then
 rockstar_case
 user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
@@ -2029,8 +2072,9 @@ rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 is "a version.dll that is not the shim is left alone" "a game of its own" "$(cat "$case_dir/game/version.dll")"
 is "and a folder with nothing of the shim's gets no lock file" "no" \
 	"$([ -e "$case_dir/game/.bridgeplay-rockstar-shim.lock" ] && echo yes || echo no)"
+fi
 
-echo "== ROCKSTAR_SHIM keeps a version.dll the game already had"
+if part "ROCKSTAR_SHIM keeps a version.dll the game already had"; then
 rockstar_case
 printf 'a mod loader\n' > "$case_dir/game/version.dll"
 orig_inode=$(stat -f %i "$case_dir/game/version.dll")
@@ -2094,12 +2138,14 @@ user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 is "without the game folder's lock the game's own version.dll is not moved" "a mod loader|no" \
 	"$(cat "$case_dir/game/version.dll")|$([ -e "$case_dir/game/version.dll.bridgeplay-orig" ] && echo yes || echo no)"
+fi
 
+if part "ROCKSTAR_SHIM and an empty backup"; then
 # An older build killed between claiming the backup name and the move left it empty.
 rockstar_case
 printf 'a mod loader\n' > "$case_dir/game/version.dll"
 : > "$case_dir/game/version.dll.bridgeplay-orig"
-touch -t 202601010000 "$case_dir/game/version.dll.bridgeplay-orig"
+touch -t 202001010000 "$case_dir/game/version.dll.bridgeplay-orig"
 user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 is "an empty backup does not keep the shim off" "yes|a mod loader" \
@@ -2112,7 +2158,7 @@ is "and the game's own version.dll comes back after it" "a mod loader|no" \
 rockstar_case
 printf 'a mod loader\n' > "$case_dir/game/version.dll"
 : > "$case_dir/game/version.dll.bridgeplay-orig"
-touch -t 202601010000 "$case_dir/game/version.dll.bridgeplay-orig"
+touch -t 202001010000 "$case_dir/game/version.dll.bridgeplay-orig"
 user_conf 'BACKEND=dxvk'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 is "without the key an empty backup goes and the game's own file stays" "a mod loader|no" \
@@ -2128,13 +2174,15 @@ rockstar_case
 : > "$case_dir/game/version.dll"
 user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
-touch -t 202601010000 "$case_dir/game/version.dll.bridgeplay-orig"
+touch -t 202001010000 "$case_dir/game/version.dll.bridgeplay-orig"
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 user_conf 'BACKEND=dxvk'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 is "an empty version.dll of the game's own is set aside and put back" "yes|0|no" \
 	"$([ -f "$case_dir/game/version.dll" ] && echo yes || echo no)|$(stat -f %z "$case_dir/game/version.dll" 2>/dev/null)|$([ -e "$case_dir/game/version.dll.bridgeplay-orig" ] && echo yes || echo no)"
+fi
 
+if part "ROCKSTAR_SHIM waits for a lock"; then
 # Another launch holds the lock for two seconds and notes the game folder as it lets go.
 rockstar_case
 printf 'a mod loader\n' > "$case_dir/game/version.dll"
@@ -2148,7 +2196,9 @@ wait "$holder"
 is "a launch leaves the folder alone while another holds the lock" "a mod loader" "$(cat "$case_dir/held" 2>/dev/null)"
 is "and stages the shim once it is free" "yes|a mod loader" \
 	"$(cmp -s "$shim_src/version.dll" "$case_dir/game/version.dll" && echo yes || echo no)|$(cat "$case_dir/game/version.dll.bridgeplay-orig" 2>/dev/null)"
+fi
 
+if part "ROCKSTAR_SHIM waits for the game folder's lock"; then
 # Another macOS user's launch holds the game folder's own lock.
 rockstar_case
 printf 'a mod loader\n' > "$case_dir/game/version.dll"
@@ -2160,8 +2210,9 @@ sleep 0.5
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 wait "$holder"
 is "a launch waits for the game folder's lock too" "a mod loader" "$(cat "$case_dir/held" 2>/dev/null)"
+fi
 
-echo "== ROCKSTAR_SHIM leaves the shim to a launch still using it"
+if part "ROCKSTAR_SHIM leaves the shim to a launch still using it"; then
 rockstar_case
 printf 'a mod loader\n' > "$case_dir/game/version.dll"
 user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
@@ -2218,8 +2269,9 @@ user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 is "lock files that are links create nothing where they point" "no|no" \
 	"$([ -e "$case_dir/outside-lock" ] && echo yes || echo no)|$([ -e "$case_dir/outside-mark" ] && echo yes || echo no)"
+fi
 
-echo "== ROCKSTAR_SHIM removes a copy another engine staged"
+if part "ROCKSTAR_SHIM removes a copy another engine staged"; then
 rockstar_case
 printf 'MZ older build rockstar-shim: CEF browser composites in process\n' > "$social/version.dll"
 cp "$social/version.dll" "$case_dir/game/version.dll"
@@ -2251,7 +2303,9 @@ rockstar_case
 user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch run "$case_dir/game/game.exe"
 is "helpers (verb run) stage nothing" "no" "$([ -e "$social/version.dll" ] && echo yes || echo no)"
+fi
 
+if part "ROCKSTAR_SHIM next to an Unreal game's exe"; then
 # Unreal's exe is in Gameface/Binaries/Win64 (GTA San Andreas DE's SanAndreas.exe).
 rockstar_case
 mkdir -p "$case_dir/game/Gameface/Binaries/Win64"
@@ -2346,7 +2400,9 @@ user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch waitforexitandrun "$win64/SanAndreas.exe"
 is "an earlier build's shim in the Unreal folder gives way to the mod loader" "a mod loader|no" \
 	"$(cat "$win64/version.dll" 2>/dev/null)|$([ -e "$win64/version.dll.bridgeplay-orig" ] && echo yes || echo no)"
+fi
 
+if part "ROCKSTAR_SHIM knows its own dxgi.dll by the note"; then
 # DXVK's dxgi.dll is known as staged by its noted sha256: on an engine without the shim it
 # comes out and the user's own goes back.
 rockstar_case
@@ -2464,7 +2520,9 @@ rockstar_launch waitforexitandrun "$win64/SanAndreas.exe"
 is "a folder at the note's name stages nothing and leaves the player's dxgi.dll" "user dxgi|no" \
 	"$(cat "$win64/dxgi.dll" 2>/dev/null)|$([ -e "$win64/dxgi.dll.bridgeplay-orig" ] && echo yes || echo no)"
 is "and the folder is left empty" "" "$(ls "$win64/dxgi.dll.bridgeplay-staged")"
+fi
 
+if part "ROCKSTAR_SHIM killed while staging dxgi.dll"; then
 # A launch killed just before or just after staging DXVK's dxgi leaves nothing unknown: the
 # next launch stages it, and one without the key puts the player's dxgi.dll back.
 real_stage=$(printf '%s\n' "$functions" | sed -n '/^stage_backend_file() {$/,/^}$/p' | sed '1s/^stage_backend_file/real_stage_backend_file/')
@@ -2499,7 +2557,9 @@ stage_backend_file() { $hook; }"
 			"$(cat "$win64/dxgi.dll" 2>/dev/null)|$([ -e "$win64/dxgi.dll.bridgeplay-orig" ] && echo yes || echo no)|$([ -e "$win64/dxgi.dll.bridgeplay-staged" ] && echo yes || echo no)"
 	done
 done
+fi
 
+if part "ROCKSTAR_SHIM leaves the player's dxgi.dll, and other sessions'"; then
 # A dxgi.dll the user put over the staged one is theirs.
 rockstar_case
 win64="$case_dir/game/Gameface/Binaries/Win64"
@@ -2563,8 +2623,9 @@ rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 has "an engine without rockstar-shim says so" "rockstar-shim: not in this engine" "$case_dir/log"
 case "$(got WINEDLLOVERRIDES)" in *version=*) v=yes ;; *) v=no ;; esac
 is "and adds no override" "no" "$v"
+fi
 
-echo "== INT2E_SHIM stages int2e-shim/ into system32 and restores stock when off"
+if part "INT2E_SHIM stages int2e-shim/ into system32 and restores stock when off"; then
 int2e_case() {
 	new_case
 	full_engine
@@ -2647,7 +2708,8 @@ if [ -f "$cpm2_conf" ]; then
 	is "gamefixes/4252340.conf stages int2e-shim" "yes" \
 		"$(cmp -s "$int2e_src" "$case_dir/data/pfx/drive_c/windows/system32/version.dll" && echo yes || echo no)"
 fi
-echo "== seed"
+fi
+if part "seed"; then
 seed_functions=""
 for name in gameseed_log gameseed_path_ok gameseed_parse gameseed_target_state gameseed_write seed_game_files; do
 	body=$(sed -n "/^$name() {\$/,/^}\$/p" "$SRC")
@@ -2978,8 +3040,9 @@ done
 seed_call=$(grep -n '^seed_game_files$' "$SRC" | cut -d: -f1)
 cwd_line=$(grep -n '^game_cwd=\${skip_cwd:-\$(pwd)}$' "$SRC" | cut -d: -f1)
 is "the run script seeds right after it notes the game's folder" "$((cwd_line + 1))" "${seed_call:-none}"
+fi
 
-echo "== system32 dxgi backup and recovery"
+if part "system32 dxgi backup and recovery"; then
 new_case
 full_engine
 engine d3dmetal-linked
@@ -3111,7 +3174,11 @@ is "a linked system32 cannot redirect the dxgi backup or staging" "d3dmetal/yes"
 is "a linked system32 still uses the fallback's builtin DLL overrides" \
 	"d3d10,d3d10core,d3d11,d3d12,dxgi=b;nvapi64,nvngx=d;$trio" "$(got WINEDLLOVERRIDES)"
 is "a linked system32 gets the fallback's engine setting" "d3dmetal" "$(got CX_GRAPHICS_BACKEND)"
+unset fixture_app_id
+fi
 
+if part "system32 dxgi: unreadable files and links"; then
+fixture_app_id=1665460
 new_case
 full_engine
 engine d3dmetal-linked
@@ -3198,6 +3265,205 @@ launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxmt
 is "a linked lock leaves dxgi.dll and the link's target alone and falls back" "d3dmetal/player DLL/victim/no" \
 	"$(got backend)/$(cat "$dll")/$(cat "$case_dir/victim")/$([ -e "$dll.bridgeplay-orig" ] && echo yes || echo no)"
 
+# Launches that meet on one prefix's folder lock. $events lists what happened, in order, and
+# only the real lockf decides who waits: a launch with FIXTURE_WAITED makes that file once
+# lockf has told it another process holds the lock, and then waits as the script does.
+# FIXTURE_HOLD is a folder whose new d3d11.dll a launch leaves unrenamed while $held exists.
+held="$work/held" waited="$work/waited" events="$work/events"
+# shellcheck disable=SC2031 # $functions as the rockstar subshell found it
+real_functions=$functions
+lock_functions="$(printf '%s\n' "$real_functions" | sed 's|/usr/bin/lockf -s -t 30 4|fixture_lockf|')
+"'fixture_lockf() {
+	fl_rc=0
+	/usr/bin/lockf -s -t 0 4 || fl_rc=$?
+	[ "$fl_rc" = 75 ] || return "$fl_rc"
+	fl_first=0
+	if [ -n "${FIXTURE_WAITED:-}" ] && [ ! -e "$FIXTURE_WAITED" ]; then
+		fl_first=1
+		echo waited >> "$FIXTURE_EVENTS"
+		: > "$FIXTURE_WAITED"
+	fi
+	fl_rc=0
+	/usr/bin/lockf -s -t "${FIXTURE_WAIT:-30}" 4 || fl_rc=$?
+	if [ "$fl_rc" != 0 ]; then
+		echo gave-up >> "$FIXTURE_EVENTS"
+		# The other launch is done just then, so the lock is free for the rest of this one.
+		if [ -n "${FIXTURE_FREE:-}" ]; then rm -f "$FIXTURE_FREE"; /usr/bin/lockf -s -t 30 4 || true; fi
+	elif [ "$fl_first" = 1 ]; then echo locked >> "$FIXTURE_EVENTS"; fi
+	return "$fl_rc"
+}
+mv() {
+	case "${PWD##*/}/$*" in
+		"${FIXTURE_HOLD:-none}/"*.d3d11.dll.bridgeplay-new*) ;;
+		*) command mv "$@"; return ;;
+	esac
+	echo held >> "$FIXTURE_EVENTS"
+	: > "$FIXTURE_HELD"
+	tries=0
+	while [ -e "$FIXTURE_HELD" ] && [ "$tries" -lt 600 ]; do sleep 0.1; tries=$((tries + 1)); done
+	command mv "$@" && echo renamed >> "$FIXTURE_EVENTS"
+}'
+is "the folder lock's wait is found in the script" 1 "$(printf '%s\n' "$lock_functions" | grep -c '[^_]fixture_lockf')"
+until_file() { while [ ! -e "$1" ] && kill -0 "$2" 2>/dev/null; do sleep 0.1; done; }
+# Starts a launch on the prefix of case $1 with backend $2, and returns once it waits or ends.
+# With $3 it waits that many seconds, and the lock is given up right after.
+waiter=""
+start_waiter() {
+	fixture_compat="$1/data" fixture_prefix="$1/data/pfx" functions=$lock_functions
+	launch waitforexitandrun "$case_dir/game/game.exe" BRIDGEPLAY_BACKEND="$2" FIXTURE_BACKEND_STAMP=1 \
+		FIXTURE_WAITED="$waited" FIXTURE_EVENTS="$events" FIXTURE_WAIT="${3:-30}" FIXTURE_FREE="${3:+$held}" &
+	waiter=$!
+	unset fixture_compat fixture_prefix
+	functions=$real_functions
+	until_file "$waited" "$waiter"
+	[ -e "$waited" ] || echo ended >> "$events"
+}
+# A new case whose folder $1, $dir, is locked as another launch would lock it.
+holder=""
+held_case() {
+	new_case
+	full_engine
+	dir="$case_dir/data/pfx/drive_c/windows/$1"
+	rm -f "$held" "$waited" "$events"
+	/usr/bin/lockf -k "$dir/dxgi.dll.bridgeplay-lock" sh -c '
+		: > "$1"; tries=0
+		while [ -e "$1" ] && [ "$tries" -lt 600 ]; do sleep 0.1; tries=$((tries + 1)); done
+	' hold "$held" &
+	holder=$!
+	until_file "$held" "$holder"
+}
+# For a waiter with $3, which ends the holder itself once it has given up.
+both_end() { wait "$waiter" || true; wait "$holder" || true; }
+release() { rm -f "$held"; both_end; }
+new_files() { find "$1/data/pfx" -name '*bridgeplay-new*'; }
+
+# The first launch stops with its new d3d11.dll written and not yet renamed. The second waits
+# for it, or, where the folder can't be locked (a folder is at the lock's name), runs to its end.
+for where in system32 syswow64 "syswow64 without a lock"; do
+	folder=${where%% *}
+	rm -f "$held" "$waited" "$events"
+	new_case
+	full_engine
+	first=$case_dir
+	order="held waited renamed locked "
+	if [ "$where" != "$folder" ]; then
+		mkdir "$first/data/pfx/drive_c/windows/$folder/dxgi.dll.bridgeplay-lock"
+		# What a killed launch left there goes.
+		touch -t 202001010000 "$first/data/pfx/drive_c/windows/$folder/.d3d11.dll.bridgeplay-new.1"
+		order="held ended renamed "
+	fi
+	functions=$lock_functions
+	launch waitforexitandrun "$first/game/game.exe" BRIDGEPLAY_BACKEND=dxvk \
+		FIXTURE_HOLD="$folder" FIXTURE_HELD="$held" FIXTURE_EVENTS="$events" &
+	holder=$!
+	functions=$real_functions
+	until_file "$held" "$holder"
+	new_case
+	full_engine
+	start_waiter "$first" dxvk
+	release
+	is "two launches in one $where at once: the second waits only for a lock" "$order" "$(tr '\n' ' ' < "$events")"
+	is "and both keep DXVK" "dxvk/dxvk" "$(sed -n 's/^backend=//p' "$first/out")/$(got backend)"
+	is "and leave no new file behind" "" "$(new_files "$first")"
+done
+
+for folder in system32 syswow64; do
+	dll_arch=x86_64-windows
+	[ "$folder" = system32 ] || dll_arch=i386-windows
+	dxvk_dlls="engine/lib/notproton-backends/dxvk/$dll_arch"
+
+	# What is at the new file's name counts only once the lock is held. d3d10core.dll is the
+	# first DLL a DXVK launch stages, so it is the one that waits.
+	held_case "$folder"
+	mkdir "$dir/.d3d10core.dll.bridgeplay-new"
+	start_waiter "$case_dir" dxvk
+	rmdir "$dir/.d3d10core.dll.bridgeplay-new"
+	release
+	is "a launch looks at the new file's name in $folder only under the lock" \
+		"waited locked /dxvk/backend dxvk/$dll_arch/d3d10core.dll" \
+		"$(tr '\n' ' ' < "$events")/$(got backend)/$(sys "$folder" d3d10core)"
+
+	# The DLL another launch staged during the wait is kept, not written again.
+	held_case "$folder"
+	start_waiter "$case_dir" dxvk
+	cp "$case_dir/$dxvk_dlls/d3d10core.dll" "$dir/d3d10core.dll"
+	inode=$(stat -f %i "$dir/d3d10core.dll")
+	release
+	is "a DLL staged in $folder during the wait is not staged again" "waited locked /dxvk/$inode" \
+		"$(tr '\n' ' ' < "$events")/$(got backend)/$(stat -f %i "$dir/d3d10core.dll")"
+
+	# So is one found in place before the wait and swapped for Wine's during it.
+	held_case "$folder"
+	cp "$case_dir/$dxvk_dlls"/*.dll "$dir/"
+	start_waiter "$case_dir" dxvk
+	cp "$case_dir/engine/lib/wine/$dll_arch/d3d11.dll" "$dir/d3d11.dll"
+	release
+	is "a DLL in place in $folder that changes during the wait is staged again" \
+		"waited locked /dxvk/backend dxvk/$dll_arch/d3d11.dll" \
+		"$(tr '\n' ' ' < "$events")/$(got backend)/$(sys "$folder" d3d11)"
+
+	# A copy of ours the launch meant to take away is the player's own file by its turn.
+	held_case "$folder"
+	cp "$case_dir/$dxvk_dlls/d3d11.dll" "$dir/d3d11.dll"
+	start_waiter "$case_dir" wined3d
+	printf 'player d3d11\n' > "$case_dir/player.dll"
+	mv "$case_dir/player.dll" "$dir/d3d11.dll"
+	release
+	is "a player's DLL put in $folder during the wait is not replaced by Wine's" "waited locked /player d3d11" \
+		"$(tr '\n' ' ' < "$events")/$(sys "$folder" d3d11)"
+
+	# Another launch keeps the lock for the whole wait: nothing is written without it, and the
+	# fallback leaves the DLLs that launch staged, though the lock is free by then.
+	held_case "$folder"
+	cp "$case_dir/$dxvk_dlls/d3d11.dll" "$dir/d3d11.dll"
+	start_waiter "$case_dir" dxvk 1
+	both_end
+	is "a lock on $folder that is never given up fails the staging" "waited gave-up /wined3d/missing/" \
+		"$(tr '\n' ' ' < "$events")/$(got backend)/$(sys "$folder" d3d10core)/$(new_files "$case_dir")"
+	is "and the fallback uses builtin DLLs without touching the staged ones" \
+		"d3d10core,d3d11,dxgi=b;$trio/backend dxvk/$dll_arch/d3d11.dll" \
+		"$(got WINEDLLOVERRIDES)/$(sys "$folder" d3d11)"
+	has "and the log says why" "another launch holds the lock on $folder, left alone" "$case_dir/log"
+	lacks "and doesn't blame the DLL" "check the DLL and backup" "$case_dir/log"
+
+	held_case "$folder"
+	cp "$case_dir/$dxvk_dlls/d3d11.dll" "$dir/d3d11.dll"
+	cp "$case_dir/engine/lib/notproton-backends/dxvk/i386-windows/d3d11.dll" "$dir/../syswow64/d3d11.dll"
+	start_waiter "$case_dir" wined3d 1
+	both_end
+	is "nor is Wine's DLL put back in $folder or a later folder, and the next launch tries again" \
+		"waited gave-up /backend dxvk/$dll_arch/d3d11.dll/backend dxvk/i386-windows/d3d11.dll/no stamp" \
+		"$(tr '\n' ' ' < "$events")/$(sys "$folder" d3d11)/$(sys syswow64 d3d11)/$([ -e "$case_dir/data/backend.stamp" ] || echo no stamp)"
+done
+
+# A d3d12-stub that can't go back to Wine's d3d12 on an engine without D3DMetal is not loaded.
+held_case system32
+engine "$stub"
+cp "$case_dir/engine/lib/notproton-backends/$stub" "$dir/d3d12.dll"
+start_waiter "$case_dir" wined3d 1
+both_end
+is "a d3d12-stub left in a busy system32 is overridden" "waited gave-up /backend $stub/d3d10core,d3d11,dxgi,d3d12=b;$trio" \
+	"$(tr '\n' ' ' < "$events")/$(sys system32 d3d12)/$(got WINEDLLOVERRIDES)"
+
+# NVAPI=1 on a busy system32: a shim that is in place already is still used.
+for shim in missing staged; do
+	held_case system32
+	engine d3dmetal-linked nvapi-shim/x86_64-windows/nvapi64.dll
+	echo NVAPI=1 > "$case_dir/support/gamefixes/${fixture_app_id:-4242}.conf"
+	want="nvapi64,nvngx=b"
+	if [ "$shim" = staged ]; then
+		want="nvapi64=n,b;nvngx=b"
+		cp "$case_dir/gptk/nvapi64.dll" "$dir/nvapi.dll"
+		cp "$case_dir/engine/lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll" "$dir/nvapi64.dll"
+	fi
+	start_waiter "$case_dir" d3dmetal 1
+	both_end
+	is "with the nvapi shim $shim, a busy system32 gives $want" \
+		"waited gave-up /d3d10,d3d10core,d3d11,d3d12,dxgi=b;$want;$trio" \
+		"$(tr '\n' ' ' < "$events")/$(got WINEDLLOVERRIDES)"
+	[ "$shim" = staged ] || has "and says so" "nvapi-shim not staged, nvapi64 is Apple's own" "$case_dir/log"
+done
+
 # A library on another volume: steamapps/compatdata links there, the game's own folder and
 # prefix are regular. DXMT still runs, and the user's DLL is saved and restored inside the
 # resolved prefix.
@@ -3244,8 +3510,9 @@ launch waitforexitandrun "$exe" BRIDGEPLAY_BACKEND=dxvk
 is "DXVK with a linked syswow64 falls back without touching system32" "d3dmetal/player d3d11" \
 	"$(got backend)/$(sys system32 d3d11)"
 is "and writes nothing through the link" "" "$(ls "$case_dir/outside")"
+unset fixture_app_id
+fi
 
-echo "== prefix swap helpers"
 # The helpers on their own, in a scratch folder. sw_crash N CODE kills the shell at its N-th
 # mv, rm or cat, as a crash or a kill would; nothing after that point runs.
 sw="$work/swap"
@@ -3291,7 +3558,8 @@ sw_state() {
 undone="player dxgi|-|-|-|0"
 installed="dxmt dxgi|player dxgi|$dxmt_sum,|-|0"
 
-# A kill at every step of an install, then again at every step of the recovery after it.
+if part "prefix swap: a kill at every step of an install"; then
+# And again at every step of the recovery after it.
 k=1
 while :; do
 	sw_reset
@@ -3317,8 +3585,9 @@ while :; do
 done
 is "an install with no kill succeeds after $((k - 1)) killed ones" "0/$installed" "$rc/$(sw_state)"
 [ "$k" -gt 5 ] || is "the install has several steps to kill" "more than 4" "$((k - 1))"
+fi
 
-# The same for a restore.
+if part "prefix swap: a kill at every step of a restore"; then
 k=1
 while :; do
 	sw_reset
@@ -3336,7 +3605,9 @@ while :; do
 	k=$((k + 1))
 done
 is "a restore with no kill succeeds" "0/$undone" "$rc/$(sw_state)"
+fi
 
+if part "prefix swap: a kill over a player's matching copy"; then
 # A player's own copy of the very DXMT build: a kill before it was set aside must never make
 # it ours.
 k=1
@@ -3359,7 +3630,9 @@ sw_reset "dxmt dxgi"
 printf 'install\nsaved=1\nnew=%s\n' "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-journal"
 sw_run "$recover"
 is "an install journal with no backup yet leaves a matching player copy the player's" "dxmt dxgi|-|-|-|0" "$(sw_state)"
+fi
 
+if part "prefix swap: a kill over our own copy"; then
 # Over a copy of ours (Wine's own bytes): it is taken away only after it was renamed aside
 # and checked, and a kill at any point leaves ours, nothing, or the new copy.
 k=1
@@ -3377,7 +3650,9 @@ while :; do
 	is "and the install then finishes, with no backup" "dxmt dxgi|-|$dxmt_sum,|-|0" "$(sw_state)"
 	k=$((k + 1))
 done
+fi
 
+if part "prefix swap: a DLL that turns up during a swap"; then
 # A DLL that turns up while the name is free, as from a mod installer, is never replaced.
 drop='cat() { printf "mod dxgi\n" > dxgi.dll; command cat "$@"; }; '
 sw_reset
@@ -3410,7 +3685,9 @@ for no_links in "" "ln() { return 1; }; "; do
 	is "a link to a folder dropped in${no_links:+, without hard links,} fails the install and stays" "1/link//player dxgi" \
 		"$([ "$rc" = 0 ] && echo 0 || echo 1)/$([ -L "$sw/sys/dxgi.dll" ] && echo link)/$(ls -A "$sw/outside")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")"
 done
+fi
 
+if part "prefix swap: leftovers, links and stale journals"; then
 # A file set aside when a launch stopped: one the journal lists goes, any other comes back.
 sw_reset
 sw_run "$install"
@@ -3482,10 +3759,6 @@ ln -s real "$sw/tree/linked"
 # shellcheck disable=SC2031 # $functions as the rockstar subshell found it
 is "prefix_enter enters a folder and refuses a link to one" "ok/refused/" \
 	"$(cd "$sw/tree" && env -i PATH="$PATH" functions="$functions" sh -c 'eval "$functions"; (prefix_enter real && echo ok); prefix_enter linked || echo refused' | tr '\n' /)"
-
-if [ "$fails" -eq 0 ]; then
-	echo "==> gamefixescheck: all assertions hold"
-else
-	echo "==> gamefixescheck: $fails failed"
-	exit 1
 fi
+
+parts_done

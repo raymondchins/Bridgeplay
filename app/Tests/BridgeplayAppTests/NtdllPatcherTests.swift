@@ -199,6 +199,23 @@ struct NtdllPatcherTests {
         }
     }
 
+    @Test("A fix rewrites its site in place, and one whose old bytes differ is refused")
+    func fixRewritesInPlaceOrRefuses() throws {
+        let rawOffset = StubPE.sectionRawOffset + 0x200
+        var patch = stubPatch()
+        patch.fixes = [NtdllFix(rva: StubPE.rva(forOffset: rawOffset), old: [0, 0, 0], new: [0x0f, 0x1f, 0x00])]
+
+        let result = [UInt8](try NtdllPatcher.apply(patch, to: stubImage(), payload: Data([0x90])))
+        #expect(Array(result[rawOffset ..< rawOffset + 3]) == [0x0f, 0x1f, 0x00])
+        #expect(result.count == stubImage().count)
+
+        var wrong = [UInt8](stubImage())
+        wrong[rawOffset + 1] = 0x90
+        #expect(throws: StepFailure.self) {
+            try NtdllPatcher.apply(patch, to: Data(wrong), payload: Data([0x90]))
+        }
+    }
+
     // MARK: - Refusals
 
     @Test("A hook site holding something else is refused")

@@ -4,24 +4,29 @@ import Testing
 @testable import BridgeplayApp
 
 // Run against a real pinned Valve bundle staged into scratch, not /Applications/Steam.app.
-// The chain seals a dylib inside a bundle inside another signature. Serialized, one cache.
-@Suite("Steam installer", .serialized)
+// The chain seals a dylib inside a bundle inside another signature.
+@Suite("Steam installer")
 struct SteamInstallerTests {
 
-    private func stockBundle(into work: URL) async throws -> URL {
+    // Stage the pinned bundle and compile the probe once. Tests mutate only their own copies.
+    private static let seed = URL.temporaryDirectory.appending(path: "np-install-seed-\(UUID())")
+    private static let template = Task { () throws -> URL in
+        try FileManager.default.createDirectory(at: seed, withIntermediateDirectories: false)
+        atexit { try? FileManager.default.removeItem(at: SteamInstallerTests.seed) }
         let manifest = try ValvePackageManifest.bundled()
         let bundle = try #require(manifest.bundle)
+        try makePayload(in: seed)
         return try await SteamRepair.stage(
             bundle,
             bases: manifest.bases,
-            downloads: try isolatedValveDownloads(in: work),
-            work: work.appending(path: "staging")
+            downloads: try await isolatedValveDownloads(in: seed),
+            work: seed.appending(path: "staging")
         )
     }
 
     // A stand-in payload rather than the shipped one, so the tests do not depend on make
     // having been run. The dylib has to be a real Mach-O because it gets signed.
-    private func payload(in work: URL) throws -> InstallPayload.Located {
+    private static func makePayload(in work: URL) throws {
         let root = work.appending(path: "payload")
         let signatureDir = root.appending(path: "signatures/macos.arm64")
         try FileManager.default.createDirectory(at: signatureDir, withIntermediateDirectories: true)
@@ -51,8 +56,6 @@ struct SteamInstallerTests {
         try FileManager.default.createDirectory(at: altFonts, withIntermediateDirectories: true)
         try Data("arial".utf8).write(to: root.appending(path: "fonts/arial.ttf"))
         try Data("alt arial".utf8).write(to: altFonts.appending(path: "arial.ttf"))
-
-        return try InstallPayload.locate(root: root)
     }
 
     private struct Fixture {
@@ -78,12 +81,35 @@ struct SteamInstallerTests {
     }
 
     private func fixture(into work: URL) async throws -> Fixture {
-        Fixture(
+        let stock = try await Self.template.value
+        let staging = work.appending(path: "staging")
+        let app = staging.appending(path: stock.lastPathComponent)
+        let payload = work.appending(path: "payload")
+        try FileManager.default.createDirectory(at: staging, withIntermediateDirectories: false)
+        try FileManager.default.copyItem(at: stock, to: app)
+        try FileManager.default.copyItem(at: Self.seed.appending(path: "payload"), to: payload)
+        return Fixture(
             work: work,
-            app: try await stockBundle(into: work),
-            payload: try payload(in: work),
+            app: app,
+            payload: try InstallPayload.locate(root: payload),
             support: work.appending(path: "support")
         )
+    }
+
+    @Test("Installer fixtures isolate mutations to the app and payload")
+    func isolatedFixtures() async throws {
+        let work = try scratchDirectory("install-isolation")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let first = try await fixture(into: work)
+        let plist = try Data(contentsOf: first.plist)
+        let dylib = try Data(contentsOf: first.payload.dylib)
+        try Data("changed".utf8).write(to: first.plist)
+        try Data("changed".utf8).write(to: first.payload.dylib)
+        let next = work.appending(path: "next")
+        try FileManager.default.createDirectory(at: next, withIntermediateDirectories: false)
+        let second = try await fixture(into: next)
+        #expect(try Data(contentsOf: second.plist) == plist)
+        #expect(try Data(contentsOf: second.payload.dylib) == dylib)
     }
 
     // The registrar and stopper a test uses: record the call, do nothing.
@@ -103,6 +129,14 @@ struct SteamInstallerTests {
         func lookAtRunners() -> Int { lock.lock(); defer { lock.unlock() }; runnerLooks += 1; return runnerLooks }
     }
 
+    // An unattended install turns keychain prompts off for the whole process, and an ad-hoc
+    // install refuses to sign meanwhile. So the first kind waits until it is alone.
+    nonisolated(unsafe) private static let prompts = {
+        let lock = UnsafeMutablePointer<pthread_rwlock_t>.allocate(capacity: 1)
+        pthread_rwlock_init(lock, nil)
+        return lock
+    }()
+
     private func install(
         _ fixture: Fixture,
         version: String = "9.9.9-test",
@@ -115,8 +149,9 @@ struct SteamInstallerTests {
         afterPatch: () throws -> Void = {},
         refusedResets: [String] = [],
         runnerIsRunning: (@Sendable (URL) -> Bool)? = nil,
-        launchingBuild: (URL) -> String? = { _ in nil },
-        runnerProcesses: (String, URL) -> [RunnerProcess] = { _, _ in [] },
+        launchingBuild: (URL) throws -> String? = { _ in nil },
+        runnerProcesses: (String, URL) -> [RunnerProcess]? = { _, _ in [] },
+        gameMayRun: @escaping () -> Bool = { false },
         stopClient: SteamInstaller.ClientStopper? = nil,
         verifyRunner: (RunnerBuild, URL) throws -> Void = { _, _ in },
         register: SteamInstaller.BundleRegistrar? = nil,
@@ -125,6 +160,8 @@ struct SteamInstallerTests {
         steamClosed: (() -> Bool)? = nil,
         recordSignature: (String?) -> Void = { _ in }
     ) throws -> InstallOutcome {
+        _ = unattended ? pthread_rwlock_wrlock(Self.prompts) : pthread_rwlock_rdlock(Self.prompts)
+        defer { pthread_rwlock_unlock(Self.prompts) }
         let outcome = try SteamInstaller.run(
             payload: fixture.payload,
             version: version,
@@ -144,6 +181,7 @@ struct SteamInstallerTests {
             runnerIsRunning: runnerIsRunning ?? { _ in running },
             runnerProcesses: runnerProcesses,
             launchingBuild: launchingBuild,
+            gameMayRun: gameMayRun,
             verifyRunner: verifyRunner,
             patchRunner: { build, root, bridge in
                 guard arm64Update != nil else { return }
@@ -1772,6 +1810,48 @@ struct SteamInstallerTests {
         #expect(error.detail.contains("wineserver") && error.detail.contains("notepad.exe"))
         #expect(error.detail.contains("98.0.0.1") && error.detail.contains("99.0.0.2"))
         #expect(calls.stops == 0)
+    }
+
+    @Test("A wineserver whose run script outlived Steam is offered for stopping (#6899)")
+    func offersServerLeftWithSteamClosed() async throws {
+        let work = try scratchDirectory("install-server-left")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        try FileManager.default.createDirectory(
+            at: SupportPaths.clonedRoot(forBuild: "winecx-11.17", runners: fixture.support.appending(path: "runners"))
+                .appending(path: "lib/wine"),
+            withIntermediateDirectories: true)
+        let servers: (String, URL) -> [RunnerProcess] = { build, _ in
+            [RunnerProcess(pid: 10, name: "wineserver", build: build), RunnerProcess(pid: 11, name: "wineserver", build: build)]
+        }
+        for steamOpen in [false, true] {
+            let calls = Calls()
+            let error = try #require(throws: StepFailure.self) {
+                try install(fixture, calls: calls, running: true, launchingBuild: { _ in "winecx-11.17" },
+                            runnerProcesses: servers, gameMayRun: { steamOpen })
+            }
+            #expect(error.busyRunner?.isLeftover == !steamOpen)
+            #expect(error.detail.contains("left over") == !steamOpen)
+            #expect(calls.stops == 0)
+        }
+
+        // A failed run-script check or process lookup stays fail-closed (never offered as a leftover).
+        let blindLaunch = try #require(throws: StepFailure.self) {
+            try install(fixture, running: true, launchingBuild: { _ in throw RunnerInstaller.ProcessListFailed() },
+                        runnerProcesses: servers, gameMayRun: { false })
+        }
+        #expect(blindLaunch.busyRunner?.isLeftover == false)
+
+        try FileManager.default.createDirectory(
+            at: SupportPaths.clonedRoot(forBuild: "99.0.0.2", runners: fixture.support.appending(path: "runners"))
+                .appending(path: "lib/wine"),
+            withIntermediateDirectories: true)
+        let partialUnknown = try #require(throws: StepFailure.self) {
+            try install(fixture, running: true, launchingBuild: { _ in "winecx-11.17" },
+                        runnerProcesses: { build, root in build == "winecx-11.17" ? servers(build, root) : nil },
+                        gameMayRun: { false })
+        }
+        #expect(partialUnknown.busyRunner == nil)
     }
 
     @Test("Steam setup leaves FEX uninstalled unless the user opted in")
