@@ -4,9 +4,10 @@ set -euo pipefail
 export root="$1"
 repo="$2"
 # All three curl downloads must time out on a stall without capping a moving transfer.
-flags='--retry 3 --retry-max-time 180 --connect-timeout 20 --speed-limit 1 --speed-time 60'
+# --retry-max-time counts from the first attempt, so a late stall would not be retried.
+flags='--retry 3 --connect-timeout 20 --speed-limit 1 --speed-time 60'
 native=$(tr -d '",' < "$repo/app/Sources/BridgeplayInstallerCore/ComponentsPlacement.swift" | tr '\n' ' ' | tr -s ' ')
-[[ "$native" == *"$flags"* && "$native" != *--max-time* ]]
+[[ "$native" == *"$flags"* && "$native" != *max-time* ]] || exit 1 # bash 3.2 set -e ignores [[ ]]
 [ "$(grep -cF -- "curl -fL $flags -o" "$repo/installer/Install.command")" = 2 ]
 export replace_helper="$root/replace-tree"
 export noninteractive=1
