@@ -222,7 +222,8 @@ enum ValveSteam {
         let dmg = work.appending(path: "steam.dmg"), mount = work.appending(path: "mnt")
 
         do {
-            try InstallerComponents.run("/usr/bin/curl", ["-fL", "--retry", "3", "--connect-timeout", "20",
+            try InstallerComponents.run("/usr/bin/curl", ["-fL", "--retry", "3", "--retry-max-time", "180",
+                                                          "--connect-timeout", "20", "--speed-limit", "1", "--speed-time", "60",
                                                           "-o", dmg.path, url.absoluteString]) { line in
                 if let meter = InstallerDownloadProgress(curlMeter: line) { download(meter) }
             }
