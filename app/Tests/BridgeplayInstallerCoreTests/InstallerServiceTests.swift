@@ -177,20 +177,12 @@ struct InstallerServiceTests {
         #expect(try service(at: destination).state(for: release()) == .upToDate(build: 35, version: "3.5.0"))
     }
 
-    @Test func rejectsDowngradesAndInconsistentInstalledVersion() throws {
+    @Test func keepsNewerBuildAndRejectsInconsistentInstalledVersion() throws {
         let root = try temporaryDirectory()
         defer { try? FileManager.default.removeItem(at: root) }
         let destination = root.appending(path: "Bridgeplay.app", directoryHint: .isDirectory)
         try writeApp(at: destination, version: "3.6.0", build: "36")
-        do {
-            _ = try service(at: destination).state(for: release())
-            Issue.record("An older release must not replace a newer installed build.")
-        } catch let error as InstallerError {
-            guard case .downgrade(current: 36, offered: 35) = error else {
-                Issue.record("Expected downgrade, received \(error).")
-                return
-            }
-        }
+        #expect(try service(at: destination).state(for: release()) == .upToDate(build: 36, version: "3.6.0"))
         try writeApp(at: destination, version: "3.5.1", build: "35")
         do {
             _ = try service(at: destination).state(for: release())

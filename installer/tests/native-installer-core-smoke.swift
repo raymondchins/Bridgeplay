@@ -578,9 +578,9 @@ struct NativeInstallerCoreSmoke {
         let beta = root.appending(path: "beta/Bridgeplay.app")
         try writeApp(at: beta, version: "4.0.0-beta.1", build: "34")
         let betaService = InstallerService(destination: beta, recoveryRequirement: nil, ensureAppIsClosed: {})
-        try expectInstallerError("keep beta when inclusion is unknown") {
-            _ = try betaService.state(for: release)
-        } matches: { if case .downgrade = $0 { return true }; return false }
+        // A kept app counts as current, so the wizard goes on to Steam and the toolkit.
+        try require(try betaService.state(for: release) == .upToDate(build: 34, version: "4.0.0-beta.1"),
+                    "keep beta when inclusion is unknown")
         try expectInstallerError("recheck beta under lock") {
             try betaService.install(release: release, archive: archive)
         } matches: { if case .downgrade = $0 { return true }; return false }
@@ -592,11 +592,14 @@ struct NativeInstallerCoreSmoke {
             throw SmokeFailure("Stable containing installed beta should be offered")
         }
 
-        let olderRelease = try makeRelease(build: 33, version: "3.3.0", archive: archive, key: key)
+        let newer = root.appending(path: "newer/Bridgeplay.app")
+        try writeApp(at: newer, version: "3.6.0", build: "36")
+        let newerService = InstallerService(destination: newer, recoveryRequirement: nil, ensureAppIsClosed: {})
+        try require(try newerService.state(for: release) == .upToDate(build: 36, version: "3.6.0"), "keep newer app")
         try expectInstallerError("downgrade") {
-            _ = try updateService.state(for: olderRelease)
+            try newerService.install(release: release, archive: archive)
         } matches: {
-            if case .downgrade(current: 34, offered: 33) = $0 { return true }
+            if case .downgrade(current: 36, offered: 35) = $0 { return true }
             return false
         }
         let unsupported = try makeRelease(build: 35, version: "3.5.0", minimumOS: "99.0", archive: archive, key: key)

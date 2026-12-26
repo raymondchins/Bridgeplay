@@ -4,6 +4,7 @@ import Foundation
 public enum InstallationState: Sendable, Equatable {
     case notInstalled
     case updateAvailable(currentBuild: Int, currentVersion: String, release: InstallerRelease)
+    /// Also an app that is kept because the release is older or lacks its beta's changes.
     case upToDate(build: Int, version: String)
 
     public var isCurrent: Bool {
@@ -52,7 +53,7 @@ public struct InstallerService: Sendable {
         guard current.identifier == Self.bundleIdentifier else {
             throw InstallerError.otherAppInstalled(current.identifier)
         }
-        try current.checkUpdate(release)
+        guard current.canUpdate(to: release) else { return .upToDate(build: current.build, version: current.version) }
         if release.build == current.build {
             guard release.shortVersion == current.version else {
                 throw InstallerError.invalidInstallation("Its version number does not match its build number.")
@@ -148,7 +149,9 @@ public struct InstallerService: Sendable {
             guard current.identifier == Self.bundleIdentifier else {
                 throw InstallerError.otherAppInstalled(current.identifier)
             }
-            try current.checkUpdate(release)
+            guard current.canUpdate(to: release) else {
+                throw InstallerError.downgrade(current: current.build, offered: release.build)
+            }
             if release.build == current.build { throw InstallerError.alreadyCurrent }
         }
 
@@ -360,10 +363,8 @@ public struct InstallerService: Sendable {
         let build: Int
         let beta: Bool
 
-        func checkUpdate(_ release: InstallerRelease) throws {
-            guard release.build >= build, release.build == build || !beta || release.containsBetas.contains(build) else {
-                throw InstallerError.downgrade(current: build, offered: release.build)
-            }
+        func canUpdate(to release: InstallerRelease) -> Bool {
+            release.build >= build && (release.build == build || !beta || release.containsBetas.contains(build))
         }
     }
 }
