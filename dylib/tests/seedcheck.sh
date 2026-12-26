@@ -370,6 +370,35 @@ check test "$(cat "$STEAM_COMPAT_DATA_PATH/pfx.seeding.$live/system.reg")" = par
 kill "$live" 2>/dev/null || true
 wait "$live" 2>/dev/null || true
 
+for migration in 'My Documents|Documents' 'Local Settings/Application Data|AppData/Local' 'Application Data|AppData/Roaming'; do
+  fixture
+  profile="$WINEPREFIX/drive_c/users/steamuser"
+  legacy="$profile/${migration%|*}"
+  modern="$profile/${migration#*|}"
+  mkdir -p "$legacy"
+  printf complete > "$legacy/slot"
+  (
+    cp() { printf short > "$3"; return 1; }
+    ! migrate_user_paths "$profile"
+  )
+  check test ! -e "$modern/slot"
+  check test "$(cat "$legacy/slot")" = complete
+  check migrate_user_paths "$profile"
+  check test "$(cat "$modern/slot")" = complete
+done
+
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents"
+printf complete > "$profile/My Documents/slot"
+(
+  cp() { command cp "$@" && printf com > "$profile/Documents/slot"; }
+  ! migrate_user_paths "$profile"
+)
+check test "$(cat "$profile/Documents/slot")" = com
+check test "$(migrate_user_paths "$profile" && echo accepted || echo refused)" = refused
+check test "$(cat "$profile/My Documents/slot")" = complete
+
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"
 mkdir -p "$profile/Documents/Game" "$profile/My Documents/Game"

@@ -4019,10 +4019,12 @@ merge_user_dir() {
           failed=1
         fi
       else
-        if ! cp -pn "$entry" "$landing" 2>/dev/null || ! cmp -s "$entry" "$landing"; then
+        save_stage=$(mktemp "$dst_dir/.bridgeplay-save.XXXXXX") || { failed=1; continue; }
+        if ! cp -p "$entry" "$save_stage" 2>/dev/null || ! cmp -s "$entry" "$save_stage" \
+          || ! chmod u+w "$save_stage" || ! place_seed_entry "$save_stage" "$landing" 2>> "$log"; then
+          rm -f "$save_stage"
           failed=1
         fi
-        chmod u+w "$landing" 2>/dev/null || true
       fi
     done
   done
