@@ -440,13 +440,27 @@ find "$profile" -type f -exec chflags nouchg {} +
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"
 mkdir -p "$profile/My Documents" "$profile/Documents"
-chmod +a 'everyone allow read,write,file_inherit' "$profile/My Documents"
 chmod +a 'everyone deny writeattr,file_inherit' "$profile/Documents"
 printf complete > "$profile/My Documents/slot"
+chmod +a 'everyone allow read,write' "$profile/My Documents/slot"
 check migrate_user_paths "$profile"
 check test "$(cat "$profile/Documents/slot")" = complete
-check test "$(access_list "$profile/Documents/slot")" = " 0: group:everyone allow read,write"
+check test "$(access_list "$profile/Documents/slot")" = " 0: group:everyone allow read,write
+ 1: group:everyone deny writeattr"
 chmod -N "$profile/Documents"
+
+# The access list of the new folder applies too, as for any file made there.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents" "$profile/Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a "$(id -un) allow read,delete" "$profile/My Documents/slot"
+chmod +a 'everyone allow read,write,file_inherit' "$profile/Documents"
+chmod 000 "$profile/My Documents/slot"
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+check test "$(access_list "$profile/Documents/slot")" = " 0: user:$(id -un) allow read,delete
+ 1: group:everyone allow read,write"
 
 # Only the access list lets the player read this one.
 fixture

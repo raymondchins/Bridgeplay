@@ -4041,7 +4041,7 @@ merge_user_dir() {
       else
         save_stage=$(mktemp "$dst_dir/.bridgeplay-save.XXXXXX") || { failed=1; continue; }
         if stage_save "$entry" "$save_stage" && publish_save "$save_stage" "$landing" 2>> "$log"; then
-          keep_protection "$entry" "$landing"
+          protect_save "$landing"
         else
           rm -f "$save_stage"
           failed=1
@@ -4053,16 +4053,16 @@ merge_user_dir() {
 }
 
 # cp -p also copies Finder's Locked flag and any access list. Either can stop the copy from
-# being moved into place or deleted, so they come off here and go back once it is in place.
+# being moved into place or deleted, so they come off here and protect_save puts them back.
 # cp can fail on a file's times or attributes after copying all of it, so cmp decides.
 stage_save() {
-  unlock_file "$2"
   cp -p "$1" "$2" 2>/dev/null || true
-  copied=
-  if cmp -s "$1" "$2"; then copied=1; fi
+  save_flags=$(stat -f %Sf "$2" 2>/dev/null) || save_flags=
+  # chmod -E can't read the word ls puts on an inherited entry.
+  save_access=$(ls -lde "$2" 2>/dev/null | sed -n 's/^ *[0-9][0-9]*: //p' | sed 's/ inherited / /')
   unlock_file "$2"
   chmod u+rw "$2" 2>/dev/null || true
-  [ -n "$copied" ]
+  cmp -s "$1" "$2"
 }
 
 unlock_file() {
@@ -4070,13 +4070,11 @@ unlock_file() {
   chmod -N "$1" 2>/dev/null || true
 }
 
-keep_protection() {
-  # chmod -E can't read the word ls puts on an inherited entry.
-  access=$(ls -lde "$1" 2>/dev/null | sed -n 's/^ *[0-9][0-9]*: //p' | sed 's/ inherited / /')
-  [ -z "$access" ] || printf '%s\n' "$access" | chmod -E "$2" 2>> "$log" || true
+protect_save() {
+  [ -z "$save_access" ] || printf '%s\n' "$save_access" | chmod -E "$1" 2>> "$log" || true
   for flag in uchg uappnd; do
-    case ",$(stat -f %Sf "$1" 2>/dev/null)," in
-      *",$flag,"*) chflags "$flag" "$2" 2>> "$log" || true ;;
+    case ",$save_flags," in
+      *",$flag,"*) chflags "$flag" "$1" 2>> "$log" || true ;;
     esac
   done
 }
