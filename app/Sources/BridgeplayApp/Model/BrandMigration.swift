@@ -127,12 +127,12 @@ struct BrandMigration: Sendable {
             try record(.compatTools)
         }
         if !done.contains(.compatMapping) {
-            summary.mappingsRewritten = try rewriteFile(steamConfig) { Self.migratedCompatMapping($0) }
+            summary.mappingsRewritten = try rewriteFile(steamConfig, limit: .max) { Self.migratedCompatMapping($0) }
             try record(.compatMapping)
         }
         if !done.contains(.launchOptions) {
             for file in localConfigs() {
-                summary.launchOptionsRewritten += try rewriteFile(file) { Self.migratedLaunchOptions($0) }
+                summary.launchOptionsRewritten += try rewriteFile(file, limit: .max) { Self.migratedLaunchOptions($0) }
             }
             try record(.launchOptions)
         }
@@ -556,9 +556,10 @@ struct BrandMigration: Sendable {
 
     // Applies transform to a text file and writes it back atomically with its permissions,
     // only when it changed. Returns the transform's count; 0 for a missing or binary file.
-    private func rewriteFile(_ file: URL, _ transform: (String) -> (String, Int)) throws -> Int {
+    // Steam's own configs pass no limit: an account with many games is over 1 MiB.
+    private func rewriteFile(_ file: URL, limit: Int = Self.textLimit, _ transform: (String) -> (String, Int)) throws -> Int {
         let path = file.path(percentEncoded: false)
-        guard let data = FileManager.default.contents(atPath: path), data.count <= Self.textLimit,
+        guard let data = FileManager.default.contents(atPath: path), data.count <= limit,
               !data.contains(0), let text = String(data: data, encoding: .utf8)
         else { return 0 }
         let (result, count) = transform(text)
