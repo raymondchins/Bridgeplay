@@ -449,6 +449,41 @@ struct PrefixStoreTests {
         #expect(PrefixStore.backups(of: prefix).isEmpty)
     }
 
+    @Test("A failed backup of a locked save leaves no hidden copy", arguments: [
+        ["/usr/bin/chflags", "uchg"], ["/bin/chmod", "+a", "everyone deny delete"],
+    ])
+    func failedBackUpRemovesLockedCopies(lock: [String]) throws {
+        let dir = try scratchDirectory("pfx")
+        let fm = FileManager.default
+        let prefix = try prefix(in: dir)
+        let save = prefix.pfx.appending(path: "save")
+        let outside = dir.appending(path: "outside")
+        defer {
+            for file in [save, outside] {
+                _ = try? Shell.run("/usr/bin/chflags", ["nouchg", file.path])
+                _ = try? Shell.run("/bin/chmod", ["-N", file.path])
+            }
+            try? fm.removeItem(at: dir)
+        }
+        try write("save", to: save)
+        try write("mine", to: outside)
+        try fm.createSymbolicLink(at: prefix.pfx.appending(path: "link"), withDestinationURL: outside)
+        for file in [save, outside] {
+            try Shell.check(lock[0], Array(lock.dropFirst()) + [file.path])
+        }
+
+        #expect(throws: CocoaError.self) {
+            try PrefixTools.backUp(prefix) { source, destination in
+                try fm.copyItem(at: source, to: destination)
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        }
+
+        #expect(try fm.contentsOfDirectory(atPath: prefix.root.path).filter { $0.hasPrefix(".backup-") }.isEmpty)
+        #expect(throws: (any Error).self) { try fm.removeItem(at: outside) }
+        #expect(throws: (any Error).self) { try fm.removeItem(at: save) }
+    }
+
     @Test("Backing up refuses a game that has never made a prefix")
     func backUpRefusesAMissingPrefix() throws {
         let dir = try scratchDirectory("pfx")

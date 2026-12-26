@@ -173,7 +173,7 @@ extension PrefixTools {
         // running. It goes first, so its space counts as free.
         for name in (try? fm.contentsOfDirectory(atPath: prefix.root.plainPath)) ?? []
             where name.hasPrefix(".backup-") && UUID(uuidString: String(name.dropFirst(8))) != nil {
-            try? fm.removeItem(at: prefix.root.appending(path: name))
+            discardBackupStaging(prefix.root.appending(path: name))
         }
 
         // A volume that clones copies takes almost no space for one; any other needs the full size.
@@ -195,12 +195,34 @@ extension PrefixTools {
         let slot = backupSlot(in: prefix.root, at: now)
         let staging = prefix.root.appending(path: ".backup-\(UUID().uuidString)")
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
-        defer { try? fm.removeItem(at: staging) }
+        defer { discardBackupStaging(staging) }
         let snapshot = staging.appending(path: "pfx")
         try copy(prefix.pfx, snapshot)
         // Refuses a slot that exists, and works on drives without an exclusive rename.
         try fm.moveItem(at: snapshot, to: slot)
         return slot
+    }
+
+    // The copy keeps Finder's Locked flag and access lists, and either stops it being deleted.
+    // Links are skipped, so nothing outside the copy is unlocked.
+    private static func discardBackupStaging(_ staging: URL) {
+        let fm = FileManager.default
+        if (try? fm.removeItem(at: staging)) != nil { return }
+        for case let entry as URL in fm.enumerator(at: staging, includingPropertiesForKeys: nil) ?? .init() {
+            let path = entry.path(percentEncoded: false)
+            var info = stat()
+            guard lstat(path, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else { continue }
+            _ = lchflags(path, info.st_flags & ~UInt32(UF_IMMUTABLE | UF_APPEND))
+            if let none = acl_init(0) {
+                acl_set_file(path, ACL_TYPE_EXTENDED, none)
+                acl_free(UnsafeMutableRawPointer(none))
+            }
+        }
+        do {
+            try fm.removeItem(at: staging)
+        } catch {
+            AppLog.note("partial backup left at \(staging.path(percentEncoded: false)): \(error)")
+        }
     }
 
     static func backupFits(needed: Int64, available: Int64?, clones: Bool?) -> Bool {
