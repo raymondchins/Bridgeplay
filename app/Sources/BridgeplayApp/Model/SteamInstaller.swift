@@ -130,7 +130,7 @@ enum SteamInstaller {
         unattended: Bool = false,
         steamClosed: () -> Bool = steamStaysClosed,
         register: BundleRegistrar = { SteamBundle.register($0) },
-        resetInputAccess: ([String]) -> [String] = resetInputAccess,
+        resetInputAccess: ([String]) -> [String] = { resetInputAccess($0) },
         onInputReset: ([String]) -> Void = { _ in },
         swapSupported: (URL) -> Bool = BundlePublisher.swapSupported,
         // Tests pass { nil }: the real identity's keychain asks the user for each new test build.
@@ -858,11 +858,18 @@ enum SteamInstaller {
     // or Steam Input will silently not work.
     static let inputAccessServices = ["Accessibility", "PostEvent", "ListenEvent"]
 
+    static let controllerResetFailuresKey = "steamInputResetFailures"
+
     // Returns what macOS refused to reset, so the Status page can say so.
-    static func resetInputAccess(_ services: [String]) -> [String] {
-        let failed = failedInputAccessResets(services)
-        for service in failed {
-            AppLog.note("install: could not reset \(service) for Steam")
+    static func resetInputAccess(_ services: [String], reset: ([String]) -> [String] = failedInputAccessResets,
+                                 defaults: UserDefaults = .standard) -> [String] {
+        guard !services.isEmpty else { return [] }
+        let failed = reset(services)
+        if failed.isEmpty {
+            defaults.removeObject(forKey: controllerResetFailuresKey)
+        } else {
+            defaults.set(failed, forKey: controllerResetFailuresKey)
+            AppLog.note("controller permission: macOS kept \(failed.joined(separator: ", ")) for Steam")
         }
         return failed
     }

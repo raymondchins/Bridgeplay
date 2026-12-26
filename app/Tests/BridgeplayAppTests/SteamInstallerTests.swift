@@ -7,6 +7,17 @@ import Testing
 // The chain seals a dylib inside a bundle inside another signature.
 @Suite("Steam installer")
 struct SteamInstallerTests {
+    @Test func backgroundResetWarning() {
+        let defaults = scratchDefaults()
+        let failed = SteamInstaller.resetInputAccess(["ListenEvent"], reset: { $0 }, defaults: defaults)
+        #expect(failed == ["ListenEvent"])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["ListenEvent"])
+        #expect(SteamInstaller.resetInputAccess([], reset: { _ in [] }, defaults: defaults) == [])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["ListenEvent"])
+        #expect(SteamInstaller.resetInputAccess(["ListenEvent"], reset: { _ in [] }, defaults: defaults) == [])
+        #expect(defaults.object(forKey: "steamInputResetFailures") == nil)
+    }
+
 
     // Stage the pinned bundle and compile the probe once. Tests mutate only their own copies.
     private static let seed = URL.temporaryDirectory.appending(path: "np-install-seed-\(UUID())")

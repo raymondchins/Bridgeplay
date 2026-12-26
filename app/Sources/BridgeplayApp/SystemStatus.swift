@@ -1125,20 +1125,9 @@ final class SystemStatus {
         NSWorkspace.shared.open(inputMonitoringPane)
     }
 
-    private static let controllerResetFailuresKey = "steamInputResetFailures"
-
     // What macOS refused to reset after the last install changed Steam's signature. Kept
     // across launches: until it is fixed, controllers stay silently blocked.
-    var controllerResetFailures: [String] = UserDefaults.standard.stringArray(forKey: SystemStatus.controllerResetFailuresKey) ?? [] {
-        didSet {
-            if controllerResetFailures.isEmpty {
-                UserDefaults.standard.removeObject(forKey: Self.controllerResetFailuresKey)
-            } else {
-                UserDefaults.standard.set(controllerResetFailures, forKey: Self.controllerResetFailuresKey)
-                AppLog.note("controller permission: macOS kept \(controllerResetFailures.joined(separator: ", ")) for Steam")
-            }
-        }
-    }
+    var controllerResetFailures: [String] = UserDefaults.standard.stringArray(forKey: SteamInstaller.controllerResetFailuresKey) ?? []
 
     // MARK: Signing identity
 
@@ -1357,7 +1346,7 @@ final class SystemStatus {
         await perform(from: String(localized: "Resetting Steam's controller permission")) { _ in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            let failed = SteamInstaller.failedInputAccessResets()
+            let failed = SteamInstaller.resetInputAccess(SteamInstaller.inputAccessServices)
             controllerResetFailures = failed
             guard failed.isEmpty else {
                 throw StepFailure(
