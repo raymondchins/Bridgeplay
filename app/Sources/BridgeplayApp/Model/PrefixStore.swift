@@ -168,10 +168,18 @@ enum PrefixStore {
 
     // The name of an installed game or non-Steam shortcut, nil for one that is not on this Mac.
     static func installedTitle(_ appID: String) -> String? {
-        for library in libraries() {
+        installedTitle(appID, libraries: libraries(),
+                       userdata: SupportPaths.Steam.userData.appending(path: "userdata"))
+    }
+
+    static func installedTitle(_ appID: String, libraries: [SteamLibrary], userdata: URL) -> String? {
+        for library in libraries {
             if let name = appName(appID: appID, in: library) { return name }
         }
-        return shortcutNames(userdata: SupportPaths.Steam.userData.appending(path: "userdata"))[appID]
+        if let id = UInt32(appID), id & 0x8000_0000 != 0 { return shortcutNames(userdata: userdata)[appID] }
+        // It can be on a drive that is not connected now.
+        let unplugged = libraries.contains { !FileManager.default.fileExists(atPath: $0.steamapps.path(percentEncoded: false)) }
+        return unplugged ? "AppID \(appID)" : nil
     }
 
     static func shortcutNames(userdata: URL) -> [String: String] {

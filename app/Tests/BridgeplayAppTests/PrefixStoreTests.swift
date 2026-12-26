@@ -747,4 +747,17 @@ struct PrefixStoreTests {
 
         #expect(PrefixStore.isInUse(prefix, root: root) == false)
     }
+
+    @Test func installedTitleCountsUnpluggedLibraries() throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: root) }
+        let here = PrefixStore.library(at: root.appending(path: "here"))
+        let away = PrefixStore.library(at: root.appending(path: "away"))
+        try FileManager.default.createDirectory(at: here.steamapps, withIntermediateDirectories: true)
+        try "\"AppState\"\n{\n\t\"name\"\t\t\"Portal\"\n}\n".write(
+            to: here.steamapps.appending(path: "appmanifest_400.acf"), atomically: true, encoding: .utf8)
+        #expect(PrefixStore.installedTitle("400", libraries: [here], userdata: root) == "Portal")
+        #expect(PrefixStore.installedTitle("620", libraries: [here], userdata: root) == nil)
+        #expect(PrefixStore.installedTitle("620", libraries: [here, away], userdata: root) == "AppID 620")
+    }
 }
