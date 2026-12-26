@@ -22,6 +22,40 @@ struct PlayReportsTests {
 
     private static func local(_ text: String) -> Date { GameSession.startDate(text)! }
 
+    @Test(arguments: [20, 1681])
+    func measuredPlayTime(seconds: Int) throws {
+        let ended = Self.local("Wed Oct 21 20:00:00 2026").addingTimeInterval(seconds == 20 ? 2120 : 1802)
+        let log = Self.log("=== game exited status=0 ===\n=== session health: unknown after \(seconds)s, ended ===")
+        let session = try #require(GameSession.last(in: log, modified: ended))
+        #expect(session.seconds == seconds)
+        #expect(session.ended == ended)
+        #expect(session.inferredStatus(wineLog: nil) == nil)
+        #expect(session.worthAsking(now: ended, wineLog: nil))
+        if seconds == 20 {
+            #expect(session.inferredStatus(wineLog: "Unhandled exception") == .borked)
+        }
+    }
+
+    @Test func reportBeforeDeferredHelper() throws {
+        let start = Self.local("Wed Oct 21 20:00:00 2026")
+        let log = Self.log("""
+            time: game start at 120.000s
+            === game exited status=0 ===
+            === session health: unknown after 12s, quit within a minute ===
+            === bridgeplay run Thu Oct 22 10:29:08 WIB 2026 ===
+            verb=run
+            === prefix ntdll is 8664 and this compatibility tool wants aa64, rebuild the prefix in Bridgeplay ===
+            """)
+        let now = start.addingTimeInterval(52000)
+        let session = try #require(GameSession.last(in: log, modified: now))
+        #expect(session.id == "=== bridgeplay run Wed Oct 21 20:00:00 WIB 2026 ===")
+        #expect(session.seconds == 12)
+        #expect(session.ended == start.addingTimeInterval(132))
+        let helper = log.replacingOccurrences(of: "rebuild the prefix in Bridgeplay", with: "helper stopped")
+        #expect(GameSession.last(in: helper, modified: now) == session)
+        #expect(GameSession.last(in: log + "=== bridgeplay run later ===\nverb=waitforexitandrun\n", modified: now) == nil)
+    }
+
     @Test("The last session is read from the newest run block")
     func lastSession() throws {
         let ended = Self.local("Wed Oct 21 22:05:00 2026")
@@ -144,7 +178,7 @@ struct PlayReportsTests {
             """)
         let crash = try #require(GameSession.last(in: crashed, modified: ended))
         #expect(crash.summary(log: crashed, wineLog: "no error lines left in this tail")
-                == "Session 1 min, exit status 5 after 12s, the game quit by itself (likely 0xc0000005, an access violation: the game crashed), first Wine error: wine: Unhandled page fault on read access to 0000000000000000 at address 0000000140001234 (thread 0124), starting debugger...")
+                == "Session 0 min, exit status 5 after 12s, the game quit by itself (likely 0xc0000005, an access violation: the game crashed), first Wine error: wine: Unhandled page fault on read access to 0000000000000000 at address 0000000140001234 (thread 0124), starting debugger...")
     }
 
     @Test("Without an exit summary the status stands, and Wine's first error is redacted")

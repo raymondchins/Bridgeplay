@@ -244,12 +244,9 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
         let block = Substring(droppingDeferredRebuilds(found))
         guard !block.isEmpty else { return nil }
 
-        if let session = GameSession.last(in: String(block), modified: modified) {
-            let retained = block.utf8.count != found.utf8.count
-            let seconds = retained ? GameSession.recordedSeconds(in: block) : session.seconds
-            let ended = retained ? session.started?.addingTimeInterval(GameSession.exitOffset(in: block, seconds: seconds)) ?? modified : modified
-            return (verdict(exited: session.exitStatus, seconds: seconds,
-                            stoppedBySteam: session.stoppedBySteam, block: block), seconds, ended)
+        if let session = GameSession.parse(String(block), modified: modified, retained: block.utf8.count != found.utf8.count) {
+            return (verdict(exited: session.exitStatus, seconds: session.seconds,
+                            stoppedBySteam: session.stoppedBySteam, block: block), session.seconds, session.ended)
         }
         if block.contains("=== not launched: kernel anti-cheat") { return (.antiCheat, nil, modified) }
         if block.contains("=== Rosetta 2 is not installed") { return (.rosettaMissing, nil, modified) }
@@ -263,7 +260,7 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
 
     // A Steam helper (verb=run) meeting a prefix this engine can't use stops without asking, and
     // the game's own launch asks to rebuild it. That stop is no launch, so its block is dropped.
-    static func droppingDeferredRebuilds(_ block: Substring) -> String {
+    static func droppingDeferredRebuilds(_ block: Substring, forReport: Bool = false) -> String {
         let headers = ["\n=== bridgeplay run ", "\n=== notproton run "]
         var cuts = [block.startIndex]
         var from = block.startIndex
@@ -277,6 +274,8 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
         for (start, end) in zip(cuts, cuts.dropFirst()) where start < end {
             let section = block[start..<end]
             let isHelper = section.split(separator: "\n").prefix(4).contains("verb=run")
+            // A later helper failure belongs on the launch card, not in the finished game's report.
+            if forReport, isHelper, kept.contains("=== game exited status=") { break }
             if isHelper, section.contains("rebuild the prefix in Bridgeplay ===") { continue }
             kept += section
         }
