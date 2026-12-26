@@ -9,7 +9,7 @@ body=$(sed -n '/^import_prefix_settings() {$/,/^}$/p' "$SRC")
 wrapper=$(sed -n '/^without_lock_fds() {$/,/^}$/p' "$SRC")
 [ -n "$wrapper" ] || { echo "FAIL: without_lock_fds not found in $SRC"; exit 1; }
 helpers=""
-for helper in controller_ids ids_without hidraw_lines write_owned_controllers plan_hidden_controllers \
+for helper in controller_ids ids_without hidraw_lines adopt_prefix_record write_owned_controllers plan_hidden_controllers \
 	plan_disable_hidraw winebus_lines plan_logpixels video_lines; do
 	part=$(sed -n "/^$helper() {\$/,/^}\$/p" "$SRC")
 	[ -n "$part" ] || { echo "FAIL: $helper not found in $SRC"; exit 1; }
@@ -73,7 +73,7 @@ in_registry() {
 launch() {
 	new_case
 	in_registry 057e/2006 057e/2007 057e/2009
-	printf '%s\n' 057e/2006 057e/2007 057e/2009 > "$case_dir/notproton-hidden-controllers"
+	printf '%s\n' 057e/2006 057e/2007 057e/2009 > "$case_dir/pfx/notproton-hidden-controllers"
 	[ "$3" != unwritable ] || chmod 500 "$case_dir/pfx/drive_c"
 	run_in "$1" "$2"
 }
@@ -121,8 +121,8 @@ is "an unwritable C: drive does not end the launch" returned "$(cat "$case_dir/o
 echo "== controllers on Steam's ignore list"
 again() { : > "$case_dir/calls"; : > "$case_dir/log"; rm -f "$case_dir/imported"; run_in "$1" "$2"; }
 hidden() { printf '%s\r\n' "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$1]" '"Hidraw"=dword:00000000' ''; }
-shown() { printf '%s\r\n' "[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$1]" ''; }
-owned() { tr '\n' ' ' < "$case_dir/notproton-hidden-controllers" | sed 's/ $//'; }
+shown() { printf '%s\r\n' "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$1]" '"Hidraw"=-' ''; }
+owned() { tr '\n' ' ' < "$case_dir/pfx/notproton-hidden-controllers" | sed 's/ $//'; }
 
 new_case
 IGNORE='' EXCEPT='' RAW=''
@@ -145,7 +145,7 @@ in_registry 054c/09cc 054c/0ce6 057e/2006 057e/2007 057e/2009
 IGNORE='0x054c/0x0ce6' EXCEPT='' RAW=''
 again "" 0
 { cat "$work/retina-off"; shown 054c/09cc; } > "$work/expected"
-same_file "a controller that leaves the list loses the key and nothing is rewritten" "$work/expected" "$case_dir/imported"
+same_file "a controller that leaves the list loses only Hidraw and nothing is rewritten" "$work/expected" "$case_dir/imported"
 is "the listed controller and the Nintendo pads stay tracked" "054c/0ce6 057e/2006 057e/2007 057e/2009" "$(owned)"
 is "a removed key restarts the prefix too" "wineserver -w" "$(calls | tail -1)"
 in_registry 054c/0ce6 057e/2006 057e/2007 057e/2009
@@ -157,7 +157,7 @@ in_registry 054c/0ce6 057e/2006 057e/2007 057e/2009
 IGNORE='0x054c/0x0ce6' EXCEPT='' RAW='1'
 again "" 0
 { cat "$work/retina-off"; shown 054c/0ce6; shown 057e/2006; shown 057e/2007; shown 057e/2009; } > "$work/expected"
-same_file "NOTPROTON_RAW_CONTROLLERS=1 removes every key Bridgeplay wrote" "$work/expected" "$case_dir/imported"
+same_file "NOTPROTON_RAW_CONTROLLERS=1 removes every Hidraw value Bridgeplay wrote" "$work/expected" "$case_dir/imported"
 is "NOTPROTON_RAW_CONTROLLERS=1 tracks nothing" "" "$(owned)"
 is "NOTPROTON_RAW_CONTROLLERS=1 is logged" "controllers: games read them directly (BRIDGEPLAY_RAW_CONTROLLERS=1)" "$(cat "$case_dir/log")"
 
@@ -190,10 +190,22 @@ again "" 0
 { cat "$work/retina-off"; shown 054c/0ce6; } > "$work/expected"
 same_file "so the next launch can remove it once it leaves the list" "$work/expected" "$case_dir/imported"
 
-echo "== helper launches"
 new_case
 in_registry 054c/0ce6 057e/2006 057e/2007 057e/2009
 printf '%s\n' 054c/0ce6 057e/2006 057e/2007 057e/2009 > "$case_dir/notproton-hidden-controllers"
+mkdir "$case_dir/pfx.previous-123"
+IGNORE='' EXCEPT='' RAW=''
+again "" 0
+is "and is copied into backups made before the update" "054c/0ce6 057e/2006 057e/2007 057e/2009" \
+	"$(tr '\n' ' ' < "$case_dir/pfx.previous-123/notproton-hidden-controllers" | sed 's/ $//')"
+same_file "a record an older version kept beside the prefix still counts" "$work/expected" "$case_dir/imported"
+is "that record moves into the prefix" "no 057e/2006 057e/2007 057e/2009" \
+	"$([ -e "$case_dir/notproton-hidden-controllers" ] && echo yes || echo no) $(owned)"
+
+echo "== helper launches"
+new_case
+in_registry 054c/0ce6 057e/2006 057e/2007 057e/2009
+printf '%s\n' 054c/0ce6 057e/2006 057e/2007 057e/2009 > "$case_dir/pfx/notproton-hidden-controllers"
 IGNORE='' EXCEPT='' RAW='' VERB=run
 again "" 0
 same_file "a helper with no list keeps the hidden controllers" "$work/helper" "$case_dir/imported"
@@ -204,7 +216,7 @@ again "" 0
 { cat "$work/helper"; shown 054c/0ce6; shown 057e/2006; shown 057e/2007; shown 057e/2009; } > "$work/expected"
 same_file "NOTPROTON_RAW_CONTROLLERS=1 still clears them in a helper" "$work/expected" "$case_dir/imported"
 in_registry 054c/0ce6 057e/2006 057e/2007 057e/2009
-printf '%s\n' 054c/0ce6 057e/2006 057e/2007 057e/2009 > "$case_dir/notproton-hidden-controllers"
+printf '%s\n' 054c/0ce6 057e/2006 057e/2007 057e/2009 > "$case_dir/pfx/notproton-hidden-controllers"
 IGNORE='' EXCEPT='' RAW='' VERB=waitforexitandrun
 again "" 0
 { cat "$work/retina-off"; shown 054c/0ce6; } > "$work/expected"
@@ -212,8 +224,8 @@ same_file "a game with no list still drops them" "$work/expected" "$case_dir/imp
 unset VERB
 
 in_registry
-rm -f "$case_dir/notproton-hidden-controllers"
-ln -s /dev/null "$case_dir/notproton-hidden-controllers"
+rm -f "$case_dir/pfx/notproton-hidden-controllers"
+ln -s /dev/null "$case_dir/pfx/notproton-hidden-controllers"
 IGNORE='0x054c/0x0ce6' EXCEPT='' RAW=''
 again "" 0
 same_file "a linked tracking file writes no controller keys" "$work/retina-off" "$case_dir/imported"
@@ -224,7 +236,7 @@ winebus() { printf '%s\r\n' '[HKEY_LOCAL_MACHINE\System\CurrentControlSet\Servic
 IGNORE='' EXCEPT='' RAW=''
 new_case
 in_registry 057e/2006 057e/2007 057e/2009
-printf '%s\n' 057e/2006 057e/2007 057e/2009 > "$case_dir/notproton-hidden-controllers"
+printf '%s\n' 057e/2006 057e/2007 057e/2009 > "$case_dir/pfx/notproton-hidden-controllers"
 HIDRAW=1
 again "" 0
 { cat "$work/retina-off"; winebus '"DisableHidraw"=dword:00000001'; } > "$work/expected"
@@ -234,13 +246,41 @@ HIDRAW=''
 again "" 0
 { cat "$work/retina-off"; winebus '"DisableHidraw"=-'; } > "$work/expected"
 same_file "off" "$work/expected" "$case_dir/imported"
+new_case
+IGNORE='0x054c/0x0ce6' HIDRAW=1
+again "" 0
+mv "$case_dir/pfx" "$case_dir/parked"
+mkdir -p "$case_dir/pfx/drive_c"
+in_registry 057e/2006 057e/2007 057e/2009
+printf '%s\n' '[System\\ControlSet001\\Services\\winebus\\Devices\\054c/0ce6]' '"Hidraw"=dword:00000001' '"Custom"="keep"' \
+  '[System\\ControlSet001\\Services\\winebus]' '"DisableHidraw"=dword:00000001' >> "$case_dir/pfx/system.reg"
+IGNORE='' HIDRAW=''
+again "" 0
+same_file "Restore never inherits another prefix's controller ownership" "$work/retina-off" "$case_dir/imported"
+mv "$case_dir/pfx" "$case_dir/restored"
+mv "$case_dir/parked" "$case_dir/pfx"
+sed 's/DisableHidraw"=dword:00000001/DisableHidraw"=dword:00000000/' "$case_dir/restored/system.reg" > "$case_dir/pfx/system.reg"
+again "" 0
+same_file "user edits survive cleanup in the original prefix too" "$work/retina-off" "$case_dir/imported"
+HIDRAW=1
+again "" 0
+{ cat "$work/retina-off"; winebus '"DisableHidraw"=dword:00000001'; } > "$work/expected"
+same_file "the option replaces another value" "$work/expected" "$case_dir/imported"
+HIDRAW=''
+in_registry 057e/2006 057e/2007 057e/2009
+printf '%s\n' '[System\\ControlSet001\\Services\\winebus\\Devices\\054c/0ce6]' >> "$case_dir/pfx/system.reg"
+IGNORE='0x054c/0x0ce6'
+again "" 0
+{ cat "$work/retina-off"; hidden 054c/0ce6; } > "$work/expected"
+same_file "an empty device key can be hidden again" "$work/expected" "$case_dir/imported"
+IGNORE=''
 unset HIDRAW
 
 echo "== LogPixels"
 user_reg() { printf '%s\n' '[Software\\Wine\\Mac Driver] 1791230000' "$1" '' '[Control Panel\\Desktop] 1791230000' "$2" '' > "$case_dir/pfx/user.reg"; }
 new_case
 in_registry 057e/2006 057e/2007 057e/2009
-printf '%s\n' 057e/2006 057e/2007 057e/2009 > "$case_dir/notproton-hidden-controllers"
+printf '%s\n' 057e/2006 057e/2007 057e/2009 > "$case_dir/pfx/notproton-hidden-controllers"
 user_reg '"RetinaMode"="y"' '"LogPixels"=dword:000000c0'
 again 1 0
 same_file "already on" "$work/retina-on" "$case_dir/imported"

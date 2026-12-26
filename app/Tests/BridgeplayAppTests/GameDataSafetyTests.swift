@@ -249,6 +249,7 @@ struct GameDataSafetyTests {
         #expect(save(in: f.prefix.pfx) == "old")
         #expect(save(in: kept) == "save")
         #expect(kept.lastPathComponent == "pfx.previous-20260301-090000")
+        #expect(!exists(f.prefix.root.appending(path: "notproton-prefix-swap")))
         #expect(!exists(backup.url))
         #expect(PrefixStore.backups(of: f.prefix).map(\.lastPathComponent) == [kept.lastPathComponent])
         // The record named the build of the data that is now the backup.
@@ -279,9 +280,29 @@ struct GameDataSafetyTests {
         }
 
         #expect(throws: NoTrashHere.self) { try PrefixTools.restore(backup, move: failingSecond) }
+        #expect(!exists(f.prefix.root.appending(path: "notproton-prefix-swap")))
         #expect(save(in: f.prefix.pfx) == "save")
         #expect(save(in: backup.url) == "old")
         #expect(PrefixStore.backups(of: f.prefix).map(\.lastPathComponent) == [backup.url.lastPathComponent])
+    }
+
+    @Test("A failed rollback keeps the recorded backup until Restore succeeds")
+    func restoreInterrupted() throws {
+        let f = try fixture("restore-interrupted")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let backup = try makeBackup(f.prefix, stamp: "20260101-120000", save: "old")
+        let marker = f.prefix.root.appending(path: "notproton-prefix-swap")
+        let failInstall: (URL, URL) throws -> Void = { from, to in
+            guard from == f.prefix.pfx else { throw NoTrashHere() }
+            #expect(try String(contentsOf: marker, encoding: .utf8) == to.lastPathComponent)
+            try FileManager.default.moveItem(at: from, to: to)
+        }
+        #expect(throws: NoTrashHere.self) { try PrefixTools.restore(backup, move: failInstall) }
+        let parked = try String(contentsOf: marker, encoding: .utf8)
+        #expect(save(in: f.prefix.root.appending(path: parked)) == "save")
+        try PrefixTools.restore(backup)
+        #expect(!exists(marker))
+        #expect(save(in: f.prefix.pfx) == "old")
     }
 
     @Test("Restore refuses while the game holds its prefix, and a backup from elsewhere")

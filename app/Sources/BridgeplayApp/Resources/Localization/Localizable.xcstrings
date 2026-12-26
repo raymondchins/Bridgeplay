@@ -14534,6 +14534,30 @@
         }
       }
     },
+    "Open Backups in Bridgeplay and choose Restore for this game." : {
+      "comment" : "Run script alert.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Bridgeplay, apri Backup e scegli Ripristina per questo gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте «Резервные копии» в Bridgeplay и выберите «Восстановить» для этой игры."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Bridgeplay 中打开“备份”，然后为此游戏选择“恢复”。"
+          }
+        }
+      }
+    },
     "Open Bridgeplay to put it back." : {
       "localizations" : {
         "it" : {

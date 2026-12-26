@@ -370,6 +370,164 @@ check test "$(cat "$STEAM_COMPAT_DATA_PATH/pfx.seeding.$live/system.reg")" = par
 kill "$live" 2>/dev/null || true
 wait "$live" 2>/dev/null || true
 
+for migration in 'My Documents|Documents' 'Local Settings/Application Data|AppData/Local' 'Application Data|AppData/Roaming'; do
+  fixture
+  profile="$WINEPREFIX/drive_c/users/steamuser"
+  legacy="$profile/${migration%|*}"
+  modern="$profile/${migration#*|}"
+  mkdir -p "$legacy"
+  printf complete > "$legacy/slot"
+  (
+    # shellcheck disable=SC2329 # Called by merge_user_dir from the extracted script.
+    cp() { printf short > "$3"; return 1; }
+    ! migrate_user_paths "$profile"
+  )
+  check test ! -e "$modern/slot"
+  check test "$(cat "$legacy/slot")" = complete
+  check migrate_user_paths "$profile"
+  check test "$(cat "$modern/slot")" = complete
+done
+
+# shellcheck disable=SC2012 # find can't print an access list.
+access_list() { ls -le "$1" | sed 1d; }
+
+# A save the player locked in Finder, or one whose access list denies deleting it.
+for lock in uchg uappnd acl; do
+  fixture
+  profile="$WINEPREFIX/drive_c/users/steamuser"
+  legacy="$profile/My Documents"
+  modern="$profile/Documents"
+  mkdir -p "$legacy"
+  printf complete > "$legacy/slot"
+  case "$lock" in
+    acl) chmod +a 'everyone deny delete' "$legacy/slot" ;;
+    *) chflags "$lock" "$legacy/slot" ;;
+  esac
+  (
+    # shellcheck disable=SC2329 # Called by stage_save from the extracted script.
+    cmp() { return 1; }
+    ! migrate_user_paths "$profile"
+  )
+  check test -z "$(ls -A "$modern")"
+  check migrate_user_paths "$profile"
+  check test "$(cat "$modern/slot")" = complete
+  check test "$(ls -A "$modern")" = slot
+  check test "$(stat -f %Sf "$modern/slot")" = "$(stat -f %Sf "$legacy BACKUP/slot")"
+  check test "$(access_list "$modern/slot")" = "$(access_list "$legacy BACKUP/slot")"
+  # The cleanup on exit can't delete locked files.
+  find "$profile" -type f -exec chflags nouchg,nouappnd {} + -exec chmod -N {} +
+done
+
+# A killed launch's copy goes, even locked. The player's own files stay as they are.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+legacy="$profile/My Documents"
+modern="$profile/Documents"
+mkdir -p "$legacy" "$modern"
+printf complete > "$legacy/slot"
+printf complete > "$modern/slot"
+printf comp > "$modern/.bridgeplay-save.abc123"
+printf mine > "$modern/.bridgeplay-save.01.sav"
+chflags uchg "$legacy/slot" "$modern/.bridgeplay-save.abc123"
+check migrate_user_paths "$profile"
+check test ! -e "$modern/.bridgeplay-save.abc123"
+check test "$(cat "$modern/.bridgeplay-save.01.sav")" = mine
+check test "$(stat -f %Sf "$modern/slot")" = -
+find "$profile" -type f -exec chflags nouchg {} +
+
+# An access list shared by two players is kept. An inherited one that denies changing a file's
+# times makes cp fail after copying it all.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents" "$profile/Documents"
+chmod +a 'everyone deny writeattr,file_inherit' "$profile/Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a 'everyone allow read,write' "$profile/My Documents/slot"
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+check test "$(access_list "$profile/Documents/slot")" = " 0: group:everyone allow read,write
+ 1: group:everyone deny writeattr"
+chmod -N "$profile/Documents"
+
+# The new folder can deny writing to files that are already in it.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents" "$profile/Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a 'everyone deny write,file_inherit,only_inherit' "$profile/Documents"
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+
+# Or deleting them. The copy can't be removed after the first launch, and the next one goes on.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents" "$profile/Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a 'everyone deny delete_child' "$profile/Documents"
+migrate_user_paths "$profile" 2>/dev/null || true
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+chmod -N "$profile/Documents"
+
+# The access list of the new folder applies too, as for any file made there.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents" "$profile/Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a "$(id -un) allow read,delete" "$profile/My Documents/slot"
+chmod +a 'everyone allow read,write,file_inherit' "$profile/Documents"
+chmod 000 "$profile/My Documents/slot"
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+check test "$(access_list "$profile/Documents/slot")" = " 0: user:$(id -un) allow read,delete
+ 1: group:everyone allow read,write"
+
+# Only the access list lets the player read this one.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a "$(id -un) allow read,readattr,readextattr,readsecurity" "$profile/My Documents/slot"
+chmod 000 "$profile/My Documents/slot"
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+
+# A network share can refuse mode changes. The copy is still good.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents"
+printf complete > "$profile/My Documents/slot"
+(
+  # shellcheck disable=SC2329 # Called by stage_save from the extracted script.
+  chmod() { return 1; }
+  migrate_user_paths "$profile"
+)
+check test "$(cat "$profile/Documents/slot")" = complete
+
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents"
+printf complete > "$profile/My Documents/slot"
+(
+  # shellcheck disable=SC2329 # A drive without hard links, such as exFAT.
+  ln() { [ "$1" != -h ] && command ln "$@"; }
+  migrate_user_paths "$profile"
+)
+check test "$(cat "$profile/Documents/slot")" = complete
+
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents"
+printf complete > "$profile/My Documents/slot"
+(
+  # shellcheck disable=SC2329 # Called by merge_user_dir from the extracted script.
+  cp() { command cp "$@" && printf com > "$profile/Documents/slot"; }
+  ! migrate_user_paths "$profile"
+)
+check test "$(cat "$profile/Documents/slot")" = com
+check test "$(migrate_user_paths "$profile" && echo accepted || echo refused)" = refused
+check test "$(cat "$profile/My Documents/slot")" = complete
+
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"
 mkdir -p "$profile/Documents/Game" "$profile/My Documents/Game"
@@ -642,6 +800,58 @@ env functions="$functions" /bin/sh -ec "
 check test "$recovery_status" -eq 1
 check test ! -e "$STEAM_COMPAT_DATA_PATH/continued"
 check test -f "$STEAM_COMPAT_DATA_PATH/pfx.replaced.123/save"
+
+fixture
+printf save > "$WINEPREFIX/slot"
+printf '%s\n' pfx.previous-123 > "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+mv "$WINEPREFIX" "$STEAM_COMPAT_DATA_PATH/pfx.previous-123"
+recovery_status=0
+(
+  # shellcheck disable=SC2329 # Called by prepare_prefix_directory from the extracted script.
+  show_alert() { printf '%s\n' "$2" > "$case_root/alert"; }
+  prepare_prefix_directory
+) || recovery_status=$?
+check test "$recovery_status" -eq 1
+check grep -q Restore "$case_root/alert"
+check test ! -e "$WINEPREFIX"
+check test "$(cat "$STEAM_COMPAT_DATA_PATH/pfx.previous-123/slot")" = save
+# A marker that can't be read doesn't say the backup is gone.
+chmod 000 "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+recovery_status=0
+(
+  # shellcheck disable=SC2329 # Called by prepare_prefix_directory from the extracted script.
+  show_alert() { :; }
+  prepare_prefix_directory
+) || recovery_status=$?
+check test "$recovery_status" -eq 1
+check test ! -e "$WINEPREFIX"
+# Backups in the app lists folders and links, so a stray file is nothing to restore.
+mv "$STEAM_COMPAT_DATA_PATH/pfx.previous-123" "$case_root/kept"
+printf zip > "$STEAM_COMPAT_DATA_PATH/pfx.previous-123.zip"
+check prepare_prefix_directory
+exec 8>&-
+check test ! -e "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+printf '%s\n' pfx.previous-123 > "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+# A completed swap can leave its marker behind.
+mkdir -p "$WINEPREFIX"
+printf reg > "$WINEPREFIX/user.reg"
+check prepare_prefix_directory
+exec 8>&-
+check test ! -e "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+# The backup can be deleted after an interrupted swap.
+fixture
+rm -rf "$WINEPREFIX"
+printf pfx.previous-123 > "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+check prepare_prefix_directory
+exec 8>&-
+check test -d "$WINEPREFIX"
+check test ! -e "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+# Delete can deliberately leave backups behind.
+fixture
+mv "$WINEPREFIX" "$STEAM_COMPAT_DATA_PATH/pfx.previous-123"
+check prepare_prefix_directory
+exec 8>&-
+check test -d "$WINEPREFIX"
 
 fixture
 identity_before=$(template_identity)
@@ -1159,6 +1369,23 @@ check test ! -L "$WINEPREFIX/drive_c/users/tester"
 check test "$(cat "$WINEPREFIX/drive_c/users/tester/AppData/save.sav")" = mine
 np_build=fixture
 USER=$saved_user
+
+# Without hard links a save is moved into place. A folder that appears at its name takes the
+# copy inside it, which must not count as published.
+spot=$(mktemp -d "$work/publish.XXXXXX")
+# shellcheck disable=SC2329 # publish_save calls these in place of ln and mv
+ln() { return 1; }
+printf one > "$spot/stage"
+check publish_save "$spot/stage" "$spot/a.sav"
+check test "$(cat "$spot/a.sav")" = one
+printf two > "$spot/stage"
+check test "$(publish_save "$spot/stage" "$spot/a.sav" && echo published || echo refused)" = refused
+check test "$(cat "$spot/a.sav")" = one
+# shellcheck disable=SC2329
+mv() { for destination; do :; done; mkdir "$destination"; command mv "$@"; }
+check test "$(publish_save "$spot/stage" "$spot/b.sav" && echo published || echo refused)" = refused
+unset -f ln mv
+check test -z "$(ls -A "$spot/b.sav")"
 
 printf 'seedcheck: %s failures\n' "$fails"
 test "$fails" -eq 0

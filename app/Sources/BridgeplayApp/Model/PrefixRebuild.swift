@@ -141,28 +141,18 @@ extension PrefixTools {
         }
 
         progress(.finishing)
-        // lstat, so a pfx that is a symlink is parked as the link and its target is left alone.
-        let parked = (try? fm.attributesOfItem(atPath: prefix.pfx.path(percentEncoded: false))) != nil
-        let previous = backupSlot(in: prefix.root, at: now)
-        if parked {
-            try fm.moveItem(at: prefix.pfx, to: previous)
-        }
-        do {
-            try fm.moveItem(at: fresh, to: prefix.pfx)
-        } catch {
-            if parked { try? fm.moveItem(at: previous, to: prefix.pfx) }
-            throw error
-        }
+        let previous = try swapPrefix(prefix, with: fresh, now: now, move: fm.moveItem(at:to:))
         if let record { try writeBuildRecord(record, for: prefix) }
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
         // The old prefix always stays in Backups. Only the player moves it to the Trash there:
         // a late save write or a file the carry did not know about can still be in it.
-        return parked ? previous : nil
+        return previous
     }
 
     @discardableResult
-    static func backUp(_ prefix: WinePrefix, now: Date = .now) throws -> URL {
+    static func backUp(_ prefix: WinePrefix, now: Date = .now,
+                       copy: (URL, URL) throws -> Void = FileManager.default.copyItem(at:to:)) throws -> URL {
         guard let claim = PrefixStore.claim(prefix) else {
             throw StepFailure(
                 step: String(localized: "Back up prefix"),
@@ -177,6 +167,13 @@ extension PrefixTools {
                 step: String(localized: "Back up prefix"),
                 detail: String(localized: "\(prefix.title) does not appear to have a prefix to back up.")
             )
+        }
+
+        // A copy cut short by a crash is only a partial duplicate, and no other backup can be
+        // running. It goes first, so its space counts as free.
+        for name in (try? fm.contentsOfDirectory(atPath: prefix.root.plainPath)) ?? []
+            where name.hasPrefix(".backup-") && UUID(uuidString: String(name.dropFirst(8))) != nil {
+            discardBackupStaging(prefix.root.appending(path: name))
         }
 
         // A volume that clones copies takes almost no space for one; any other needs the full size.
@@ -196,13 +193,52 @@ extension PrefixTools {
         }
 
         let slot = backupSlot(in: prefix.root, at: now)
+        let staging = prefix.root.appending(path: ".backup-\(UUID().uuidString)")
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { discardBackupStaging(staging) }
+        let snapshot = staging.appending(path: "pfx")
+        try copy(prefix.pfx, snapshot)
+        // Refuses a slot that exists, and works on drives without an exclusive rename.
         do {
-            try fm.copyItem(at: prefix.pfx, to: slot)
+            try fm.moveItem(at: snapshot, to: slot)
         } catch {
-            try? fm.removeItem(at: slot)
-            throw error
+            // A locked pfx folder gives a locked copy, which can't be moved.
+            unlock(snapshot)
+            try fm.moveItem(at: snapshot, to: slot)
         }
         return slot
+    }
+
+    // Leaves links' targets and files with another hard link alone: they can be outside the copy.
+    private static func unlock(_ entry: URL) {
+        let path = entry.path(percentEncoded: false)
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return }
+        let isFolder = info.st_mode & S_IFMT == S_IFDIR
+        guard isFolder || info.st_nlink == 1 else { return }
+        _ = lchflags(path, info.st_flags & ~UInt32(UF_IMMUTABLE | UF_APPEND))
+        guard info.st_mode & S_IFMT != S_IFLNK else { return }
+        if let none = acl_init(0) {
+            acl_set_file(path, ACL_TYPE_EXTENDED, none)
+            acl_free(UnsafeMutableRawPointer(none))
+        }
+        if isFolder { chmod(path, info.st_mode & 0o7777 | S_IRWXU) }
+    }
+
+    // The copy keeps Finder's Locked flag, access lists and read-only folders, and each stops it
+    // being deleted.
+    private static func discardBackupStaging(_ staging: URL) {
+        let fm = FileManager.default
+        if (try? fm.removeItem(at: staging)) != nil { return }
+        unlock(staging)
+        for case let entry as URL in fm.enumerator(at: staging, includingPropertiesForKeys: nil) ?? .init() {
+            unlock(entry)
+        }
+        do {
+            try fm.removeItem(at: staging)
+        } catch {
+            AppLog.note("partial backup left at \(staging.path(percentEncoded: false)): \(error)")
+        }
     }
 
     static func backupFits(needed: Int64, available: Int64?, clones: Bool?) -> Bool {

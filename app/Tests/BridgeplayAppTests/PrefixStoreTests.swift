@@ -398,6 +398,40 @@ struct PrefixStoreTests {
                 == "save")
     }
 
+    @Test func backupStaysHiddenUntilCopyFinishes() throws {
+        let dir = try scratchDirectory("pfx")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let prefix = try prefix(in: dir)
+        try write("save", to: prefix.pfx.appending(path: "save"))
+        let abandoned = prefix.root.appending(path: ".backup-\(UUID().uuidString)")
+        try write("sa", to: abandoned.appending(path: "pfx/save"))
+        let slot = try PrefixTools.backUp(prefix) { source, destination in
+            #expect(!FileManager.default.fileExists(atPath: abandoned.path))
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            #expect(PrefixStore.backups(of: prefix).isEmpty)
+            try FileManager.default.copyItem(at: source.appending(path: "save"), to: destination.appending(path: "save"))
+        }
+        #expect(PrefixStore.backups(of: prefix).map(\.lastPathComponent) == [slot.lastPathComponent])
+    }
+
+    @Test func backupNeverReplacesAnotherCopy() throws {
+        let dir = try scratchDirectory("pfx")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let prefix = try prefix(in: dir)
+        let now = Date()
+        let slot = PrefixTools.backupSlot(in: prefix.root, at: now)
+        try write("live", to: prefix.pfx.appending(path: "save"))
+        #expect(throws: (any Error).self) {
+            try PrefixTools.backUp(prefix, now: now) { source, destination in
+                try fm.copyItem(at: source, to: destination)
+                try fm.createDirectory(at: slot, withIntermediateDirectories: false)
+            }
+        }
+        #expect(try fm.contentsOfDirectory(atPath: slot.path).isEmpty)
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "save"), encoding: .utf8) == "live")
+    }
+
     @Test("A backup that can't finish leaves no partial copy to trust")
     func failedBackUpLeavesNothing() throws {
         let dir = try scratchDirectory("pfx")
@@ -413,6 +447,67 @@ struct PrefixStoreTests {
         #expect(throws: (any Error).self) { try PrefixTools.backUp(prefix) }
 
         #expect(PrefixStore.backups(of: prefix).isEmpty)
+    }
+
+    @Test("A failed backup of a locked save leaves no hidden copy", arguments: [
+        ["/usr/bin/chflags", "uchg"], ["/bin/chmod", "+a", "everyone deny delete"],
+    ])
+    func failedBackUpRemovesLockedCopies(lock: [String]) throws {
+        let dir = try scratchDirectory("pfx")
+        let fm = FileManager.default
+        let prefix = try prefix(in: dir)
+        let save = prefix.pfx.appending(path: "save")
+        let outside = dir.appending(path: "outside")
+        let link = prefix.pfx.appending(path: "link")
+        let readOnly = prefix.pfx.appending(path: "read-only")
+        defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnly.path)
+            for file in [save, outside] {
+                _ = try? Shell.run("/usr/bin/chflags", ["nouchg", file.path])
+                _ = try? Shell.run("/bin/chmod", ["-N", file.path])
+            }
+            try? fm.removeItem(at: dir)
+        }
+        try write("save", to: save)
+        try write("mine", to: outside)
+        try fm.createSymbolicLink(at: link, withDestinationURL: outside)
+        _ = lchflags(link.path, UInt32(UF_IMMUTABLE))
+        defer { _ = lchflags(link.path, 0) }
+        try write("dll", to: readOnly.appending(path: "a.dll"))
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnly.path)
+        for file in [save, outside] {
+            try Shell.check(lock[0], Array(lock.dropFirst()) + [file.path])
+        }
+
+        #expect(throws: CocoaError.self) {
+            try PrefixTools.backUp(prefix) { source, destination in
+                try fm.copyItem(at: source, to: destination)
+                throw CocoaError(.fileWriteOutOfSpace)
+            }
+        }
+
+        #expect(try fm.contentsOfDirectory(atPath: prefix.root.path).filter { $0.hasPrefix(".backup-") }.isEmpty)
+        #expect(throws: (any Error).self) { try fm.removeItem(at: outside) }
+        #expect(throws: (any Error).self) { try fm.removeItem(at: save) }
+    }
+
+    @Test("A locked prefix folder can still be backed up", arguments: [
+        ["/usr/bin/chflags", "uchg"], ["/bin/chmod", "+a", "everyone deny delete"],
+    ])
+    func backUpOfALockedPrefixFolder(lock: [String]) throws {
+        let dir = try scratchDirectory("pfx")
+        let prefix = try prefix(in: dir)
+        defer {
+            _ = try? Shell.run("/usr/bin/chflags", ["nouchg", prefix.pfx.path])
+            _ = try? Shell.run("/bin/chmod", ["-N", prefix.pfx.path])
+            try? FileManager.default.removeItem(at: dir)
+        }
+        try write("save", to: prefix.pfx.appending(path: "save"))
+        try Shell.check(lock[0], Array(lock.dropFirst()) + [prefix.pfx.path])
+
+        let slot = try PrefixTools.backUp(prefix)
+
+        #expect(try String(contentsOf: slot.appending(path: "save"), encoding: .utf8) == "save")
     }
 
     @Test("Backing up refuses a game that has never made a prefix")
