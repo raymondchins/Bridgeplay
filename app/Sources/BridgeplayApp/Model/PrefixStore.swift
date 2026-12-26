@@ -166,6 +166,14 @@ enum PrefixStore {
         manifestValue("name", appID: appID, in: library)
     }
 
+    // The name of an installed game or non-Steam shortcut, nil for one that is not on this Mac.
+    static func installedTitle(_ appID: String) -> String? {
+        for library in libraries() {
+            if let name = appName(appID: appID, in: library) { return name }
+        }
+        return shortcutNames(userdata: SupportPaths.Steam.userData.appending(path: "userdata"))[appID]
+    }
+
     static func shortcutNames(userdata: URL) -> [String: String] {
         let accounts = (try? FileManager.default.contentsOfDirectory(
             at: userdata, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]

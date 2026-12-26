@@ -40,8 +40,9 @@ struct Arm64RemovalTests {
         let queue = folder.appending(path: "queue.json")
         let tool = try #require(runner.tools.first?.name)
         var removed = false
+        var installed = true
         func attempt() throws -> Bool {
-            try SystemStatus.withUnusedEngine(runner, config: config, queue: queue) {
+            try SystemStatus.withUnusedEngine(runner, config: config, queue: queue, installedTitle: { installed ? "Game \($0)" : nil }) {
                 removed = true
                 return true
             }
@@ -56,7 +57,11 @@ struct Arm64RemovalTests {
         let game = try #require(SteamDefaultTool.replacingDefault(EngineSwitchTests.config, with: .init(name: tool), key: "42"))
         try game.write(to: config, atomically: true, encoding: .utf8)
         try EngineSwitch.enqueue(nil, for: "42", queue: queue)
-        #expect(throws: StepFailure.self) { try attempt() }
+        #expect { try attempt() } throws: { ($0 as? StepFailure)?.localizedDescription.contains("Game 42") == true }
+        installed = false
+        #expect(try attempt())
+        installed = true
+        removed = false
         try EngineSwitchTests.config.write(to: config, atomically: true, encoding: .utf8)
         try EngineSwitch.enqueue(tool, for: "42", queue: queue, winecxReady: { _ in !removed }, arm64Ready: { !removed })
         #expect(throws: StepFailure.self) { try attempt() }

@@ -50,6 +50,10 @@ enum SteamDefaultTool {
     private static func uninstallConfig(_ file: URL) throws -> String? {
         do { return try String(contentsOf: file, encoding: .utf8) }
         catch CocoaError.fileReadNoSuchFile { return nil }
+        catch CocoaError.fileReadInapplicableStringEncoding {
+            AppLog.note("steam default tool: \(file.lastPathComponent) is not valid UTF-8, left as it is")
+            return nil
+        }
     }
 
     private static func write(_ saved: Backup, to backup: URL) throws {

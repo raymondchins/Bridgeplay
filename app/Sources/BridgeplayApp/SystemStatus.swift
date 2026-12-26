@@ -453,6 +453,7 @@ final class SystemStatus {
     // Choices can be queued even while the caller holds the installation lock.
     nonisolated static func withUnusedEngine(
         _ runner: RunnerBuild, config: URL = SteamDefaultTool.config, queue: URL = EngineSwitch.queueFile,
+        installedTitle: (String) -> String? = PrefixStore.installedTitle,
         remove: () throws -> Bool
     ) throws -> Bool {
         try EngineSwitch.withQueueLock(queue) {
@@ -468,20 +469,26 @@ final class SystemStatus {
             } else if tools.contains(where: { text.contains("\"\($0)\"") }) {
                 throw inUse
             }
-            let mapped = StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "A game still uses this engine. Change its Run With setting before removing this version."))
             // A queued switch away does not release a mapping still active in Steam.
             guard SteamDefaultTool.updated(text, tool: "") != nil else { throw inUse }
-            guard EngineSwitch.games(using: tools, config: text, pending: [:]).isEmpty else { throw mapped }
+            var games = Set(EngineSwitch.games(using: tools, config: text, pending: [:]))
 
             // The display reader treats an unreadable queue as empty. Only a missing file is safe here.
             do {
                 let data = try Data(contentsOf: queue)
                 guard let choices = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw inUse }
-                for choice in choices.values {
+                for (appID, choice) in choices {
                     let tool = (choice as? [String: Any])?["tool"] ?? choice
-                    guard tool is NSNull || (tool as? String).map({ !tools.contains($0) }) == true else { throw mapped }
+                    if tool is NSNull { continue }
+                    guard let name = tool as? String else { throw inUse }
+                    if tools.contains(name) { games.insert(appID) }
                 }
             } catch CocoaError.fileReadNoSuchFile {}
+            // Steam can keep the choice of a game that was uninstalled, which nobody can change.
+            let titles = games.compactMap(installedTitle).sorted()
+            guard titles.isEmpty else {
+                throw StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Still used by \(titles.formatted(.list(type: .and))). Change Run With for these games. If you already did, quit Steam first."))
+            }
             return try remove()
         }
     }

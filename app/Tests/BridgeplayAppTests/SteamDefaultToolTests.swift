@@ -97,12 +97,9 @@ struct SteamDefaultToolTests {
         #expect(try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false }))
         #expect(try SteamDefaultTool.current(in: read(f.config))?.name == "custom")
         try Data([0xff]).write(to: f.config)
-        #expect(throws: CocoaError.self) {
-            try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false })
-        }
-        #expect(throws: CocoaError.self) {
-            try SteamDefaultTool.removeGameEntries(in: f.config, steamRunning: { false })
-        }
+        #expect(try !SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false }))
+        #expect(try !SteamDefaultTool.removeGameEntries(in: f.config, steamRunning: { false }))
+        #expect(try Data(contentsOf: f.config) == Data([0xff]))
     }
 
     private func read(_ url: URL) throws -> String { try String(contentsOf: url, encoding: .utf8) }
