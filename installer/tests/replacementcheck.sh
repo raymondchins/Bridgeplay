@@ -51,6 +51,13 @@ int main(void) { alarm(10); write(1, "ready\n", 6); pause(); }' | xcrun clang -x
     check_process 1 --background-check ''
     check_process 1 --install-into-steam
     check_process 1 '--background-check extra'
+    # An app that was replaced under its background check no longer blocks.
+    "$root/BridgeplayApp" --background-check > "$root/ready" &
+    child=$!
+    read -r _ < "$root/ready"
+    rm "$root/BridgeplayApp"
+    verify_app "$root"
+    kill "$child"
 )
 
 # Kill only the helper's commit at the checkpoint, never system commands such as mkdir.

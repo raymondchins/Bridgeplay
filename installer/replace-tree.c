@@ -327,10 +327,11 @@ static int run_txn(int argc, char **argv)
     return rc == 0 ? 0 : 1;
 }
 
+// Exited, or running from an app that has since been replaced.
 static int gone(pid_t pid)
 {
     char path[PROC_PIDPATHINFO_MAXSIZE];
-    return proc_pidpath(pid, path, sizeof path) <= 0 && errno == ESRCH;
+    return proc_pidpath(pid, path, sizeof path) <= 0;
 }
 
 // Match InstallerService.blocksInstall. ps flattens argv and loses empty arguments.
@@ -338,7 +339,7 @@ static int idle(pid_t pid)
 {
     char path[PROC_PIDPATHINFO_MAXSIZE];
     if (pid <= 0) return 1;
-    if (proc_pidpath(pid, path, sizeof path) <= 0) return !gone(pid);
+    if (proc_pidpath(pid, path, sizeof path) <= 0) return 0;
     const char *name = strrchr(path, '/');
     if (name && !strcmp(name, "/Autoupdate"))
         return strstr(path, "/Bridgeplay.app/") || strstr(path, "/com.bridgeplay.Bridgeplay/");

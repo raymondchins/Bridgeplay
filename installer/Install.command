@@ -369,18 +369,22 @@ if [ "$install_app" = 1 ]; then
     fi
     if check_update "$app_src" "$app_target"; then
         say "Memasang Bridgeplay..."
-        # quit is asynchronous: wait until the app has gone before its bundle is removed.
-        osascript -e 'tell application id "com.bridgeplay.Bridgeplay" to quit' >/dev/null 2>&1 || true
-        waited=0
-        while app_running; do
-            [ "$waited" -lt 30 ] || die "Bridgeplay masih berjalan. Tutup Bridgeplay dulu, lalu jalankan Install.command lagi."
-            sleep 1
-            waited=$((waited + 1))
-        done
     else
         say "Versi Bridgeplay yang terpasang tetap dipertahankan."
         app_src='' app_target=''
     fi
+    # quit is asynchronous: wait until the app has gone before its bundle is removed. A kept app
+    # quits so that it opens on its Setup Assistant, but one that stays open is no obstacle.
+    osascript -e 'tell application id "com.bridgeplay.Bridgeplay" to quit' >/dev/null 2>&1 || true
+    waited=0
+    while app_running; do
+        if [ "$waited" -ge 30 ]; then
+            [ -n "$app_target" ] || break
+            die "Bridgeplay masih berjalan. Tutup Bridgeplay dulu, lalu jalankan Install.command lagi."
+        fi
+        sleep 1
+        waited=$((waited + 1))
+    done
 else
     app_src='' app_target=''
 fi
