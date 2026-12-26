@@ -394,11 +394,13 @@ final class PlayReports {
     func bulkCandidates(_ found: [Found]) -> [Found] {
         let never = defaults.stringArray(forKey: Self.neverKey) ?? []
         let asked = defaults.dictionary(forKey: Self.askedKey) ?? [:]
+        var seen = Set<String>()
         return found.filter { item in
             let appID = item.prefix.appID
             return !never.contains(appID) && asked[appID] as? String != version && !verifiedHere.contains(appID)
         }
         .sorted { $0.session.ended > $1.session.ended }
+        .filter { seen.insert($0.prefix.appID).inserted }
     }
 
     func openBulk() {

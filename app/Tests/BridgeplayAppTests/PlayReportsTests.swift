@@ -543,6 +543,21 @@ struct PlayReportsFlowTests {
         #expect(reports.bulk?.isEmpty == true, "answered games came back in the same version")
     }
 
+    @Test func bulkCopies() throws {
+        let queue = try scratchDirectory("reports")
+        defer { try? FileManager.default.removeItem(at: queue) }
+        let (reports, _) = model("201", queue: queue)
+        let latest = found("10", minutes: 30)
+        let old = WinePrefix(appID: "10", name: "Old", library: SteamLibrary(root: queue), lastUsed: nil)
+        let copy = PlayReports.Found(prefix: old, session: found("10", minutes: 30, ago: 3600).session,
+                                     log: "", wineLog: nil)
+        reports.showBulk([copy, found("20", minutes: 30, ago: 60), latest])
+        #expect(reports.bulk?.map(\.prefix.appID) == ["10", "20"])
+        #expect(reports.bulk?.first?.prefix.id == latest.prefix.id)
+        reports.answerBulk(["10"], .bronze)
+        #expect(reports.consentRequest == .bulk(["10"], .bronze))
+    }
+
     @Test("A newer session of the same game replaces the older question")
     func newerSession() throws {
         let queue = try scratchDirectory("reports")
