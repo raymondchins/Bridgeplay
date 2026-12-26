@@ -14,7 +14,8 @@ is and put an APFS disk image on it.
 ## Set it up
 
 1. Create the image. Replace `MyDrive` with your drive's name. `300g` is the most it can hold;
-   the file starts small and grows as you install games.
+   the file starts small and grows as you install games. That space isn't reserved, so keep enough
+   free space on the exFAT drive for games to install and update.
 
    ```sh
    hdiutil create -type SPARSEBUNDLE -fs APFS -size 300g -volname "Windows Games" "/Volumes/MyDrive/Windows Games.sparsebundle"
@@ -23,6 +24,9 @@ is and put an APFS disk image on it.
 2. Double-click `Windows Games.sparsebundle` in Finder to open it.
 3. In Steam, open Settings › Storage, add a drive and choose `Windows Games`.
 4. Install your Windows games in that library.
+
+Before you move a game you already have to the new library, back up its local saves. The move can leave
+saves and third-party launcher sign-ins behind, and Steam Cloud can then restore an older save.
 
 ## Each time you play
 
