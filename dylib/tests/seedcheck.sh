@@ -458,6 +458,17 @@ chmod +a 'everyone deny write,file_inherit,only_inherit' "$profile/Documents"
 check migrate_user_paths "$profile"
 check test "$(cat "$profile/Documents/slot")" = complete
 
+# Or deleting them. The copy can't be removed after the first launch, and the next one goes on.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents" "$profile/Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a 'everyone deny delete_child' "$profile/Documents"
+migrate_user_paths "$profile" 2>/dev/null || true
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+chmod -N "$profile/Documents"
+
 # The access list of the new folder applies too, as for any file made there.
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"

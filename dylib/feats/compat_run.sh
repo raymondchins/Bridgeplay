@@ -4059,7 +4059,7 @@ stage_save() {
   # The new folder's access list can deny writing to the file mktemp made, but not making one.
   unlock_file "$2"
   rm -f "$2" || true
-  cp -pn "$1" "$2" 2>/dev/null || true
+  cp -p "$1" "$2" 2>/dev/null || true
   save_flags=$(stat -f %Sf "$2" 2>/dev/null) || save_flags=
   # chmod -E can't read the word ls puts on an inherited entry.
   # shellcheck disable=SC2012 # find can't print an access list
