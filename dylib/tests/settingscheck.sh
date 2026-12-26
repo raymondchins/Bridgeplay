@@ -9,7 +9,7 @@ body=$(sed -n '/^import_prefix_settings() {$/,/^}$/p' "$SRC")
 wrapper=$(sed -n '/^without_lock_fds() {$/,/^}$/p' "$SRC")
 [ -n "$wrapper" ] || { echo "FAIL: without_lock_fds not found in $SRC"; exit 1; }
 helpers=""
-for helper in controller_ids ids_without hidraw_lines write_owned_controllers plan_hidden_controllers \
+for helper in controller_ids ids_without hidraw_lines adopt_prefix_record write_owned_controllers plan_hidden_controllers \
 	plan_disable_hidraw winebus_lines plan_logpixels video_lines; do
 	part=$(sed -n "/^$helper() {\$/,/^}\$/p" "$SRC")
 	[ -n "$part" ] || { echo "FAIL: $helper not found in $SRC"; exit 1; }
@@ -189,6 +189,15 @@ IGNORE='' EXCEPT='' RAW=''
 again "" 0
 { cat "$work/retina-off"; shown 054c/0ce6; } > "$work/expected"
 same_file "so the next launch can remove it once it leaves the list" "$work/expected" "$case_dir/imported"
+
+new_case
+in_registry 054c/0ce6 057e/2006 057e/2007 057e/2009
+printf '%s\n' 054c/0ce6 057e/2006 057e/2007 057e/2009 > "$case_dir/notproton-hidden-controllers"
+IGNORE='' EXCEPT='' RAW=''
+again "" 0
+same_file "a record an older version kept beside the prefix still counts" "$work/expected" "$case_dir/imported"
+is "that record moves into the prefix" "no 057e/2006 057e/2007 057e/2009" \
+	"$([ -e "$case_dir/notproton-hidden-controllers" ] && echo yes || echo no) $(owned)"
 
 echo "== helper launches"
 new_case

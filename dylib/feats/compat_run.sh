@@ -4035,7 +4035,7 @@ merge_user_dir() {
       else
         save_stage=$(mktemp "$dst_dir/.bridgeplay-save.XXXXXX") || { failed=1; continue; }
         if ! cp -p "$entry" "$save_stage" 2>/dev/null || ! cmp -s "$entry" "$save_stage" \
-          || ! chmod u+w "$save_stage" || ! place_seed_entry "$save_stage" "$landing" 2>> "$log"; then
+          || ! chmod u+w "$save_stage" || ! publish_save "$save_stage" "$landing" 2>> "$log"; then
           rm -f "$save_stage"
           failed=1
         fi
@@ -4043,6 +4043,12 @@ merge_user_dir() {
     done
   done
   [ -z "$failed" ]
+}
+
+# exFAT and some network shares have no hard links, which place_seed_entry needs for a file.
+publish_save() {
+  place_seed_entry "$1" "$2" && return
+  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n "$1" "$2" && [ ! -e "$1" ]
 }
 
 # Steam Cloud stuff
@@ -4403,6 +4409,14 @@ hidraw_lines() {
   done
 }
 
+# Older versions kept these records beside the prefix. The first launch after an update moves
+# them in, or what Bridgeplay set back then could never be taken out again.
+adopt_prefix_record() {
+  old_record="$STEAM_COMPAT_DATA_PATH/${1##*/}"
+  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ -f "$old_record" ] && [ ! -L "$old_record" ] || return 0
+  if [ -e "$1" ] || [ -L "$1" ]; then rm -f "$old_record"; else mv -n "$old_record" "$1"; fi || true
+}
+
 write_owned_controllers() {
   if printf '%s\n' "$1" | sed '/^$/d' | sort -u > "$controllers_file.new" \
     && mv -f "$controllers_file.new" "$controllers_file"; then
@@ -4418,6 +4432,7 @@ write_owned_controllers() {
 # is off, to avoid silently breaking controller support in most games.
 plan_hidden_controllers() {
   controllers_file="$WINEPREFIX/notproton-hidden-controllers"
+  adopt_prefix_record "$controllers_file"
   controllers_add=""
   controllers_remove=""
   controllers_wanted=""
@@ -4460,6 +4475,7 @@ $controllers_wanted"
 # that shows up twice"). When it's off, the value is removed only if Bridgeplay set it.
 plan_disable_hidraw() {
   hidraw_file="$WINEPREFIX/notproton-disable-hidraw"
+  adopt_prefix_record "$hidraw_file"
   hidraw_value=""
   [ -n "$WINEPREFIX" ] && [ ! -L "$hidraw_file" ] || return 1
   hidraw_set=""

@@ -393,6 +393,17 @@ profile="$WINEPREFIX/drive_c/users/steamuser"
 mkdir -p "$profile/My Documents"
 printf complete > "$profile/My Documents/slot"
 (
+  # shellcheck disable=SC2329 # A drive without hard links, such as exFAT.
+  ln() { [ "$1" != -h ] && command ln "$@"; }
+  migrate_user_paths "$profile"
+)
+check test "$(cat "$profile/Documents/slot")" = complete
+
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents"
+printf complete > "$profile/My Documents/slot"
+(
   # shellcheck disable=SC2329 # Called by merge_user_dir from the extracted script.
   cp() { command cp "$@" && printf com > "$profile/Documents/slot"; }
   ! migrate_user_paths "$profile"
