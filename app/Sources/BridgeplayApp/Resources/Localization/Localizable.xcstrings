@@ -2240,28 +2240,6 @@
         }
       }
     },
-    "Still used by %@. Change Run With for these games. If you already did, quit Steam first." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Ancora usato da %@. Cambia «Avvia con» per questi giochi. Se l’hai già fatto, chiudi prima Steam."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Всё ещё используется: %@. Выберите для этих игр другой движок. Если вы это уже сделали, сначала закройте Steam."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "以下游戏仍在使用此引擎：%@。请为这些游戏选择其他引擎。如果已经更改，请先退出 Steam。"
-          }
-        }
-      }
-    },
     "A game's first launch on ARM64 sets up a new prefix. Saves are kept, and the old prefix stays in Backups." : {
       "localizations" : {
         "it" : {
@@ -21765,6 +21743,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仍在启动…"
+          }
+        }
+      }
+    },
+    "Still used by %@. Change Run With for these games. If you already did, quit Steam first." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ancora usato da %@. Cambia «Avvia con» per questi giochi. Se l’hai già fatto, chiudi prima Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всё ещё используется: %@. Выберите для этих игр другой движок. Если вы это уже сделали, сначала закройте Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以下游戏仍在使用此引擎：%@。请为这些游戏选择其他引擎。如果已经更改，请先退出 Steam。"
           }
         }
       }
