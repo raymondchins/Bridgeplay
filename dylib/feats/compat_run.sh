@@ -4676,12 +4676,12 @@ arm64_fallback() {
     log=/dev/null
     launcher_skip "$1" || true
     log=$fb_log
-    fb_exe=$skip_exe
-    if { [ -f "$1" ] && imports_d3d12 "$1"; } || { [ -n "$fb_exe" ] && imports_d3d12 "$fb_exe"; }; then
+    fb_exe=${skip_exe:-$1}
+    if [ -f "$fb_exe" ] && imports_d3d12 "$fb_exe"; then
       fb_code=d3d12 fb_why="the game imports d3d12.dll and this engine has no Direct3D 12"
     # An exe importing neither Direct3D is a launcher (The Last of Us Part I starts
     # launcher.exe), so the game's own exes decide; one importing d3d11.dll is the game.
-    elif ! pe_imports_d3d12 "${fb_exe:-$1}" d3d11.dll && install_dir_imports_d3d12; then
+    elif ! pe_imports_d3d12 "$fb_exe" d3d11.dll && install_dir_imports_d3d12; then
       fb_code=d3d12 fb_why="the game starts through a launcher, and an exe of the game imports d3d12.dll"
     fi
   elif [ "$fb_last" = d3d12 ]; then
