@@ -26908,28 +26908,6 @@
         }
       }
     },
-    "Use this if you installed Legendary yourself." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Usa questo pulsante se hai installato Legendary da solo."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Нажмите, если вы установили Legendary самостоятельно."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "如果你已自行安装 Legendary，请使用此按钮。"
-          }
-        }
-      }
-    },
     "Use Wine's syntax, for example dinput8=n,b;xinput1_3=n." : {
       "localizations" : {
         "it" : {
@@ -27058,6 +27036,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用“下载”中的文件"
+          }
+        }
+      }
+    },
+    "Use this if you installed Legendary yourself." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa questo pulsante se hai installato Legendary da solo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажмите, если вы установили Legendary самостоятельно."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果你已自行安装 Legendary，请使用此按钮。"
           }
         }
       }
