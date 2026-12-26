@@ -64,6 +64,7 @@ run_locked() (
     shift
     export replace_helper app_requirement steam_requirement steam_url noninteractive here support caches migrate_later applications
     export appcast
+    export -f app_running
     export -f die say merge_mappings txn_for replace check_app_path verify_app recover_app publish_app check_update is_beta verify_steam publish_steam install_steam verify_toolkit recover_components place_components install_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
@@ -97,16 +98,25 @@ check_app_path() {
         [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" = com.bridgeplay.Bridgeplay ]
 }
 
+app_running() {
+    local pids pid
+    pids=$(pgrep -x 'BridgeplayApp|Autoupdate') || { [ "$?" -eq 1 ] && return 1; return 0; }
+    for pid in $pids; do
+        "$replace_helper" idle "$pid" || return 0
+    done
+    return 1
+}
+
 # shellcheck disable=SC2329 # called by the lock helper
 verify_app() {
-    check_app_path "$1" && codesign --verify --strict --deep -R "$app_requirement" "$1" && ! pgrep -qx BridgeplayApp
+    check_app_path "$1" && codesign --verify --strict --deep -R "$app_requirement" "$1" && ! app_running
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
 recover_app() {
     local target="$1" backup="${1%/*}/.Bridgeplay.app.previous"
     [ ! -L "$target" ] || return 1
-    if [ -e "$(txn_for "$target")/journal" ] && pgrep -qx BridgeplayApp; then return 1; fi
+    if [ -e "$(txn_for "$target")/journal" ] && app_running; then return 1; fi
     "$replace_helper" recover "$(txn_for "$target")" >/dev/null || return 1
     # The native installer keeps the previous release here; it covers a missing app.
     if [ ! -e "$target" ] && verify_app "$backup"; then
@@ -359,7 +369,7 @@ if [ "$install_app" = 1 ]; then
     # quit is asynchronous: wait until the app has gone before its bundle is removed.
     osascript -e 'tell application id "com.bridgeplay.Bridgeplay" to quit' >/dev/null 2>&1 || true
     waited=0
-    while pgrep -qx BridgeplayApp; do
+    while app_running; do
         [ "$waited" -lt 30 ] || die "Bridgeplay masih berjalan. Tutup Bridgeplay dulu, lalu jalankan Install.command lagi."
         sleep 1
         waited=$((waited + 1))

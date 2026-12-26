@@ -19,6 +19,38 @@ defaults() { if [ "${1:-}" = delete ]; then : > "$root/setup-reset"; fi; }
 pgrep() { return 1; }
 export -f defaults pgrep
 
+(
+    # A fixture process with the same executable name and real argv.
+    printf '%s\n' '#include <unistd.h>
+int main(void) { alarm(10); write(1, "ready\n", 6); pause(); }' | xcrun clang -x c - -o "$root/BridgeplayApp"
+    mkfifo "$root/ready"
+    # shellcheck disable=SC2329 # called by verify_app
+    pgrep() { echo "$child"; }
+    # shellcheck disable=SC2329
+    check_app_path() { :; }
+    # shellcheck disable=SC2329
+    codesign() { :; }
+    check_process() {
+        local expected="$1" blocked=0
+        shift
+        "$root/BridgeplayApp" "$@" > "$root/ready" &
+        child=$!
+        trap 'kill "$child" 2>/dev/null || true' EXIT
+        read -r _ < "$root/ready"
+        verify_app "$root" || blocked=1
+        kill "$child"
+        wait "$child" 2>/dev/null || true
+        trap - EXIT
+        [ "$blocked" = "$expected" ]
+    }
+    check_process 0 --background-check
+    check_process 1
+    check_process 1 --background-check extra
+    check_process 1 --background-check ''
+    check_process 1 --install-into-steam
+    check_process 1 '--background-check extra'
+)
+
 # Kill only the helper's commit at the checkpoint, never system commands such as mkdir.
 crash_replace() {
     if [ "$1" = commit ]; then

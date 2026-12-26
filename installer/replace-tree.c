@@ -6,6 +6,7 @@
 //   replace-tree recover T                      finish or drop T from its journal alone
 //   replace-tree restore FROM TO                exclusive rename that never replaces TO
 //   replace-tree lock    FILE COMMAND...        hold FILE's lock in COMMAND and its children
+//   replace-tree idle    PID                    check a BridgeplayApp or Autoupdate process
 //
 // T, TARGET and KEEP are siblings. TARGET and KEEP are names, not paths. The caller holds the
 // target's lock and verifies T/new before commit. See TreeReplacement.swift for the contract.
@@ -14,12 +15,14 @@
 #include <fts.h>
 #include <inttypes.h>
 #include <libgen.h>
+#include <libproc.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 enum { ABSENT = 0, FOUND = 1 };
@@ -324,8 +327,39 @@ static int run_txn(int argc, char **argv)
     return rc == 0 ? 0 : 1;
 }
 
+// Match InstallerService.blocksInstall. ps flattens argv and loses empty arguments.
+static int idle(pid_t pid)
+{
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    if (pid <= 0 || proc_pidpath(pid, path, sizeof path) <= 0) return 1;
+    const char *name = strrchr(path, '/');
+    if (name && !strcmp(name, "/Autoupdate"))
+        return strstr(path, "/Bridgeplay.app/") || strstr(path, "/com.bridgeplay.Bridgeplay/");
+    if (!name || strcmp(name, "/BridgeplayApp")) return 1;
+
+    int mib[] = { CTL_KERN, KERN_PROCARGS2, pid };
+    size_t size = 0;
+    if (sysctl(mib, 3, NULL, &size, NULL, 0) || size <= sizeof(int)) return 1;
+    char *buf = malloc(size);
+    if (!buf) return 1;
+    int blocked = 1;
+    if (!sysctl(mib, 3, buf, &size, NULL, 0) && size > sizeof(int) && *(int *)buf == 2) {
+        // Executable path, padding, argv[0], then the sole argument.
+        char *end = buf + size, *p = buf + sizeof(int);
+        while (p < end && *p) p++;
+        while (p < end && !*p) p++;
+        while (p < end && *p) p++;
+        static const char flag[] = "--background-check";
+        if (p < end && (size_t)(end - p - 1) >= sizeof flag && !memcmp(p + 1, flag, sizeof flag))
+            blocked = 0;
+    }
+    free(buf);
+    return blocked;
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "idle")) return idle(atoi(argv[2]));
     if (argc >= 3 && (strcmp(argv[1], "begin") == 0 || strcmp(argv[1], "recover") == 0 ||
                       strcmp(argv[1], "commit") == 0))
         return run_txn(argc, argv);
