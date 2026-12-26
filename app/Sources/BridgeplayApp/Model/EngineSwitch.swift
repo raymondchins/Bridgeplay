@@ -33,7 +33,10 @@ struct GameFacts: Equatable, Sendable {
     static let kernelAnticheat: Set<String> = ["eac", "battleye", "ricochet", "vanguard", "ace", "xigncode3",
                                                "nprotect", "javelin"]
 
-    var needsDirectX12: Bool { api?.uppercased().contains("D3D12") == true || api?.uppercased().contains("DX12") == true }
+    var needsDirectX12: Bool {
+        guard let api = api?.uppercased(), !api.contains("D3D11"), !api.contains("DX11") else { return false }
+        return api.contains("D3D12") || api.contains("DX12")
+    }
 
     var hasKernelAnticheat: Bool {
         (anticheat ?? "").split(separator: ",").compactMap { CompatVerdicts.anticheatID(String($0)) }

@@ -113,6 +113,17 @@ struct EngineSwitchTests {
         #expect(facts["4"]?.arm64FasterPercent == nil)
     }
 
+    @Test func mixedDirectXAllowsArm64() {
+        for api in ["D3D11+D3D12", "dx12+dx11"] {
+            var facts = GameFacts(api: api, arm64FasterPercent: 23)
+            #expect(EngineSwitch.options(tools: [arm64], current: nil, facts: facts)[0].disabledReason == nil)
+            #expect(EngineNudge.card(appID: "548430", lastEngine: winecx.build, verdict: .ok, facts: facts,
+                                     engineInstalled: true, memory: .init()) == .tryArm64(percent: 23))
+            facts.anticheat = "BattlEye"
+            #expect(EngineSwitch.reason(arm64.name, facts: facts) == "Its anti-cheat doesn't run on Wine")
+        }
+    }
+
     @Test("Only the ARM64 item is disabled, and it says why")
     func options() {
         let dx12 = EngineSwitch.options(tools: [winecx, arm64], current: winecx.name, facts: GameFacts(api: "D3D12"))
