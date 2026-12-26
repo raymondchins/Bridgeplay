@@ -6405,9 +6405,12 @@ kill_wine_prefix() {
 
 # Steam's "Exit Game" and the client shutting the game down both send a
 # termination signal to this run script, this handles it
+np_terminated=0
+open_pid=""
 # shellcheck disable=SC2329 # the trap below invokes this
 terminate() {
   np_terminated=1
+  np_signalled=1
   echo "=== termination signal received, killing wine prefix ===" >> "$log" 2>&1 || true
   kill_wine_prefix
   [ -n "$open_pid" ] && kill "$open_pid" 2>/dev/null || true
@@ -6491,12 +6494,12 @@ for shortcut in "$HOME"/Applications/*.app; do
   [ ! -x "$iconmaker" ] || "$iconmaker" --games-category "$app_id" >> "$log" 2>&1 || true
   break
 done
-trap hwgl_shim_release EXIT
+[ "$np_terminated" = 0 ] || exit 0
 mark "game start"
 np_started=$np_ms
-np_terminated=0
 launch_step start
 if [ "${NOTPROTON_LAUNCH_SERVICES:-0}" = "1" ]; then
+  [ "$np_terminated" = 0 ] || exit 0
   open -n -W -a "$loader_app" "$@" >> "$log" 2>&1 5>&- 6>&- &
 else
   # A bundle started by `open` is its own TCC responsible process, so every game
@@ -6525,10 +6528,14 @@ else
     esac
   done
   echo "launching bundle directly so input permission stays with Steam" >> "$log" 2>&1 || true
+  [ "$np_terminated" = 0 ] || exit 0
   env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" TMPDIR="$TMPDIR" \
     __CF_USER_TEXT_ENCODING="$__CF_USER_TEXT_ENCODING" "$@" >> "$log" 2>&1 5>&- 6>&- &
 fi
 open_pid=$!
+trap hwgl_shim_release EXIT
+# Stop can arrive between spawning the launcher and saving its PID.
+[ "$np_terminated" = 0 ] || kill "$open_pid" 2>/dev/null || true
 /usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- 6>&- &
 status=0
 wait "$open_pid" || status=$?
