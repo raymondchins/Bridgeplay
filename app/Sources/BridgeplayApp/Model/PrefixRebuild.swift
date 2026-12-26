@@ -169,6 +169,13 @@ extension PrefixTools {
             )
         }
 
+        // A copy cut short by a crash is only a partial duplicate, and no other backup can be
+        // running. It goes first, so its space counts as free.
+        for name in (try? fm.contentsOfDirectory(atPath: prefix.root.plainPath)) ?? []
+            where name.hasPrefix(".backup-") && UUID(uuidString: String(name.dropFirst(8))) != nil {
+            try? fm.removeItem(at: prefix.root.appending(path: name))
+        }
+
         // A volume that clones copies takes almost no space for one; any other needs the full size.
         let values = try? prefix.root.resourceValues(forKeys: [
             .volumeSupportsFileCloningKey, .volumeAvailableCapacityForImportantUsageKey,
@@ -186,11 +193,6 @@ extension PrefixTools {
         }
 
         let slot = backupSlot(in: prefix.root, at: now)
-        // A copy cut short by a crash is only a partial duplicate, and no other backup can be running.
-        for name in (try? fm.contentsOfDirectory(atPath: prefix.root.plainPath)) ?? []
-            where name.hasPrefix(".backup-") && UUID(uuidString: String(name.dropFirst(8))) != nil {
-            try? fm.removeItem(at: prefix.root.appending(path: name))
-        }
         let staging = prefix.root.appending(path: ".backup-\(UUID().uuidString)")
         try fm.createDirectory(at: staging, withIntermediateDirectories: false)
         defer { try? fm.removeItem(at: staging) }
