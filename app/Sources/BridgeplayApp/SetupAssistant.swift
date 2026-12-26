@@ -222,6 +222,7 @@ final class SetupAssistant {
 
     func back() {
         guard step != .finish || !isWorking, let previous = Step(rawValue: step.rawValue - 1) else { return }
+        if step == .finish { clearPermissionRetry() }
         message = nil
         step = previous
     }
@@ -460,13 +461,19 @@ final class SetupAssistant {
 
     static let anotherTask = String(localized: "Another task is running. Retry when it ends.")
 
+    private func clearPermissionRetry() {
+        permissionWatch?.cancel()
+        permissionWatch = nil
+        needsAppManagement = false
+        needsSteamRepair = nil
+        repairPending = false
+    }
+
     func finish(with status: SystemStatus) async {
         guard !isWorking else { return }
         isWorking = true
         defer { isWorking = false }
-        needsAppManagement = false
-        needsSteamRepair = nil
-        repairPending = false
+        clearPermissionRetry()
         message = nil
         tasks = Self.plannedTasks
 
@@ -612,11 +619,7 @@ final class SetupAssistant {
         }
         isWorking = true
         // A card left from an earlier attempt would hide this attempt's error and its Report button.
-        permissionWatch?.cancel()
-        permissionWatch = nil
-        needsAppManagement = false
-        needsSteamRepair = nil
-        repairPending = false
+        clearPermissionRetry()
         set("steam", .running)
         await repair(status)
         isWorking = false
@@ -659,7 +662,7 @@ final class SetupAssistant {
         permissionWatch = Task { [weak self] in
             while !Task.isCancelled {
                 try? await Task.sleep(for: .seconds(2))
-                guard let self, self.needsAppManagement else { return }
+                guard let self else { return }
                 if await self.resumeAfterPermission(status, canWrite: Self.canWriteSteam()) { return }
             }
         }
@@ -667,9 +670,10 @@ final class SetupAssistant {
 
     // One poll of the watch; false keeps it polling. A pending repair also waits while another
     // run is in flight, since the repair would refuse it and nothing would retry.
-    func resumeAfterPermission(_ status: SystemStatus, canWrite: Bool,
+    func resumeAfterPermission(_ status: SystemStatus, canWrite: @autoclosure () -> Bool,
                                repair: @MainActor (SystemStatus) async -> Void = { await $0.repairSteam() }) async -> Bool {
-        guard canWrite, !(repairPending && status.isBusy) else { return false }
+        guard !Task.isCancelled, step == .finish, needsAppManagement else { return true }
+        guard canWrite(), !(repairPending && status.isBusy) else { return false }
         // Detached first, so the retry's own cancel doesn't stop this task mid-run.
         permissionWatch = nil
         if repairPending {
