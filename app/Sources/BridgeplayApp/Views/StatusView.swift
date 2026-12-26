@@ -34,6 +34,7 @@ struct StatusAction {
     var help: String?
     var isEnabled = true
     var startsGroup = false
+    var disabledReason: String?
     let perform: () -> Void
 
     static var getCrossOver: StatusAction {
@@ -181,6 +182,7 @@ struct StatusRow: View {
             if item.startsGroup && index > 0 { Divider() }
             Button(item.label, role: item.role, action: item.perform)
                 .disabled(!item.isEnabled)
+            if let reason = item.disabledReason { Text(reason) }
         }
     }
 
@@ -1106,13 +1108,14 @@ struct StatusView: View {
     }
 
     private func removeCopyAction(_ build: String, label: String) -> StatusAction {
-        let isDefault = FreeEngineWinecx.release(build: build)?.runner.tools.contains(where: { $0.name == switcher.defaultTool }) == true
+        let installed = SupportedRunners.tools(for: status.snapshot?.installedRunners ?? [])
+        let reason = SystemStatus.removalBlock(build, defaultTool: switcher.defaultTool, installed: installed.map(\.name))
         return StatusAction(
             label: label,
             role: .destructive,
-            help: isDefault ? String(localized: "Choose another default engine before removing this version.")
-                : String(localized: "Delete Bridgeplay's copy of this build."),
-            isEnabled: status.canInstall && !isDefault
+            help: reason ?? String(localized: "Delete Bridgeplay's copy of this build."),
+            isEnabled: status.canInstall && reason == nil,
+            disabledReason: reason
         ) {
             status.requestBuildRemoval(build)
         }

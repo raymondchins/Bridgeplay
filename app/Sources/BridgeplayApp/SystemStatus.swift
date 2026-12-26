@@ -384,6 +384,28 @@ final class SystemStatus {
         }
     }
 
+    nonisolated static func removalBlock(_ build: String, defaultTool: String?, installed: [String],
+                                         compatTools: URL = SupportPaths.Steam.compatTools,
+                                         runners: URL = SupportPaths.runners) -> String? {
+        guard let release = FreeEngineWinecx.release(build: build) else { return nil }
+        if release.runner.tools.contains(where: { $0.name == defaultTool }) {
+            return String(localized: "Choose another default engine before removing this version.")
+        }
+        guard let defaultTool, EngineSwitch.isArm64(defaultTool),
+              FreeEngineWinecx.upgradePath.contains(where: { $0.build == build }) else { return nil }
+        // Match fallback_tool in compat_run.sh after the runner list is rebuilt.
+        for other in FreeEngineWinecx.upgradePath where other.build != build {
+            guard let name = other.runner.tools.first?.name, installed.contains(name) else { continue }
+            let run = compatTools.appending(path: name).appending(path: "run")
+            let root = SupportPaths.clonedRoot(forBuild: other.build, runners: runners)
+            var directory: ObjCBool = false
+            if FileManager.default.isExecutableFile(atPath: run.path),
+               FileManager.default.fileExists(atPath: root.appending(path: "lib/wine/x86_64-unix").path,
+                                              isDirectory: &directory), directory.boolValue { return nil }
+        }
+        return String(localized: "Keep a standard WineCX version installed. ARM64 needs it for DirectX 12 games.")
+    }
+
     private(set) var pendingRemoval: String?
 
     func requestBuildRemoval(_ build: String) {
@@ -414,11 +436,11 @@ final class SystemStatus {
                         return changed
                     }
                 }
-                if let release = FreeEngineWinecx.release(build: build),
+                if FreeEngineWinecx.release(build: build) != nil,
                    FileManager.default.fileExists(atPath: SteamDefaultTool.config.path),
                    let current = SteamDefaultTool.current(in: try String(contentsOf: SteamDefaultTool.config, encoding: .utf8)),
-                   release.runner.tools.contains(where: { $0.name == current.name }) {
-                    throw StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
+                   let reason = Self.removalBlock(build, defaultTool: current.name, installed: CompatToolList.installed().map(\.name)) {
+                    throw StepFailure(step: RunnerInstaller.removeStep, detail: reason)
                 }
                 return try RunnerInstaller.removeClone(forBuild: build)
             }.value

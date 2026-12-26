@@ -11661,6 +11661,28 @@
         }
       }
     },
+    "Keep a standard WineCX version installed. ARM64 needs it for DirectX 12 games." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantieni installata una versione standard di WineCX. ARM64 ne ha bisogno per i giochi DirectX 12."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оставьте установленной стандартную версию WineCX. Она нужна ARM64 для запуска игр с DirectX 12."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请保留一个标准版 WineCX。ARM64 需要它才能运行 DirectX 12 游戏。"
+          }
+        }
+      }
+    },
     "Keeping the shipped %@ failed. " : {
       "localizations" : {
         "it" : {

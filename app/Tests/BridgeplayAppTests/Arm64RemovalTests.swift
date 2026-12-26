@@ -4,6 +4,33 @@ import Testing
 @testable import BridgeplayApp
 
 struct Arm64RemovalTests {
+    @Test func keepsStandardFallbackForArm64Default() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let standard = FreeEngineWinecx.current.build
+        let previous = try #require(FreeEngineWinecx.previous.runner.tools.first?.name)
+        let candidate = try #require(FreeEngineWinecx.candidates.first)
+        let installed = SteamDefaultTool.winecxTools + FreeEngineWinecx.candidateToolNames
+        func blocked(_ build: String) -> Bool {
+            SystemStatus.removalBlock(build, defaultTool: FreeEngineArm64.toolName,
+                                      installed: installed, compatTools: folder, runners: folder) != nil
+        }
+        for tool in installed where tool != previous {
+            try FileManager.default.createDirectory(at: folder.appending(path: tool), withIntermediateDirectories: true)
+        }
+        #expect(blocked(standard))
+        #expect(!blocked(candidate.build))
+        let tool = folder.appending(path: previous)
+        try FileManager.default.createDirectory(at: tool, withIntermediateDirectories: true)
+        let run = tool.appending(path: "run")
+        try Data().write(to: run)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: run.path)
+        #expect(blocked(standard))
+        let root = SupportPaths.clonedRoot(forBuild: FreeEngineWinecx.previous.build, runners: folder)
+        try FileManager.default.createDirectory(at: root.appending(path: "lib/wine/x86_64-unix"), withIntermediateDirectories: true)
+        #expect(!blocked(standard))
+    }
+
     @Test func checksActiveAndQueuedChoicesBeforeDeleting() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
