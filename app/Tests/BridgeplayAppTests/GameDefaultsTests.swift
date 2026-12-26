@@ -3,6 +3,14 @@ import Testing
 @testable import BridgeplayApp
 
 @Suite struct GameDefaultsTests {
+    @Test @MainActor func dllDraftFollowsOnlySavedOverrides() {
+        let draft = "dinput8=n,b"
+        let shipped = GameDefaults.setting(.dllOverrides, to: "winmm=n", in: "")
+        #expect(GameDefaultsView.dllDraftAfterSaving(.dllOverrides, draft: draft, user: "", shipped: "") == "")
+        #expect(GameDefaultsView.dllDraftAfterSaving(.dllOverrides, draft: draft, user: "", shipped: shipped) == "winmm=n")
+        #expect(GameDefaultsView.dllDraftAfterSaving(.metalHUD, draft: draft, user: "", shipped: shipped) == draft)
+    }
+
     @Test func readsTheLastAssignmentInEitherSpelling() {
         #expect(GameDefaults.isOn(.highResolution, in: "RETINA=1\n"))
         #expect(GameDefaults.isOn(.highResolution, in: "  BRIDGEPLAY_RETINA=1  \n"))
