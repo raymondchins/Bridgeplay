@@ -3691,6 +3691,19 @@ sw_reset "stock dxgi"
 sw_try 'at_move() { [ "$1" != dxgi.dll ] || command cat "$CX_ROOT/dxmt.dll" > dxgi.dll; }; '"$install"
 is "nor is one that replaces our copy just before it is taken away" "1/dxmt dxgi|-|-|-|0" "$rc/$(sw_state)"
 
+sw_reset
+sw_try 'mv() {
+	case "$4" in *-staged) full=1; command cat "$CX_ROOT/dxmt.dll" > dxgi.dll ;; esac
+	[ -z "$full" ] && command mv "$@"
+}; '"$install"
+is "nor when the record and journal can't be written" "1/dxmt dxgi|player dxgi|-|-|0" "$rc/$(sw_state)"
+sw_reset
+sw_run "$install"
+sw_try 'at_move() { [ "$1" != dxgi.dll.bridgeplay-orig ] || command cat "$CX_ROOT/dxmt.dll" > dxgi.dll; }; '"$restore"
+sw_try "$restore"
+is "nor is one that turns up during a restore, on the next one either" "1/dxmt dxgi|player dxgi|-|-|0" \
+	"$rc/$(sw_state)"
+
 # Replaced again before it can go back, the first one waits under the set-aside name.
 sw_reset "stock dxgi"
 sw_try 'at_move() { echo "mod $1" > dxgi.dll; }; '"$install"
