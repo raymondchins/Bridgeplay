@@ -345,7 +345,7 @@ struct SteamRepairTests {
         let host = work.appending(path: "host")
         let contents = host.appending(path: "Steam.app/Contents")
         try FileManager.default.createDirectory(at: contents, withIntermediateDirectories: true)
-        try Data("<plist/>".utf8).write(to: contents.appending(path: "Info.plist"))
+        try Data("<plist><dict/></plist>".utf8).write(to: contents.appending(path: "Info.plist"))
         let path = host.path(percentEncoded: false)
         try Shell.check("/usr/bin/tar", ["-czf", path + "/inner.tar.gz", "-C", path, "Steam.app"])
         try Shell.check("/usr/bin/zip", ["-q", "-j", path + "/package.zip", path + "/inner.tar.gz"])
@@ -355,6 +355,29 @@ struct SteamRepairTests {
             bundle: ValveBundle(file: "package.zip", sha256: try Digest.sha256(of: package),
                                 innerArchive: "inner.tar.gz", bundleName: "Steam.app"))
         return (manifest, package)
+    }
+
+    @Test func pauseBeforeCleanup() async throws {
+        let work = try scratchDirectory("repair-pause")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let (manifest, package) = try localPackage(in: work)
+        let app = work.appending(path: "Steam.app")
+        let cfg = work.appending(path: "steam.cfg")
+        try Data("BootStrapperInhibitUpdateOnLaunch=enable\nOther=1\n".utf8).write(to: cfg)
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: cfg.path)
+        let log = Log()
+        let modifications = SteamModifications(file: work.appending(path: "tracked"), legacyRecord: work.appending(path: "record"))
+        await #expect(throws: (any Error).self) {
+            try await SteamRepair.run(
+                manifest: manifest, app: app, innerPlist: work.appending(path: "inner.plist"), updateBlocks: [cfg],
+                backups: work.appending(path: "backups"), downloads: work.appending(path: "downloads"),
+                kept: package.deletingLastPathComponent(), modifications: modifications,
+                verify: { _ in }, onRestored: { log.add("paused") },
+                stopClient: { _, _ in false }, register: { _ in }, busyRunner: { nil },
+                report: { if case .removingUpdateBlock = $0 { log.add("cleanup") } })
+        }
+        #expect(log.all.contains("cleanup"))
+        #expect(log.all == ["paused", "cleanup"])
     }
 
     @Test("A kept bundle stages with no host to download from")

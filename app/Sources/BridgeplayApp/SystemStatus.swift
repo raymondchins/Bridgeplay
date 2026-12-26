@@ -1332,9 +1332,10 @@ final class SystemStatus {
                       retryAfterStoppingLeftovers: { await self.repairSteam() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            let result = try await SteamRepair.run(report: { progress($0.label) })
-            UserDefaults.standard.set(true, forKey: SteamPatchKeeper.pausedKey)
-            AppLog.note("patch keeper: paused until Bridgeplay is installed again")
+            let result = try await SteamRepair.run(onRestored: {
+                UserDefaults.standard.set(true, forKey: SteamPatchKeeper.pausedKey)
+                AppLog.note("patch keeper: paused until Bridgeplay is installed again")
+            }, report: { progress($0.label) })
 
             var parts = [String(localized: "Steam restored to its original state.")]
             if result.stoppedClient { parts.append(Self.restartHint) }

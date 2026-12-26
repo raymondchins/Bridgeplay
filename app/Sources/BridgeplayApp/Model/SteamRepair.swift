@@ -48,6 +48,8 @@ enum SteamRepair {
         downloads: URL = SupportPaths.packageDownloads,
         kept: URL? = SupportPaths.steamRestore,
         modifications: SteamModifications = .shared,
+        verify: @Sendable (URL) throws -> Void = { try verifyValveSignature($0) },
+        onRestored: @Sendable () -> Void = {},
         stopClient: SteamInstaller.ClientStopper = { app, onStopping in
             try SteamBundle.stopClient(app: app, step: String(localized: "Repair Steam"), onStopping: onStopping)
         },
@@ -76,7 +78,7 @@ enum SteamRepair {
         let staged = try await stage(bundle, bases: manifest.bases, downloads: downloads, kept: kept, report: report)
 
         report(.checking)
-        try verifyValveSignature(staged)
+        try verify(staged)
 
         // A game can start during the download.
         try refuseRunningGame()
@@ -84,9 +86,9 @@ enum SteamRepair {
 
         try modifications.prepare()
         report(.replacing)
-        try replace(app, with: staged)
+        try replace(app, with: staged, verify: verify)
 
-        try verifyValveSignature(app)
+        try verify(app)
         let plist = app.appending(path: "Contents/Info.plist")
         if let insert = SteamBundle.currentInsert(at: plist), !insert.isEmpty {
             AppLog.note("repair: restored bundle still declares \(insert)")
@@ -96,6 +98,7 @@ enum SteamRepair {
             )
         }
 
+        onRestored()
         _ = try modifications.retireIfClean(app)
 
         report(.clearingInsert)
