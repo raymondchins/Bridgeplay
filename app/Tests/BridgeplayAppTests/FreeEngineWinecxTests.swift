@@ -585,6 +585,39 @@ struct FreeEngineWinecxTests {
         #expect(WinecxD3DMetal.locate(in: [native, partial, noFramework]) == nil)
     }
 
+    @Test("A source link cannot hide a failed runner link")
+    func partialToolkitLink() throws {
+        let base = try makeDirectory("partial-link")
+        defer { try? FileManager.default.removeItem(at: base) }
+        let lib = try makePayload(in: base.appending(path: "gptk"))
+        let payload = try #require(WinecxD3DMetal.locate(in: [lib]))
+        let release = FreeEngineWinecx.current
+        let bundle = FreeEngineWinecx.bundle(for: release, engines: base)
+        let source = try makeEngineRoot(in: SupportPaths.crossOverRoot(inBundle: bundle).deletingLastPathComponent())
+        let runner = try makeEngineRoot(in: SupportPaths.clonedRoot(forBuild: release.build, runners: base).deletingLastPathComponent())
+        let dxgi = runner.appending(path: "lib/wine/x86_64-windows/dxgi.dll")
+        try FileManager.default.removeItem(at: dxgi)
+        let install = CrossOverInstall(bundle: bundle, releaseVersion: nil, support: .supported(release.runner))
+        func rescan() throws -> String? {
+            try SystemStatus.relinkGameportingToolkit(engines: base, runners: base, roots: [lib]) { root, _ in
+                do {
+                    try WinecxD3DMetal.link(payload, root: root, stock: Self.stock)
+                    return payload
+                } catch { return nil }
+            }
+        }
+        #expect(throws: StepFailure.self) { try rescan() }
+        let added = SystemStatus.addGameportingToolkit(located: { payload }, relink: rescan)
+        #expect(added.linked == nil)
+        #expect(added.failure?.contains(runner.path(percentEncoded: false)) == true)
+        #expect(WinecxD3DMetal.isLinked(root: source))
+        #expect(!WinecxD3DMetal.isLinked(root: runner))
+        #expect(FreeEngineStatus.capture([install], runners: base).gptkSource == nil)
+        try Data(Self.stockText["dxgi.dll"]!.utf8).write(to: dxgi)
+        #expect(try rescan() != nil)
+        #expect(FreeEngineStatus.capture([install], runners: base).gptkSource != nil)
+    }
+
     @Test("Linking makes Apple's forwarders the builtins, as links, with Wine's originals set aside")
     func linksPayload() throws {
         let base = try makeDirectory("link")
@@ -864,7 +897,7 @@ struct FreeEngineWinecxTests {
         #expect(WinecxD3DMetal.isLinked(root: runnerRoot))
         #expect(FreeEngineWinecx.layoutProblems(root: runnerRoot, release: release).isEmpty)
         try fm.removeItem(at: gptk)
-        #expect(SystemStatus.relinkGameportingToolkit(engines: engines, runners: runners, roots: [gptk]) == nil)
+        #expect(try SystemStatus.relinkGameportingToolkit(engines: engines, runners: runners, roots: [gptk]) == nil)
         for tree in [root, runnerRoot] {
             #expect(!WinecxD3DMetal.isLinked(root: tree))
             #expect(!fm.fileExists(atPath: WinecxD3DMetal.enabledMarker(in: tree).path(percentEncoded: false)))
@@ -874,7 +907,7 @@ struct FreeEngineWinecxTests {
             }
         }
         let again = try makePayload(in: base.appending(path: "gptk2"))
-        #expect(SystemStatus.relinkGameportingToolkit(engines: engines, runners: runners, roots: [again])
+        #expect(try SystemStatus.relinkGameportingToolkit(engines: engines, runners: runners, roots: [again])
             == again.standardizedFileURL.path(percentEncoded: false))
         #expect(WinecxD3DMetal.isLinked(root: root) && WinecxD3DMetal.isLinked(root: runnerRoot))
     }

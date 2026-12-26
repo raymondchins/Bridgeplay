@@ -128,8 +128,7 @@ enum FreeEngineStatus {
         sourceCurrent: (CrossOverInstall) -> Bool = isCurrent
     ) -> (current: Set<String>, gptkSource: String?, hasWinecx: Bool) {
         var current: Set<String> = []
-        var gptk: String?
-        var hasWinecx = false
+        var winecxRoots: [URL] = []
         for install in installs where install.isFree {
             guard let id = buildID(of: install) else { continue }
             let runner = SupportPaths.clonedRoot(forBuild: id, runners: runners)
@@ -139,11 +138,14 @@ enum FreeEngineStatus {
                 current.insert(id)
             }
             if FreeEngineWinecx.release(build: id) != nil {
-                hasWinecx = true
-                if gptk == nil { gptk = WinecxD3DMetal.linkedSource(root: install.crossOverRoot) }
+                winecxRoots.append(install.crossOverRoot)
             }
         }
-        return (current, gptk, hasWinecx)
+        for release in FreeEngineWinecx.releases where RunnerInstaller.hasClone(forBuild: release.build, runners: runners) {
+            winecxRoots.append(SupportPaths.clonedRoot(forBuild: release.build, runners: runners))
+        }
+        let linked = winecxRoots.compactMap { WinecxD3DMetal.linkedSource(root: $0) }
+        return (current, linked.count == winecxRoots.count ? linked.first : nil, !winecxRoots.isEmpty)
     }
 
     static func state(build: String, installs: [CrossOverInstall], current: Set<String>) -> FreeEngineState {
@@ -870,7 +872,7 @@ final class SystemStatus {
         return tool
     }
 
-    static let rescanStep = String(localized: "Look for the Game Porting Toolkit")
+    nonisolated static let rescanStep = String(localized: "Look for the Game Porting Toolkit")
 
     // Looks for a Game Porting Toolkit again and links or unlinks it in the WineCX engine
     // and in the runner copied from it, so both always carry the same Direct3D. With none on
@@ -915,7 +917,7 @@ final class SystemStatus {
         located: () -> WinecxD3DMetal.Payload? = { WinecxD3DMetal.locate() },
         downloads: () -> [URL] = { GPTKImport.candidates() },
         importImage: (URL) throws -> WinecxD3DMetal.Payload = { try GPTKImport.importImage($0) },
-        relink: () -> String? = { SystemStatus.relinkGameportingToolkit() },
+        relink: () throws -> String? = { try SystemStatus.relinkGameportingToolkit() },
         hasEngine: () -> Bool = { FreeEngineStatus.capture(CrossOverSource.discover()).hasWinecx }
     ) -> ToolkitAdded {
         var added = ToolkitAdded()
@@ -927,7 +929,12 @@ final class SystemStatus {
                 added.failure = error.localizedDescription
             }
         }
-        added.linked = relink()
+        do {
+            added.linked = try relink()
+        } catch {
+            added.failure = error.localizedDescription
+            return added
+        }
         if added.linked == nil, let payload = located() {
             // With a WineCX Engine installed (as Status counts it), no link means the link failed.
             if hasEngine() {
@@ -951,13 +958,22 @@ final class SystemStatus {
     nonisolated static func relinkGameportingToolkit(
         engines: URL = SupportPaths.engines,
         runners: URL = SupportPaths.runners,
-        roots: [URL] = WinecxD3DMetal.searchRoots()
-    ) -> String? {
+        roots: [URL] = WinecxD3DMetal.searchRoots(),
+        refresh: (URL, [URL]) -> WinecxD3DMetal.Payload? = { WinecxD3DMetal.refresh(root: $0, roots: $1) }
+    ) throws -> String? {
         var linked: String?
-        for root in winecxTrees(engines: engines, runners: runners) {
-            if let payload = WinecxD3DMetal.refresh(root: root, roots: roots) {
+        var failed: [String] = []
+        for root in winecxTrees(engines: engines, runners: runners)
+            where FileManager.default.fileExists(atPath: root.appending(path: "lib/wine").path(percentEncoded: false)) {
+            if let payload = refresh(root, roots) {
                 linked = linked ?? payload.libRoot.standardizedFileURL.path(percentEncoded: false)
+            } else {
+                failed.append(root.path(percentEncoded: false))
             }
+        }
+        if !failed.isEmpty, WinecxD3DMetal.locate(in: roots) != nil {
+            let message = String(localized: "It couldn't be linked into the installed WineCX Engine.")
+            throw StepFailure(step: rescanStep, detail: ([message] + failed).joined(separator: "\n"))
         }
         return linked
     }
