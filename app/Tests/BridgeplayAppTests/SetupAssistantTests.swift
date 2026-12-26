@@ -12,6 +12,22 @@ struct SetupAssistantTests {
         return url
     }
 
+    @Test @MainActor func explicitInstallOffersBothSteamTargets() async throws {
+        let dir = try folder()
+        defer { try? FileManager.default.removeItem(at: dir) }
+        for target in [SupportPaths.Steam.defaultApp, dir.appending(path: "Steam.app")] {
+            var steps: [URL] = []
+            try await SetupAssistant.installSteam(to: target, install: { steps.append($0) },
+                                                  select: { steps.append($0) })
+            #expect(steps == [target, target])
+            do {
+                try await SetupAssistant.installSteam(to: target, install: { _ in throw CancellationError() },
+                                                      select: { _ in Issue.record("Selected a cancelled install") })
+                Issue.record("Installation cancellation was swallowed")
+            } catch is CancellationError {}
+        }
+    }
+
     @Test("A disk image dropped during other work is ignored")
     @MainActor
     func importWaitsForOtherWork() async {
