@@ -3325,6 +3325,16 @@ for folder in system32 syswow64; do
 	is "a DLL staged in $folder during the wait is not staged again" "waited locked /dxvk/$inode" \
 		"$(tr '\n' ' ' < "$events")/$(got backend)/$(stat -f %i "$dir/d3d10core.dll")"
 
+	# So is one found in place before the wait and swapped for Wine's during it.
+	held_case "$folder"
+	cp "$case_dir/$dxvk_dlls"/*.dll "$dir/"
+	start_waiter "$case_dir" dxvk
+	cp "$case_dir/engine/lib/wine/$dll_arch/d3d11.dll" "$dir/d3d11.dll"
+	release
+	is "a DLL in place in $folder that changes during the wait is staged again" \
+		"waited locked /dxvk/backend dxvk/$dll_arch/d3d11.dll" \
+		"$(tr '\n' ' ' < "$events")/$(got backend)/$(sys "$folder" d3d11)"
+
 	# A copy of ours the launch meant to take away is the player's own file by its turn.
 	held_case "$folder"
 	cp "$case_dir/$dxvk_dlls/d3d11.dll" "$dir/d3d11.dll"
@@ -3351,12 +3361,22 @@ for folder in system32 syswow64; do
 
 	held_case "$folder"
 	cp "$case_dir/$dxvk_dlls/d3d11.dll" "$dir/d3d11.dll"
+	cp "$case_dir/engine/lib/notproton-backends/dxvk/i386-windows/d3d11.dll" "$dir/../syswow64/d3d11.dll"
 	start_waiter "$case_dir" wined3d 1
 	both_end
-	is "nor is Wine's DLL put back in $folder, and the next launch tries again" \
-		"waited gave-up /backend dxvk/$dll_arch/d3d11.dll/no stamp" \
-		"$(tr '\n' ' ' < "$events")/$(sys "$folder" d3d11)/$([ -e "$case_dir/data/backend.stamp" ] || echo no stamp)"
+	is "nor is Wine's DLL put back in $folder or a later folder, and the next launch tries again" \
+		"waited gave-up /backend dxvk/$dll_arch/d3d11.dll/backend dxvk/i386-windows/d3d11.dll/no stamp" \
+		"$(tr '\n' ' ' < "$events")/$(sys "$folder" d3d11)/$(sys syswow64 d3d11)/$([ -e "$case_dir/data/backend.stamp" ] || echo no stamp)"
 done
+
+# A d3d12-stub that can't go back to Wine's d3d12 on an engine without D3DMetal is not loaded.
+held_case system32
+engine "$stub"
+cp "$case_dir/engine/lib/notproton-backends/$stub" "$dir/d3d12.dll"
+start_waiter "$case_dir" wined3d 1
+both_end
+is "a d3d12-stub left in a busy system32 is overridden" "waited gave-up /backend $stub/d3d10core,d3d11,dxgi,d3d12=b;$trio" \
+	"$(tr '\n' ' ' < "$events")/$(sys system32 d3d12)/$(got WINEDLLOVERRIDES)"
 
 # NVAPI=1 on a busy system32: a shim that is in place already is still used.
 for shim in missing staged; do

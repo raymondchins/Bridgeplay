@@ -1464,10 +1464,13 @@ prefix_folder() {
 # lock already, and leaves the DLLs to the launch that has it.
 lock_prefix_folder() {
   [ -z "$folder_lock" ] || return "$folder_lock"
-  folder_lock=1
   if [ "${prefix_busy:-0}" = 1 ]; then
     folder_lock=75
-  elif rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock; then
+    graphics_log "$swap_dir left alone, another launch is at work in the prefix"
+    return 75
+  fi
+  folder_lock=1
+  if rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock; then
     folder_lock=0
     /usr/bin/lockf -s -t 30 4 || folder_lock=$?
   fi
@@ -1513,8 +1516,7 @@ swap_put() {
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
   lock_prefix_folder || [ $? != 75 ] || return 1
   # In a folder that can't be locked, a name of this launch's own keeps it off another
-  # launch's new file. One a killed launch left there is taken away after an hour.
-  find . -maxdepth 1 -type f -name "$sp_new.*" -mmin +60 -delete 2>/dev/null || true
+  # launch's new file.
   [ "$folder_lock" = 0 ] || sp_new="$sp_new.$$"
   # Another launch may have changed the folder during the wait.
   swap_plain "$2" && swap_plain "$sp_new" || return 1
@@ -1741,6 +1743,13 @@ stage_prefix_folder() (
     dxmt|dxvk) ships=$(backend_dlls "$backend_root/$backend/$1" | tr '\n' ' ') ;;
   esac
   [ "$1" != "$np_win64" ] || ships="$ships $d3d12_stub"
+  # Locked before the first look at a DLL, so one found in place stays there for the whole pass.
+  # A folder that gets none is locked only if a DLL has to go back to Wine's.
+  if [ "$1" = "$np_win64" ] || [ -n "$ships" ]; then
+    lock_prefix_folder || true
+    # Left by a launch killed in a folder it couldn't lock.
+    find . -maxdepth 1 -type f -name '.*.bridgeplay-new.*' -mmin +60 -delete 2>/dev/null || true
+  fi
   for name in $managed; do
     if [ "$1:$name" = "$np_win64:dxgi" ]; then
       dxgi_src=""
@@ -1838,7 +1847,7 @@ activate_backend() {
     fi
   fi
   staging_failed=0
-  staging_busy=0
+  stub_left=0
   dxgi_builtin=0
   backend_warned=0
   backend_stamped=0
@@ -1872,17 +1881,17 @@ activate_backend() {
     case " $flags " in *" failed "*) staging_failed=1 ;; esac
     case " $flags " in *" warned "*) backend_warned=1 ;; esac
     case " $flags " in *" builtin-dxgi "*) dxgi_builtin=1 ;; esac
-    case " $flags " in *" busy "*) staging_busy=1 ;; esac
+    # Another launch is at work in the prefix, so nothing after this, nor the fallback, writes
+    # there: putting Wine's DLLs back could take away the ones it just staged.
+    case " $flags " in *" busy "*) prefix_busy=1 ;; esac
   done
-  # Another launch is at work in the prefix, so nothing below, nor the fallback, writes there:
-  # putting Wine's DLLs back could take away the ones it just staged. The overrides are enough.
-  [ "$staging_busy" = 0 ] || prefix_busy=1
   # d3d12 is managed only on a D3DMetal engine, so a stub left from before the engine's
   # D3DMetal was unlinked goes back to Wine's copy here.
   stub="$backend_root/d3d12-stub/x86_64-windows/d3d12.dll"
   if [ "$skip_backend_staging:$backend_stamped:$staging_failed:$system32_state" = 0:0:0:ok ] && ! d3dmetal_engine && [ -f "$stub" ] \
     && ! (prefix_folder system32 && { ! cmp -s "$stub" d3d12.dll || restore_stock_dll x86_64-windows d3d12 d3d12.dll; }); then
     backend_warned=1
+    stub_left=1
     graphics_log "could not restore Wine's x86_64-windows/d3d12.dll in the prefix"
   fi
   if [ "$staging_failed" -eq 1 ]; then
@@ -1909,6 +1918,11 @@ activate_backend() {
       *) builtin="${builtin:+$builtin,}$name" ;;
     esac
   done
+  # Not managed on this engine, so without this Wine would load the stub.
+  case "$stub_left:,$native,$builtin," in
+    0:*|*,d3d12,*) ;;
+    *) builtin="${builtin:+$builtin,}d3d12" ;;
+  esac
   backend_overrides="${native:+$native=n,b}"
   [ -z "$builtin" ] || backend_overrides="${backend_overrides:+$backend_overrides;}$builtin=b"
   [ -z "$d3d12_stub" ] || graphics_log "d3d12 is d3d12-stub: dxmt has no Direct3D 12, so a game that tries it first falls back to Direct3D 11"
