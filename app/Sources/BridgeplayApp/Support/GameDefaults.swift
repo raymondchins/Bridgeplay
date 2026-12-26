@@ -169,8 +169,8 @@ enum GameDefaults {
     // The last accepted assignment wins, as in the run script, which skips a refused line.
     static func value(_ setting: Setting, in text: String) -> String? {
         var found: String?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            guard let (key, value) = assignment(line), setting.keys.contains(key),
+        for line in text.components(separatedBy: "\n") {
+            guard let (key, value) = assignment(Substring(line)), setting.keys.contains(key),
                   refusal(value, for: setting) == nil
             else { continue }
             found = value
@@ -197,8 +197,8 @@ enum GameDefaults {
     // Lines for these keys that the run script refuses, with the reason.
     static func problems(in text: String) -> [Problem] {
         var found: [Problem] = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            guard let (key, value) = assignment(line),
+        for line in text.components(separatedBy: "\n") {
+            guard let (key, value) = assignment(Substring(line)),
                   let setting = Setting.allCases.first(where: { $0.keys.contains(key) }),
                   let reason = refusal(value, for: setting)
             else { continue }

@@ -170,6 +170,14 @@ import Testing
         #expect(Set(needing) == [.nvapi, .dlssFrameGen, .metalFX])
     }
 
+    @Test func windowsLines() {
+        let other = "# test\r\nRETINA=1\r\n"
+        let user = other + "BACKEND=dxmt\r\nBACKEND=dxvk\r\nBACKEND=bad\r\n"
+        #expect(GameDefaults.resolve(.backend, user: user, shipped: "") == .init(value: "dxvk", source: .user))
+        #expect(GameDefaults.problems(in: user).map(\.setting) == [.backend])
+        #expect(GameDefaults.setting(.backend, to: nil, in: user) == other)
+    }
+
     @Test func layersResolveAsTheRunScriptReadsThem() {
         let shipped = "NVAPI=1\nBACKEND=dxmt\n"
         let user = "BACKEND=dxvk\n"
