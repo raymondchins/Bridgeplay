@@ -1277,7 +1277,7 @@ final class SystemStatus {
         }
         let version = AppVersion.bundled
         let seen = await Task.detached(priority: .utility) { SteamPatchKeeper.capture(bundledVersion: version) }.value
-        // Repair Steam may have paused the keeper while it waited.
+        // Repair Steam or an uninstall may have paused the keeper while it waited.
         let paused = UserDefaults.standard.bool(forKey: SteamPatchKeeper.pausedKey)
         let installBlocked = snapshot?.installContent.blocksInstallation == true
         let decision = SteamPatchKeeper.decide(SteamPatchKeeper.Inputs(
@@ -1339,10 +1339,7 @@ final class SystemStatus {
                       retryAfterStoppingLeftovers: { await self.repairSteam() }) { progress in
             let lock = try DeploymentContent.acquireInstallationLock()
             defer { lock.release() }
-            let result = try await SteamRepair.run(onRestored: {
-                UserDefaults.standard.set(true, forKey: SteamPatchKeeper.pausedKey)
-                AppLog.note("patch keeper: paused until Bridgeplay is installed again")
-            }, report: { progress($0.label) })
+            let result = try await SteamRepair.run(onRestored: { SteamPatchKeeper.pause() }, report: { progress($0.label) })
 
             var parts = [String(localized: "Steam restored to its original state.")]
             if result.stoppedClient { parts.append(Self.restartHint) }

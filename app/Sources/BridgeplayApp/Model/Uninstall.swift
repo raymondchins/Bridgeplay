@@ -64,9 +64,8 @@ enum Uninstall {
         }.joined(separator: "\n\n")
     }
 
-    typealias Repair = @Sendable (URL, @escaping @Sendable (RepairPhase) -> Void) async throws -> Void
-
-    typealias Stop = @Sendable (URL, @Sendable () -> Void) throws -> Bool
+    // The stopper is run()'s own: Steam opened during the download is asked to quit again.
+    typealias Repair = @Sendable (URL, SteamInstaller.ClientStopper, @escaping @Sendable (RepairPhase) -> Void) async throws -> Void
 
     // What Bridgeplay leaves outside the folders `directories` names, and where the user's own
     // game fixes go. No default in run(): the live paths are this Mac's, so tests name theirs.
@@ -87,6 +86,8 @@ enum Uninstall {
         var unloadAgent: @Sendable (URL) -> Void = { _ in }
         // Settings › Check Steam in the Background, registered from inside the app (BackgroundItem).
         var unregisterLoginItem: @Sendable () throws -> Void = {}
+        // An uninstall that stops half way must not be undone by the patch keeper.
+        var pausePatchKeeper: @Sendable () -> Void = {}
 
         static var live: Leftovers {
             Leftovers(
@@ -107,7 +108,8 @@ enum Uninstall {
                     UserDefaults.standard.set(BackgroundCheck.Mode.off.rawValue, forKey: BackgroundCheck.modeKey)
                     let agent = SMAppService.agent(plistName: BackgroundItem.plistName)
                     if agent.status == .enabled || agent.status == .requiresApproval { try agent.unregister() }
-                })
+                },
+                pausePatchKeeper: { SteamPatchKeeper.pause() })
         }
     }
 
@@ -129,7 +131,7 @@ enum Uninstall {
         leftovers: Leftovers,
         report: @escaping @Sendable (UninstallPhase) -> Void = { _ in },
         repair: Repair? = nil,
-        stop: Stop = { app, onStopping in try SteamBundle.stopClient(app: app, step: step, onStopping: onStopping) },
+        stop: @escaping SteamInstaller.ClientStopper = { app, onStopping in try SteamBundle.stopClient(app: app, step: step, onStopping: onStopping) },
         verifySignature: (URL) throws -> Void = { try SteamRepair.verifyValveSignature($0) },
         // Only the prefixes the user picked; they go to the Trash, never deleted outright.
         trashPrefixes: [WinePrefix] = [],
@@ -149,10 +151,8 @@ enum Uninstall {
         let targets = Set((tracked + [app]).map { $0.standardizedFileURL.path }).sorted()
             .map { URL(filePath: $0, directoryHint: .notDirectory) }
         var checkedClient = false
-        var steamInstalled = false
-        var restored = true
         var missing: [URL] = []
-        // Without Valve's signature: recorded until the end, so a try after a failure still says so.
+        // Without Valve's signature: recorded until the end, so a try after a failure restores them.
         var unsigned: [URL] = []
         var failures: [any Error] = []
 
@@ -160,19 +160,15 @@ enum Uninstall {
             do {
                 let bundleLock = try DeploymentContent.acquireSteamLock(for: target, holding: lock)
                 defer { bundleLock.release() }
-                let state = try SteamModifications.inspect(target)
-                switch state {
+                switch try SteamModifications.inspect(target) {
                 case .unreachable:
                     if tracked.contains(target) { missing.append(target) }
                     continue
+                case .clean where tracked.contains(target) && lacksValveSignature(target, verify: verifySignature):
+                    // An earlier try stopped between detaching and restoring.
+                    break
                 case .absent, .clean:
-                    guard tracked.contains(target) else { continue }
-                    // An earlier try that stopped half way left Steam detached without Valve's signature.
-                    if state == .clean, (try? verifySignature(target)) == nil {
-                        steamInstalled = true
-                        restored = false
-                        unsigned.append(target)
-                    } else if try !modifications.retireIfClean(target) {
+                    if tracked.contains(target), try !modifications.retireIfClean(target) {
                         throw StepFailure(step: step, detail: String(localized: "Steam could not be fully restored. Please run Repair Steam again."))
                     }
                     continue
@@ -182,24 +178,25 @@ enum Uninstall {
                 _ = try stop(target) { report(.stoppingClient) }
                 checkedClient = true
                 report(.detaching)
-                _ = try detach(from: target, innerPlist: innerPlist, updateBlocks: updateBlocks)
-                steamInstalled = true
+                _ = try detach(from: target, innerPlist: innerPlist, updateBlocks: updateBlocks,
+                               onDetached: leftovers.pausePatchKeeper)
                 var signed = true
                 do {
                     if let repair {
-                        try await repair(target) { report(.restoring($0)) }
+                        try await repair(target, stop) { report(.restoring($0)) }
                     } else {
                         _ = try await SteamRepair.run(app: target, innerPlist: innerPlist,
                                                      updateBlocks: updateBlocks, modifications: modifications,
-                                                     stopClient: SteamInstaller.leaveTheClient,
+                                                     stopClient: stop,
                                                      busyRunner: { nil },
                                                      report: { report(.restoring($0)) })
                     }
                 } catch let error as SteamInstaller.ClientStarted {
                     throw error
+                } catch let error as SteamBundle.OpenInAnotherAccount {
+                    throw error
                 } catch { signed = false }
                 if !signed, try SteamModifications.inspect(target) == .clean {
-                    restored = false
                     unsigned.append(target)
                     continue
                 }
@@ -223,6 +220,8 @@ enum Uninstall {
             throw StepFailure(step: step, detail: failures.map(\.localizedDescription).joined(separator: "\n"))
         }
         if !checkedClient {
+            // Steam had already lost Bridgeplay, which the keeper would put back.
+            leftovers.pausePatchKeeper()
             let bundleLock = try DeploymentContent.acquireSteamLock(for: app, holding: lock)
             defer { bundleLock.release() }
             do {
@@ -291,8 +290,8 @@ enum Uninstall {
         }
         report(.finished)
         return UninstallOutcome(
-            steamInstalled: steamInstalled,
-            restoredValveSignature: restored,
+            steamInstalled: checkedClient,
+            restoredValveSignature: unsigned.isEmpty,
             removed: removed,
             unreachableSteam: missing,
             keptGamefixes: kept,
@@ -304,7 +303,15 @@ enum Uninstall {
         )
     }
 
+    // Another tool's insert means the signature is that tool's, not one detach() left.
+    private static func lacksValveSignature(_ app: URL, verify: (URL) throws -> Void) -> Bool {
+        let insert = SteamBundle.currentInsert(at: SupportPaths.Steam.infoPlist(inBundle: app)) ?? ""
+        return insert.isEmpty && (try? verify(app)) == nil
+    }
+
+    // `onDetached` runs as soon as Steam no longer loads Bridgeplay, even if a later step fails.
     static func detach(from app: URL, innerPlist: URL, updateBlocks: [URL],
+                       onDetached: () -> Void = {},
                        steamClosed: () -> Bool = SteamInstaller.steamStaysClosed) throws -> Bool {
         let files = FileManager.default
         let plist = app.appending(path: "Contents/Info.plist")
@@ -315,6 +322,7 @@ enum Uninstall {
         _ = try UpdateBlock.remove(from: updateBlocks)
 
         let cleared = try SteamRepair.clearInsert(at: plist)
+        onDetached()
         var droppedDylib = false
         do {
             if files.fileExists(atPath: dylib.path(percentEncoded: false)) {

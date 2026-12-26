@@ -330,7 +330,7 @@ struct SteamRepairTests {
                                            steamConfig: work.appending(path: "config.vdf"),
                                            defaultToolBackup: support.appending(path: "backups/steam-default-tool.json"),
                                            files: [], steamRunning: { false }),
-            repair: { _, _ in Issue.record("A disconnected repaired copy needs no repair") },
+            repair: { _, _, _ in Issue.record("A disconnected repaired copy needs no repair") },
             stop: { _, _ in false })
 
         #expect(result.partialRemoval == nil)
