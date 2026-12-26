@@ -1033,14 +1033,14 @@ struct StatusView: View {
                 isProminent: prominent,
                 help: String(localized: "Copy \(row.title) and set up its compatibility tool."),
                 isEnabled: status.canInstall
-            ) { Task { await status.requestCompatibilityTool(from: install) } }
+            ) { Task { await status.requestCompatibilityTool(from: install, replacingExisting: row.replaceOnSetup) } }
         case .unpatched where row.canSetUp, .damaged where row.canSetUp:
             return StatusAction(
                 label: String(localized: "Repair"),
                 isProminent: true,
                 help: String(localized: "Copy \(row.title) again."),
                 isEnabled: status.canInstall
-            ) { Task { await status.requestCompatibilityTool(from: install) } }
+            ) { Task { await status.requestCompatibilityTool(from: install, replacingExisting: row.replaceOnSetup) } }
         case .unsupported:
             return removeCopyAction(row.buildID, label: String(localized: "Remove\u{2026}"))
         default:
