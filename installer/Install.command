@@ -135,8 +135,9 @@ check_update() {
     if ! check_app_path "$target"; then
         die "Identitas Bridgeplay.app lama tidak bisa diperiksa. Pindahkan app itu dari Applications, lalu coba lagi."
     fi
-    # A damaged app can't open, so replace it whatever its version.
-    [ -x "$target/Contents/MacOS/BridgeplayApp" ] || return 0
+    # A damaged app can't open, so replace it whatever its version. Any valid signature will do,
+    # so a build the user made is kept.
+    [ -x "$target/Contents/MacOS/BridgeplayApp" ] && codesign --verify --deep "$target" 2>/dev/null || return 0
     current=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$target/Contents/Info.plist") || return 0
     [[ "$current" =~ ^[0-9]+$ ]] || return 0
     offered=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$source/Contents/Info.plist") || return 1

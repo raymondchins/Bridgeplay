@@ -338,7 +338,7 @@ final class InstallerFileDownload: NSObject, URLSessionDownloadDelegate, @unchec
                 throw CancellationError()
             } catch let error as InstallerError {
                 throw error
-            } catch let error as URLError where [.cannotCreateFile, .cannotWriteToFile, .cannotMoveFile, .cannotCloseFile].contains(error.code) {
+            } catch let error as URLError where [.cannotCreateFile, .cannotOpenFile, .cannotWriteToFile, .cannotMoveFile, .cannotCloseFile].contains(error.code) {
                 throw InstallerError.writeFailure(error.localizedDescription)
             } catch {
                 throw InstallerError.networkFailure(error.localizedDescription)
