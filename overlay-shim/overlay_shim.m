@@ -488,14 +488,12 @@ static void hook_set_colorspace(id layer, SEL selector, CGColorSpaceRef colorspa
 }
 
 static int framelimit_active(void); // framelimit.m
-// What the game last asked for; a frame rate limit or VSYNC=1 turns it on over that
-static _Atomic int game_display_sync = 1;
 
 static void hook_set_display_sync(id layer, SEL selector, BOOL enabled)
 {
 	static int last = -1;
 
-	atomic_store(&game_display_sync, enabled ? 1 : 0);
+	objc_setAssociatedObject(layer, &hook_set_display_sync, @(enabled), OBJC_ASSOCIATION_RETAIN);
 	int effective = enabled || force_vsync || framelimit_active();
 	if ((int)enabled != last) {
 		last = enabled;
@@ -513,11 +511,20 @@ static void framelimit_sync_layer(id layer)
 	if (next_set_display_sync == NULL || layer == nil)
 		return;
 	SEL selector = sel_registerName("setDisplaySyncEnabled:");
-	BOOL sync = atomic_load(&game_display_sync) || force_vsync || framelimit_active();
+	NSNumber *requested = objc_getAssociatedObject(layer, &hook_set_display_sync);
+	if (requested == nil) { // set before the hook was in place, or never
+		requested = @(((CAMetalLayer *)layer).displaySyncEnabled);
+		objc_setAssociatedObject(layer, &hook_set_display_sync, requested, OBJC_ASSOCIATION_RETAIN);
+	}
+	BOOL forced = force_vsync || framelimit_active();
+	BOOL sync = requested.boolValue || forced;
 	next_set_display_sync(layer, selector, sync);
 	for (CALayer *sub in ((CALayer *)layer).sublayers)
-		if ([sub isKindOfClass:[CAMetalLayer class]])
-			next_set_display_sync(sub, selector, sync);
+		if ([sub isKindOfClass:[CAMetalLayer class]]) {
+			// framegen's covering layer has no request of its own and takes the game layer's
+			NSNumber *own = objc_getAssociatedObject(sub, &hook_set_display_sync);
+			next_set_display_sync(sub, selector, own != nil ? own.boolValue || forced : sync);
+		}
 }
 
 static void hook_set_device(id layer, SEL selector, id device)

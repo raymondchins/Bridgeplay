@@ -221,25 +221,6 @@ if [ "$np_flavor" = rosetta ] || [ ! -x "$WINELOADER" ] || [ ! -x "$WINESERVER" 
 fi
 export WINELOADER WINESERVER
 
-np_dropped=""
-if [ "${wine_unix##*/}" = aarch64-unix ]; then
-  if [ "${CX_GRAPHICS_BACKEND:-}" = d3dmetal ]; then
-    unset -v CX_GRAPHICS_BACKEND
-    np_dropped="CX_GRAPHICS_BACKEND=d3dmetal"
-  fi
-  for name in $(env | LC_ALL=C sed -nE 's/^(D3DM_[A-Z0-9_]*|ROSETTA_ADVERTISE_AVX)=.*/\1/p' | LC_ALL=C sort); do
-    unset -v "$name"
-    np_dropped="$np_dropped${np_dropped:+ }$name"
-  done
-  fex_from=environment
-  [ -n "${FEX_X87REDUCEDPRECISION+x}" ] || fex_from=default
-  export FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION-1}"
-else
-  avx_from=environment
-  [ -n "$ROSETTA_ADVERTISE_AVX" ] || avx_from=default
-  export ROSETTA_ADVERTISE_AVX="${ROSETTA_ADVERTISE_AVX:-1}"
-fi
-
 # Keeps Wine from inheriting the prefix and template locks (fd 8 and 9). A redirection on a
 # shell function makes /bin/sh (bash 3.2) keep a copy of the fd, at 10 or above, open in every
 # program the function starts, so boot_client closes the locks on its own programs instead.
@@ -306,7 +287,6 @@ fi
   echo "-- steam env passed through --"
   # Players attach this log to public issues, so the login name and video token stay out.
   env | grep -iE '^(Steam|SDL_)' | grep -ivE '^(SteamUser|SteamAppUser|STEAMVIDEOTOKEN)=' | sort
-  [ -z "$np_dropped" ] || echo "ignored on arm64 Wine: $np_dropped"
 } >> "$log" 2>&1 || true
 
 # Wine keeps its server socket in <tmp>/.wine-<uid> and the wineserver refuses to start when
@@ -2843,6 +2823,27 @@ compose_dll_overrides() {
 }
 
 load_gamefixes || true
+
+# Apply engine defaults and exclusions to the merged settings.
+np_dropped=""
+if [ "${wine_unix##*/}" = aarch64-unix ]; then
+  if [ "${CX_GRAPHICS_BACKEND:-}" = d3dmetal ]; then
+    unset -v CX_GRAPHICS_BACKEND
+    np_dropped="CX_GRAPHICS_BACKEND=d3dmetal"
+  fi
+  for name in $(env | LC_ALL=C sed -nE 's/^(D3DM_[A-Z0-9_]*|ROSETTA_ADVERTISE_AVX)=.*/\1/p' | LC_ALL=C sort); do
+    unset -v "$name"
+    np_dropped="$np_dropped${np_dropped:+ }$name"
+  done
+  fex_from=environment
+  [ -n "${FEX_X87REDUCEDPRECISION+x}" ] || fex_from=default
+  export FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION-1}"
+else
+  avx_from=environment
+  [ -n "$ROSETTA_ADVERTISE_AVX" ] || avx_from=default
+  export ROSETTA_ADVERTISE_AVX="${ROSETTA_ADVERTISE_AVX:-1}"
+fi
+[ -z "$np_dropped" ] || echo "ignored on arm64 Wine: $np_dropped" >> "$log" 2>&1 || true
 
 # The in-game sidebar writes its picks to quick-settings/<app_id>.conf. Steam's own JS
 # normally carries them into Steam launch options a few seconds later, but that poller only
@@ -6429,7 +6430,7 @@ else
   echo "=== client staged no overlay renderer, overlay disabled ===" >> "$log" 2>&1 || true
 fi
 set -- --args "$shim_exe" "$@"
-for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG(_FILE)?|SDL_JOYSTICK_MFI|SDL_JOYSTICK_IOUSBXINPUT|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX|Steam[A-Za-z0-9]*|(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|FEX_|MVK_|VKD3D_|STAGING_|MTL_|ROSETTA_)[A-Z0-9_]*|NOTPROTON_FRAMEGEN(_[A-Z]+)?|NOTPROTON_PERF_OVERLAY|NOTPROTON_BENCH|NOTPROTON_FPS_LIMIT(_OFF)?|NOTPROTON_SCALING_FILTER|NOTPROTON_SUSTAINED|NOTPROTON_QUICK_SETTINGS|NOTPROTON_NGX_SIGNER|NOTPROTON_NVAPI_DRIVER|NOTPROTON_DRIVER_VERSION|NOTPROTON_STDOUT_NULL|NOTPROTON_VSYNC|NOTPROTON_HIDE_WINE_EXPORTS|NOTPROTON_ROCKSTAR_DXGI|CX_ACTIVE_GRAPHICS_BACKEND)=.*/\1/p'); do
+for name in $(env | LC_ALL=C sed -nE 's/^(CX_APPLEGPTK_LIBD3DSHARED_PATH|SDL_GAMECONTROLLERCONFIG(_FILE)?|SDL_JOYSTICK_MFI|SDL_JOYSTICK_IOUSBXINPUT|WINE_LARGE_ADDRESS_AWARE|WINE_CPU_TOPOLOGY|CX_FWD_COMPAT_GL_CTX|Steam[A-Za-z0-9]*|(CX_GRAPHICS|D3DM_|DXMT_|DXVK_|FEX_|MVK_|VKD3D_|STAGING_|MTL_|ROSETTA_)[A-Z0-9_]*|NOTPROTON_FRAMEGEN(_[A-Z]+)?|NOTPROTON_PERF_OVERLAY|NOTPROTON_BENCH|NOTPROTON_FPS_LIMIT(_OFF)?|NOTPROTON_SCALING_FILTER|NOTPROTON_SUSTAINED|NOTPROTON_COMMAND_Q|NOTPROTON_QUICK_SETTINGS|NOTPROTON_NGX_SIGNER|NOTPROTON_NVAPI_DRIVER|NOTPROTON_DRIVER_VERSION|NOTPROTON_STDOUT_NULL|NOTPROTON_VSYNC|NOTPROTON_HIDE_WINE_EXPORTS|NOTPROTON_ROCKSTAR_DXGI|CX_ACTIVE_GRAPHICS_BACKEND)=.*/\1/p'); do
   eval "value=\$$name"
   # shellcheck disable=SC2154 # eval assigns value on the line above
   set -- --env "$name=$value" "$@"

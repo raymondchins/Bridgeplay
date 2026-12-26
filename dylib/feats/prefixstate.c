@@ -341,8 +341,11 @@ void np_prefix_state(uint32_t appid, const char *tool, const np_prefix_roots_t *
         st->tool_flavor[0] = '\0';
     read_app(roots->support_root, st->app, sizeof st->app);
 
+    // Only Play knows whether Bridgeplay ARM64 will hand this launch to WineCX.
+    if (strncmp(st->tool_build, "arm64fex-", 9) == 0) return;
+    int from_arm64 = strncmp(st->last_build, "arm64fex-", 9) == 0;
     st->needs_rebuild = st->has_prefix && st->tool_flavor[0] && st->prefix_arch[0]
-                     && strcmp(st->prefix_arch, st->tool_flavor) != 0;
+                     && (from_arm64 || strcmp(st->prefix_arch, st->tool_flavor) != 0);
 }
 
 int np_prefix_rebuilding(const np_prefix_state_t *st) {

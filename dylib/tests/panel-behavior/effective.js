@@ -29,6 +29,10 @@ put('gamefixes/default.conf',
   'D3DM_ENABLE_METALFX=1\n' +
   'FRAMEGEN=1\nFRAMEGEN_QUALITY=quality\nFRAMEGEN_UI=0\nFRAMEGEN_FALLBACK=0\nFRAMEGEN_ENGINE=metalfx\n');
 put('gamefixes-default/1888930.conf', 'ROSETTA_ADVERTISE_AVX=1\n');
+put('gamefixes/287701.conf', 'DXMT_METALFX_SPATIAL_SWAPCHAIN=1\n');
+put('gamefixes/287702.conf', 'DXMT_METALFX_SPATIAL_SWAPCHAIN=1\n' +
+    'DXMT_CONFIG=dxgi.x=1;d3d11.metalSpatialUpscaleFactor=1.72\n');
+put('gamefixes/287703.conf', 'DXMT_CONFIG=\n');
 // Bridgeplay's shipped defaults for every game sit under the user's Game Defaults.
 put('gamefixes-default/default.conf', 'MTL_HUD_ENABLED=0\nDXMT_ENABLE_NVEXT=1\nRETINA=0\nNVAPI=1\n');
 // The run script's short keys also take the BRIDGEPLAY_ name.
@@ -60,13 +64,37 @@ let failed = 0;
 const t0 = runner('chunk');
 let fx, legacyFx;
 try {
-  const out = execFileSync(emit, ['transform', chunk, 'bridgeplay-proton-winecx-11.17'],
-                           { encoding: 'utf8', env: Object.assign({}, process.env, { HOME: home }) });
-  // Everything from the comment on is code the browser parses at the end of the chunk.
-  const tail = out.slice(out.lastIndexOf(map));
-  const ctx = vm.createContext({});
-  vm.runInContext(tail, ctx);
-  fx = ctx.MSCXFx;
+  put('gamefixes-default/287700.conf', 'FPS_LIMIT=42\nSCALING_FILTER=linear\n');
+  put('gamefixes/287700.conf', 'BRIDGEPLAY_SCALING_FILTER=nearest\n');
+  put('gamefixes/native/287700.conf', 'NOTPROTON_FPS_LIMIT=55\n');
+  const saved = JSON.parse(execFileSync(emit, ['quick-defaults', np]));
+  t0.ok(saved.a.BRIDGEPLAY_SCALING_FILTER === 'nearest' && saved.a.BRIDGEPLAY_FPS_LIMIT === '42' &&
+        saved.na.BRIDGEPLAY_FPS_LIMIT === '55', 'quick settings reread both sets of per-game defaults');
+  for (const dir of ['gamefixes-default', 'gamefixes', 'gamefixes/native'])
+    fs.unlinkSync(path.join(np, dir, '287700.conf'));
+  const readFx = () => {
+    const out = execFileSync(emit, ['transform', chunk, 'bridgeplay-proton-winecx-11.17'],
+                             { encoding: 'utf8', env: Object.assign({}, process.env, { HOME: home }) });
+    // Everything from the comment on is code the browser parses at the end of the chunk.
+    const tail = out.slice(out.lastIndexOf(map));
+    const ctx = vm.createContext({});
+    vm.runInContext(tail, ctx);
+    return ctx.MSCXFx;
+  };
+  const launcher = path.join(home, '.bridgeplay/np-native');
+  const old = path.join(home, '.notproton/np-native');
+  t0.ok(readFx().launcher === '', 'no launcher on a clean install');
+  fs.mkdirSync(launcher, { recursive: true });
+  t0.ok(readFx().launcher === '', 'an executable directory is not a launcher');
+  fs.rmdirSync(launcher);
+  fs.writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o600 });
+  t0.ok(readFx().launcher === '', 'a non-executable file is not a launcher');
+  fs.mkdirSync(path.dirname(old));
+  fs.writeFileSync(old, '#!/bin/sh\n', { mode: 0o700 });
+  t0.ok(readFx().launcher === old, 'a working legacy launcher is available');
+  fs.chmodSync(launcher, 0o700);
+  fx = readFx();
+  t0.ok(fx.launcher === launcher, 'prefer the working current launcher');
   // A home the app has not moved over yet: only the pre-3.0 support folder exists.
   const legacyHome = path.join(tmp, 'legacy');
   const legacy = path.join(legacyHome, 'Library', 'Application Support', 'notproton', 'gamefixes');
@@ -141,6 +169,31 @@ for (const form of Object.keys(FORMS)) {
   // Frame generation as the confs set it up.
   const fg = (id, o, os) => walk(P({ details: details(o || '', Object.assign({ unAppID: id }, os || {})) }));
   const lab = (ns, l) => ns.find(x => x.props.label === l);
+  const dxmt = 'CX_GRAPHICS_BACKEND=dxmt %command%';
+  const scale = (id, opts) => lab(fg(id, opts), 'MetalFX').props.children.props;
+  t.ok(scale(287701, dxmt).selectedOption === '2.0', 'documented MetalFX switch defaults to 2x');
+  t.ok(scale(287702, dxmt).selectedOption === '1.72', 'MetalFX reads the saved factor');
+  fx.g.DXMT_CONFIG = 'dxgi.x=1';
+  scale(287703, dxmt).onChange({ data: '1.5' });
+  t.ok(!written.at(-1).opts.includes('dxgi.x'), 'an empty per-game DXMT_CONFIG overrides the global one');
+  delete fx.g.DXMT_CONFIG;
+  scale(287702, dxmt).onChange({ data: '1.5' });
+  const scaled = written.at(-1).opts;
+  t.ok(scaled.includes('dxgi.x=1;d3d11.metalSpatialUpscaleFactor=1.5'), 'scaling keeps other DXMT settings');
+  scale(287702, scaled).onChange({ data: '' });
+  const off = written.at(-1).opts;
+  t.ok(off.includes('DXMT_METALFX_SPATIAL_SWAPCHAIN=0') && scale(287702, off).selectedOption === '',
+       'Off overrides a saved On');
+  fg(287702, scaled).find(x => x.type === 'Dropdown').props.onChange({ data: 'dxvk' });
+  t.ok(written.at(-1).opts.includes('dxgi.x=1'), 'switching away keeps other DXMT settings');
+  written.length = 0;
+  fx.g.ROSETTA_ADVERTISE_AVX = '0';
+  const avx = lab(fg(1778820), 'AVX2');
+  t.ok(!avx.props.checked, 'Game Defaults Off disables AVX2');
+  written.length = 0;
+  avx.props.onChange(true);
+  t.ok(written.length === 1 && written[0].opts.includes('ROSETTA_ADVERTISE_AVX=1'), 'AVX2 On overrides Game Defaults Off');
+  fx.g.ROSETTA_ADVERTISE_AVX = '1';
   let ns = fg(1778820);
   t.ok(lab(ns, 'Mode').props.selectedOption === '2' && lab(ns, 'Quality').props.selectedOption === 'quality' &&
        lab(ns, 'Engine').props.selectedOption === 'metalfx' &&

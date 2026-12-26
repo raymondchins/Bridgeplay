@@ -107,6 +107,8 @@ int main(void) {
              "\t\"1\"\n\t{\n\t\t\"path\"\t\t\"%s/External \\\"Games\\\" SSD\"\n\t}\n}\n", root, root);
     put_text("Steam/steamapps/libraryfolders.vdf", vdf);
     put_text("support/tools",
+             "bridgeplay-arm64\tarm64fex-12.0\tfex\tBridgeplay ARM64\n"
+             "bridgeplay-winecx\twinecx-11.17\trosetta\tWineCX\n"
              "notproton-26.3\t26.3.0.39832\trosetta\tCrossOver 26.3\n"
              "notproton-fex-41073\t27.0.0.41073-fex\tfex\tCrossOver 2026 10 15-ARM64 - FEX\n"
              "short\tline\n");
@@ -133,6 +135,15 @@ int main(void) {
     state(480, "proton_9");
     check("a tool that is not ours never asks for a rebuild", "no", flag(st.needs_rebuild));
 
+    put_text("support/gamefixes-default/480.conf", "ENGINE=rosetta\n");
+    state(480, "bridgeplay-arm64");
+    check("Play can route ARM64 to WineCX before touching the prefix", "no", flag(st.needs_rebuild));
+    put_text("support/gamefixes-default/480.conf", "");
+    state(480, "bridgeplay-arm64");
+    check("only Play knows the executable and forced backend", "no", flag(st.needs_rebuild));
+    state(480, "notproton-fex-41073");
+    check("CrossOver FEX still offers its own rebuild", "yes", flag(st.needs_rebuild));
+
     put_text("Steam/steamapps/appmanifest_620.acf", "\"AppState\"\n{\n}\n");
     state(620, "notproton-fex-41073");
     check("a game with no prefix yet needs none", "no no", st.has_prefix || st.needs_rebuild ? "yes" : "no no");
@@ -144,6 +155,9 @@ int main(void) {
     put_ntdll("External \"Games\" SSD/steamapps/compatdata/3000000000", 0xaa64);
     state(3000000000u, "notproton-26.3");
     check("a shortcut's prefix is found without a manifest", "fex yes", st.needs_rebuild && strcmp(st.prefix_arch, "fex") == 0 ? "fex yes" : st.prefix_arch);
+    put_text("External \"Games\" SSD/steamapps/compatdata/3000000000/notproton-build", "arm64fex-12.0\nARM64\n");
+    state(3000000000u, "notproton-fex-41073");
+    check("CrossOver FEX needs a rebuild from Bridgeplay ARM64", "yes", flag(st.needs_rebuild));
 
     put_text("Steam/steamapps/appmanifest_800.acf", "\"AppState\"\n{\n}\n");
     put_ntdll("Steam/steamapps/compatdata/800", 0x014c);

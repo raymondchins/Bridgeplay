@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 int np_webpatch_should_patch(const char *path);
+int np_webpatch_quick_defaults(const char *root, uint32_t appid, char *buf, size_t cap);
 
 // Sets the default picker fallback for this thread. Names with characters outside
 // letters, digits, '_', '$', '.' and '-' are dropped.

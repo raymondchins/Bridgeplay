@@ -129,10 +129,11 @@ static int child(const char *path, const char *mode)
 		settle(device, layer);
 		CHECK(layer.displaySyncEnabled && other.displaySyncEnabled, "hot with two windows: game %d, other %d",
 		      layer.displaySyncEnabled, other.displaySyncEnabled);
+		other.displaySyncEnabled = YES;
 		CHECK(tick(0, 201) == 1 && tick(0, 231) == 0, "cool for 30 s did not step back again");
 		settle(device, other);
 		settle(device, layer);
-		CHECK(!layer.displaySyncEnabled && !other.displaySyncEnabled, "cool with two windows: game %d, other %d",
+		CHECK(!layer.displaySyncEnabled && other.displaySyncEnabled, "cool with two windows: game %d, other %d",
 		      layer.displaySyncEnabled, other.displaySyncEnabled);
 		printf("%-10s no limit: hot turns display sync on, cool gives the game its VSync off back\n", mode);
 		return 0;
