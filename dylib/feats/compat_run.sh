@@ -4011,6 +4011,12 @@ merge_user_dir() {
       continue
     fi
     if ! mkdir -p "$dst_dir" 2>/dev/null; then failed=1; continue; fi
+    # A launch that was killed can leave its copy, which takes the space this one needs.
+    for save_stage in "$dst_dir"/.bridgeplay-save.??????; do
+      [ -f "$save_stage" ] && [ ! -L "$save_stage" ] || continue
+      unlock_file "$save_stage"
+      rm -f "$save_stage" || true
+    done
     for entry in "$src_dir"/* "$src_dir"/.[!.]* "$src_dir"/..?*; do
       [ -e "$entry" ] || [ -L "$entry" ] || continue
       name=${entry##*/}
@@ -4023,7 +4029,10 @@ merge_user_dir() {
         if [ -L "$entry" ] && [ -L "$landing" ] \
           && [ "$(readlink "$entry")" = "$(readlink "$landing")" ]; then continue; fi
         if [ -f "$entry" ] && [ ! -L "$entry" ] && [ -f "$landing" ] \
-          && [ ! -L "$landing" ] && cmp -s "$entry" "$landing"; then continue; fi
+          && [ ! -L "$landing" ] && cmp -s "$entry" "$landing"; then
+          keep_lock "$entry" "$landing"
+          continue
+        fi
         echo "=== conflicting profile file: $landing ===" >> "$log" 2>&1 || true
         failed=1
         continue
@@ -4034,14 +4043,12 @@ merge_user_dir() {
         fi
       else
         save_stage=$(mktemp "$dst_dir/.bridgeplay-save.XXXXXX") || { failed=1; continue; }
-        if ! stage_save "$entry" "$save_stage" || ! publish_save "$save_stage" "$landing" 2>> "$log"; then
+        if stage_save "$entry" "$save_stage" && publish_save "$save_stage" "$landing" 2>> "$log"; then
+          keep_lock "$entry" "$landing"
+        else
           rm -f "$save_stage"
           failed=1
-          continue
         fi
-        case ",$(stat -f %Sf "$entry" 2>/dev/null)," in
-          *,uchg,*) chflags uchg "$landing" 2>> "$log" || true ;;
-        esac
       fi
     done
   done
@@ -4051,11 +4058,22 @@ merge_user_dir() {
 # cp -p also copies Finder's Locked flag and any access list. Either can stop the copy from
 # being moved into place or deleted, so they come off even when the copy failed.
 stage_save() {
-  copied=1
-  cp -p "$1" "$2" 2>/dev/null || copied=
-  chflags nouchg,nouappnd "$2" 2>/dev/null || true
-  chmod -N "$2" 2>/dev/null || true
-  [ -n "$copied" ] && cmp -s "$1" "$2" && chmod u+w "$2"
+  copied=
+  if cp -p "$1" "$2" 2>/dev/null && cmp -s "$1" "$2"; then copied=1; fi
+  unlock_file "$2"
+  chmod u+rw "$2" 2>/dev/null || true
+  [ -n "$copied" ]
+}
+
+unlock_file() {
+  chflags nouchg,nouappnd "$1" 2>/dev/null || true
+  chmod -N "$1" 2>/dev/null || true
+}
+
+keep_lock() {
+  case ",$(stat -f %Sf "$1" 2>/dev/null)," in
+    *,uchg,*) chflags uchg "$2" 2>> "$log" || true ;;
+  esac
 }
 
 # exFAT and some network shares have no hard links, which place_seed_entry needs for a file.
@@ -5270,7 +5288,14 @@ prepare_prefix_directory() {
   swap_marker="$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
   if [ -e "$swap_marker" ] || [ -L "$swap_marker" ]; then
     parked=$(cat "$swap_marker" 2>/dev/null) || parked=""
-    parked="$STEAM_COMPAT_DATA_PATH/${parked:-none}"
+    if [ -n "$parked" ]; then
+      parked="$STEAM_COMPAT_DATA_PATH/$parked"
+    else
+      # The marker can't be read, so any backup may be the prefix that was moved aside.
+      for parked in "$STEAM_COMPAT_DATA_PATH"/pfx.previous*; do
+        if [ -e "$parked" ] || [ -L "$parked" ]; then break; fi
+      done
+    fi
     # The player may have deleted that backup since. Then there is nothing left to restore.
     if [ ! -f "$WINEPREFIX/user.reg" ] && { [ -e "$parked" ] || [ -L "$parked" ]; }; then
       echo "=== interrupted prefix swap: $swap_marker ===" >> "$log" 2>&1 || true

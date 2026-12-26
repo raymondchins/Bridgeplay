@@ -416,6 +416,43 @@ for lock in uchg uappnd acl; do
   find "$profile" -type f -exec chflags nouchg,nouappnd {} + -exec chmod -N {} +
 done
 
+# A launch killed before the lock went back, and one killed before its copy was unlocked.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+legacy="$profile/My Documents"
+modern="$profile/Documents"
+mkdir -p "$legacy" "$modern"
+printf complete > "$legacy/slot"
+printf complete > "$modern/slot"
+printf comp > "$modern/.bridgeplay-save.abc123"
+chflags uchg "$legacy/slot" "$modern/.bridgeplay-save.abc123"
+check migrate_user_paths "$profile"
+check test "$(ls -A "$modern")" = slot
+check test "$(stat -f %Sf "$modern/slot")" = uchg
+find "$profile" -type f -exec chflags nouchg {} +
+
+# Only the access list lets the player read this one, and the copy loses it.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a "$(id -un) allow read,readattr,readextattr,readsecurity" "$profile/My Documents/slot"
+chmod 000 "$profile/My Documents/slot"
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+
+# A network share can refuse mode changes. The copy is still good.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents"
+printf complete > "$profile/My Documents/slot"
+(
+  # shellcheck disable=SC2329 # Called by stage_save from the extracted script.
+  chmod() { return 1; }
+  migrate_user_paths "$profile"
+)
+check test "$(cat "$profile/Documents/slot")" = complete
+
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"
 mkdir -p "$profile/My Documents"
@@ -727,6 +764,16 @@ check test "$recovery_status" -eq 1
 check grep -q Restore "$case_root/alert"
 check test ! -e "$WINEPREFIX"
 check test "$(cat "$STEAM_COMPAT_DATA_PATH/pfx.previous-123/slot")" = save
+# A marker that can't be read doesn't say the backup is gone.
+chmod 000 "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+recovery_status=0
+(
+  # shellcheck disable=SC2329 # Called by prepare_prefix_directory from the extracted script.
+  show_alert() { :; }
+  prepare_prefix_directory
+) || recovery_status=$?
+check test "$recovery_status" -eq 1
+check test ! -e "$WINEPREFIX"
 # A completed swap can leave its marker behind.
 mkdir -p "$WINEPREFIX"
 printf reg > "$WINEPREFIX/user.reg"
