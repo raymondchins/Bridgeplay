@@ -1707,9 +1707,9 @@ swap_restore() {
   swap_recover "$1"
 }
 
-# True while dxgi.dll in the current folder has a backup, record or swap of ours beside it.
+# True while dxgi.dll in the current folder has a backup, record, swap or file set aside beside it.
 swap_pending() {
-  for sp_file in "$1.bridgeplay-orig" "$1.bridgeplay-staged" "$1.bridgeplay-journal"; do
+  for sp_file in "$1.bridgeplay-orig" "$1.bridgeplay-staged" "$1.bridgeplay-journal" ".$1.bridgeplay-old"; do
     [ ! -e "$sp_file" ] && [ ! -L "$sp_file" ] || return 0
   done
   return 1

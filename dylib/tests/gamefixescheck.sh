@@ -3691,6 +3691,15 @@ sw_reset "stock dxgi"
 sw_try 'at_move() { [ "$1" != dxgi.dll ] || command cat "$CX_ROOT/dxmt.dll" > dxgi.dll; }; '"$install"
 is "nor is one that replaces our copy just before it is taken away" "1/dxmt dxgi|-|-|-|0" "$rc/$(sw_state)"
 
+# Replaced again before it can go back, the first one waits under the set-aside name.
+sw_reset "stock dxgi"
+sw_try 'at_move() { echo "mod $1" > dxgi.dll; }; '"$install"
+is "a DLL replaced while it was checked keeps both files" "1/mod dxgi.dll/mod .dxgi.dll.bridgeplay-old" \
+	"$rc/$(command cat "$sw/sys/.dxgi.dll.bridgeplay-old")/$(command cat "$sw/sys/dxgi.dll")"
+command rm "$sw/sys/dxgi.dll"
+sw_try "swap_pending dxgi.dll && $recover"
+is "and the first one comes back once the name is free" "0/mod dxgi.dll|-|-|-|0" "$rc/$(sw_state)"
+
 # A file that turns up at the backup's name is not taken for the backup.
 sw_reset "dxmt dxgi"
 sw_try 'at_move() { echo arrived > "$2"; }; '"$install"
