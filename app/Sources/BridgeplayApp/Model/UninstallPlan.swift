@@ -99,10 +99,13 @@ struct UninstallPaths: Sendable {
         return found.filter(Self.exists)
     }
 
-    // Libraries whose drive is not connected: their folder and the one holding it are both
-    // gone. A library deleted from a connected drive has nothing left to check.
+    // A deleted folder on a connected drive has nothing left to check.
     func unreachableLibraries() -> [SteamLibrary] {
-        libraries.filter { !Self.exists($0.root) && !Self.exists($0.root.deletingLastPathComponent()) }
+        libraries.filter { library in
+            guard !Self.isDirectory(library.root) else { return false }
+            let parent = library.root.deletingLastPathComponent()
+            return Self.exists(library.root) || parent.plainPath == "/Volumes" || !Self.isDirectory(parent)
+        }
     }
 
     // Other accounts with a home folder. Their Bridgeplay files are theirs to remove, and
