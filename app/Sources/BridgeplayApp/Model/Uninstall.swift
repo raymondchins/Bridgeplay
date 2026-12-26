@@ -140,12 +140,12 @@ enum Uninstall {
         let lock = try DeploymentContent.acquireInstallationLock(in: lockFolder, steamFolder: nil)
         defer { lock.release() }
         try refuseRunningGame(leftovers)
-        // Steam, a game or a Wine tool can also start during the restore's download.
-        let stopForRestore: SteamInstaller.ClientStopper = { app, onStopping in
+        // Checked before each stop: a game can start during a restore's download.
+        let quitSteam: SteamInstaller.ClientStopper = { app, onStopping in
             do {
                 try refuseRunningGame(leftovers)
                 return try stop(app, onStopping)
-            } catch { throw RestoreRefused(reason: error) }
+            } catch { throw QuitRefused(reason: error) }
         }
         try modifications.prepare()
         let tracked = try modifications.paths()
@@ -175,26 +175,26 @@ enum Uninstall {
                 case .modified: break
                 }
                 try modifications.mark(target)
-                _ = try stop(target) { report(.stoppingClient) }
+                _ = try quitSteam(target) { report(.stoppingClient) }
                 checkedClient = true
                 report(.detaching)
                 _ = try detach(from: target, innerPlist: innerPlist, updateBlocks: updateBlocks,
-                               onDetached: leftovers.pausePatchKeeper)
+                               onDetached: { if target.path == app.standardizedFileURL.path { leftovers.pausePatchKeeper() } })
                 var signed = true
                 do {
                     if let repair {
-                        try await repair(target, stopForRestore) { report(.restoring($0)) }
+                        try await repair(target, quitSteam) { report(.restoring($0)) }
                     } else {
                         _ = try await SteamRepair.run(app: target, innerPlist: innerPlist,
                                                      updateBlocks: updateBlocks, modifications: modifications,
-                                                     stopClient: stopForRestore,
+                                                     stopClient: quitSteam,
                                                      busyRunner: { nil },
                                                      report: { report(.restoring($0)) })
                     }
                 } catch let error as SteamInstaller.ClientStarted {
                     throw error
-                } catch let refused as RestoreRefused {
-                    throw refused.reason
+                } catch let refused as QuitRefused {
+                    throw refused
                 } catch { signed = false }
                 if !signed, try SteamModifications.inspect(target) == .clean,
                    SteamModifications.awaitsRestore(target, verify: verifySignature) {
@@ -206,6 +206,8 @@ enum Uninstall {
                 }
             } catch let error as SteamInstaller.ClientStarted {
                 throw error
+            } catch let refused as QuitRefused {
+                throw refused.reason
             } catch {
                 if let refusal = error as? WriteRefused {
                     failures.append(refusal)
@@ -229,9 +231,11 @@ enum Uninstall {
                 // Steam.app is left as it is from here on, and another account's Steam does
                 // not use this account's files.
             }
-            // Steam had already lost Bridgeplay, which the keeper would put back.
-            leftovers.pausePatchKeeper()
         }
+        // Also when the restore's download failed, which skips the check before its stop.
+        try refuseRunningGame(leftovers)
+        // Also when Steam had already lost Bridgeplay, which the keeper would put back.
+        leftovers.pausePatchKeeper()
         guard !leftovers.steamRunning() else { throw SteamInstaller.ClientStarted() }
         _ = try SteamRepair.clearInsert(at: innerPlist)
         guard !leftovers.steamRunning() else { throw SteamInstaller.ClientStarted() }
@@ -304,8 +308,8 @@ enum Uninstall {
         )
     }
 
-    // The restore was refused rather than failed, so the removal stops and the next try restores.
-    private struct RestoreRefused: Error {
+    // Every copy is the same running Steam, so this ends the removal; the next try carries on.
+    private struct QuitRefused: Error {
         let reason: any Error
     }
 

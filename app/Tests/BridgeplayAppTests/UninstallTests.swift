@@ -529,13 +529,16 @@ struct UninstallTests {
         #expect(!outcome.steamNeedsRedownload)
     }
 
+    private let leftover = RunnerActivity(
+        build: "27.0.0", processes: [RunnerProcess(pid: 1, name: "wineserver", build: "27.0.0")])
+
     @Test("A Steam or game that refuses the restore keeps everything for a retry", arguments: [true, false])
     func refusedRestoreKeepsEverything(gameStarted: Bool) async throws {
         let layout = try layout()
         defer { try? FileManager.default.removeItem(at: layout.root) }
         let downloading = Flag()
         var leftovers = layout.leftovers
-        leftovers.busyRunner = { gameStarted && downloading.value ? RunnerActivity(build: "27.0.0") : nil }
+        leftovers.busyRunner = { gameStarted && downloading.value ? leftover : nil }
 
         let failure = try await #require(throws: StepFailure.self) {
             try await remove(layout, leftovers: leftovers, repair: { app, stop, _ in
@@ -551,8 +554,58 @@ struct UninstallTests {
         }
 
         #expect(failure.detail.contains(gameStarted ? "27.0.0" : "Steam did not quit."))
+        // Status offers to stop a leftover from this.
+        #expect((failure.busyRunner != nil) == gameStarted)
         #expect(FileManager.default.fileExists(atPath: layout.support.path))
         #expect(try layout.modifications.paths().map(\.path) == [layout.app.standardizedFileURL.path])
+    }
+
+    @Test("A game started during a download that then fails keeps its runner")
+    func gameDuringAFailedDownloadStopsRemoval() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        let downloading = Flag()
+        var leftovers = layout.leftovers
+        leftovers.busyRunner = { downloading.value ? leftover : nil }
+        struct Offline: Error {}
+
+        let failure = try await #require(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers, repair: { _, _, _ in downloading.set(); throw Offline() },
+                             verifySignature: { _ in throw Offline() })
+        }
+
+        #expect(failure.busyRunner != nil)
+        #expect(FileManager.default.fileExists(atPath: layout.support.path))
+        #expect(try layout.modifications.paths().map(\.path) == [layout.app.standardizedFileURL.path])
+    }
+
+    @Test("A refused restore leaves the other Steam copies and the patch keeper alone")
+    func refusedRestoreEndsTheLoop() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        // Sorts before the selected copy.
+        let other = layout.root.appending(path: "Other/Steam.app")
+        try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: layout.app, to: other)
+        try layout.modifications.mark(other)
+        let stops = Mutex(0)
+        let paused = Flag()
+        var leftovers = layout.leftovers
+        leftovers.pausePatchKeeper = { paused.set() }
+
+        await #expect(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers, repair: { app, stop, _ in _ = try stop(app) {} }, stop: { _, _ in
+                guard stops.withLock({ $0 += 1; return $0 }) == 1 else {
+                    throw StepFailure(step: "test", detail: "Steam did not quit.")
+                }
+                return false
+            })
+        }
+
+        #expect(stops.withLock { $0 } == 2)
+        #expect(try SteamModifications.inspect(other) == .clean)
+        #expect(try SteamModifications.inspect(layout.app) == .modified)
+        #expect(!paused.value)
     }
 
     @Test("A restore that fails after Valve's bundle is back asks for no redownload")
