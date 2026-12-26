@@ -1435,7 +1435,7 @@ restore_stock_dll() {
 #   .NAME.bridgeplay-new     a new file, made with an exclusive create and renamed over
 #   .NAME.bridgeplay-old     a copy being taken away, checked after it was renamed there
 # A link or folder at any of these names leaves them all alone. lock_prefix_folder holds a lock
-# on dxgi.dll.bridgeplay-lock, so two launches never write in one system32 or syswow64 at once.
+# on dxgi.dll.bridgeplay-lock, so two launches never swap graphics DLLs in one folder at once.
 # A folder that can't be locked at all has its dxgi.dll left alone and the other DLLs staged
 # without the lock. A lock another launch still holds after the wait fails the staging.
 
@@ -1459,13 +1459,15 @@ prefix_folder() {
 # One launch at a time in the current folder, whichever compatdata or macOS user it comes from.
 # Taken before the first write and held until the subshell in that folder ends. Status 75
 # (lockf's EX_TEMPFAIL) when another launch kept it, 1 when the folder can't be locked. The
-# answer is kept, so that subshell waits only once.
+# answer is kept, so that subshell waits only once, and a folder in $busy_folders, which a
+# launch already waited for, is only tried.
 lock_prefix_folder() {
   [ -z "$folder_lock" ] || return "$folder_lock"
   folder_lock=1
   if rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock; then
     folder_lock=0
-    /usr/bin/lockf -s -t 30 4 || folder_lock=$?
+    case " ${busy_folders:-} " in *" $swap_dir "*) lock_wait=0 ;; *) lock_wait=30 ;; esac
+    /usr/bin/lockf -s -t "$lock_wait" 4 || folder_lock=$?
   fi
   case "$folder_lock" in
     0) return 0 ;;
@@ -1510,7 +1512,11 @@ swap_put() {
   # In a folder that can't be locked, a name of this launch's own keeps it off another
   # launch's new file.
   lock_prefix_folder || [ $? != 75 ] || return 1
-  [ "$folder_lock" = 0 ] || sp_new="$sp_new.$$"
+  if [ "$folder_lock" != 0 ]; then
+    # Nothing else takes away such a file once its launch was killed.
+    find . -maxdepth 1 -type f -name "$sp_new.*" -mmin +60 -delete 2>/dev/null || true
+    sp_new="$sp_new.$$"
+  fi
   # Another launch may have changed the folder during the wait.
   swap_plain "$2" && swap_plain "$sp_new" || return 1
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
@@ -1728,7 +1734,7 @@ stage_system_dxgi() {
 }
 
 # Stages the backend's $1 DLLs into folder $2 of the prefix, or puts Wine's back, in a shell
-# of its own inside that folder. Prints failed, warned or builtin-dxgi for activate_backend.
+# of its own inside that folder. Prints failed, warned, busy or builtin-dxgi for activate_backend.
 stage_prefix_folder() (
   prefix_folder "$2" || { graphics_log "could not enter $2 in the prefix"; echo failed; exit 0; }
   ships=""
@@ -1749,7 +1755,8 @@ stage_prefix_folder() (
           graphics_log "kept the custom system32/dxgi.dll, using builtin dxgi for $backend"
           echo builtin-dxgi warned ;;
         *)
-          graphics_log "could not safely update system32/dxgi.dll; check the DLL and backup"
+          # Without the lock its own line says why.
+          [ "$folder_lock" != 0 ] || graphics_log "could not safely update system32/dxgi.dll; check the DLL and backup"
           echo warned
           [ -z "$dxgi_src" ] || echo failed ;;
       esac
@@ -1768,6 +1775,7 @@ stage_prefix_folder() (
           || { echo warned; graphics_log "could not restore Wine's $1/$name.dll in the prefix"; } ;;
     esac
   done
+  [ "$folder_lock" != 75 ] || echo busy
 )
 
 # Copies the chosen backend's DLLs into the prefix and sets them native, and sets every
@@ -1864,6 +1872,7 @@ activate_backend() {
     case " $flags " in *" failed "*) staging_failed=1 ;; esac
     case " $flags " in *" warned "*) backend_warned=1 ;; esac
     case " $flags " in *" builtin-dxgi "*) dxgi_builtin=1 ;; esac
+    case " $flags " in *" busy "*) busy_folders="${busy_folders:-} $folder" ;; esac
   done
   # d3d12 is managed only on a D3DMetal engine, so a stub left from before the engine's
   # D3DMetal was unlinked goes back to Wine's copy here.

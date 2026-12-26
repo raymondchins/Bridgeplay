@@ -2099,7 +2099,7 @@ is "without the game folder's lock the game's own version.dll is not moved" "a m
 rockstar_case
 printf 'a mod loader\n' > "$case_dir/game/version.dll"
 : > "$case_dir/game/version.dll.bridgeplay-orig"
-touch -t 202601010000 "$case_dir/game/version.dll.bridgeplay-orig"
+touch -t 202001010000 "$case_dir/game/version.dll.bridgeplay-orig"
 user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 is "an empty backup does not keep the shim off" "yes|a mod loader" \
@@ -2112,7 +2112,7 @@ is "and the game's own version.dll comes back after it" "a mod loader|no" \
 rockstar_case
 printf 'a mod loader\n' > "$case_dir/game/version.dll"
 : > "$case_dir/game/version.dll.bridgeplay-orig"
-touch -t 202601010000 "$case_dir/game/version.dll.bridgeplay-orig"
+touch -t 202001010000 "$case_dir/game/version.dll.bridgeplay-orig"
 user_conf 'BACKEND=dxvk'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 is "without the key an empty backup goes and the game's own file stays" "a mod loader|no" \
@@ -2128,7 +2128,7 @@ rockstar_case
 : > "$case_dir/game/version.dll"
 user_conf 'BACKEND=dxvk' 'ROCKSTAR_SHIM=1'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
-touch -t 202601010000 "$case_dir/game/version.dll.bridgeplay-orig"
+touch -t 202001010000 "$case_dir/game/version.dll.bridgeplay-orig"
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
 user_conf 'BACKEND=dxvk'
 rockstar_launch waitforexitandrun "$case_dir/game/game.exe"
@@ -3205,16 +3205,24 @@ is "a linked lock leaves dxgi.dll and the link's target alone and falls back" "d
 held="$work/held" waited="$work/waited" events="$work/events"
 # shellcheck disable=SC2031 # $functions as the rockstar subshell found it
 real_functions=$functions
-lock_functions="$(printf '%s\n' "$real_functions" | sed 's|/usr/bin/lockf -s -t 30 4|fixture_lockf|')
+lock_functions="$(printf '%s\n' "$real_functions" | sed 's|/usr/bin/lockf -s -t "$lock_wait" 4|fixture_lockf "$lock_wait"|')
 "'fixture_lockf() {
 	fl_rc=0
 	/usr/bin/lockf -s -t 0 4 || fl_rc=$?
 	[ "$fl_rc" = 75 ] || return "$fl_rc"
-	if [ -z "${FIXTURE_WAITED:-}" ] || [ -e "$FIXTURE_WAITED" ]; then /usr/bin/lockf -s -t "${FIXTURE_WAIT:-30}" 4; return; fi
-	echo waited >> "$FIXTURE_EVENTS"
-	: > "$FIXTURE_WAITED"
-	/usr/bin/lockf -s -t "${FIXTURE_WAIT:-30}" 4 || return
-	echo locked >> "$FIXTURE_EVENTS"
+	fl_first=0
+	if [ -n "${FIXTURE_WAITED:-}" ] && [ ! -e "$FIXTURE_WAITED" ]; then
+		fl_first=1
+		echo waited >> "$FIXTURE_EVENTS"
+		: > "$FIXTURE_WAITED"
+	fi
+	fl_wait=$1
+	[ "$fl_wait" = 0 ] || fl_wait=${FIXTURE_WAIT:-$1}
+	fl_rc=0
+	/usr/bin/lockf -s -t "$fl_wait" 4 || fl_rc=$?
+	if [ "$fl_rc" != 0 ]; then echo "gave-up:$1" >> "$FIXTURE_EVENTS"
+	elif [ "$fl_first" = 1 ]; then echo locked >> "$FIXTURE_EVENTS"; fi
+	return "$fl_rc"
 }
 mv() {
 	case "${PWD##*/}/$*" in
@@ -3270,6 +3278,8 @@ for where in system32 syswow64 "syswow64 without a lock"; do
 	order="held waited renamed locked "
 	if [ "$where" != "$folder" ]; then
 		mkdir "$first/data/pfx/drive_c/windows/$folder/dxgi.dll.bridgeplay-lock"
+		# What a killed launch left there goes.
+		touch -t 202001010000 "$first/data/pfx/drive_c/windows/$folder/.d3d11.dll.bridgeplay-new.1"
 		order="held ended renamed "
 	fi
 	functions=$lock_functions
@@ -3322,13 +3332,17 @@ for folder in system32 syswow64; do
 	is "a player's DLL put in $folder during the wait is not replaced by Wine's" "waited locked /player d3d11" \
 		"$(tr '\n' ' ' < "$events")/$(sys "$folder" d3d11)"
 
-	# Another launch keeps the lock for the whole wait: nothing is written without it.
+	# Another launch keeps the lock for the whole wait: nothing is written without it. The
+	# fallback comes back to system32 for dxgi.dll, and doesn't wait there a second time.
+	again=""
+	[ "$folder" = syswow64 ] || again="gave-up:0 "
 	held_case "$folder"
 	start_waiter "$case_dir" dxvk 1
 	end_waiter
-	is "a lock on $folder that is never given up fails the staging" "waited /wined3d/missing/" \
+	is "a lock on $folder that is never given up fails the staging" "waited gave-up:30 $again/wined3d/missing/" \
 		"$(tr '\n' ' ' < "$events")/$(got backend)/$(sys "$folder" d3d11)/$(new_files "$case_dir")"
 	has "and the log says why" "another launch holds the lock on $folder, left alone" "$case_dir/log"
+	lacks "and doesn't blame the DLL" "check the DLL and backup" "$case_dir/log"
 	release
 
 	held_case "$folder"
@@ -3336,7 +3350,7 @@ for folder in system32 syswow64; do
 	start_waiter "$case_dir" wined3d 1
 	end_waiter
 	is "nor is Wine's DLL put back in $folder, and the next launch tries again" \
-		"waited /backend dxvk/$dll_arch/d3d11.dll/no stamp" \
+		"waited gave-up:30 /backend dxvk/$dll_arch/d3d11.dll/no stamp" \
 		"$(tr '\n' ' ' < "$events")/$(sys "$folder" d3d11)/$([ -e "$case_dir/data/backend.stamp" ] || echo no stamp)"
 	release
 done
