@@ -529,17 +529,42 @@ struct UninstallTests {
         #expect(!outcome.steamNeedsRedownload)
     }
 
-    @Test("Steam opened in another account during the restore keeps everything for a retry")
-    func anotherAccountsSteamStopsTheRestore() async throws {
+    @Test("A Steam or game that refuses the restore keeps everything for a retry", arguments: [true, false])
+    func refusedRestoreKeepsEverything(gameStarted: Bool) async throws {
         let layout = try layout()
         defer { try? FileManager.default.removeItem(at: layout.root) }
+        let downloading = Flag()
+        var leftovers = layout.leftovers
+        leftovers.busyRunner = { gameStarted && downloading.value ? RunnerActivity(build: "27.0.0") : nil }
 
-        await #expect(throws: (any Error).self) {
-            try await remove(layout, repair: { _, _, _ in throw SteamBundle.OpenInAnotherAccount(step: "test") })
+        let failure = try await #require(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers, repair: { app, stop, _ in
+                downloading.set()
+                _ = try stop(app) {}
+            }, stop: { _, _ in
+                if downloading.value {
+                    if gameStarted { Issue.record("Steam was quit under a running game") }
+                    throw StepFailure(step: "test", detail: "Steam did not quit.")
+                }
+                return false
+            })
         }
 
+        #expect(failure.detail.contains(gameStarted ? "27.0.0" : "Steam did not quit."))
         #expect(FileManager.default.fileExists(atPath: layout.support.path))
         #expect(try layout.modifications.paths().map(\.path) == [layout.app.standardizedFileURL.path])
+    }
+
+    @Test("A restore that fails after Valve's bundle is back asks for no redownload")
+    func lateRestoreFailureNeedsNoRedownload() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        struct Late: Error {}
+
+        let outcome = try await remove(layout, repair: { _, _, _ in throw Late() })
+
+        #expect(!outcome.steamNeedsRedownload)
+        #expect(try layout.modifications.paths().isEmpty)
     }
 
     @Test("A stopped uninstall pauses the patch keeper before the restore")
@@ -571,6 +596,22 @@ struct UninstallTests {
 
         await #expect(throws: SteamInstaller.ClientStarted.self) { try await remove(layout, leftovers: leftovers) }
         #expect(paused.value)
+    }
+
+    @Test("A Steam that won't quit before anything is removed leaves the patch keeper on")
+    func refusedQuitKeepsThePatchKeeper() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        _ = try Uninstall.detach(from: layout.app, innerPlist: layout.innerPlist, updateBlocks: [])
+        let paused = Flag()
+        var leftovers = layout.leftovers
+        leftovers.pausePatchKeeper = { paused.set() }
+
+        await #expect(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers,
+                             stop: { _, _ in throw StepFailure(step: "test", detail: "Steam did not quit.") })
+        }
+        #expect(!paused.value)
     }
 
     @Test("A detach refused before Steam changes leaves the patch keeper on")

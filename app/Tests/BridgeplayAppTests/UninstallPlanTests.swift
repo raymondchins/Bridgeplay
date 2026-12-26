@@ -181,8 +181,22 @@ struct UninstallPlanTests {
         #expect(plan.otherSteamCopies.map(\.standardizedFileURL.path) == [other.standardizedFileURL.path])
         // A clean tracked copy is not named, and the selected one never is.
         let clean = UninstallPlan.make(paths: fixture.paths, steamModified: { _ in false },
-                                       keptOffline: { true }, measure: { _ in 0 })
+                                       awaitsRestore: { _ in false }, keptOffline: { true }, measure: { _ in 0 })
         #expect(!clean.steamModified && clean.otherSteamCopies.isEmpty)
+    }
+
+    @Test("A Steam that a stopped uninstall left detached is planned for restoring, once tracked")
+    func planNamesADetachedSteam() throws {
+        let fixture = try fixture(modified: false)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        func restored() -> Bool {
+            UninstallPlan.make(paths: fixture.paths, steamModified: { _ in false }, awaitsRestore: { _ in true },
+                               keptOffline: { true }, measure: { _ in 0 }).steamModified
+        }
+
+        #expect(!restored())
+        try fixture.paths.modifications.mark(fixture.paths.app)
+        #expect(restored())
     }
 
     @Test("Other accounts are named, without this one, Shared or plain files")

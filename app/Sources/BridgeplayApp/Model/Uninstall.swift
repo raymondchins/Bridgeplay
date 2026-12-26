@@ -64,7 +64,7 @@ enum Uninstall {
         }.joined(separator: "\n\n")
     }
 
-    // The stopper is run()'s own: Steam opened during the download is asked to quit again.
+    // The stopper runs after the download, right before Steam is replaced.
     typealias Repair = @Sendable (URL, SteamInstaller.ClientStopper, @escaping @Sendable (RepairPhase) -> Void) async throws -> Void
 
     // What Bridgeplay leaves outside the folders `directories` names, and where the user's own
@@ -139,12 +139,13 @@ enum Uninstall {
     ) async throws -> UninstallOutcome {
         let lock = try DeploymentContent.acquireInstallationLock(in: lockFolder, steamFolder: nil)
         defer { lock.release() }
-        // Quitting Steam can take a running game with it, and its runner is deleted below.
-        if let busy = leftovers.busyRunner() {
-            throw busy.refusal(
-                step: step,
-                plain: String(localized: "A game or Wine tool is running on build \(busy.build). Quit it before removing Bridgeplay."),
-                named: String(localized: "A game or Wine tool is running on build \(busy.builds): \(busy.names). Quit it before removing Bridgeplay."))
+        try refuseRunningGame(leftovers)
+        // Steam, a game or a Wine tool can also start during the restore's download.
+        let stopForRestore: SteamInstaller.ClientStopper = { app, onStopping in
+            do {
+                try refuseRunningGame(leftovers)
+                return try stop(app, onStopping)
+            } catch { throw RestoreRefused(reason: error) }
         }
         try modifications.prepare()
         let tracked = try modifications.paths()
@@ -164,8 +165,7 @@ enum Uninstall {
                 case .unreachable:
                     if tracked.contains(target) { missing.append(target) }
                     continue
-                case .clean where tracked.contains(target) && lacksValveSignature(target, verify: verifySignature):
-                    // An earlier try stopped between detaching and restoring.
+                case .clean where tracked.contains(target) && SteamModifications.awaitsRestore(target, verify: verifySignature):
                     break
                 case .absent, .clean:
                     if tracked.contains(target), try !modifications.retireIfClean(target) {
@@ -183,20 +183,21 @@ enum Uninstall {
                 var signed = true
                 do {
                     if let repair {
-                        try await repair(target, stop) { report(.restoring($0)) }
+                        try await repair(target, stopForRestore) { report(.restoring($0)) }
                     } else {
                         _ = try await SteamRepair.run(app: target, innerPlist: innerPlist,
                                                      updateBlocks: updateBlocks, modifications: modifications,
-                                                     stopClient: stop,
+                                                     stopClient: stopForRestore,
                                                      busyRunner: { nil },
                                                      report: { report(.restoring($0)) })
                     }
                 } catch let error as SteamInstaller.ClientStarted {
                     throw error
-                } catch let error as SteamBundle.OpenInAnotherAccount {
-                    throw error
+                } catch let refused as RestoreRefused {
+                    throw refused.reason
                 } catch { signed = false }
-                if !signed, try SteamModifications.inspect(target) == .clean {
+                if !signed, try SteamModifications.inspect(target) == .clean,
+                   SteamModifications.awaitsRestore(target, verify: verifySignature) {
                     unsigned.append(target)
                     continue
                 }
@@ -220,8 +221,6 @@ enum Uninstall {
             throw StepFailure(step: step, detail: failures.map(\.localizedDescription).joined(separator: "\n"))
         }
         if !checkedClient {
-            // Steam had already lost Bridgeplay, which the keeper would put back.
-            leftovers.pausePatchKeeper()
             let bundleLock = try DeploymentContent.acquireSteamLock(for: app, holding: lock)
             defer { bundleLock.release() }
             do {
@@ -230,6 +229,8 @@ enum Uninstall {
                 // Steam.app is left as it is from here on, and another account's Steam does
                 // not use this account's files.
             }
+            // Steam had already lost Bridgeplay, which the keeper would put back.
+            leftovers.pausePatchKeeper()
         }
         guard !leftovers.steamRunning() else { throw SteamInstaller.ClientStarted() }
         _ = try SteamRepair.clearInsert(at: innerPlist)
@@ -303,10 +304,18 @@ enum Uninstall {
         )
     }
 
-    // Another tool's insert means the signature is that tool's, not one detach() left.
-    private static func lacksValveSignature(_ app: URL, verify: (URL) throws -> Void) -> Bool {
-        let insert = SteamBundle.currentInsert(at: SupportPaths.Steam.infoPlist(inBundle: app)) ?? ""
-        return insert.isEmpty && (try? verify(app)) == nil
+    // The restore was refused rather than failed, so the removal stops and the next try restores.
+    private struct RestoreRefused: Error {
+        let reason: any Error
+    }
+
+    // Quitting Steam can take a running game with it, and its runner is deleted later.
+    private static func refuseRunningGame(_ leftovers: Leftovers) throws {
+        guard let busy = leftovers.busyRunner() else { return }
+        throw busy.refusal(
+            step: step,
+            plain: String(localized: "A game or Wine tool is running on build \(busy.build). Quit it before removing Bridgeplay."),
+            named: String(localized: "A game or Wine tool is running on build \(busy.builds): \(busy.names). Quit it before removing Bridgeplay."))
     }
 
     // `onDetached` runs as soon as Steam no longer loads Bridgeplay, even if a later step fails.

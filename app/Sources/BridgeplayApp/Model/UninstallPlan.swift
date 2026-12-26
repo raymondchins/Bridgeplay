@@ -157,6 +157,7 @@ struct UninstallPlan: Sendable {
     static func make(
         paths: UninstallPaths,
         steamModified: @Sendable (URL) -> Bool = { (try? SteamModifications.inspect($0)) == .modified },
+        awaitsRestore: @Sendable (URL) -> Bool = { SteamModifications.awaitsRestore($0) },
         keptOffline: @Sendable () -> Bool = {
             guard let bundle = try? ValvePackageManifest.bundled().bundle else { return false }
             return SteamRepair.keptArchive(bundle, in: SupportPaths.steamRestore) != nil
@@ -167,14 +168,20 @@ struct UninstallPlan: Sendable {
         let remove = owned.filter(UninstallPaths.exists).map { UninstallItem(url: $0, bytes: measure($0)) }
         let prefixes = PrefixStore.all(libraries: paths.libraries, userdata: paths.userdata)
             .map { UninstallPrefix(prefix: $0, bytes: measure($0.root)) }
-        // Uninstall.run restores every tracked copy, so the plan names the modified ones.
+        // Uninstall.run restores every tracked copy, so the plan names the ones that need it.
         let selected = paths.app.standardizedFileURL.path
-        let others = ((try? paths.modifications.paths()) ?? [])
+        let tracked = (try? paths.modifications.paths()) ?? []
+        let trackedPaths = Set(tracked.map(\.standardizedFileURL.path))
+        func restores(_ app: URL) -> Bool {
+            steamModified(app) || (trackedPaths.contains(app.standardizedFileURL.path)
+                && UninstallPaths.exists(app) && awaitsRestore(app))
+        }
+        let others = tracked
             .filter { $0.standardizedFileURL.path != selected }
-            .filter { UninstallPaths.exists($0) && steamModified($0) }
+            .filter { UninstallPaths.exists($0) && restores($0) }
         return UninstallPlan(
             remove: remove,
-            steamModified: steamModified(paths.app) || !others.isEmpty,
+            steamModified: restores(paths.app) || !others.isEmpty,
             otherSteamCopies: others,
             steamKeptOffline: keptOffline(),
             prefixes: prefixes,

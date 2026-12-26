@@ -54,6 +54,8 @@ enum SteamRepair {
             try SteamBundle.stopClient(app: app, step: String(localized: "Repair Steam"), onStopping: onStopping)
         },
         steamClosed: @Sendable () -> Bool = SteamInstaller.steamStaysClosed,
+        // The clean-up after the swap only touches this account's files.
+        steamRunningHere: @Sendable () -> Bool = { SteamBundle.isRunningForThisUser },
         register: SteamInstaller.BundleRegistrar = { SteamBundle.register($0) },
         busyRunner: @Sendable () -> RunnerActivity? = { RunnerInstaller.activity() },
         report: @escaping @Sendable (RepairPhase) -> Void = { _ in }
@@ -103,11 +105,11 @@ enum SteamRepair {
         _ = try modifications.retireIfClean(app)
 
         report(.clearingInsert)
-        guard steamClosed() else { throw SteamInstaller.ClientStarted() }
+        guard !steamRunningHere() else { throw SteamInstaller.ClientStarted() }
         _ = try clearInsert(at: innerPlist)
 
         report(.removingUpdateBlock)
-        guard steamClosed() else { throw SteamInstaller.ClientStarted() }
+        guard !steamRunningHere() else { throw SteamInstaller.ClientStarted() }
         _ = try UpdateBlock.remove(from: updateBlocks)
 
         report(.registering)
