@@ -1390,6 +1390,20 @@ stage_backend_file() {
   return 1
 }
 
+# True when $3 is a regular file identical to some backend's $1/$2.dll.
+backend_dll_copy() {
+  [ -f "$3" ] && [ ! -L "$3" ] || return 1
+  # d3d12-stub counts here, so a stub the backend no longer wants goes back to Wine's d3d12.
+  for theirs in "$backend_root"/*/"$1"/*.[dD][lL][lL]; do
+    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/hwgl-shim/*) continue ;; esac
+    [ -f "$theirs" ] || continue
+    base=${theirs##*/}
+    [ "$(printf '%s' "${base%.*}" | tr '[:upper:]' '[:lower:]')" = "$2" ] || continue
+    ! cmp -s "$theirs" "$3" || return 0
+  done
+  return 1
+}
+
 # A prefix copy identical to some backend's DLL was put there by a launch, so it goes
 # back to Wine's own. Anything else in the prefix is left alone. $3 is a name in the folder
 # the caller entered.
@@ -1401,18 +1415,11 @@ restore_stock_dll() {
   [ -f "$stock" ] && [ ! -L "$stock" ] || stock="$CX_ROOT/lib/wine/$1/$2.dll"
   [ -f "$stock" ] && [ ! -L "$stock" ] || return 0
   ! cmp -s "$stock" "$3" || return 0
-  # d3d12-stub counts here, so a stub the backend no longer wants goes back to Wine's d3d12.
-  for theirs in "$backend_root"/*/"$1"/*.[dD][lL][lL]; do
-    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/hwgl-shim/*) continue ;; esac
-    [ -f "$theirs" ] || continue
-    base=${theirs##*/}
-    [ "$(printf '%s' "${base%.*}" | tr '[:upper:]' '[:lower:]')" = "$2" ] || continue
-    if cmp -s "$theirs" "$3"; then
-      swap_put "$stock" "$3"
-      return
-    fi
-  done
-  return 0
+  backend_dll_copy "$1" "$2" "$3" || return 0
+  # The file may have changed while this launch waited for the lock, so it is checked again.
+  lock_prefix_folder || [ $? != 75 ] || return 1
+  backend_dll_copy "$1" "$2" "$3" || return 0
+  swap_put "$stock" "$3"
 }
 
 # Writes into the prefix go through these. A folder is entered with prefix_enter and its
@@ -1429,7 +1436,8 @@ restore_stock_dll() {
 #   .NAME.bridgeplay-old     a copy being taken away, checked after it was renamed there
 # A link or folder at any of these names leaves them all alone. lock_prefix_folder holds a lock
 # on dxgi.dll.bridgeplay-lock, so two launches never write in one system32 or syswow64 at once.
-# Where that lock can't be had, dxgi.dll is left alone and the other DLLs are staged without it.
+# A folder that can't be locked at all has its dxgi.dll left alone and the other DLLs staged
+# without the lock. A lock another launch still holds after the wait fails the staging.
 
 # Enters folder $1 of the current one. The folder's inode is compared before and after, so
 # a link, even one swapped in between, is refused.
@@ -1443,18 +1451,28 @@ prefix_enter() {
 # Enters drive_c/windows/$1 of the prefix activate_backend resolved. Run it in a subshell.
 prefix_folder() {
   swap_dir=$1
-  folder_locked=""
+  folder_lock=""
   [ -n "$stage_pfx" ] && CDPATH='' cd "$stage_pfx" 2>/dev/null && [ "$(pwd -P)" = "$stage_pfx" ] \
     && prefix_enter drive_c && prefix_enter windows && prefix_enter "$1"
 }
 
 # One launch at a time in the current folder, whichever compatdata or macOS user it comes from.
-# Taken before the first write and held until the subshell in that folder ends.
+# Taken before the first write and held until the subshell in that folder ends. Status 75
+# (lockf's EX_TEMPFAIL) when another launch kept it, 1 when the folder can't be locked. The
+# answer is kept, so that subshell waits only once.
 lock_prefix_folder() {
-  case "$folder_locked" in yes) return 0 ;; no) return 1 ;; esac
-  folder_locked=no
-  rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock && /usr/bin/lockf -s -t 30 4 || return 1
-  folder_locked=yes
+  [ -z "$folder_lock" ] || return "$folder_lock"
+  folder_lock=1
+  if rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock; then
+    folder_lock=0
+    /usr/bin/lockf -s -t 30 4 || folder_lock=$?
+  fi
+  case "$folder_lock" in
+    0) return 0 ;;
+    75) graphics_log "another launch holds the lock on $swap_dir, left alone" ;;
+    *) folder_lock=1; graphics_log "could not lock $swap_dir in the prefix" ;;
+  esac
+  return "$folder_lock"
 }
 
 # Prints ok, missing or linked for drive_c/windows/$1 of the resolved prefix.
@@ -1487,10 +1505,15 @@ swap_shas() {
 swap_put() {
   sp_new=".$2.bridgeplay-new"
   case "$2" in ''|*/*) return 1 ;; esac
-  [ -f "$1" ] && swap_plain "$2" && swap_plain "$sp_new" || return 1
+  [ -f "$1" ] && swap_plain "$2" || return 1
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
-  # Without the lock, a name of this launch's own keeps it off another launch's new file.
-  lock_prefix_folder || sp_new="$sp_new.$$"
+  # In a folder that can't be locked, a name of this launch's own keeps it off another
+  # launch's new file.
+  lock_prefix_folder || [ $? != 75 ] || return 1
+  [ "$folder_lock" = 0 ] || sp_new="$sp_new.$$"
+  # Another launch may have changed the folder during the wait.
+  swap_plain "$2" && swap_plain "$sp_new" || return 1
+  if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
   if rm -f "$sp_new" && (umask 022; set -C; cat "$1" > "$sp_new") 2>> "$log" \
     && mv -f -h "$sp_new" "$2" 2>> "$log"; then
     graphics_log "staged ${1#"$CX_ROOT/"} as ${swap_dir:+$swap_dir/}$2"
