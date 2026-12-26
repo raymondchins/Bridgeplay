@@ -383,12 +383,6 @@ final class SetupAssistant {
         signedIn = SetupChecks.steamSignedIn()
     }
 
-    static func installSteam(to target: URL, install: (URL) async throws -> Void,
-                             select: (URL) async -> Void) async throws {
-        try await install(target)
-        await select(target)
-    }
-
     func installSteam(with status: SystemStatus) async {
         guard refreshSpace() else {
             message = spaceMessage
@@ -405,12 +399,9 @@ final class SetupAssistant {
         // A standard account can't add apps to /Applications, but can to its own.
         let target = SetupChecks.canAddApplications() ? SupportPaths.Steam.defaultApp : SetupChecks.homeSteam
         do {
-            try await Self.installSteam(to: target) { app in
-                try await SetupChecks.installSteam(to: app) { label in Task { @MainActor in self.steamProgress = label } }
-            } select: { app in
-                await status.useSteam(app)
-                if let failure = status.failure { message = failure }
-            }
+            try await SetupChecks.installSteam(to: target) { label in Task { @MainActor in self.steamProgress = label } }
+            await status.useSteam(target)
+            if let failure = status.failure { message = failure }
         } catch {
             message = String(localized: "Steam wasn't installed. \(error.localizedDescription)")
         }
