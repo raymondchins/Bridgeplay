@@ -193,8 +193,11 @@ same_file "so the next launch can remove it once it leaves the list" "$work/expe
 new_case
 in_registry 054c/0ce6 057e/2006 057e/2007 057e/2009
 printf '%s\n' 054c/0ce6 057e/2006 057e/2007 057e/2009 > "$case_dir/notproton-hidden-controllers"
+mkdir "$case_dir/pfx.previous-123"
 IGNORE='' EXCEPT='' RAW=''
 again "" 0
+is "and is copied into backups made before the update" "054c/0ce6 057e/2006 057e/2007 057e/2009" \
+	"$(tr '\n' ' ' < "$case_dir/pfx.previous-123/notproton-hidden-controllers" | sed 's/ $//')"
 same_file "a record an older version kept beside the prefix still counts" "$work/expected" "$case_dir/imported"
 is "that record moves into the prefix" "no 057e/2006 057e/2007 057e/2009" \
 	"$([ -e "$case_dir/notproton-hidden-controllers" ] && echo yes || echo no) $(owned)"
@@ -259,6 +262,11 @@ mv "$case_dir/parked" "$case_dir/pfx"
 sed 's/DisableHidraw"=dword:00000001/DisableHidraw"=dword:00000000/' "$case_dir/restored/system.reg" > "$case_dir/pfx/system.reg"
 again "" 0
 same_file "user edits survive cleanup in the original prefix too" "$work/retina-off" "$case_dir/imported"
+HIDRAW=1
+again "" 0
+{ cat "$work/retina-off"; winebus '"DisableHidraw"=dword:00000001'; } > "$work/expected"
+same_file "the option replaces another value" "$work/expected" "$case_dir/imported"
+HIDRAW=''
 in_registry 057e/2006 057e/2007 057e/2009
 printf '%s\n' '[System\\ControlSet001\\Services\\winebus\\Devices\\054c/0ce6]' >> "$case_dir/pfx/system.reg"
 IGNORE='0x054c/0x0ce6'

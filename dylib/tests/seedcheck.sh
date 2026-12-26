@@ -705,6 +705,14 @@ printf reg > "$WINEPREFIX/user.reg"
 check prepare_prefix_directory
 exec 8>&-
 check test ! -e "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+# The backup can be deleted after an interrupted swap.
+fixture
+rm -rf "$WINEPREFIX"
+printf pfx.previous-123 > "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+check prepare_prefix_directory
+exec 8>&-
+check test -d "$WINEPREFIX"
+check test ! -e "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
 # Delete can deliberately leave backups behind.
 fixture
 mv "$WINEPREFIX" "$STEAM_COMPAT_DATA_PATH/pfx.previous-123"

@@ -4410,10 +4410,15 @@ hidraw_lines() {
 }
 
 # Older versions kept these records beside the prefix. The first launch after an update moves
-# them in, or what Bridgeplay set back then could never be taken out again.
+# them in, and into backups made before it, or what Bridgeplay set back then could never be
+# taken out again.
 adopt_prefix_record() {
   old_record="$STEAM_COMPAT_DATA_PATH/${1##*/}"
   [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ -f "$old_record" ] && [ ! -L "$old_record" ] || return 0
+  for backup in "$STEAM_COMPAT_DATA_PATH"/pfx.previous*; do
+    [ -d "$backup" ] && [ ! -L "$backup" ] || continue
+    [ -L "$backup/${1##*/}" ] || cp -n "$old_record" "$backup/${1##*/}" 2>/dev/null || true
+  done
   if [ -e "$1" ] || [ -L "$1" ]; then rm -f "$old_record"; else mv -n "$old_record" "$1"; fi || true
 }
 
@@ -4482,12 +4487,12 @@ plan_disable_hidraw() {
   [ ! -f "$WINEPREFIX/system.reg" ] || hidraw_set=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
     | awk '/^\[/ { s = index($0, "[system\\\\controlset001\\\\services\\\\winebus]") == 1; next }
       s && /^"disablehidraw"=/ { print ($0 == "\"disablehidraw\"=dword:00000001" ? "1" : "custom"); exit }')
-  if [ "$hidraw_set" = custom ]; then
+  if [ "$hidraw_set" = custom ] && [ "$NOTPROTON_DISABLE_HIDRAW" != "1" ]; then
     rm -f "$hidraw_file"
     return
   fi
   if [ "$NOTPROTON_DISABLE_HIDRAW" = "1" ]; then
-    [ -n "$hidraw_set" ] || hidraw_value='"DisableHidraw"=dword:00000001'
+    [ "$hidraw_set" = 1 ] || hidraw_value='"DisableHidraw"=dword:00000001'
   elif [ -f "$hidraw_file" ] && [ -n "$hidraw_set" ]; then
     hidraw_value='"DisableHidraw"=-'
   fi
@@ -5247,7 +5252,10 @@ prepare_prefix_directory() {
   fi
   swap_marker="$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
   if [ -e "$swap_marker" ] || [ -L "$swap_marker" ]; then
-    if [ ! -f "$WINEPREFIX/user.reg" ]; then
+    parked=$(cat "$swap_marker" 2>/dev/null) || parked=""
+    parked="$STEAM_COMPAT_DATA_PATH/${parked:-none}"
+    # The player may have deleted that backup since. Then there is nothing left to restore.
+    if [ ! -f "$WINEPREFIX/user.reg" ] && { [ -e "$parked" ] || [ -L "$parked" ]; }; then
       echo "=== interrupted prefix swap: $swap_marker ===" >> "$log" 2>&1 || true
       show_alert "Prefix recovery required" "Open Backups in Bridgeplay and choose Restore for this game."
       exit 1
