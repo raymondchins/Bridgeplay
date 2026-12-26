@@ -592,12 +592,9 @@ struct NativeInstallerCoreSmoke {
             throw SmokeFailure("Stable containing installed beta should be offered")
         }
 
-        let newer = root.appending(path: "newer/Bridgeplay.app")
-        try writeApp(at: newer, version: "3.6.0", build: "36")
-        let newerService = InstallerService(destination: newer, recoveryRequirement: nil, ensureAppIsClosed: {})
-        try require(try newerService.state(for: release) == .upToDate(build: 36, version: "3.6.0"), "keep newer app")
+        try require(try service.state(for: release) == .upToDate(build: 36, version: "0.7.0"), "keep newer app")
         try expectInstallerError("downgrade") {
-            try newerService.install(release: release, archive: archive)
+            try service.install(release: release, archive: archive)
         } matches: {
             if case .downgrade(current: 36, offered: 35) = $0 { return true }
             return false

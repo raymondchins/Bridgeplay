@@ -53,13 +53,10 @@ public struct InstallerService: Sendable {
         guard current.identifier == Self.bundleIdentifier else {
             throw InstallerError.otherAppInstalled(current.identifier)
         }
-        guard current.canUpdate(to: release) else { return .upToDate(build: current.build, version: current.version) }
-        if release.build == current.build {
-            guard release.shortVersion == current.version else {
-                throw InstallerError.invalidInstallation("Its version number does not match its build number.")
-            }
-            return .upToDate(build: current.build, version: current.version)
+        if release.build == current.build, release.shortVersion != current.version {
+            throw InstallerError.invalidInstallation("Its version number does not match its build number.")
         }
+        guard current.canUpdate(to: release) else { return .upToDate(build: current.build, version: current.version) }
         return .updateAvailable(
             currentBuild: current.build, currentVersion: current.version, release: release
         )
@@ -149,10 +146,10 @@ public struct InstallerService: Sendable {
             guard current.identifier == Self.bundleIdentifier else {
                 throw InstallerError.otherAppInstalled(current.identifier)
             }
+            if release.build == current.build { throw InstallerError.alreadyCurrent }
             guard current.canUpdate(to: release) else {
                 throw InstallerError.downgrade(current: current.build, offered: release.build)
             }
-            if release.build == current.build { throw InstallerError.alreadyCurrent }
         }
 
         // Keep the replaced app as the previous version only when it is a verified release, and
@@ -364,7 +361,7 @@ public struct InstallerService: Sendable {
         let beta: Bool
 
         func canUpdate(to release: InstallerRelease) -> Bool {
-            release.build >= build && (release.build == build || !beta || release.containsBetas.contains(build))
+            release.build > build && (!beta || release.containsBetas.contains(build))
         }
     }
 }
