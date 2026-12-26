@@ -18,6 +18,8 @@ for name in gamefix_log valid_dll_overrides gamefix_reason gamefix_read gamefix_
 	functions="$functions
 $body"
 done
+# For tests that wrap hwgl_fs and still call it.
+real_fs=$(printf '%s\n' "$functions" | sed -n '/^hwgl_fs() {$/,/^}$/p' | sed '1s/^hwgl_fs/real_hwgl_fs/')
 public_names=$(sed -n '/^for np_name in $(env /,/^done$/p' "$SRC")
 [ -n "$public_names" ] || { echo "FAIL: the BRIDGEPLAY_ to NOTPROTON_ loop not found"; exit 1; }
 bridge_line=$(grep 'export WINEDLLOVERRIDES=' "$SRC" | grep 'lsteamclient=b' | sed 's/^[[:space:]]*//')
@@ -1698,7 +1700,6 @@ user_conf 'HWGL_SHIM=1' 'HWGL_SHIM_DIR=Game RM/bin/Release'
 (functions="$functions
 hwgl_swap_at() { case \"\$rec_move\" in \"dll backup \"*) [ \"\$1\" != placed ] || perl -e 'kill 9, getppid(), \$ARGV[0]' \$\$ ;; esac; }" \
 	hwgl_launch waitforexitandrun "$case_dir/game/game.exe") > /dev/null 2>&1 || true
-real_fs=$(printf '%s\n' "$functions" | sed -n '/^hwgl_fs() {$/,/^}$/p' | sed '1s/^hwgl_fs/real_hwgl_fs/')
 (functions="$functions
 $real_fs
 hwgl_fs() { if [ \"\$1\" = copy ]; then return 1; fi; real_hwgl_fs \"\$@\"; }" \
@@ -1745,7 +1746,6 @@ is "a copy of the shim cut short is dropped" "recovered|- - - no-record" "$got|$
 swap_case
 cp "$swap_dir/player.dll" "$sd/opengl32.dll"
 sha=$(sum_of "$swap_dir/player.dll")
-real_fs=$(printf '%s\n' "$functions" | sed -n '/^hwgl_fs() {$/,/^}$/p' | sed '1s/^hwgl_fs/real_hwgl_fs/')
 swap_sh "$real_fs
 hwgl_fs() { if [ \"\$1\" = move ]; then return 4; fi; real_hwgl_fs \"\$@\"; }
 hwgl_swap \"\$sd\" dll backup $sha" && got=moved || got=refused
@@ -3526,11 +3526,10 @@ sw_reset() {
 	mkdir "$sw/sys"
 	printf '%s\n' "${1:-player dxgi}" > "$sw/sys/dxgi.dll"
 }
-sw_real_fs=$(printf '%s\n' "$functions" | sed -n '/^hwgl_fs() {$/,/^}$/p' | sed '1s/^hwgl_fs/real_hwgl_fs/')
 sw_crash() {
 	# shellcheck disable=SC2031 # $functions as the rockstar subshell found it
 	(cd "$sw/sys" && env -i PATH="$PATH" functions="$functions
-$sw_real_fs" log="$sw/log" CX_ROOT="$sw" \
+$real_fs" log="$sw/log" CX_ROOT="$sw" \
 		CRASH_AT="$1" STEPS="$sw/steps" sh -c '
 		eval "$functions"
 		echo 0 > "$STEPS"
@@ -3547,6 +3546,7 @@ $sw_real_fs" log="$sw/log" CX_ROOT="$sw" \
 		'"$2") > /dev/null 2>&1
 }
 sw_run() { sw_crash 0 "$1"; }
+sw_try() { rc=0; sw_run "$1" || rc=1; }
 install='swap_install dxgi.dll "$CX_ROOT/dxmt.dll" "$CX_ROOT/stock.dll"'
 restore='swap_restore dxgi.dll "$CX_ROOT/stock.dll"'
 recover='swap_recover dxgi.dll'
@@ -3660,16 +3660,16 @@ if part "prefix swap: a DLL that turns up during a swap"; then
 # One dropped in while the name is free, as from a mod installer, is never replaced.
 drop='cat() { printf "mod dxgi\n" > dxgi.dll; command cat "$@"; }; '
 sw_reset
-rc=0; sw_run "$drop$install" || rc=$?
+sw_try "$drop$install"
 is "a DLL dropped in during an install is kept, and so is the backup" "1/mod dxgi/player dxgi/0" \
-	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")/$(sw_state | cut -d '|' -f 5)"
+	"$rc/$(command cat "$sw/sys/dxgi.dll")/$(command cat "$sw/sys/dxgi.dll.bridgeplay-orig")/$(sw_state | cut -d '|' -f 5)"
 command rm "$sw/sys/dxgi.dll"
 sw_run "$recover"
 is "once it is gone the player's file comes back" "$undone" "$(sw_state)"
 sw_reset "stock dxgi"
-rc=0; sw_run "$drop$install" || rc=$?
+sw_try "$drop$install"
 is "one dropped in while our copy is replaced is kept" "1/mod dxgi|-" \
-	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state | cut -d '|' -f 1,2)"
+	"$rc/$(sw_state | cut -d '|' -f 1,2)"
 sw_run "$install"
 is "and the next install backs it up" "dxmt dxgi|mod dxgi|$dxmt_sum,|-|0" "$(sw_state)"
 
@@ -3677,31 +3677,31 @@ is "and the next install backs it up" "dxmt dxgi|mod dxgi|$dxmt_sum,|-|0" "$(sw_
 # install backs them up.
 same='cat() { command cat "$CX_ROOT/dxmt.dll" > dxgi.dll; command cat "$@"; }; '
 sw_reset "stock dxgi"
-rc=0; sw_run "$same$install" || rc=$?
+sw_try "$same$install"
 is "a dropped DLL with the new copy's bytes fails the install and is not recorded" "1/dxmt dxgi|-|-|-|0" \
-	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state)"
+	"$rc/$(sw_state)"
 sw_run "$install"
 is "and the next install backs it up as the player's" "dxmt dxgi|dxmt dxgi|$dxmt_sum,|-|0" "$(sw_state)"
 sw_reset
-rc=0; sw_run "$same$install" || rc=$?
+sw_try "$same$install"
 is "nor is one that turns up after the player's file was set aside" "1/dxmt dxgi|player dxgi|J|0" \
-	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state | cut -d '|' -f 1,2,4,5)"
+	"$rc/$(sw_state | cut -d '|' -f 1,2,4,5)"
 
 # A file that turns up at the backup's name is not taken for the backup.
 sw_reset "dxmt dxgi"
-rc=0; sw_run 'at_move() { echo arrived > "$2"; }; '"$install" || rc=$?
+sw_try 'at_move() { echo arrived > "$2"; }; '"$install"
 is "a file that turns up at the backup's name leaves both files and no record" "1/dxmt dxgi|arrived|-|-|0" \
-	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state)"
+	"$rc/$(sw_state)"
 
 # An update of our copy saves nothing new; the backup from the first install still comes back.
 sw_reset
 sw_run "$install"
 printf 'dxmt dxgi 2\n' > "$sw/dxmt2.dll"
-rc=0; sw_run "$drop"'swap_install dxgi.dll "$CX_ROOT/dxmt2.dll" "$CX_ROOT/stock.dll"' || rc=$?
+sw_try "$drop"'swap_install dxgi.dll "$CX_ROOT/dxmt2.dll" "$CX_ROOT/stock.dll"'
 is "an update that meets a dropped DLL keeps it and the earlier backup" "1/mod dxgi|player dxgi|-|-|0" \
-	"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state)"
-rc=0; sw_run "$restore" || rc=$?
-is "and a restore leaves both" "1/mod dxgi|player dxgi|-|-|0" "$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state)"
+	"$rc/$(sw_state)"
+sw_try "$restore"
+is "and a restore leaves both" "1/mod dxgi|player dxgi|-|-|0" "$rc/$(sw_state)"
 command rm "$sw/sys/dxgi.dll"
 sw_run "$restore"
 is "and once it is gone a restore brings the earlier backup back" "$undone" "$(sw_state)"
@@ -3745,7 +3745,7 @@ for scene in install "install over ours" restore "undo of an install" "file set 
 			rm -rf "$sw/outside" "$sw/met"
 			mkdir "$sw/outside"
 			echo 0 > "$sw/moves"
-			rc=0; sw_run 'at_move() {
+			sw_try 'at_move() {
 				read -r m < "$CX_ROOT/moves"; m=$((m + 1)); echo "$m" > "$CX_ROOT/moves"
 				[ "$m" = '"$n"' ] || return 0
 				echo "$2" > "$CX_ROOT/met"
@@ -3754,7 +3754,7 @@ for scene in install "install over ours" restore "undo of an install" "file set 
 					folder) mkdir "$2" ;;
 					link) command ln -s ../outside "$2" ;;
 				esac
-			}; '"$sw_code" || rc=$?
+			}; '"$sw_code"
 			[ -f "$sw/met" ] || break
 			met="$sw/sys/$(command cat "$sw/met")"
 			case "$kind" in
@@ -3765,7 +3765,7 @@ for scene in install "install over ours" restore "undo of an install" "file set 
 			kept=yes
 			[ "$scene" = "install over ours" ] || grep -rqsx "player dxgi" "$sw/sys" || kept=no
 			is "$scene: a $kind at the target of move $n stays, and the player's file too" "1/arrived/yes" \
-				"$([ "$rc" = 0 ] && echo 0 || echo 1)/$stayed/$kept"
+				"$rc/$stayed/$kept"
 			n=$((n + 1))
 		done
 		[ "$n" -gt 1 ] || is "$scene has a move to collide with" "at least 1" 0
@@ -3773,7 +3773,7 @@ for scene in install "install over ours" restore "undo of an install" "file set 
 done
 
 if part "prefix swap: a volume without exclusive renames"; then
-# exFAT has neither hard links nor an exclusive rename.
+# exFAT has none.
 if ! command -v hdiutil >/dev/null 2>&1; then
 	echo "==> gamefixescheck: hdiutil not found, the exFAT cases skipped"
 else
@@ -3787,24 +3787,22 @@ else
 	else
 		cp "$sw_home/dxmt.dll" "$sw_home/stock.dll" "$sw/"
 		sw_reset
-		rc=0; sw_run "$install" || rc=$?
+		sw_try "$install"
 		is "exFAT refuses the install and leaves the player's file" "1/$undone" \
-			"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state)"
+			"$rc/$(sw_state)"
 		has "and says why" "the volume can't rename a file without replacing one" "$sw/log"
 		sw_reset
 		command rm "$sw/sys/dxgi.dll"
-		rc=0; sw_run "$install" || rc=$?
-		is "with no dxgi.dll there it stages nothing" "1/-|-|-|-|0" "$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state)"
+		sw_try "$install"
+		is "with no dxgi.dll there it stages nothing" "1/-|-|-|-|0" "$rc/$(sw_state)"
 		# An install an earlier version made there.
 		sw_reset "dxmt dxgi"
 		printf 'player dxgi\n' > "$sw/sys/dxgi.dll.bridgeplay-orig"
 		echo "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-staged"
-		rc=0; sw_run "$restore" || rc=$?
+		sw_try "$restore"
 		is "an earlier install there keeps both files" "1/dxmt dxgi|player dxgi" \
-			"$([ "$rc" = 0 ] && echo 0 || echo 1)/$(sw_state | cut -d '|' -f 1,2)"
+			"$rc/$(sw_state | cut -d '|' -f 1,2)"
 	fi
-	hdiutil detach -quiet -force "$sw" 2>/dev/null || true
-	trap 'rm -rf "$work"' EXIT
 	sw=$sw_home
 fi
 fi
