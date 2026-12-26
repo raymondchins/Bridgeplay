@@ -1586,7 +1586,8 @@ swap_take() {
 # Finishes or undoes the swap of $1 its journal records. An install is finished when its new
 # copy is at $1 and, if it set the player's file aside, that file is in its backup; any other
 # install is undone, the player's file renamed back and the record put back as it was. A
-# restore always goes forward. Status 1 leaves the files as they are.
+# restore goes forward, or is dropped when the file at $1 can't be taken away. Status 1 leaves
+# the files as they are.
 swap_recover() {
   sr_orig=$1.bridgeplay-orig sr_note=$1.bridgeplay-staged sr_log=$1.bridgeplay-journal sr_old=".$1.bridgeplay-old"
   for sr_file in "$1" "$sr_orig" "$sr_note" "$sr_log" "$sr_old" ".$1.bridgeplay-new" \
@@ -1633,7 +1634,8 @@ swap_recover() {
       fi ;;
     restore:1)
       if [ -f "$sr_orig" ]; then
-        swap_take "$1" || return 1
+        # Kept, the journal would also stop the launches that need no restore.
+        swap_take "$1" || { rm -f "$sr_log"; return 1; }
         rm -f "$sr_note" && swap_move "$sr_orig" "$1" || return 1
         graphics_log "restored the original ${swap_dir:+$swap_dir/}$1"
       else
@@ -1671,17 +1673,12 @@ swap_install() {
   # The journal lists the copies this swap may take away: the record and the copy at $1.
   # shellcheck disable=SC2086 # one sha256 per word
   swap_note "$1.bridgeplay-journal" install "saved=$si_saved" "new=$si_new" $si_prior $si_at || return 1
-  if [ "$si_saved" = 1 ]; then
-    if swap_move "$1" "$si_orig"; then
-      graphics_log "saved the original ${swap_dir:+$swap_dir/}$1 as $si_orig"
-    else
-      rm -f "$1.bridgeplay-journal"
-      return 1
-    fi
-  elif ! swap_take "$1"; then
-    swap_recover "$1" || true
+  if [ "$si_saved" = 1 ]; then swap_move "$1" "$si_orig"; else swap_take "$1"; fi || {
+    # Nothing was placed, so no file here is the new copy, even with its bytes.
+    rm -f "$1.bridgeplay-journal"
     return 1
-  fi
+  }
+  [ "$si_saved" = 0 ] || graphics_log "saved the original ${swap_dir:+$swap_dir/}$1 as $si_orig"
   # shellcheck disable=SC2086 # one sha256 per word
   if swap_note "$si_note" $si_prior "$si_new"; then
     si_file=".$1.bridgeplay-new"

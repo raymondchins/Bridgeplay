@@ -3687,6 +3687,10 @@ sw_try "$same$install"
 is "nor is one that turns up after the player's file was set aside" "1/dxmt dxgi|player dxgi|J|0" \
 	"$rc/$(sw_state | cut -d '|' -f 1,2,4,5)"
 
+sw_reset "stock dxgi"
+sw_try 'at_move() { [ "$1" != dxgi.dll ] || command cat "$CX_ROOT/dxmt.dll" > dxgi.dll; }; '"$install"
+is "nor is one that replaces our copy just before it is taken away" "1/dxmt dxgi|-|-|-|0" "$rc/$(sw_state)"
+
 # A file that turns up at the backup's name is not taken for the backup.
 sw_reset "dxmt dxgi"
 sw_try 'at_move() { echo arrived > "$2"; }; '"$install"
@@ -3800,8 +3804,9 @@ else
 		printf 'player dxgi\n' > "$sw/sys/dxgi.dll.bridgeplay-orig"
 		echo "$dxmt_sum" > "$sw/sys/dxgi.dll.bridgeplay-staged"
 		sw_try "$restore"
-		is "an earlier install there keeps both files" "1/dxmt dxgi|player dxgi" \
-			"$rc/$(sw_state | cut -d '|' -f 1,2)"
+		is "an earlier install there is kept when a restore can't be done" "1/$installed" "$rc/$(sw_state)"
+		sw_try "$install"
+		is "and DXMT still runs from it" "0/$installed" "$rc/$(sw_state)"
 	fi
 	sw=$sw_home
 fi
