@@ -29,6 +29,9 @@ put('gamefixes/default.conf',
   'D3DM_ENABLE_METALFX=1\n' +
   'FRAMEGEN=1\nFRAMEGEN_QUALITY=quality\nFRAMEGEN_UI=0\nFRAMEGEN_FALLBACK=0\nFRAMEGEN_ENGINE=metalfx\n');
 put('gamefixes-default/1888930.conf', 'ROSETTA_ADVERTISE_AVX=1\n');
+put('gamefixes/287701.conf', 'DXMT_METALFX_SPATIAL_SWAPCHAIN=1\n');
+put('gamefixes/287702.conf', 'DXMT_METALFX_SPATIAL_SWAPCHAIN=1\n' +
+    'DXMT_CONFIG=dxgi.x=1;d3d11.metalSpatialUpscaleFactor=1.72\n');
 // Bridgeplay's shipped defaults for every game sit under the user's Game Defaults.
 put('gamefixes-default/default.conf', 'MTL_HUD_ENABLED=0\nDXMT_ENABLE_NVEXT=1\nRETINA=0\nNVAPI=1\n');
 // The run script's short keys also take the BRIDGEPLAY_ name.
@@ -165,6 +168,20 @@ for (const form of Object.keys(FORMS)) {
   // Frame generation as the confs set it up.
   const fg = (id, o, os) => walk(P({ details: details(o || '', Object.assign({ unAppID: id }, os || {})) }));
   const lab = (ns, l) => ns.find(x => x.props.label === l);
+  const dxmt = 'CX_GRAPHICS_BACKEND=dxmt %command%';
+  const scale = (id, opts) => lab(fg(id, opts), 'MetalFX').props.children.props;
+  t.ok(scale(287701, dxmt).selectedOption === '2.0', 'documented MetalFX switch defaults to 2x');
+  t.ok(scale(287702, dxmt).selectedOption === '1.72', 'MetalFX reads the saved factor');
+  scale(287702, dxmt).onChange({ data: '1.5' });
+  const scaled = written.at(-1).opts;
+  t.ok(scaled.includes('dxgi.x=1;d3d11.metalSpatialUpscaleFactor=1.5'), 'scaling keeps other DXMT settings');
+  scale(287702, scaled).onChange({ data: '' });
+  const off = written.at(-1).opts;
+  t.ok(off.includes('DXMT_METALFX_SPATIAL_SWAPCHAIN=0') && scale(287702, off).selectedOption === '',
+       'Off overrides a saved On');
+  fg(287702, scaled).find(x => x.type === 'Dropdown').props.onChange({ data: 'dxvk' });
+  t.ok(written.at(-1).opts.includes('dxgi.x=1'), 'switching away keeps other DXMT settings');
+  written.length = 0;
   fx.g.ROSETTA_ADVERTISE_AVX = '0';
   const avx = lab(fg(1778820), 'AVX2');
   t.ok(!avx.props.checked, 'Game Defaults Off disables AVX2');

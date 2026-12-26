@@ -787,11 +787,11 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "b=fex&&\"d3dmetal\"===bv?\"\":bv," \
     "dm=!fex&&(\"\"===b||\"d3dmetal\"===b)," \
     "dx=\"\"===b||\"dxmt\"===b," \
-    "sw=\"1\"===g(\"DXMT_METALFX_SPATIAL_SWAPCHAIN\")," \
+    "sw=\"1\"===ev(\"DXMT_METALFX_SPATIAL_SWAPCHAIN\")," \
     "F=\"d3d11.metalSpatialUpscaleFactor=\"," \
-    "fe=g(\"DXMT_CONFIG\").split(\";\").filter(e=>e.trim())," \
+    "fe=ev(\"DXMT_CONFIG\").split(\";\").filter(e=>e.trim())," \
     "fk=e=>/^[ \\t\\r]*d3d11\\.metalSpatialUpscaleFactor[ \\t\\r]*=/.test(e)," \
-    "fx=v=>fe.filter(e=>!fk(e)).concat(v?[F+v]:[]).join(\";\")," \
+    "fx=v=>!v&&!A(\"DXMT_CONFIG\")?\"\":fe.filter(e=>!fk(e)).concat(v?[F+v]:[]).join(\";\")," \
     "fv=(fe.filter(fk).pop()||\"=2\").replace(/^[^=]*=/,\"\").replace(/\"/g,\"\").trim().split(/\\s/)[0]," \
     "fn=Math.max(isNaN(+fv)?2:+fv,1)," \
     "U=[{data:\"\",label:" NP_L_OFF "}," \
@@ -809,7 +809,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "OV=[\"CX_GRAPHICS_BACKEND\",\"MTL_HUD_ENABLED\",\"D3DM_ENABLE_METALFX\",\"DXMT_ENABLE_NVEXT\"," \
     "\"ROSETTA_ADVERTISE_AVX\",\"WINEMSYNC\",\"BRIDGEPLAY_RETINA\",\"DXMT_METALFX_SPATIAL_SWAPCHAIN\",\"DXMT_CONFIG\"," \
     "\"BRIDGEPLAY_FRAMEGEN\",\"BRIDGEPLAY_FRAMEGEN_QUALITY\",\"BRIDGEPLAY_FRAMEGEN_UI\",\"BRIDGEPLAY_FRAMEGEN_FALLBACK\"," \
-    "\"BRIDGEPLAY_FRAMEGEN_ENGINE\",\"BRIDGEPLAY_VSYNC\",\"BRIDGEPLAY_BACKEND\",\"BRIDGEPLAY_PERF_OVERLAY\",\"BRIDGEPLAY_FPS_LIMIT\",\"BRIDGEPLAY_FPS_LIMIT_OFF\",\"BRIDGEPLAY_SCALING_FILTER\",\"BRIDGEPLAY_NVAPI\",\"BRIDGEPLAY_SUSTAINED\"].filter(k=>\"DXMT_CONFIG\"===k?fe.some(fk):!!A(k));" \
+    "\"BRIDGEPLAY_FRAMEGEN_ENGINE\",\"BRIDGEPLAY_VSYNC\",\"BRIDGEPLAY_BACKEND\",\"BRIDGEPLAY_PERF_OVERLAY\",\"BRIDGEPLAY_FPS_LIMIT\",\"BRIDGEPLAY_FPS_LIMIT_OFF\",\"BRIDGEPLAY_SCALING_FILTER\",\"BRIDGEPLAY_NVAPI\",\"BRIDGEPLAY_SUSTAINED\"].filter(k=>A(k)&&(k!==\"DXMT_CONFIG\"||fe.some(fk)));" \
     "const AO=globalThis.MSCXAdvOpen||(globalThis.MSCXAdvOpen={}),ga=(Fx.a||{})[t.unAppID]||{}," \
     "ao=t.unAppID in AO?AO[t.unAppID]:[!fex&&\"ROSETTA_ADVERTISE_AVX\",\"WINEMSYNC\"," \
     "fex&&\"FEX_X87REDUCEDPRECISION\",dx&&\"DXMT_METALFX_SPATIAL_SWAPCHAIN\"].some(k=>k&&(!!A(k)||k in ga))||dx&&fe.some(fk);" \
@@ -887,7 +887,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "{label:I(\"MetalFX\"," NP_TIP_METALFX ")," \
     "children:(0," RT ".jsx)(" BARREL ".m,{rgOptions:U," \
     "selectedOption:sw?(U.find(u=>u.data&&+u.data===fn)||{data:String(fn)}).data:\"\"," \
-    "onChange:v=>s([[\"DXMT_METALFX_SPATIAL_SWAPCHAIN\",v.data?\"1\":\"\"],[\"DXMT_CONFIG\",fx(v.data)]])})},\"usf\")," \
+    "onChange:v=>s([[\"DXMT_METALFX_SPATIAL_SWAPCHAIN\",v.data?\"1\":dv(\"DXMT_METALFX_SPATIAL_SWAPCHAIN\")===\"1\"?\"0\":\"\"]," \
+    "[\"DXMT_CONFIG\",fx(v.data)]])})},\"usf\")," \
     "fex&&(0," RT ".jsx)(" BARREL ".XY,{label:\"FEX\"," \
     "children:X(\"FEX_X87REDUCEDPRECISION\"," \
     "I(npL(\"Reduced x87 precision\"," \
@@ -1480,6 +1481,7 @@ static const char *fx_bridgeplay_key(const char *key, const char *prefix) {
 static const char *fx_panel_key(const char *key) {
     static const char *const same[] = {
         "MTL_HUD_ENABLED", "ROSETTA_ADVERTISE_AVX", "D3DM_ENABLE_METALFX", "DXMT_ENABLE_NVEXT",
+        "DXMT_METALFX_SPATIAL_SWAPCHAIN",
         // A maintainer-confirmed anti-cheat (docs/GAMEFIXES.md), for the verdict row.
         "ANTICHEAT",
     };
@@ -1524,7 +1526,7 @@ static int fx_word(const char *v, size_t max) {
 static int fx_safe(const char *v) { return fx_word(v, 16); }
 
 typedef struct { char key[32]; char val[20]; } fx_pair_t;
-typedef struct { fx_pair_t p[24]; size_t n; } fx_set_t;
+typedef struct { fx_pair_t p[24]; size_t n; char dxmt[1025]; } fx_set_t;
 
 static void fx_set(fx_set_t *set, const char *key, const char *val) {
     for (size_t i = 0; i < set->n; i++)
@@ -1549,7 +1551,7 @@ static char *fx_trim(char *b) {
 static void fx_read(const char *path, fx_set_t *set, int native) {
     FILE *f = fopen(path, "r");
     if (!f) return;
-    char line[256];
+    char line[1152];
     // np-native lets NOTPROTON_<X> win over BRIDGEPLAY_<X> from the same file, whatever
     // the order, so a BRIDGEPLAY_ line does not replace a key this file set the old way.
     const char *legacy[sizeof(set->p) / sizeof(set->p[0])];
@@ -1582,6 +1584,9 @@ static void fx_read(const char *path, fx_set_t *set, int native) {
                 }
             }
         } else {
+            if (!strcmp(b, "DXMT_CONFIG") && strlen(val) < sizeof set->dxmt &&
+                !strpbrk(val, "\"'\x60\t\r") && !strstr(val, "$("))
+                snprintf(set->dxmt, sizeof set->dxmt, "%s", val);
             key = fx_panel_key(b);
         }
         if (key && fx_safe(val)) fx_set(set, key, val);
@@ -1601,11 +1606,15 @@ static int fx_cat(char *buf, size_t cap, size_t *len, const char *fmt, ...) {
     return 1;
 }
 
+static int fx_json_str(char *buf, size_t cap, size_t *len, const char *v);
+
 static int fx_json_set(char *buf, size_t cap, size_t *len, const fx_set_t *set) {
     if (!fx_cat(buf, cap, len, "{")) return 0;
     for (size_t i = 0; i < set->n; i++) {
         if (!fx_cat(buf, cap, len, "%s\"%s\":\"%s\"", i ? "," : "", set->p[i].key, set->p[i].val)) return 0;
     }
+    if (*set->dxmt && (!fx_cat(buf, cap, len, "%s\"DXMT_CONFIG\":", set->n ? "," : "") ||
+                       !fx_json_str(buf, cap, len, set->dxmt))) return 0;
     return fx_cat(buf, cap, len, "}");
 }
 
@@ -1666,7 +1675,7 @@ static int fx_json_apps(char *buf, size_t cap, size_t *len, const char *root,
             snprintf(path, sizeof(path), "%s/%s/%s.conf", root, dirs[d], seen[i]);
             fx_read(path, &app, native);
         }
-        if (!app.n) continue;
+        if (!app.n && !*app.dxmt) continue;
         if (!fx_cat(buf, cap, len, "%s\"%s\":", first ? "" : ",", seen[i])) return 0;
         first = 0;
         if (!fx_json_set(buf, cap, len, &app)) return 0;
