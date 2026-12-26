@@ -388,6 +388,9 @@ for migration in 'My Documents|Documents' 'Local Settings/Application Data|AppDa
   check test "$(cat "$modern/slot")" = complete
 done
 
+# shellcheck disable=SC2012 # find can't print an access list.
+access_list() { ls -le "$1" | sed 1d; }
+
 # A save the player locked in Finder, or one whose access list denies deleting it.
 for lock in uchg uappnd acl; do
   fixture
@@ -402,21 +405,20 @@ for lock in uchg uappnd acl; do
   esac
   (
     # shellcheck disable=SC2329 # Called by stage_save from the extracted script.
-    cp() { command cp "$@" && return 1; }
+    cmp() { return 1; }
     ! migrate_user_paths "$profile"
   )
   check test -z "$(ls -A "$modern")"
   check migrate_user_paths "$profile"
   check test "$(cat "$modern/slot")" = complete
   check test "$(ls -A "$modern")" = slot
-  want=-
-  [ "$lock" != uchg ] || want=uchg
-  check test "$(stat -f %Sf "$modern/slot")" = "$want"
+  check test "$(stat -f %Sf "$modern/slot")" = "$(stat -f %Sf "$legacy BACKUP/slot")"
+  check test "$(access_list "$modern/slot")" = "$(access_list "$legacy BACKUP/slot")"
   # The cleanup on exit can't delete locked files.
   find "$profile" -type f -exec chflags nouchg,nouappnd {} + -exec chmod -N {} +
 done
 
-# A launch killed before the lock went back, and one killed before its copy was unlocked.
+# A killed launch's copy goes, even locked. The player's own files stay as they are.
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"
 legacy="$profile/My Documents"
@@ -425,13 +427,28 @@ mkdir -p "$legacy" "$modern"
 printf complete > "$legacy/slot"
 printf complete > "$modern/slot"
 printf comp > "$modern/.bridgeplay-save.abc123"
+printf mine > "$modern/.bridgeplay-save.01.sav"
 chflags uchg "$legacy/slot" "$modern/.bridgeplay-save.abc123"
 check migrate_user_paths "$profile"
-check test "$(ls -A "$modern")" = slot
-check test "$(stat -f %Sf "$modern/slot")" = uchg
+check test ! -e "$modern/.bridgeplay-save.abc123"
+check test "$(cat "$modern/.bridgeplay-save.01.sav")" = mine
+check test "$(stat -f %Sf "$modern/slot")" = -
 find "$profile" -type f -exec chflags nouchg {} +
 
-# Only the access list lets the player read this one, and the copy loses it.
+# An access list shared by two players is kept. An inherited one that denies changing a file's
+# times makes cp fail after copying it all.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents" "$profile/Documents"
+chmod +a 'everyone allow read,write,file_inherit' "$profile/My Documents"
+chmod +a 'everyone deny writeattr,file_inherit' "$profile/Documents"
+printf complete > "$profile/My Documents/slot"
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+check test "$(access_list "$profile/Documents/slot")" = " 0: group:everyone allow read,write"
+chmod -N "$profile/Documents"
+
+# Only the access list lets the player read this one.
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"
 mkdir -p "$profile/My Documents"
@@ -774,6 +791,13 @@ recovery_status=0
 ) || recovery_status=$?
 check test "$recovery_status" -eq 1
 check test ! -e "$WINEPREFIX"
+# Backups in the app lists folders and links, so a stray file is nothing to restore.
+mv "$STEAM_COMPAT_DATA_PATH/pfx.previous-123" "$case_root/kept"
+printf zip > "$STEAM_COMPAT_DATA_PATH/pfx.previous-123.zip"
+check prepare_prefix_directory
+exec 8>&-
+check test ! -e "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+printf '%s\n' pfx.previous-123 > "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
 # A completed swap can leave its marker behind.
 mkdir -p "$WINEPREFIX"
 printf reg > "$WINEPREFIX/user.reg"
