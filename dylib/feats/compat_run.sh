@@ -1435,6 +1435,7 @@ restore_stock_dll() {
 #   .NAME.bridgeplay-new     a new file, made with an exclusive create and renamed over
 #                            (.NAME.bridgeplay-new.PID in a folder that can't be locked)
 #   .NAME.bridgeplay-old     a copy being taken away, checked after it was renamed there
+# Any of the player's files, and every copy put at an empty NAME, is moved with swap_move only.
 # A link or folder at any of these names leaves them all alone. lock_prefix_folder holds a lock
 # on dxgi.dll.bridgeplay-lock, so two launches never swap graphics DLLs in one folder at once.
 # A folder that can't be locked at all has its dxgi.dll left alone and the other DLLs staged
@@ -1509,21 +1510,23 @@ swap_shas() {
 
 # Puts a copy of $1 at $2: a new file is made and renamed over $2, so a link is never
 # written through. A regular file left at the new file's name by an interrupted launch is ours.
-# With $3 "absent" a file that turned up at $2 is kept and the status is 1.
+# With $3 "absent" anything at $2 is kept, even the same bytes, and the status is 1.
 swap_put() {
   sp_new=".$2.bridgeplay-new"
   case "$2" in ''|*/*) return 1 ;; esac
   [ -f "$1" ] && swap_plain "$2" || return 1
-  if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
+  if [ "$3" != absent ] && [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
   lock_prefix_folder || [ $? != 75 ] || return 1
   # In a folder that can't be locked, a name of this launch's own keeps it off another
   # launch's new file.
   [ "$folder_lock" = 0 ] || sp_new="$sp_new.$$"
   # Another launch may have changed the folder during the wait.
   swap_plain "$2" && swap_plain "$sp_new" || return 1
-  if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
+  if [ "$3" != absent ] && [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
+  sp_move="mv -f -h"
+  [ "$3" != absent ] || sp_move=swap_move
   if rm -f "$sp_new" && (umask 022; set -C; cat "$1" > "$sp_new") 2>> "$log" \
-    && swap_place "$sp_new" "$2" "$3" 2>> "$log"; then
+    && $sp_move "$sp_new" "$2" 2>> "$log"; then
     graphics_log "staged ${1#"$CX_ROOT/"} as ${swap_dir:+$swap_dir/}$2"
     return 0
   fi
@@ -1531,13 +1534,19 @@ swap_put() {
   return 1
 }
 
-# Renames $1 over $2, or with $3 "absent" only where nothing is. ln -n never replaces a file
-# or follows a link. mv -n is for volumes without hard links: it looks before it renames, so
-# a file that turns up between the two is still lost there.
-swap_place() {
-  [ "$3" = absent ] || { mv -f -h "$1" "$2"; return; }
-  if ln -n "$1" "$2"; then rm -f "$1"; [ -f "$2" ]; return; fi
-  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n -h "$1" "$2" && [ ! -e "$1" ]
+# Renames $1 to $2 only where nothing is, in one step: a file, link or folder at $2 stays as it
+# is, however late it turned up. A volume that can't do that (exFAT, FAT) gets no move at all.
+swap_move() {
+  sm_status=0
+  hwgl_fs move "$1" "$2" 2>> "$log" || sm_status=$?
+  case "$sm_status" in
+    0) return 0 ;;
+    3) sm_why="something is there already" ;;
+    4) sm_why="the volume can't rename a file without replacing one" ;;
+    *) sm_why="the rename failed" ;;
+  esac
+  graphics_log "could not move ${swap_dir:+$swap_dir/}$1 to $2: $sm_why"
+  return 1
 }
 
 # Writes the lines after $1 to file $1, the same way.
@@ -1570,13 +1579,12 @@ swap_owned() {
 swap_take() {
   st_old=".$1.bridgeplay-old"
   [ -e "$1" ] || [ -L "$1" ] || return 0
-  [ ! -e "$st_old" ] && [ ! -L "$st_old" ] || return 1
-  mv -n "$1" "$st_old" 2>> "$log" && [ ! -e "$1" ] && [ ! -L "$1" ] || return 1
+  swap_move "$1" "$st_old" || return 1
   if st_sum=$(swap_sha "$st_old") && grep -qxF -- "$st_sum" "$1.bridgeplay-journal" 2>/dev/null; then
     rm -f "$st_old"
     return
   fi
-  mv -n "$st_old" "$1" 2>> "$log" || true
+  swap_move "$st_old" "$1" || true
   return 1
 }
 
@@ -1599,7 +1607,7 @@ swap_recover() {
     if sr_sum=$(swap_sha "$sr_old") && grep -qxF -- "$sr_sum" "$sr_log" 2>/dev/null; then
       rm -f "$sr_old" || return 1
     elif [ ! -e "$1" ]; then
-      mv -n "$sr_old" "$1" 2>> "$log" && [ ! -e "$sr_old" ] || return 1
+      swap_move "$sr_old" "$1" || return 1
     else
       graphics_log "${swap_dir:+$swap_dir/}$sr_old and $1 are both there, left alone"
       return 1
@@ -1621,8 +1629,7 @@ swap_recover() {
         swap_note "$sr_note" "$sr_new" || return 1
       else
         if [ "$sr_saved" = 1 ] && [ -f "$sr_orig" ]; then
-          [ ! -e "$1" ] || return 1
-          mv -n "$sr_orig" "$1" 2>> "$log" && [ ! -e "$sr_orig" ] || return 1
+          swap_move "$sr_orig" "$1" || return 1
           graphics_log "put the original ${swap_dir:+$swap_dir/}$1 back after an interrupted launch"
         fi
         if [ -n "$sr_prior" ]; then
@@ -1635,7 +1642,7 @@ swap_recover() {
     restore:1)
       if [ -f "$sr_orig" ]; then
         swap_take "$1" || return 1
-        rm -f "$sr_note" && mv -n "$sr_orig" "$1" 2>> "$log" && [ ! -e "$sr_orig" ] || return 1
+        rm -f "$sr_note" && swap_move "$sr_orig" "$1" || return 1
         graphics_log "restored the original ${swap_dir:+$swap_dir/}$1"
       else
         rm -f "$sr_note" || return 1
@@ -1673,10 +1680,10 @@ swap_install() {
   # shellcheck disable=SC2086 # one sha256 per word
   swap_note "$1.bridgeplay-journal" install "saved=$si_saved" "new=$si_new" $si_prior $si_at || return 1
   if [ "$si_saved" = 1 ]; then
-    if mv -n "$1" "$si_orig" 2>> "$log" && [ ! -e "$1" ] && [ ! -L "$1" ]; then
+    if swap_move "$1" "$si_orig"; then
       graphics_log "saved the original ${swap_dir:+$swap_dir/}$1 as $si_orig"
     else
-      swap_recover "$1" || true
+      rm -f "$1.bridgeplay-journal"
       return 1
     fi
   elif ! swap_take "$1"; then
@@ -1684,9 +1691,13 @@ swap_install() {
     return 1
   fi
   # shellcheck disable=SC2086 # one sha256 per word
-  if swap_note "$si_note" $si_prior "$si_new" && swap_put "$2" "$1" absent && swap_note "$si_note" "$si_new" \
-    && rm -f "$1.bridgeplay-journal"; then
-    return 0
+  if swap_note "$si_note" $si_prior "$si_new"; then
+    if swap_put "$2" "$1" absent; then
+      swap_note "$si_note" "$si_new" && rm -f "$1.bridgeplay-journal" && return 0
+    else
+      # Nothing at $1 is ours now, not even a file with the new copy's bytes: new=0 matches none.
+      swap_note "$1.bridgeplay-journal" install "saved=$si_saved" new=0 || return 1
+    fi
   fi
   swap_recover "$1" || true
   return 1
