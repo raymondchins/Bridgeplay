@@ -233,13 +233,14 @@ enum GameDefaults {
 
     static func set(_ setting: Setting, to value: String?, at url: URL = file, shipped: URL = shippedFile) throws {
         if let value, let reason = refusal(value, for: setting) { throw Refused(reason: reason) }
-        let current = read(url)
-        try write(Self.setting(setting, to: value, in: current, shipped: read(shipped)), replacing: current, at: url)
+        let current = try readForEdit(url)
+        let baseline = try readForEdit(shipped)
+        try write(Self.setting(setting, to: value, in: current, shipped: baseline), replacing: current, at: url)
         AppLog.note("game defaults: \(setting.keys[0]) \(value ?? "reset")")
     }
 
     static func resetAll(at url: URL = file) throws {
-        let current = read(url)
+        let current = try readForEdit(url)
         try write(resettingAll(in: current), replacing: current, at: url)
         AppLog.note("game defaults: all reset")
     }
@@ -530,7 +531,15 @@ enum GameDefaults {
     // MARK: Text helpers
 
     static func read(_ url: URL) -> String {
-        (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        (try? readForEdit(url)) ?? ""
+    }
+
+    private static func readForEdit(_ url: URL) throws -> String {
+        do {
+            return try String(contentsOf: url, encoding: .utf8)
+        } catch CocoaError.fileReadNoSuchFile {
+            return ""
+        }
     }
 
     // KEY=VALUE with surrounding whitespace trimmed, as the run script reads it.

@@ -95,6 +95,25 @@ import Testing
         #expect(GameDefaults.launchOverrides("BRIDGEPLAY_SCALING_FILTER=nearest %command%") == [.scalingFilter])
     }
 
+    @Test func unreadableDefaultsStayIntact() throws {
+        let dir = try scratchDirectory("defaults")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let user = dir.appending(path: "default.conf")
+        let shipped = dir.appending(path: "shipped.conf")
+        try GameDefaults.resetAll(at: user)
+        #expect(!FileManager.default.fileExists(atPath: user.path))
+        let bytes = Data("RETINA=1\n# ".utf8) + Data([0xff, 10])
+        try bytes.write(to: user)
+        #expect(throws: (any Error).self) { try GameDefaults.set(.backend, to: "dxvk", at: user, shipped: shipped) }
+        #expect(try Data(contentsOf: user) == bytes)
+        #expect(throws: (any Error).self) { try GameDefaults.resetAll(at: user) }
+        #expect(try Data(contentsOf: user) == bytes)
+        try bytes.write(to: shipped)
+        try Data("RETINA=1\n".utf8).write(to: user)
+        #expect(throws: (any Error).self) { try GameDefaults.set(.backend, to: "dxvk", at: user, shipped: shipped) }
+        #expect(try String(contentsOf: user, encoding: .utf8) == "RETINA=1\n")
+    }
+
     @Test func writesAndReadsBackAFile() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "gamedefaults-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
