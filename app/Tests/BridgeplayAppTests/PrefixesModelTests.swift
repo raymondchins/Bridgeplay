@@ -250,7 +250,8 @@ struct PrefixesModelTests {
         #expect(!model.isLoading)
     }
 
-    @Test("A superseded tool scan cannot replace the newer prefix records", .timeLimit(.minutes(1)))
+    // The limit only stops a hang: a busy CI runner needs close to a minute to get to every step.
+    @Test("A superseded tool scan cannot replace the newer prefix records", .timeLimit(.minutes(5)))
     func supersededToolScanPublishesNothing() async throws {
         let (oldDir, oldLibrary) = try makeLibrary(appIDs: ["1574480"])
         defer { try? FileManager.default.removeItem(at: oldDir) }

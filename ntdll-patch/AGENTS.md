@@ -13,6 +13,8 @@ Small detours patched into each engine's `ntdll.dll` so that a game's calls into
 - **Pins:** each payload's sha256 goes in `NtdllPatcher.byBuild` or the release's
   `ntdllPatches` in `FreeEngineWinecx.swift`, and in the Shipped binaries table of
   `docs/WINECX.md`, together with the clean and patched ntdll hashes.
+- **Fixes:** an in-place rewrite of Wine's own code goes in the `fixes` of the build's
+  `NtdllPatch` and in `FIXES_BY_PAYLOAD` in `apply.py`; `tests/test_apply.py` compares them.
 - **Checks:** `make detourcheck` runs `shimcheck.py` (every shipped x86 payload,
   `detour2*.bin` and `detour32*.bin`, hands the detour the register its ntdll keeps the MODREF
   in; the arm64 `detour64-fex*.bin` are not checked) and the unit tests in `tests/`. A payload that

@@ -645,13 +645,6 @@ enum PrefixTools {
         try moveToTrash(backup, trash: trash)
     }
 
-    // Only after the user chose Delete Permanently for a drive without a Trash.
-    static func deleteBackupPermanently(_ backup: URL) throws {
-        try WriteRefused.catching(backup.path(percentEncoded: false)) {
-            try FileManager.default.removeItem(at: backup)
-        }
-    }
-
     // keepingBackups: the prefix list's Delete leaves the pfx.previous-* backups beside it, so
     // they stay in Backups and can be restored (#5998). Other callers take the whole folder.
     static func delete(_ prefix: WinePrefix, keepingBackups: Bool = false, trash: Trash = systemTrash) throws {
@@ -761,6 +754,6 @@ struct TrashUnavailable: LocalizedError {
     let url: URL
 
     var errorDescription: String? {
-        String(localized: "\(url.lastPathComponent) could not be moved to the Trash. Nothing was deleted.")
+        String(localized: "This drive has no Trash") + " — " + url.path(percentEncoded: false)
     }
 }

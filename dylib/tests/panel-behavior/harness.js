@@ -34,12 +34,21 @@ const FORMS = {
   vite: { react: '\u0003', barrel: '\u0004' },
 };
 
+// The same arguments give the same payload, so the emitter runs once for each set of them.
+const payloads = new Map();
+function payload(...command) {
+  const key = command.join('\0');
+  if (!payloads.has(key))
+    payloads.set(key, execFileSync(command[0], command.slice(1), { encoding: 'utf8' }).trim());
+  return payloads.get(key);
+}
+
 // `fallback` and `fexTools` stand in for what the hook sets before the transform. The
 // stand-in global falls through to the real one, so a test's globalThis.MSCXFx still reaches the panel.
 function panel(emit, form, globals = Object.assign(Object.create(globalThis),
                                                    { document: { documentElement: { lang: 'en' } } }),
                { fallback = 'bridgeplay-proton', fexTools = [], names = ['R0', 'B0'], slider = true } = {}) {
-  const raw = execFileSync(emit, [form, fallback, ...fexTools], { encoding: 'utf8' }).trim();
+  const raw = payload(emit, form, fallback, ...fexTools);
   const f = FORMS[form];
   const body = expand(raw, { [f.react]: names[0], [f.barrel]: names[1] });
   const src = form === 'component' ? 'var ' + body.replace(/,$/, '') : body.replace(/;$/, '');

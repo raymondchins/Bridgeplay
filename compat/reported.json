@@ -1,7 +1,7 @@
 {
  "source": "AppleGamingWiki, CrossOver ratings (https://www.applegamingwiki.com)",
  "license": "CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)",
- "fetched": "2026-12-07",
+ "fetched": "2026-12-14",
  "games": [
   {
    "appid": 1132070,
@@ -932,6 +932,18 @@
    "name": "FIFA 22",
    "crossover": "perfect",
    "page": "https://www.applegamingwiki.com/wiki/FIFA_22"
+  },
+  {
+   "appid": 1085220,
+   "name": "Figment 2: Creed Valley",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Figment_2%3A_Creed_Valley"
+  },
+  {
+   "appid": 1137350,
+   "name": "Filament",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Filament"
   },
   {
    "appid": 953880,
@@ -1922,6 +1934,12 @@
    "name": "The Falconeer",
    "crossover": "perfect",
    "page": "https://www.applegamingwiki.com/wiki/The_Falconeer"
+  },
+  {
+   "appid": 874260,
+   "name": "The Forgotten City",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/The_Forgotten_City"
   },
   {
    "appid": 3059070,

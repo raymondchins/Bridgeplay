@@ -377,7 +377,7 @@ struct RoadmapSnapshots {
         let cyberpunk = try #require(fixture.prefixes.prefixes.first { $0.appID == "1091500" })
         do { let shown = try await page("F5a-prefixes-move-to-trash") { $0.pendingConfirmation = .delete([cyberpunk]) }; #expect(shown) }
         do { let shown = try await page("D5-prefixes-clear-shader-cache") { $0.pendingConfirmation = .clearShaderCache([cyberpunk]) }; #expect(shown) }
-        do { let shown = try await page("F5a-prefixes-no-trash-delete-permanently") { $0.pendingConfirmation = .deletePermanently([cyberpunk], []) }; #expect(shown) }
+        do { let shown = try await page("F5a-prefixes-no-trash-delete-permanently") { $0.pendingConfirmation = .deletePermanently([cyberpunk]) }; #expect(shown) }
         // Backups are a tab of Games.
         func backups(_ name: String, _ ask: ((PrefixesModel) -> Void)? = nil) async throws -> Bool {
             try await render(GamesPane(tab: .backups), name, size: CGSize(width: 1100, height: 640),

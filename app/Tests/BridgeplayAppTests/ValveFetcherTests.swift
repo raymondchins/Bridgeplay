@@ -20,6 +20,7 @@ struct ValveFetcherTests {
         let bridge = try scratchDirectory("valve")
         defer { try? FileManager.default.removeItem(at: bridge) }
 
+        try await valvePackages.value
         let manifest = try ValvePackageManifest.bundled()
         let log = PhaseLog()
         let outcome = try await ValveFetcher.run(manifest: manifest, bridge: bridge) { phase in
@@ -61,6 +62,7 @@ struct ValveFetcherTests {
         let bridge = try scratchDirectory("valve")
         defer { try? FileManager.default.removeItem(at: bridge) }
 
+        try await valvePackages.value
         let manifest = try ValvePackageManifest.bundled()
         _ = try await ValveFetcher.run(manifest: manifest, bridge: bridge)
         let again = try await ValveFetcher.run(manifest: manifest, bridge: bridge)
@@ -75,6 +77,7 @@ struct ValveFetcherTests {
         let bridge = try scratchDirectory("valve")
         defer { try? FileManager.default.removeItem(at: bridge) }
 
+        try await valvePackages.value
         let manifest = try ValvePackageManifest.bundled()
         _ = try await ValveFetcher.run(manifest: manifest, bridge: bridge)
 
@@ -102,6 +105,7 @@ struct ValveFetcherTests {
 
         // The package still matches its own pin, so this is the second gate, on the extracted
         // bytes. Nine files fine and one wrong leaves the bridge alone, not nine tenths updated.
+        try await valvePackages.value
         let real = try ValvePackageManifest.bundled()
         let tampered = ValvePackageManifest(
             bases: real.bases,
@@ -191,7 +195,7 @@ struct ValveFetcherTests {
         )
     }
 
-    @Test("A package whose bytes do not match its pin is refused, and nothing is installed")
+    @Test("A package whose bytes do not match its pin is refused, and nothing is installed", .timeLimit(.minutes(5)))
     func refusesAPackageThatFailsItsPin() async throws {
         let bridge = try scratchDirectory("valve")
         let downloads = try scratchDirectory("valve")

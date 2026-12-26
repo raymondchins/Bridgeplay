@@ -61,6 +61,31 @@ struct BridgePayloadTests {
         }
     }
 
+    @Test("An engine set up before Install Bridgeplay stages only what the bridge lacks (#6901)")
+    func stagesOnlyMissing() throws {
+        let work = try scratchDirectory("bridge")
+        defer { try? FileManager.default.removeItem(at: work) }
+
+        let root = try fakeResources(in: work)
+        let bridge = work.appending(path: "staged")
+        let older = Data("installed build".utf8)
+        let kept = bridge.appending(path: "x86_64-windows/lsteamclient.dll")
+        try FileManager.default.createDirectory(at: kept.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try older.write(to: kept)
+
+        let staged = try BridgePayload.stageMissing(in: bridge) { try BridgePayload.locate(root: root) }
+        let allPaths = BridgePayload.entries.flatMap(\.bridgePaths)
+        #expect(Set(staged) == Set(allPaths).subtracting(["x86_64-windows/lsteamclient.dll"]))
+        #expect(staged.contains("i386-windows/lsteamclient.dll"))
+        #expect(try Data(contentsOf: kept) == older)
+
+        // A full bridge never looks for the payload.
+        #expect(try BridgePayload.stageMissing(in: bridge) {
+            Issue.record("payload looked up for a full bridge")
+            return try BridgePayload.locate(root: root)
+        }.isEmpty)
+    }
+
     @Test("Matching contents are left untouched on a second run")
     func skipsMatchingContents() throws {
         let work = try scratchDirectory("bridge")

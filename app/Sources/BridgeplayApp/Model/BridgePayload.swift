@@ -106,4 +106,20 @@ enum BridgePayload {
 
         return Outcome(staged: staged, unchanged: unchanged)
     }
+
+    // Only what the bridge lacks: Status can set an engine up before Install Bridgeplay has
+    // staged it (#6901), and an installed bridge keeps the build its Steam matches.
+    static func stageMissing(
+        in bridge: URL = SupportPaths.bridge, locate: () throws -> Located = { try BridgePayload.locate() }
+    ) throws -> [String] {
+        func absent(_ path: String) -> Bool {
+            !FileManager.default.fileExists(atPath: bridge.appending(path: path).path(percentEncoded: false))
+        }
+        guard entries.contains(where: { $0.bridgePaths.contains(where: absent) }) else { return [] }
+        let sources = try locate().sources.compactMap { entry -> (source: URL, bridgePaths: [String])? in
+            let paths = entry.bridgePaths.filter(absent)
+            return paths.isEmpty ? nil : (entry.source, paths)
+        }
+        return try stage(located: Located(sources: sources), bridge: bridge).staged
+    }
 }

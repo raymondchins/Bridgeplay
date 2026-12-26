@@ -14,7 +14,7 @@ struct SteamRepairTests {
         return try await SteamRepair.stage(
             bundle,
             bases: manifest.bases,
-            downloads: try isolatedValveDownloads(in: work),
+            downloads: try await isolatedValveDownloads(in: work),
             work: work.appending(path: "staging")
         )
     }
@@ -203,7 +203,7 @@ struct SteamRepairTests {
 
         struct StillRunning: Error {}
         await #expect(throws: StillRunning.self) {
-            try await steam.repair(downloads: try isolatedValveDownloads(in: work), stopClient: { _, _ in throw StillRunning() })
+            try await steam.repair(downloads: try await isolatedValveDownloads(in: work), stopClient: { _, _ in throw StillRunning() })
         }
 
         #expect(steam.isUntouched)
@@ -217,7 +217,7 @@ struct SteamRepairTests {
         let log = Log()
 
         let refusal = try await #require(throws: StepFailure.self) {
-            try await steam.repair(downloads: try isolatedValveDownloads(in: work), stopClient: { _, _ in
+            try await steam.repair(downloads: try await isolatedValveDownloads(in: work), stopClient: { _, _ in
                 log.add("stopped")
                 return true
             }, busyRunner: { RunnerActivity(build: "27.0.0") }, report: { log.add($0.label) })
@@ -236,7 +236,7 @@ struct SteamRepairTests {
         let log = Log()
 
         await #expect(throws: StepFailure.self) {
-            try await steam.repair(downloads: try isolatedValveDownloads(in: work), stopClient: { _, _ in
+            try await steam.repair(downloads: try await isolatedValveDownloads(in: work), stopClient: { _, _ in
                 log.add("stopped")
                 return true
             }, busyRunner: {
@@ -255,7 +255,7 @@ struct SteamRepairTests {
         let steam = try patched(from: try await stagedStockBundle(into: work), in: work)
         let log = Log()
 
-        try await steam.repair(downloads: try isolatedValveDownloads(in: work), stopClient: { _, onStopping in
+        try await steam.repair(downloads: try await isolatedValveDownloads(in: work), stopClient: { _, onStopping in
             onStopping()
             #expect(steam.isUntouched)
             return true
@@ -317,7 +317,7 @@ struct SteamRepairTests {
 
         _ = try await SteamRepair.run(
             app: app, innerPlist: work.appending(path: "inner.plist"), updateBlocks: [],
-            backups: support.appending(path: "backups"), downloads: try isolatedValveDownloads(in: work), kept: nil,
+            backups: support.appending(path: "backups"), downloads: try await isolatedValveDownloads(in: work), kept: nil,
             modifications: modifications, stopClient: { _, _ in false }, register: { _ in }, busyRunner: { nil })
 
         #expect(try modifications.paths().isEmpty)

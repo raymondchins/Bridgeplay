@@ -217,7 +217,7 @@ extension PrefixTools {
         let fm = FileManager.default
         var slot = root.appending(path: "\(PrefixStore.backupPrefix)-\(stamp)")
         var next = 2
-        while fm.fileExists(atPath: slot.path(percentEncoded: false)) {
+        while (try? fm.attributesOfItem(atPath: slot.path(percentEncoded: false))) != nil {
             slot = root.appending(path: "\(PrefixStore.backupPrefix)-\(stamp)-\(next)")
             next += 1
         }

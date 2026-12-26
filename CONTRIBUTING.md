@@ -17,8 +17,9 @@ by NotProtonNot.
    Wine patches and game saves interact in subtle ways. Consider several Steam accounts,
    Steam libraries (external drives too), macOS users sharing one Steam.app, and
    case-sensitive or non-APFS volumes. Never risk a game's saves or prefix.
-4. **Run the checks** your change touches (`make ci-checks` runs the `app` workflow's;
-   `make scriptcheck runcheck` also works on Linux).
+4. **Run the checks** your change touches (`scripts/check` picks the source checks;
+   `make ci-checks` runs all of the `app` workflow's; `make scriptcheck runcheck` also works
+   on Linux).
 5. **Fill in the PR template:** what and why, the checks you ran, macOS, Steam build and
    engine, and what you didn't test.
 6. **Keep comments short and useful.** Comment where the code is hard to follow, not where it

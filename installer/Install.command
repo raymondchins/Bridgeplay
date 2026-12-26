@@ -63,7 +63,7 @@ run_locked() (
     local lock="$1"
     shift
     export replace_helper app_requirement steam_requirement steam_url noninteractive here support caches migrate_later applications
-    export -f die say merge_mappings txn_for replace check_app_path verify_app recover_app publish_app verify_steam publish_steam install_steam verify_toolkit place_components install_components
+    export -f die say merge_mappings txn_for replace check_app_path verify_app recover_app publish_app verify_steam publish_steam install_steam verify_toolkit recover_components place_components install_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
@@ -77,14 +77,17 @@ txn_for() {
 # commits it. A stop at any point finishes or rolls back on the next run (replace-tree recover).
 # shellcheck disable=SC2329 # called by the lock helper
 replace() {
-    local target="$1" source="$2" verify="$3" txn
+    local target="$1" source="$2" verify="$3" txn outcome
     txn=$(txn_for "$target")
     "$replace_helper" begin "$txn" >/dev/null || return 1
     if ! ditto "$source" "$txn/new" || ! "$verify" "$txn/new"; then
         "$replace_helper" recover "$txn" >/dev/null
         return 1
     fi
-    [ "$("$replace_helper" commit "$txn" "${target##*/}" -)" = committed ]
+    outcome=$("$replace_helper" commit "$txn" "${target##*/}" -) || return 1
+    [ "$outcome" = committed ] && return 0
+    # Steam is first-install only. A concurrent install wins, just as it does before staging.
+    [ "$verify" = verify_steam ] && [ "$outcome" = abandoned ] && [ -d "$target" ] && [ ! -L "$target" ]
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
@@ -171,6 +174,17 @@ verify_toolkit() {
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
+recover_components() {
+    # An interrupted replacement finishes, or is dropped when something replaced the toolkit since.
+    "$replace_helper" recover "$(txn_for "$support/gptk")" >/dev/null \
+        || die "Penggantian Game Porting Toolkit yang terputus tidak bisa diselesaikan."
+    if [ -e "$(txn_for "$applications/Steam.app")" ]; then
+        "$replace_helper" lock "$applications/.Steam.app.install.lock" "$replace_helper" recover \
+            "$(txn_for "$applications/Steam.app")" >/dev/null || die "Salinan sementara Steam tidak bisa dibersihkan."
+    fi
+}
+
+# shellcheck disable=SC2329 # called by the lock helper
 place_components() {
     local pending="$support/.installer/components-pending"
     say "Menyalin Game Porting Toolkit, DXMT, DXVK dan config..."
@@ -185,16 +199,10 @@ place_components() {
     # Show the Setup Assistant again even if an earlier Bridgeplay was dismissed. Before any
     # copy, so a stop part way still shows it on the next launch.
     defaults delete com.bridgeplay.Bridgeplay setupAssistantFinished >/dev/null 2>&1 || true
-    if [ -e "$(txn_for "$applications/Steam.app")" ]; then
-        "$replace_helper" lock "$applications/.Steam.app.install.lock" "$replace_helper" recover \
-            "$(txn_for "$applications/Steam.app")" >/dev/null || die "Salinan sementara Steam tidak bisa dibersihkan."
-    fi
+    recover_components || return 1
     if [ ! -d "$applications/Steam.app" ]; then
         install_steam || die "Steam gagal dipasang."
     fi
-    # An interrupted replacement finishes, or is dropped when something replaced the toolkit since.
-    "$replace_helper" recover "$(txn_for "$support/gptk")" >/dev/null \
-        || die "Penggantian Game Porting Toolkit yang terputus tidak bisa diselesaikan."
     if [ -d "$here/gptk" ]; then
         replace "$support/gptk" "$here/gptk" verify_toolkit || die "Game Porting Toolkit gagal disalin."
     fi
@@ -231,7 +239,7 @@ place_components() {
     if [ ! -f "$support/gamecontrollerdb.txt" ]; then
         cp "$here/config/gamecontrollerdb.txt" "$support/" || die "gamecontrollerdb.txt gagal disalin."
     else
-        merge_mappings "$here/config/gamecontrollerdb.txt" "$support/gamecontrollerdb.txt" || say "gamecontrollerdb.txt tidak bisa diperbarui, dilewati."
+        merge_mappings "$here/config/gamecontrollerdb.txt" "$support/gamecontrollerdb.txt" || die "gamecontrollerdb.txt tidak bisa diperbarui."
     fi
     rm -f "$pending" || die "Status pemasangan tidak bisa dihapus."
 }
@@ -279,6 +287,10 @@ major="$(sw_vers -productVersion | cut -d. -f1)"
 if [ "$install_app" = 1 ]; then
     run_locked /Applications/.Bridgeplay.app.install.lock recover_app /Applications/Bridgeplay.app \
         || die "Bridgeplay lama tidak bisa dipulihkan."
+fi
+if [ -e "$(txn_for "$support/gptk")" ] || [ -e "$(txn_for "$applications/Steam.app")" ]; then
+    mkdir -p "$support/.installer" || die "Folder Bridgeplay di Library tidak bisa dibuat."
+    run_locked "$support/.installer/components.lock" recover_components || die "Pemulihan komponen gagal."
 fi
 # An installer from before the app was left out still carries Bridgeplay.app; use it.
 app_src="$here/Bridgeplay.app"

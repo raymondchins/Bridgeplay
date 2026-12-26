@@ -201,28 +201,6 @@
         }
       }
     },
-    "%@ could not be moved to the Trash. Nothing was deleted." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossibile spostare %@ nel Cestino. Non è stato eliminato nulla."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не удалось переместить %@ в Корзину. Ничего не удалено."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法将“%@”移到废纸篓。未删除任何内容。"
-          }
-        }
-      }
-    },
     "%@ could not be read as a property list." : {
       "localizations" : {
         "it" : {
@@ -8315,50 +8293,6 @@
         }
       }
     },
-    "Deleted %lld backups for %@." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eliminati %1$lld backup di %2$@."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Удалено копий для %2$@: %1$lld."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已删除“%2$@”的 %1$lld 个备份。"
-          }
-        }
-      }
-    },
-    "Deleted %lld backups." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld backup eliminati."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Копии удалены: %lld."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已删除 %lld 个备份。"
-          }
-        }
-      }
-    },
     "Deleted %lld prefixes." : {
       "localizations" : {
         "it" : {
@@ -8377,28 +8311,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已删除 %lld 个游戏容器。"
-          }
-        }
-      }
-    },
-    "Deleted backup for %@." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Backup di %@ eliminato."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Копия %@ удалена."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已删除“%@”的备份。"
           }
         }
       }
