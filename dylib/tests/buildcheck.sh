@@ -186,7 +186,8 @@ dd if=/dev/zero bs=1 count=60 of="$arch_data/ntdll.dll" 2>/dev/null
 printf '\100\000\000\000PE\000\000\144\206' >> "$arch_data/ntdll.dll"
 arch_case() {
 	(
-		WINEPREFIX="$work/arch/pfx" wine_unix="$1" log=/dev/null np_display="${3:-CrossOver 2026 10 15-ARM64 - FEX}" had_display="${2:-}"
+		# English whatever the Mac's language, as the expected text is English
+		WINEPREFIX="$work/arch/pfx" wine_unix="$1" log=/dev/null np_display="${3:-CrossOver 2026 10 15-ARM64 - FEX}" had_display="${2:-}" np_alert_lang=en
 		# shellcheck disable=SC2329
 		rebuild_prefix() { printf 'rebuild: %s: %s\n' "$1" "$2"; }
 		eval "$arch_functions"
