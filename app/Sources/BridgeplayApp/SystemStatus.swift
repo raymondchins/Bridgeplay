@@ -430,6 +430,10 @@ final class SystemStatus {
                 guard let runner = arm64?.runner ?? FreeEngineWinecx.release(build: build)?.runner else {
                     return try RunnerInstaller.removeClone(forBuild: build)
                 }
+                // Before Steam's first run there is no config, so no game can use a WineCX copy yet.
+                if arm64 == nil, !FileManager.default.fileExists(atPath: SteamDefaultTool.config.path) {
+                    return try RunnerInstaller.removeClone(forBuild: build)
+                }
                 return try Self.withUnusedEngine(runner) {
                     let changed = try RunnerInstaller.removeClone(forBuild: build)
                     if let release = arm64 {
@@ -461,13 +465,13 @@ final class SystemStatus {
                     throw StepFailure(step: RunnerInstaller.removeStep, detail: reason)
                 }
                 guard !tools.contains(current.name) else { throw inUse }
-            } else if tools.union(FreeEngineArm64.toolNames).contains(where: { text.contains("\"\($0)\"") }) {
+            } else if tools.contains(where: { text.contains("\"\($0)\"") }) {
                 throw inUse
             }
             let mapped = StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "A game still uses this engine. Change its Run With setting before removing this version."))
             // A queued switch away does not release a mapping still active in Steam.
-            guard SteamDefaultTool.updated(text, tool: "") != nil,
-                  EngineSwitch.games(using: tools, config: text, pending: [:]).isEmpty else { throw mapped }
+            guard SteamDefaultTool.updated(text, tool: "") != nil else { throw inUse }
+            guard EngineSwitch.games(using: tools, config: text, pending: [:]).isEmpty else { throw mapped }
 
             // The display reader treats an unreadable queue as empty. Only a missing file is safe here.
             do {
