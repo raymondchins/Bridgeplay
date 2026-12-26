@@ -449,6 +449,15 @@ check test "$(access_list "$profile/Documents/slot")" = " 0: group:everyone allo
  1: group:everyone deny writeattr"
 chmod -N "$profile/Documents"
 
+# The new folder can deny writing to files that are already in it.
+fixture
+profile="$WINEPREFIX/drive_c/users/steamuser"
+mkdir -p "$profile/My Documents" "$profile/Documents"
+printf complete > "$profile/My Documents/slot"
+chmod +a 'everyone deny write,file_inherit,only_inherit' "$profile/Documents"
+check migrate_user_paths "$profile"
+check test "$(cat "$profile/Documents/slot")" = complete
+
 # The access list of the new folder applies too, as for any file made there.
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"
