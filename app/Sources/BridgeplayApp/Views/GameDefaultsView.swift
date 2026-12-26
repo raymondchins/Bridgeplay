@@ -501,10 +501,16 @@ struct GameDefaultsView: View {
         icons = await Task.detached(priority: .utility) { Self.steamIcons(for: ids) }.value
     }
 
+    static func dllDraftAfterSaving(_ setting: GameDefaults.Setting, draft: String, user: String, shipped: String) -> String {
+        guard setting == .dllOverrides else { return draft }
+        return GameDefaults.resolve(.dllOverrides, user: user, shipped: shipped).value ?? ""
+    }
+
     private func save(_ setting: GameDefaults.Setting, _ value: String?) {
         do {
             try GameDefaults.set(setting, to: value)
             user = GameDefaults.read(GameDefaults.file)
+            dllDraft = Self.dllDraftAfterSaving(setting, draft: dllDraft, user: user, shipped: shipped)
             failure = nil
         } catch {
             failure = String(localized: "Bridgeplay could not save this setting. \(error.localizedDescription)")
@@ -514,7 +520,6 @@ struct GameDefaultsView: View {
     private func saveDLLOverrides() {
         let text = dllDraft.trimmingCharacters(in: .whitespaces)
         save(.dllOverrides, text.isEmpty ? nil : text)
-        dllDraft = resolved(.dllOverrides).value ?? ""
     }
 
     private func resetAll() {

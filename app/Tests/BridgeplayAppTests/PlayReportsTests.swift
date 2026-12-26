@@ -22,6 +22,42 @@ struct PlayReportsTests {
 
     private static func local(_ text: String) -> Date { GameSession.startDate(text)! }
 
+    @Test(arguments: [20, 1681])
+    func measuredPlayTime(seconds: Int) throws {
+        let ended = Self.local("Wed Oct 21 20:00:00 2026").addingTimeInterval(seconds == 20 ? 2120 : 1802)
+        let log = Self.log("=== game exited status=0 ===\n=== session health: unknown after \(seconds)s, ended ===")
+        let session = try #require(GameSession.last(in: log, modified: ended))
+        #expect(session.seconds == seconds)
+        #expect(session.ended == ended)
+        #expect(session.inferredStatus(wineLog: nil) == nil)
+        #expect(session.worthAsking(now: ended, wineLog: nil))
+        if seconds == 20 {
+            #expect(session.inferredStatus(wineLog: "Unhandled exception") == .borked)
+        }
+    }
+
+    @Test func reportBeforeDeferredHelper() throws {
+        let start = Self.local("Wed Oct 21 20:00:00 2026")
+        let log = Self.log("""
+            time: game start at 120.000s
+            === game exited status=0 ===
+            === session health: unknown after 12s, quit within a minute ===
+            === bridgeplay run Thu Oct 22 10:29:08 WIB 2026 ===
+            verb=run
+            === prefix ntdll is 8664 and this compatibility tool wants aa64, rebuild the prefix in Bridgeplay ===
+            """)
+        let now = start.addingTimeInterval(52000)
+        let session = try #require(GameSession.last(in: log, modified: now))
+        #expect(session.id == "=== bridgeplay run Wed Oct 21 20:00:00 WIB 2026 ===")
+        #expect(session.seconds == 12)
+        #expect(session.ended == start.addingTimeInterval(132))
+        let helper = log.replacingOccurrences(of: "rebuild the prefix in Bridgeplay", with: "helper stopped")
+        #expect(GameSession.last(in: helper, modified: now) == session)
+        let raw = helper.replacingOccurrences(of: "verb=run\n", with: "verb=runinprefix\n") + "=== helper exited status=0 ===\n"
+        #expect(GameSession.last(in: raw, modified: now) == session)
+        #expect(GameSession.last(in: log + "=== bridgeplay run later ===\nverb=waitforexitandrun\n", modified: now) == nil)
+    }
+
     @Test("The last session is read from the newest run block")
     func lastSession() throws {
         let ended = Self.local("Wed Oct 21 22:05:00 2026")
@@ -144,7 +180,7 @@ struct PlayReportsTests {
             """)
         let crash = try #require(GameSession.last(in: crashed, modified: ended))
         #expect(crash.summary(log: crashed, wineLog: "no error lines left in this tail")
-                == "Session 1 min, exit status 5 after 12s, the game quit by itself (likely 0xc0000005, an access violation: the game crashed), first Wine error: wine: Unhandled page fault on read access to 0000000000000000 at address 0000000140001234 (thread 0124), starting debugger...")
+                == "Session 0 min, exit status 5 after 12s, the game quit by itself (likely 0xc0000005, an access violation: the game crashed), first Wine error: wine: Unhandled page fault on read access to 0000000000000000 at address 0000000140001234 (thread 0124), starting debugger...")
     }
 
     @Test("Without an exit summary the status stands, and Wine's first error is redacted")
@@ -355,6 +391,22 @@ struct PlayReportsFlowTests {
         return PlayReports.Found(prefix: prefix, session: session, log: "log", wineLog: nil)
     }
 
+    @Test func staleConsent() throws {
+        let queue = try scratchDirectory("reports")
+        defer { try? FileManager.default.removeItem(at: queue) }
+        let (reports, _) = model("201", queue: queue)
+        let second = found("20", minutes: 30)
+        reports.handle([found("10", minutes: 30, ago: 3600), second])
+        reports.answer(.bronze, note: "no sound")
+        reports.handle([found("10", minutes: 30), second])
+        reports.consent(alsoAutoShare: false)
+        #expect(reports.hasConsent && !reports.autoShare)
+        #expect(reports.nudges.map(\.prefix.appID) == ["20", "10"])
+        #expect(reports.lastAnswer("20") == nil)
+        #expect(reports.lastAnswer("10") == nil)
+        #expect(reports.consentRequest == nil)
+    }
+
     @Test("First answer asks for consent; Not Now and answers aren't asked again")
     func consentAndDismiss() throws {
         let queue = try scratchDirectory("reports")
@@ -363,7 +415,8 @@ struct PlayReportsFlowTests {
         reports.handle([found("10", minutes: 90), found("20", minutes: 20)])
         #expect(reports.nudges.count == 2)
         reports.answer(.platinum)
-        #expect(reports.consentRequest == .answer(.platinum, note: nil))
+        let id = try #require(reports.nudge?.id)
+        #expect(reports.consentRequest == .answer(.platinum, nudgeID: id, note: nil))
         #expect(reports.nudges.count == 2, "nothing is sent before consent")
         reports.consentRequest = nil
         reports.dismiss()
@@ -379,7 +432,8 @@ struct PlayReportsFlowTests {
         let (reports, _) = model("201", queue: queue)
         reports.handle([found("10", minutes: 90)])
         reports.answer(.bronze, note: "no sound")
-        #expect(reports.consentRequest == .answer(.bronze, note: "no sound"), "the note waits for consent")
+        let id = try #require(reports.nudge?.id)
+        #expect(reports.consentRequest == .answer(.bronze, nudgeID: id, note: "no sound"))
         reports.consent(alsoAutoShare: false)
         #expect(reports.nudges.isEmpty)
         #expect(reports.thanking)
@@ -523,6 +577,21 @@ struct PlayReportsFlowTests {
         #expect(queued() == 12)
         reports.showBulk(games)
         #expect(reports.bulk?.isEmpty == true, "answered games came back in the same version")
+    }
+
+    @Test func bulkCopies() throws {
+        let queue = try scratchDirectory("reports")
+        defer { try? FileManager.default.removeItem(at: queue) }
+        let (reports, _) = model("201", queue: queue)
+        let latest = found("10", minutes: 30)
+        let old = WinePrefix(appID: "10", name: "Old", library: SteamLibrary(root: queue), lastUsed: nil)
+        let copy = PlayReports.Found(prefix: old, session: found("10", minutes: 30, ago: 3600).session,
+                                     log: "", wineLog: nil)
+        reports.showBulk([copy, found("20", minutes: 30, ago: 60), latest])
+        #expect(reports.bulk?.map(\.prefix.appID) == ["10", "20"])
+        #expect(reports.bulk?.first?.prefix.id == latest.prefix.id)
+        reports.answerBulk(["10"], .bronze)
+        #expect(reports.consentRequest == .bulk(["10"], .bronze))
     }
 
     @Test("A newer session of the same game replaces the older question")
