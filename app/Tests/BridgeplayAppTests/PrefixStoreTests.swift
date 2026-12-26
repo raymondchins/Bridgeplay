@@ -756,10 +756,12 @@ struct PrefixStoreTests {
         try FileManager.default.createDirectory(at: here.steamapps, withIntermediateDirectories: true)
         try "\"AppState\"\n{\n\t\"name\"\t\t\"Portal\"\n}\n".write(
             to: here.steamapps.appending(path: "appmanifest_400.acf"), atomically: true, encoding: .utf8)
-        #expect(PrefixStore.installedTitle("400", libraries: [here], userdata: root) == "Portal")
-        #expect(PrefixStore.installedTitle("620", libraries: [here], userdata: root) == nil)
+        #expect(PrefixStore.installedTitle("400", libraries: [here], listedApps: ["620"], userdata: root) == "Portal")
+        #expect(PrefixStore.installedTitle("620", libraries: [here], listedApps: ["620"], userdata: root) == nil)
         try Data().write(to: here.steamapps.appending(path: "appmanifest_70.acf"))
-        #expect(PrefixStore.installedTitle("70", libraries: [here], userdata: root) == "AppID 70")
-        #expect(PrefixStore.installedTitle("620", libraries: [here, away], userdata: root) == "AppID 620")
+        #expect(PrefixStore.installedTitle("70", libraries: [here], listedApps: ["620"], userdata: root) == "App 70")
+        #expect(PrefixStore.installedTitle("620", libraries: [here, away], listedApps: ["620"], userdata: root) == "App 620")
+        // Uninstalled before the drive went away: Steam only kept its Run With choice.
+        #expect(PrefixStore.installedTitle("620", libraries: [here, away], listedApps: [], userdata: root) == nil)
     }
 }
