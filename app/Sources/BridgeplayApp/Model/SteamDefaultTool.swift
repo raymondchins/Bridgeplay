@@ -40,6 +40,11 @@ enum SteamDefaultTool {
     private static func loadBackup(_ file: URL) throws -> Backup? {
         do { return try JSONDecoder().decode(Backup.self, from: Data(contentsOf: file)) }
         catch CocoaError.fileReadNoSuchFile { return nil }
+        catch let error as DecodingError {
+            // A damaged backup never becomes readable, so it must not block uninstalling for good.
+            AppLog.note("steam default tool: damaged backup ignored: \(error)")
+            return nil
+        }
     }
 
     private static func uninstallConfig(_ file: URL) throws -> String? {

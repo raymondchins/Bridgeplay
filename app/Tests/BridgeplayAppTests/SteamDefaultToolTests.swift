@@ -84,10 +84,9 @@ struct SteamDefaultToolTests {
         defer { try? FileManager.default.removeItem(at: f.dir) }
         try FileManager.default.createDirectory(at: f.backup.deletingLastPathComponent(), withIntermediateDirectories: true)
         try Data("{".utf8).write(to: f.backup)
-        #expect(throws: DecodingError.self) {
-            try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false })
-        }
-        #expect(try read(f.config) == original)
+        #expect(try SteamDefaultTool.restore(in: f.config, backup: f.backup, steamRunning: { false }))
+        #expect(try SteamDefaultTool.current(in: read(f.config)) == nil)
+        try original.write(to: f.config, atomically: true, encoding: .utf8)
         try Data(#"{"previous":{"name":"custom","config":"","priority":"75"}}"#.utf8).write(to: f.backup)
         try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: f.backup.path)
         #expect(throws: CocoaError.self) {
