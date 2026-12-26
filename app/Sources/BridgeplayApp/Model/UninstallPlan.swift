@@ -157,7 +157,9 @@ struct UninstallPlan: Sendable {
     static func make(
         paths: UninstallPaths,
         steamModified: @Sendable (URL) -> Bool = { (try? SteamModifications.inspect($0)) == .modified },
-        awaitsRestore: @Sendable (URL) -> Bool = { SteamModifications.awaitsRestore($0) },
+        awaitsRestore: @Sendable (URL) -> Bool = {
+            (try? SteamModifications.inspect($0)) == .clean && SteamModifications.awaitsRestore($0)
+        },
         keptOffline: @Sendable () -> Bool = {
             guard let bundle = try? ValvePackageManifest.bundled().bundle else { return false }
             return SteamRepair.keptArchive(bundle, in: SupportPaths.steamRestore) != nil

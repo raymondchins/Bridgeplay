@@ -579,6 +579,24 @@ struct UninstallTests {
         #expect(try layout.modifications.paths().map(\.path) == [layout.app.standardizedFileURL.path])
     }
 
+    @Test("A game started before the quit of a clean Steam refuses it")
+    func gameBeforeACleanSteamsQuit() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        _ = try Uninstall.detach(from: layout.app, innerPlist: layout.innerPlist, updateBlocks: [])
+        let checks = Mutex(0)
+        var leftovers = layout.leftovers
+        leftovers.busyRunner = { [leftover] in checks.withLock { $0 += 1; return $0 } > 1 ? leftover : nil }
+
+        await #expect(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers, stop: { _, _ in
+                Issue.record("Steam was quit under a running game")
+                return true
+            })
+        }
+        #expect(FileManager.default.fileExists(atPath: layout.support.path))
+    }
+
     @Test("A refused restore leaves the other Steam copies and the patch keeper alone")
     func refusedRestoreEndsTheLoop() async throws {
         let layout = try layout()

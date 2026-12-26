@@ -151,6 +151,8 @@ enum Uninstall {
         let tracked = try modifications.paths()
         let targets = Set((tracked + [app]).map { $0.standardizedFileURL.path }).sorted()
             .map { URL(filePath: $0, directoryHint: .notDirectory) }
+        // The Steam the patch keeper looks after.
+        let selected = URL(filePath: app.standardizedFileURL.path, directoryHint: .notDirectory).resolvingSymlinksInPath()
         var checkedClient = false
         var missing: [URL] = []
         // Without Valve's signature: recorded until the end, so a try after a failure restores them.
@@ -179,7 +181,7 @@ enum Uninstall {
                 checkedClient = true
                 report(.detaching)
                 _ = try detach(from: target, innerPlist: innerPlist, updateBlocks: updateBlocks,
-                               onDetached: { if target.path == app.standardizedFileURL.path { leftovers.pausePatchKeeper() } })
+                               onDetached: { if target.resolvingSymlinksInPath() == selected { leftovers.pausePatchKeeper() } })
                 var signed = true
                 do {
                     if let repair {
@@ -207,6 +209,7 @@ enum Uninstall {
             } catch let error as SteamInstaller.ClientStarted {
                 throw error
             } catch let refused as QuitRefused {
+                failures.forEach { AppLog.note("uninstall: \($0.localizedDescription)") }
                 throw refused.reason
             } catch {
                 if let refusal = error as? WriteRefused {
@@ -225,6 +228,7 @@ enum Uninstall {
         if !checkedClient {
             let bundleLock = try DeploymentContent.acquireSteamLock(for: app, holding: lock)
             defer { bundleLock.release() }
+            try refuseRunningGame(leftovers)
             do {
                 _ = try stop(app) { report(.stoppingClient) }
             } catch is SteamBundle.OpenInAnotherAccount {
