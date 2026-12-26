@@ -398,6 +398,40 @@ struct PrefixStoreTests {
                 == "save")
     }
 
+    @Test func backupStaysHiddenUntilCopyFinishes() throws {
+        let dir = try scratchDirectory("pfx")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let prefix = try prefix(in: dir)
+        try write("save", to: prefix.pfx.appending(path: "save"))
+        let abandoned = prefix.root.appending(path: ".backup-\(UUID().uuidString)")
+        try write("sa", to: abandoned.appending(path: "pfx/save"))
+        let slot = try PrefixTools.backUp(prefix) { source, destination in
+            #expect(!FileManager.default.fileExists(atPath: abandoned.path))
+            try FileManager.default.createDirectory(at: destination, withIntermediateDirectories: false)
+            #expect(PrefixStore.backups(of: prefix).isEmpty)
+            try FileManager.default.copyItem(at: source.appending(path: "save"), to: destination.appending(path: "save"))
+        }
+        #expect(PrefixStore.backups(of: prefix).map(\.lastPathComponent) == [slot.lastPathComponent])
+    }
+
+    @Test func backupNeverReplacesAnotherCopy() throws {
+        let dir = try scratchDirectory("pfx")
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: dir) }
+        let prefix = try prefix(in: dir)
+        let now = Date()
+        let slot = PrefixTools.backupSlot(in: prefix.root, at: now)
+        try write("live", to: prefix.pfx.appending(path: "save"))
+        #expect(throws: (any Error).self) {
+            try PrefixTools.backUp(prefix, now: now) { source, destination in
+                try fm.copyItem(at: source, to: destination)
+                try fm.createDirectory(at: slot, withIntermediateDirectories: false)
+            }
+        }
+        #expect(try fm.contentsOfDirectory(atPath: slot.path).isEmpty)
+        #expect(try String(contentsOf: prefix.pfx.appending(path: "save"), encoding: .utf8) == "live")
+    }
+
     @Test("A backup that can't finish leaves no partial copy to trust")
     func failedBackUpLeavesNothing() throws {
         let dir = try scratchDirectory("pfx")

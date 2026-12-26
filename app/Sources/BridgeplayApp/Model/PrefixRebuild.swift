@@ -151,7 +151,8 @@ extension PrefixTools {
     }
 
     @discardableResult
-    static func backUp(_ prefix: WinePrefix, now: Date = .now) throws -> URL {
+    static func backUp(_ prefix: WinePrefix, now: Date = .now,
+                       copy: (URL, URL) throws -> Void = FileManager.default.copyItem(at:to:)) throws -> URL {
         guard let claim = PrefixStore.claim(prefix) else {
             throw StepFailure(
                 step: String(localized: "Back up prefix"),
@@ -185,12 +186,18 @@ extension PrefixTools {
         }
 
         let slot = backupSlot(in: prefix.root, at: now)
-        do {
-            try fm.copyItem(at: prefix.pfx, to: slot)
-        } catch {
-            try? fm.removeItem(at: slot)
-            throw error
+        // A copy cut short by a crash is only a partial duplicate, and no other backup can be running.
+        for name in (try? fm.contentsOfDirectory(atPath: prefix.root.plainPath)) ?? []
+            where name.hasPrefix(".backup-") && UUID(uuidString: String(name.dropFirst(8))) != nil {
+            try? fm.removeItem(at: prefix.root.appending(path: name))
         }
+        let staging = prefix.root.appending(path: ".backup-\(UUID().uuidString)")
+        try fm.createDirectory(at: staging, withIntermediateDirectories: false)
+        defer { try? fm.removeItem(at: staging) }
+        let snapshot = staging.appending(path: "pfx")
+        try copy(prefix.pfx, snapshot)
+        // Refuses a slot that exists, and works on drives without an exclusive rename.
+        try fm.moveItem(at: snapshot, to: slot)
         return slot
     }
 
