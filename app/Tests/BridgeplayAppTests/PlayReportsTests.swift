@@ -53,6 +53,8 @@ struct PlayReportsTests {
         #expect(session.ended == start.addingTimeInterval(132))
         let helper = log.replacingOccurrences(of: "rebuild the prefix in Bridgeplay", with: "helper stopped")
         #expect(GameSession.last(in: helper, modified: now) == session)
+        let raw = helper.replacingOccurrences(of: "verb=run\n", with: "verb=runinprefix\n") + "=== helper exited status=0 ===\n"
+        #expect(GameSession.last(in: raw, modified: now) == session)
         #expect(GameSession.last(in: log + "=== bridgeplay run later ===\nverb=waitforexitandrun\n", modified: now) == nil)
     }
 

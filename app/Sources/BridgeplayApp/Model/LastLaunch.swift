@@ -273,10 +273,10 @@ struct LastLaunch: Equatable, Sendable, Identifiable {
         var kept = ""
         for (start, end) in zip(cuts, cuts.dropFirst()) where start < end {
             let section = block[start..<end]
-            let isHelper = section.split(separator: "\n").prefix(4).contains("verb=run")
+            let verb = section.split(separator: "\n").prefix(4).first { $0.hasPrefix("verb=") }
             // A later helper failure belongs on the launch card, not in the finished game's report.
-            if forReport, isHelper, kept.contains("=== game exited status=") { break }
-            if isHelper, section.contains("rebuild the prefix in Bridgeplay ===") { continue }
+            if forReport, let verb, verb != "verb=waitforexitandrun", kept.contains("=== game exited status=") { break }
+            if verb == "verb=run", section.contains("rebuild the prefix in Bridgeplay ===") { continue }
             kept += section
         }
         return kept
