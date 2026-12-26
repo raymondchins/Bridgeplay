@@ -4383,7 +4383,8 @@ hidraw_lines() {
       printf '%s\r\n' "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" \
         '"Hidraw"=dword:00000000' ''
     else
-      printf '%s\r\n' "[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" ''
+      printf '%s\r\n' "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" \
+        '"Hidraw"=-' ''
     fi
   done
 }
@@ -4402,17 +4403,27 @@ write_owned_controllers() {
 # so Hidraw=0 hides those too. The Switch controllers get Hidraw=0 even when Steam Input
 # is off, to avoid silently breaking controller support in most games.
 plan_hidden_controllers() {
-  controllers_file="$STEAM_COMPAT_DATA_PATH/notproton-hidden-controllers"
+  controllers_file="$WINEPREFIX/notproton-hidden-controllers"
   controllers_add=""
   controllers_remove=""
   controllers_wanted=""
-  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ ! -L "$controllers_file" ] || return 1
+  [ -n "$WINEPREFIX" ] && [ ! -L "$controllers_file" ] && [ ! -L "$controllers_file.new" ] || return 1
   owned=""
   [ ! -f "$controllers_file" ] || owned=$(sed -n '/^[0-9a-f]\{4\}\/[0-9a-f]\{4\}$/p' "$controllers_file")
-  in_registry=""
-  [ ! -f "$WINEPREFIX/system.reg" ] || in_registry=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
-    | sed -n 's/^\[system\\\\controlset001\\\\services\\\\winebus\\\\devices\\\\\([0-9a-f]\{4\}\/[0-9a-f]\{4\}\)\].*/\1/p' \
-    | sort -u)
+  # A value-only removal leaves the device key in place. It can be hidden again later.
+  hidraw_entries=""
+  [ ! -f "$WINEPREFIX/system.reg" ] || hidraw_entries=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
+    | awk '/^\[/ {
+        id = ""
+        if (sub(/^\[system\\\\controlset001\\\\services\\\\winebus\\\\devices\\\\/, "")) {
+          sub(/\].*$/, "")
+          if ($0 ~ /^[0-9a-f]{4}\/[0-9a-f]{4}$/) id = $0
+        }
+        next
+      }
+      id && /^"hidraw"=/ { print id, ($0 == "\"hidraw\"=dword:00000000" ? "zero" : "custom") }')
+  in_registry=$(printf '%s\n' "$hidraw_entries" | cut -d ' ' -f 1)
+  owned=$(ids_without "$owned" "$(printf '%s\n' "$hidraw_entries" | sed -n 's/ custom$//p')")
   if [ "$NOTPROTON_RAW_CONTROLLERS" != "1" ]; then
     controllers_wanted=$(ids_without "$(controller_ids "$SDL_GAMECONTROLLER_IGNORE_DEVICES")" \
       "$(controller_ids "$SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT")")
@@ -4425,6 +4436,8 @@ plan_hidden_controllers() {
   fi
   controllers_add=$(ids_without "$controllers_wanted" "$in_registry")
   controllers_remove=$(ids_without "$owned" "$controllers_wanted")
+  controllers_remove=$(printf '%s\n' "$hidraw_entries" "$controllers_remove" \
+    | awk '$2 == "zero" { zero[$1] } NF == 1 && ($1 in zero)')
   write_owned_controllers "$owned
 $controllers_wanted"
 }
@@ -4432,13 +4445,17 @@ $controllers_wanted"
 # Sets Wine's DisableHidraw for games with BRIDGEPLAY_DISABLE_HIDRAW=1 (the panel's "Fix a pad
 # that shows up twice"). When it's off, the value is removed only if Bridgeplay set it.
 plan_disable_hidraw() {
-  hidraw_file="$STEAM_COMPAT_DATA_PATH/notproton-disable-hidraw"
+  hidraw_file="$WINEPREFIX/notproton-disable-hidraw"
   hidraw_value=""
-  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ ! -L "$hidraw_file" ] || return 1
+  [ -n "$WINEPREFIX" ] && [ ! -L "$hidraw_file" ] || return 1
   hidraw_set=""
   [ ! -f "$WINEPREFIX/system.reg" ] || hidraw_set=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
     | awk '/^\[/ { s = index($0, "[system\\\\controlset001\\\\services\\\\winebus]") == 1; next }
-      s && $0 == "\"disablehidraw\"=dword:00000001" { print 1; exit }')
+      s && /^"disablehidraw"=/ { print ($0 == "\"disablehidraw\"=dword:00000001" ? "1" : "custom"); exit }')
+  if [ "$hidraw_set" = custom ]; then
+    rm -f "$hidraw_file"
+    return
+  fi
   if [ "$NOTPROTON_DISABLE_HIDRAW" = "1" ]; then
     [ -n "$hidraw_set" ] || hidraw_value='"DisableHidraw"=dword:00000001'
   elif [ -f "$hidraw_file" ] && [ -n "$hidraw_set" ]; then
