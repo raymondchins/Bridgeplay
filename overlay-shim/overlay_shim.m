@@ -512,11 +512,19 @@ static void framelimit_sync_layer(id layer)
 		return;
 	SEL selector = sel_registerName("setDisplaySyncEnabled:");
 	NSNumber *requested = objc_getAssociatedObject(layer, &hook_set_display_sync);
-	BOOL sync = requested == nil || requested.boolValue || force_vsync || framelimit_active();
+	if (requested == nil) { // set before the hook was in place, or never
+		requested = @(((CAMetalLayer *)layer).displaySyncEnabled);
+		objc_setAssociatedObject(layer, &hook_set_display_sync, requested, OBJC_ASSOCIATION_RETAIN);
+	}
+	BOOL forced = force_vsync || framelimit_active();
+	BOOL sync = requested.boolValue || forced;
 	next_set_display_sync(layer, selector, sync);
 	for (CALayer *sub in ((CALayer *)layer).sublayers)
-		if ([sub isKindOfClass:[CAMetalLayer class]])
-			next_set_display_sync(sub, selector, sync);
+		if ([sub isKindOfClass:[CAMetalLayer class]]) {
+			// framegen's covering layer has no request of its own and takes the game layer's
+			NSNumber *own = objc_getAssociatedObject(sub, &hook_set_display_sync);
+			next_set_display_sync(sub, selector, own != nil ? own.boolValue || forced : sync);
+		}
 }
 
 static void hook_set_device(id layer, SEL selector, id device)

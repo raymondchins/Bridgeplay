@@ -218,6 +218,12 @@ static int child(const char *path, const char *mode, const char *home)
 	CHECK(set("BRIDGEPLAY_FPS_LIMIT", "0"), "Off was refused again");
 	CHECK(!cover.displaySyncEnabled && !layer.displaySyncEnabled, "Off left display sync on (game %d, cover %d)",
 	      layer.displaySyncEnabled, cover.displaySyncEnabled);
+	// A sublayer the game set for itself gets its own choice back, not its parent's
+	layer.displaySyncEnabled = YES;
+	CHECK(set("BRIDGEPLAY_FPS_LIMIT", "30") && set("BRIDGEPLAY_FPS_LIMIT", "0"), "the limit was refused once more");
+	CHECK(layer.displaySyncEnabled && !cover.displaySyncEnabled, "Off mixed up two layers (game %d, sublayer %d)",
+	      layer.displaySyncEnabled, cover.displaySyncEnabled);
+	layer.displaySyncEnabled = NO;
 	[cover removeFromSuperlayer];
 
 	// While the sidebar shows, a modifier press stays out of the game; releases reach it
