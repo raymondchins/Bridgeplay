@@ -180,13 +180,18 @@ enum Uninstall {
                     } else {
                         _ = try await SteamRepair.run(app: target, innerPlist: innerPlist,
                                                      updateBlocks: updateBlocks, modifications: modifications,
+                                                     stopClient: SteamInstaller.leaveTheClient,
                                                      busyRunner: { nil },
                                                      report: { report(.restoring($0)) })
                     }
+                } catch let error as SteamInstaller.ClientStarted {
+                    throw error
                 } catch { restored = false }
                 guard try modifications.retireIfClean(target) else {
                     throw StepFailure(step: step, detail: String(localized: "Steam could not be fully restored. Please run Repair Steam again."))
                 }
+            } catch let error as SteamInstaller.ClientStarted {
+                throw error
             } catch {
                 if let refusal = error as? WriteRefused {
                     failures.append(refusal)
@@ -211,7 +216,9 @@ enum Uninstall {
                 // not use this account's files.
             }
         }
+        guard !leftovers.steamRunning() else { throw SteamInstaller.ClientStarted() }
         _ = try SteamRepair.clearInsert(at: innerPlist)
+        guard !leftovers.steamRunning() else { throw SteamInstaller.ClientStarted() }
         _ = try UpdateBlock.remove(from: updateBlocks)
         // Before the support folder, which holds the backup, goes: a default naming a tool
         // that is about to be deleted would leave Steam pointing at nothing.

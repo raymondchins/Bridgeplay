@@ -449,6 +449,25 @@ struct UninstallTests {
         #expect(!FileManager.default.fileExists(atPath: caches.path(percentEncoded: false)))
     }
 
+    @Test func relaunchDuringRepairStopsRemoval() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        let opened = Flag()
+        var leftovers = layout.leftovers
+        leftovers.steamRunning = { opened.value }
+        await #expect(throws: (any Error).self) {
+            try await Uninstall.run(
+                app: layout.app, innerPlist: layout.innerPlist, updateBlocks: [layout.updateBlock],
+                legacyCompat: layout.legacyCompat, compatTools: layout.compatTools,
+                directories: [layout.support], libraries: [], modifications: layout.modifications,
+                lockFolder: layout.root, leftovers: leftovers,
+                repair: { _, _ in opened.set(); throw SteamInstaller.ClientStarted() },
+                stop: { _, _ in false })
+        }
+        #expect(opened.value)
+        #expect(FileManager.default.fileExists(atPath: layout.compatTool.path))
+    }
+
     // Restoring forwards whatever phase repair reached. Carrying the phase rather than its
     // rendering lets this assert on the phase and keeps the wording in one place.
     @Test("A removal reports the repair's own phases while it restores")

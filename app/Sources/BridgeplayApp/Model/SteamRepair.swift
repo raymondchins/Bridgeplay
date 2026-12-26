@@ -99,9 +99,11 @@ enum SteamRepair {
         _ = try modifications.retireIfClean(app)
 
         report(.clearingInsert)
+        guard !SteamBundle.isRunningForThisUser else { throw SteamInstaller.ClientStarted() }
         _ = try clearInsert(at: innerPlist)
 
         report(.removingUpdateBlock)
+        guard !SteamBundle.isRunningForThisUser else { throw SteamInstaller.ClientStarted() }
         _ = try UpdateBlock.remove(from: updateBlocks)
 
         report(.registering)
@@ -241,6 +243,7 @@ enum SteamRepair {
 
     static func replace(
         _ app: URL, with staged: URL,
+        steamClosed: () -> Bool = SteamInstaller.steamStaysClosed,
         verify: (URL) throws -> Void = { try verifyValveSignature($0) }
     ) throws {
         let files = FileManager.default
@@ -260,6 +263,7 @@ enum SteamRepair {
             }
             defer { try? files.removeItem(at: staged) }
 
+            guard steamClosed() else { throw SteamInstaller.ClientStarted() }
             guard files.fileExists(atPath: app.path(percentEncoded: false)) else {
                 try files.moveItem(at: staged, to: app)
                 return

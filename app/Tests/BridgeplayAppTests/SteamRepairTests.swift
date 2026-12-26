@@ -561,6 +561,20 @@ struct SteamRepairTests {
         #expect(throws: Never.self) { try SteamRepair.verifyValveSignature(destination) }
     }
 
+    @Test func reopenedSteamKeepsOriginal() throws {
+        let work = try scratchDirectory("repair-reopened")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = work.appending(path: "Steam.app")
+        let staged = work.appending(path: "new.app")
+        try Data("old".utf8).write(to: app)
+        try Data("new".utf8).write(to: staged)
+        #expect(throws: SteamInstaller.ClientStarted.self) {
+            try SteamRepair.replace(app, with: staged, steamClosed: { false })
+        }
+        #expect(try Data(contentsOf: app) == Data("old".utf8))
+        #expect(!FileManager.default.fileExists(atPath: staged.path))
+    }
+
     @Test("A copy onto another volume is checked before it replaces Steam")
     func crossVolumeCopyIsCheckedFirst() throws {
         let work = try scratchDirectory("repair")
@@ -584,14 +598,19 @@ struct SteamRepairTests {
 
         var checked: [URL] = []
         #expect(throws: StepFailure.self) {
-            try SteamRepair.replace(app, with: staged) {
+            try SteamRepair.replace(app, with: staged, verify: {
                 checked.append($0)
                 throw StepFailure(step: "test", detail: "altered by the copy")
-            }
+            })
         }
 
         #expect(checked.count == 1)
         #expect(checked.first?.deletingLastPathComponent().path == mount.path)
+        var opened = false
+        #expect(throws: SteamInstaller.ClientStarted.self) {
+            try SteamRepair.replace(app, with: staged, steamClosed: { !opened }, verify: { _ in opened = true })
+        }
+        #expect(opened)
         #expect(try String(contentsOf: app.appending(path: "marker"), encoding: .utf8) == "current")
         #expect(try FileManager.default.contentsOfDirectory(atPath: mount.path(percentEncoded: false))
             .filter { $0.hasPrefix(".Steam.app.") }.isEmpty)
