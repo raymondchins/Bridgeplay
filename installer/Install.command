@@ -63,7 +63,8 @@ run_locked() (
     local lock="$1"
     shift
     export replace_helper app_requirement steam_requirement steam_url noninteractive here support caches migrate_later applications
-    export -f die say merge_mappings txn_for replace check_app_path verify_app recover_app publish_app verify_steam publish_steam install_steam verify_toolkit recover_components place_components install_components
+    export appcast
+    export -f die say merge_mappings txn_for replace check_app_path verify_app recover_app publish_app check_update is_beta verify_steam publish_steam install_steam verify_toolkit recover_components place_components install_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
@@ -113,13 +114,50 @@ recover_app() {
     fi
 }
 
+is_beta() {
+    /usr/libexec/PlistBuddy -c 'Print :BridgeplayChannel' "$1/Contents/Info.plist" 2>/dev/null |
+        grep -Ei '^[[:space:]]*beta[[:space:]]*$' >/dev/null
+}
+
+check_update() {
+    local source="$1" target="$2" current offered list item
+    [ -e "$target" ] || return 0
+    if ! check_app_path "$target"; then
+        die "Identitas Bridgeplay.app lama tidak bisa diperiksa. Pindahkan app itu dari Applications, lalu coba lagi."
+    fi
+    current=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$target/Contents/Info.plist") || return 1
+    offered=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$source/Contents/Info.plist") || return 1
+    [[ "$current" =~ ^[0-9]+$ && "$offered" =~ ^[0-9]+$ ]] && [ "$offered" -ge "$current" ] || return 1
+    if [ "$offered" -eq "$current" ]; then
+        current=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$target/Contents/Info.plist") || return 1
+        offered=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$source/Contents/Info.plist") || return 1
+        [ -n "$current" ] && [ "$current" = "$offered" ]
+        return
+    fi
+    is_beta "$target" || return 0
+    [ -f "${appcast:-}" ] || return 1
+    item="/rss/channel/item[not(*[local-name()='channel'])][1][*[name()='sparkle:version']='$offered']"
+    list=$(xmllint --nonet --xpath "string(${item}[count(*[name()='bridgeplay:containsBetas'])=1]/*[name()='bridgeplay:containsBetas'])" "$appcast") || return 1
+    awk -v build="$current" -v list="$list" 'BEGIN {
+        n = split(list, tokens, ",")
+        for (i = 1; i <= n; i++) {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", tokens[i])
+            if (tokens[i] !~ /^[0-9]+(-[0-9]+)?$/) exit 1
+            last = split(tokens[i], bounds, "-")
+            low = bounds[1]+0; high = bounds[last]+0
+            if (low > high || (i > 1 && low <= previous)) exit 1
+            if (low <= build && build <= high) found = 1
+            previous = high
+        }
+        exit !found
+    }'
+}
+
 # shellcheck disable=SC2329 # called by the lock helper
 publish_app() {
     local source="$1" target="$2"
     recover_app "$target" || return 1
-    if [ -e "$target" ] && ! check_app_path "$target"; then
-        die "Identitas Bridgeplay.app lama tidak bisa diperiksa. Pindahkan app itu dari Applications, lalu coba lagi."
-    fi
+    check_update "$source" "$target" || return 1
     replace "$target" "$source" verify_app
 }
 
@@ -309,6 +347,14 @@ if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
 fi
 
 if [ "$install_app" = 1 ]; then
+    app_target=/Applications/Bridgeplay.app
+    appcast=""
+    if is_beta "$app_target"; then
+        if [ -z "$app_tmp" ]; then app_tmp=$(mktemp -d) || exit 1; fi
+        appcast="$app_tmp/appcast.xml"
+        curl -fL --connect-timeout 20 --max-time 60 -o "$appcast" "${app_url%/*}/appcast.xml" || appcast=""
+    fi
+    check_update "$app_src" "$app_target" || die "Versi Bridgeplay yang terpasang tetap dipertahankan. Coba lagi setelah rilis berikutnya."
     say "Memasang Bridgeplay..."
     # quit is asynchronous: wait until the app has gone before its bundle is removed.
     osascript -e 'tell application id "com.bridgeplay.Bridgeplay" to quit' >/dev/null 2>&1 || true
@@ -318,7 +364,6 @@ if [ "$install_app" = 1 ]; then
         sleep 1
         waited=$((waited + 1))
     done
-    app_target=/Applications/Bridgeplay.app
 else
     app_src='' app_target=''
 fi

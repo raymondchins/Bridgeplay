@@ -35,6 +35,41 @@ public struct InstallerDownloadProgress: Sendable, Equatable {
     }
 }
 
+// F0.7: ascending beta builds and inclusive ranges, "81-85,87". Missing or empty is none.
+public enum CatchUpList: Equatable, Sendable {
+    case missing
+    case list([ClosedRange<Int>])
+    case malformed
+
+    public init(_ text: String?) {
+        guard let text else { self = .missing; return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        if trimmed.isEmpty { self = .list([]); return }
+        var ranges: [ClosedRange<Int>] = []
+        for token in trimmed.split(separator: ",", omittingEmptySubsequences: false) {
+            let parts = token.trimmingCharacters(in: .whitespaces)
+                .split(separator: "-", omittingEmptySubsequences: false)
+            let numbers = parts.map { part in part.allSatisfy(\.isASCIIDigit) ? Int(part) : nil }
+            guard (1...2).contains(numbers.count), let low = numbers.first ?? nil, let high = numbers.last ?? nil,
+                  low <= high, ranges.last.map({ $0.upperBound < low }) ?? true else {
+                self = .malformed
+                return
+            }
+            ranges.append(low...high)
+        }
+        self = .list(ranges)
+    }
+
+    public func contains(_ build: Int) -> Bool {
+        if case .list(let ranges) = self { return ranges.contains { $0.contains(build) } }
+        return false
+    }
+}
+
+private extension Character {
+    var isASCIIDigit: Bool { isASCII && isNumber }
+}
+
 /// A Bridgeplay release whose archive is authenticated by the public key shipped in the app.
 public struct InstallerRelease: Sendable, Equatable {
     public static let appcastURL = URL(
@@ -48,6 +83,7 @@ public struct InstallerRelease: Sendable, Equatable {
     public let archiveLength: Int64
     public let signature: Data
     let verificationKey: Data
+    private(set) var containsBetas = CatchUpList(nil)
 
     public init(
         build: Int,
@@ -116,7 +152,7 @@ public struct InstallerRelease: Sendable, Equatable {
             throw InstallerError.invalidRelease
         }
 
-        return try InstallerRelease(
+        var release = try InstallerRelease(
             build: build,
             shortVersion: shortVersion,
             minimumOS: minimumOS,
@@ -124,6 +160,8 @@ public struct InstallerRelease: Sendable, Equatable {
             archiveLength: length,
             signature: signature
         )
+        release.containsBetas = CatchUpList(item.containsBetas)
+        return release
     }
 
     public static func latest(
@@ -262,6 +300,7 @@ private final class AppcastReader: NSObject, XMLParserDelegate {
         var shortVersion: String?
         var minimumOS: String?
         var hardwareRequirements: String?
+        var containsBetas: String?
         var hasChannel = false
     }
 
@@ -291,7 +330,7 @@ private final class AppcastReader: NSObject, XMLParserDelegate {
             current?.enclosure = attributeDict
         }
         if ["sparkle:version", "sparkle:shortVersionString", "sparkle:minimumSystemVersion",
-            "sparkle:hardwareRequirements"].contains(elementName) {
+            "sparkle:hardwareRequirements", "bridgeplay:containsBetas"].contains(elementName) {
             capturedElement = elementName
             capturedText = ""
         }
@@ -300,13 +339,13 @@ private final class AppcastReader: NSObject, XMLParserDelegate {
     func parser(_ parser: XMLParser, foundCharacters string: String) {
         guard capturedElement != nil else { return }
         capturedText += string
-        if capturedText.utf8.count > 128 { parser.abortParsing() }
+        if capturedElement != "bridgeplay:containsBetas", capturedText.utf8.count > 128 { parser.abortParsing() }
     }
 
     func parser(_ parser: XMLParser, foundCDATA CDATABlock: Data) {
         guard capturedElement != nil, let text = String(data: CDATABlock, encoding: .utf8) else { return }
         capturedText += text
-        if capturedText.utf8.count > 128 { parser.abortParsing() }
+        if capturedElement != "bridgeplay:containsBetas", capturedText.utf8.count > 128 { parser.abortParsing() }
     }
 
     func parser(
@@ -323,6 +362,9 @@ private final class AppcastReader: NSObject, XMLParserDelegate {
             case "sparkle:shortVersionString": current?.shortVersion = value
             case "sparkle:minimumSystemVersion": current?.minimumOS = value
             case "sparkle:hardwareRequirements": current?.hardwareRequirements = value
+            case "bridgeplay:containsBetas":
+                let duplicate = current?.containsBetas != nil
+                current?.containsBetas = duplicate ? "" : value
             default: break
             }
             capturedElement = nil

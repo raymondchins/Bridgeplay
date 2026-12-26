@@ -575,6 +575,23 @@ struct NativeInstallerCoreSmoke {
         }
         try require(currentBuild == 34 && currentVersion == "3.4.1", "update detection")
 
+        let beta = root.appending(path: "beta/Bridgeplay.app")
+        try writeApp(at: beta, version: "4.0.0-beta.1", build: "34")
+        let betaService = InstallerService(destination: beta, recoveryRequirement: nil, ensureAppIsClosed: {})
+        try expectInstallerError("keep beta when inclusion is unknown") {
+            _ = try betaService.state(for: release)
+        } matches: { if case .downgrade = $0 { return true }; return false }
+        try expectInstallerError("recheck beta under lock") {
+            try betaService.install(release: release, archive: archive)
+        } matches: { if case .downgrade = $0 { return true }; return false }
+        let feed = appcast(signature: release.signature.base64EncodedString())
+        let xml = String(decoding: feed, as: UTF8.self).replacingOccurrences(of: "<item>", with:
+            "<item><bridgeplay:containsBetas xmlns:bridgeplay=\"https://bridgeplay.dev/ns/appcast/1\">32-34</bridgeplay:containsBetas>")
+        let inclusive = try InstallerRelease.parse(appcast: Data(xml.utf8))
+        guard case .updateAvailable = try betaService.state(for: inclusive) else {
+            throw SmokeFailure("Stable containing installed beta should be offered")
+        }
+
         let olderRelease = try makeRelease(build: 33, version: "3.3.0", archive: archive, key: key)
         try expectInstallerError("downgrade") {
             _ = try updateService.state(for: olderRelease)
@@ -850,6 +867,7 @@ struct NativeInstallerCoreSmoke {
         let info: [String: Any] = [
             "CFBundleIdentifier": identifier,
             "CFBundleShortVersionString": version,
+            "BridgeplayChannel": version.contains("-beta.") ? "beta" : "stable",
             "CFBundleVersion": build,
             "CFBundleExecutable": "BridgeplayApp",
         ]

@@ -52,9 +52,7 @@ public struct InstallerService: Sendable {
         guard current.identifier == Self.bundleIdentifier else {
             throw InstallerError.otherAppInstalled(current.identifier)
         }
-        guard release.build >= current.build else {
-            throw InstallerError.downgrade(current: current.build, offered: release.build)
-        }
+        try current.checkUpdate(release)
         if release.build == current.build {
             guard release.shortVersion == current.version else {
                 throw InstallerError.invalidInstallation("Its version number does not match its build number.")
@@ -150,10 +148,8 @@ public struct InstallerService: Sendable {
             guard current.identifier == Self.bundleIdentifier else {
                 throw InstallerError.otherAppInstalled(current.identifier)
             }
-            guard release.build > current.build else {
-                if release.build == current.build { throw InstallerError.alreadyCurrent }
-                throw InstallerError.downgrade(current: current.build, offered: release.build)
-            }
+            try current.checkUpdate(release)
+            if release.build == current.build { throw InstallerError.alreadyCurrent }
         }
 
         // Keep the replaced app as the previous version only when it is a verified release, and
@@ -242,7 +238,8 @@ public struct InstallerService: Sendable {
               executableValues?.isExecutable == true else {
             throw InstallerError.invalidInstallation("Its app executable is missing or unsafe.")
         }
-        return BundleInfo(identifier: identifier, version: version, build: build)
+        let channel = (info["BridgeplayChannel"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        return BundleInfo(identifier: identifier, version: version, build: build, beta: channel?.lowercased() == "beta")
     }
 
     private static func validateBundle(at url: URL, expectedBuild: Int, expectedVersion: String) throws {
@@ -361,6 +358,13 @@ public struct InstallerService: Sendable {
         let identifier: String
         let version: String
         let build: Int
+        let beta: Bool
+
+        func checkUpdate(_ release: InstallerRelease) throws {
+            guard release.build >= build, release.build == build || !beta || release.containsBetas.contains(build) else {
+                throw InstallerError.downgrade(current: build, offered: release.build)
+            }
+        }
     }
 }
 

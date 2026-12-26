@@ -128,6 +128,27 @@ mkdir "$root/applications"
 target="$root/applications/Bridgeplay.app"
 app_txn="$root/applications/.Bridgeplay.app.replace-$(id -u)"
 backup="$root/applications/.Bridgeplay.app.previous"
+(
+    mkdir -p "$target/Contents"
+    plist="$target/Contents/Info.plist"
+    cp "$here/Bridgeplay.app/Contents/Info.plist" "$plist"
+    # shellcheck disable=SC2329 # called by publish_app
+    replace() { :; }
+    publish_app "$here/Bridgeplay.app" "$target"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 36' "$plist"
+    if (publish_app "$here/Bridgeplay.app" "$target"); then echo 'accepted downgrade'; exit 1; fi
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 34' -c 'Set :BridgeplayChannel beta' "$plist"
+    if (publish_app "$here/Bridgeplay.app" "$target"); then echo 'lost beta'; exit 1; fi
+    appcast="$root/appcast.xml"
+    sed 's/81-85,87/32-34/' "$repo/installer/tests/fixtures/appcast/signed-betas-list.xml" > "$appcast"
+    publish_app "$here/Bridgeplay.app" "$target"
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 31' "$plist"
+    if (publish_app "$here/Bridgeplay.app" "$target"); then echo 'accepted excluded beta'; exit 1; fi
+    /usr/libexec/PlistBuddy -c 'Set :CFBundleVersion 34' "$plist"
+    sed -i '' 's/32-34/32-34,broken/' "$appcast"
+    if (publish_app "$here/Bridgeplay.app" "$target"); then echo 'accepted malformed list'; exit 1; fi
+    rm -rf "$target"
+)
 for point in before after; do
     mkdir -p "$target/Contents"
     # The old bundle has recognizable identity but its executable is missing.
