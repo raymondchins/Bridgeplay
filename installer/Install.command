@@ -366,11 +366,9 @@ if [ "$install_app" = 1 ]; then
     fi
     if check_update "$app_src" "$app_target"; then
         say "Memasang Bridgeplay..."
-    elif is_beta "$app_target"; then
-        say "Versi beta Bridgeplay yang terpasang tetap dipertahankan."
-        app_src='' app_target=''
     else
-        die "Versi Bridgeplay yang terpasang tetap dipertahankan. Coba lagi setelah rilis berikutnya."
+        say "Versi Bridgeplay yang terpasang tetap dipertahankan."
+        app_src='' app_target=''
     fi
     # quit is asynchronous: wait until the app has gone before its bundle is removed.
     osascript -e 'tell application id "com.bridgeplay.Bridgeplay" to quit' >/dev/null 2>&1 || true
