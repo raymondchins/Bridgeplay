@@ -199,29 +199,37 @@ extension PrefixTools {
         let snapshot = staging.appending(path: "pfx")
         try copy(prefix.pfx, snapshot)
         // Refuses a slot that exists, and works on drives without an exclusive rename.
-        try fm.moveItem(at: snapshot, to: slot)
+        do {
+            try fm.moveItem(at: snapshot, to: slot)
+        } catch {
+            // A locked pfx folder gives a locked copy, which can't be moved.
+            unlock(snapshot)
+            try fm.moveItem(at: snapshot, to: slot)
+        }
         return slot
     }
 
+    // Leaves links' targets and files with another hard link alone: they can be outside the copy.
+    private static func unlock(_ entry: URL) {
+        let path = entry.path(percentEncoded: false)
+        var info = stat()
+        guard lstat(path, &info) == 0 else { return }
+        let isFolder = info.st_mode & S_IFMT == S_IFDIR
+        guard isFolder || info.st_nlink == 1 else { return }
+        _ = lchflags(path, info.st_flags & ~UInt32(UF_IMMUTABLE | UF_APPEND))
+        guard info.st_mode & S_IFMT != S_IFLNK else { return }
+        if let none = acl_init(0) {
+            acl_set_file(path, ACL_TYPE_EXTENDED, none)
+            acl_free(UnsafeMutableRawPointer(none))
+        }
+        if isFolder { chmod(path, info.st_mode & 0o7777 | S_IRWXU) }
+    }
+
     // The copy keeps Finder's Locked flag, access lists and read-only folders, and each stops it
-    // being deleted. Nothing outside the copy is unlocked, through a link or a shared inode.
+    // being deleted.
     private static func discardBackupStaging(_ staging: URL) {
         let fm = FileManager.default
         if (try? fm.removeItem(at: staging)) != nil { return }
-        func unlock(_ entry: URL) {
-            let path = entry.path(percentEncoded: false)
-            var info = stat()
-            guard lstat(path, &info) == 0 else { return }
-            let isFolder = info.st_mode & S_IFMT == S_IFDIR
-            guard isFolder || info.st_nlink == 1 else { return }
-            _ = lchflags(path, info.st_flags & ~UInt32(UF_IMMUTABLE | UF_APPEND))
-            guard info.st_mode & S_IFMT != S_IFLNK else { return }
-            if let none = acl_init(0) {
-                acl_set_file(path, ACL_TYPE_EXTENDED, none)
-                acl_free(UnsafeMutableRawPointer(none))
-            }
-            if isFolder { chmod(path, info.st_mode & 0o7777 | S_IRWXU) }
-        }
         unlock(staging)
         for case let entry as URL in fm.enumerator(at: staging, includingPropertiesForKeys: nil) ?? .init() {
             unlock(entry)

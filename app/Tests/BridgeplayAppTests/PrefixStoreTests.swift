@@ -491,6 +491,25 @@ struct PrefixStoreTests {
         #expect(throws: (any Error).self) { try fm.removeItem(at: save) }
     }
 
+    @Test("A locked prefix folder can still be backed up", arguments: [
+        ["/usr/bin/chflags", "uchg"], ["/bin/chmod", "+a", "everyone deny delete"],
+    ])
+    func backUpOfALockedPrefixFolder(lock: [String]) throws {
+        let dir = try scratchDirectory("pfx")
+        let prefix = try prefix(in: dir)
+        defer {
+            _ = try? Shell.run("/usr/bin/chflags", ["nouchg", prefix.pfx.path])
+            _ = try? Shell.run("/bin/chmod", ["-N", prefix.pfx.path])
+            try? FileManager.default.removeItem(at: dir)
+        }
+        try write("save", to: prefix.pfx.appending(path: "save"))
+        try Shell.check(lock[0], Array(lock.dropFirst()) + [prefix.pfx.path])
+
+        let slot = try PrefixTools.backUp(prefix)
+
+        #expect(try String(contentsOf: slot.appending(path: "save"), encoding: .utf8) == "save")
+    }
+
     @Test("Backing up refuses a game that has never made a prefix")
     func backUpRefusesAMissingPrefix() throws {
         let dir = try scratchDirectory("pfx")
