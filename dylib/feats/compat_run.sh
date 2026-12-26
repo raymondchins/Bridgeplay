@@ -221,25 +221,6 @@ if [ "$np_flavor" = rosetta ] || [ ! -x "$WINELOADER" ] || [ ! -x "$WINESERVER" 
 fi
 export WINELOADER WINESERVER
 
-np_dropped=""
-if [ "${wine_unix##*/}" = aarch64-unix ]; then
-  if [ "${CX_GRAPHICS_BACKEND:-}" = d3dmetal ]; then
-    unset -v CX_GRAPHICS_BACKEND
-    np_dropped="CX_GRAPHICS_BACKEND=d3dmetal"
-  fi
-  for name in $(env | LC_ALL=C sed -nE 's/^(D3DM_[A-Z0-9_]*|ROSETTA_ADVERTISE_AVX)=.*/\1/p' | LC_ALL=C sort); do
-    unset -v "$name"
-    np_dropped="$np_dropped${np_dropped:+ }$name"
-  done
-  fex_from=environment
-  [ -n "${FEX_X87REDUCEDPRECISION+x}" ] || fex_from=default
-  export FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION-1}"
-else
-  avx_from=environment
-  [ -n "$ROSETTA_ADVERTISE_AVX" ] || avx_from=default
-  export ROSETTA_ADVERTISE_AVX="${ROSETTA_ADVERTISE_AVX:-1}"
-fi
-
 # Keeps Wine from inheriting the prefix and template locks (fd 8 and 9). A redirection on a
 # shell function makes /bin/sh (bash 3.2) keep a copy of the fd, at 10 or above, open in every
 # program the function starts, so boot_client closes the locks on its own programs instead.
@@ -306,7 +287,6 @@ fi
   echo "-- steam env passed through --"
   # Players attach this log to public issues, so the login name and video token stay out.
   env | grep -iE '^(Steam|SDL_)' | grep -ivE '^(SteamUser|SteamAppUser|STEAMVIDEOTOKEN)=' | sort
-  [ -z "$np_dropped" ] || echo "ignored on arm64 Wine: $np_dropped"
 } >> "$log" 2>&1 || true
 
 # Wine keeps its server socket in <tmp>/.wine-<uid> and the wineserver refuses to start when
@@ -2843,6 +2823,27 @@ compose_dll_overrides() {
 }
 
 load_gamefixes || true
+
+# Apply engine defaults and exclusions to the merged settings.
+np_dropped=""
+if [ "${wine_unix##*/}" = aarch64-unix ]; then
+  if [ "${CX_GRAPHICS_BACKEND:-}" = d3dmetal ]; then
+    unset -v CX_GRAPHICS_BACKEND
+    np_dropped="CX_GRAPHICS_BACKEND=d3dmetal"
+  fi
+  for name in $(env | LC_ALL=C sed -nE 's/^(D3DM_[A-Z0-9_]*|ROSETTA_ADVERTISE_AVX)=.*/\1/p' | LC_ALL=C sort); do
+    unset -v "$name"
+    np_dropped="$np_dropped${np_dropped:+ }$name"
+  done
+  fex_from=environment
+  [ -n "${FEX_X87REDUCEDPRECISION+x}" ] || fex_from=default
+  export FEX_X87REDUCEDPRECISION="${FEX_X87REDUCEDPRECISION-1}"
+else
+  avx_from=environment
+  [ -n "$ROSETTA_ADVERTISE_AVX" ] || avx_from=default
+  export ROSETTA_ADVERTISE_AVX="${ROSETTA_ADVERTISE_AVX:-1}"
+fi
+[ -z "$np_dropped" ] || echo "ignored on arm64 Wine: $np_dropped" >> "$log" 2>&1 || true
 
 # The in-game sidebar writes its picks to quick-settings/<app_id>.conf. Steam's own JS
 # normally carries them into Steam launch options a few seconds later, but that poller only

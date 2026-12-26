@@ -157,6 +157,13 @@ for (const form of Object.keys(FORMS)) {
   // Frame generation as the confs set it up.
   const fg = (id, o, os) => walk(P({ details: details(o || '', Object.assign({ unAppID: id }, os || {})) }));
   const lab = (ns, l) => ns.find(x => x.props.label === l);
+  fx.g.ROSETTA_ADVERTISE_AVX = '0';
+  const avx = lab(fg(1778820), 'AVX2');
+  t.ok(!avx.props.checked, 'Game Defaults Off disables AVX2');
+  written.length = 0;
+  avx.props.onChange(true);
+  t.ok(written.length === 1 && written[0].opts.includes('ROSETTA_ADVERTISE_AVX=1'), 'AVX2 On overrides Game Defaults Off');
+  fx.g.ROSETTA_ADVERTISE_AVX = '1';
   let ns = fg(1778820);
   t.ok(lab(ns, 'Mode').props.selectedOption === '2' && lab(ns, 'Quality').props.selectedOption === 'quality' &&
        lab(ns, 'Engine').props.selectedOption === 'metalfx' &&
