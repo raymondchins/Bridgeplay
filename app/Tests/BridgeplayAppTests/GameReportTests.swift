@@ -59,6 +59,22 @@ struct GameReportTests {
         #expect(only.engine == "WineHQ 11.15 - Rosetta")
     }
 
+    @Test("A Steam helper does not replace the game that ran before it", arguments: ["run", "runinprefix"])
+    func helperRun(verb: String) {
+        let launch = GameReport.lastLaunch(in: """
+            === bridgeplay run earlier ===
+            verb=waitforexitandrun
+            runner: build winecx-11.17 (WineCX 11.17) at /a
+            graphics: backend=d3dmetal
+            === bridgeplay run later ===
+            verb=\(verb)
+            runner: build winehq-11.15 (WineHQ 11.15) at /b
+            graphics: backend=dxvk
+            """)
+        #expect(launch.id == "winecx-11.17")
+        #expect(launch.backend == "d3dmetal")
+    }
+
     @Test("A legacy run can succeed after an aborted run")
     func legacyRunAfterAbort() {
         let runs = """
