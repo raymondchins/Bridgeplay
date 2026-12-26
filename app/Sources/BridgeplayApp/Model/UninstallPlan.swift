@@ -103,8 +103,11 @@ struct UninstallPaths: Sendable {
     func unreachableLibraries() -> [SteamLibrary] {
         libraries.filter { library in
             guard !Self.isDirectory(library.root) else { return false }
-            let parent = library.root.deletingLastPathComponent()
-            return Self.exists(library.root) || parent.plainPath == "/Volumes" || !Self.isDirectory(parent)
+            // A library can be a link to a folder on another drive.
+            let link = try? FileManager.default.destinationOfSymbolicLink(atPath: library.root.plainPath)
+            let target = link.map { URL(filePath: $0, relativeTo: library.root.deletingLastPathComponent()).absoluteURL }
+            let parent = (target ?? library.root).deletingLastPathComponent()
+            return parent.plainPath == "/Volumes" || !Self.isDirectory(parent)
         }
     }
 

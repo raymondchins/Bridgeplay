@@ -130,6 +130,7 @@ enum Uninstall {
         report: @escaping @Sendable (UninstallPhase) -> Void = { _ in },
         repair: Repair? = nil,
         stop: Stop = { app, onStopping in try SteamBundle.stopClient(app: app, step: step, onStopping: onStopping) },
+        verifySignature: (URL) throws -> Void = { try SteamRepair.verifyValveSignature($0) },
         // Only the prefixes the user picked; they go to the Trash, never deleted outright.
         trashPrefixes: [WinePrefix] = [],
         trash: @escaping PrefixTools.Trash = PrefixTools.systemTrash
@@ -157,13 +158,19 @@ enum Uninstall {
             do {
                 let bundleLock = try DeploymentContent.acquireSteamLock(for: target, holding: lock)
                 defer { bundleLock.release() }
-                switch try SteamModifications.inspect(target) {
+                let state = try SteamModifications.inspect(target)
+                switch state {
                 case .unreachable:
                     if tracked.contains(target) { missing.append(target) }
                     continue
                 case .absent, .clean:
                     if tracked.contains(target), try !modifications.retireIfClean(target) {
                         throw StepFailure(step: step, detail: String(localized: "Steam could not be fully restored. Please run Repair Steam again."))
+                    }
+                    // An earlier try that stopped half way left Steam detached without Valve's signature.
+                    if tracked.contains(target), state == .clean, (try? verifySignature(target)) == nil {
+                        steamInstalled = true
+                        restored = false
                     }
                     continue
                 case .modified: break

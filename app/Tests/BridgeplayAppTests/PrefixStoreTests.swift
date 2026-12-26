@@ -758,6 +758,8 @@ struct PrefixStoreTests {
             to: here.steamapps.appending(path: "appmanifest_400.acf"), atomically: true, encoding: .utf8)
         #expect(PrefixStore.installedTitle("400", libraries: [here], userdata: root) == "Portal")
         #expect(PrefixStore.installedTitle("620", libraries: [here], userdata: root) == nil)
+        try Data().write(to: here.steamapps.appending(path: "appmanifest_70.acf"))
+        #expect(PrefixStore.installedTitle("70", libraries: [here], userdata: root) == "AppID 70")
         #expect(PrefixStore.installedTitle("620", libraries: [here, away], userdata: root) == "AppID 620")
     }
 }

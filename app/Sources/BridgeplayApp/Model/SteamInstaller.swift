@@ -864,7 +864,9 @@ enum SteamInstaller {
     static func resetInputAccess(_ services: [String], reset: ([String]) -> [String] = failedInputAccessResets,
                                  defaults: UserDefaults = .standard) -> [String] {
         guard !services.isEmpty else { return [] }
-        let failed = reset(services)
+        // A failure this call does not retry still stands.
+        let other = (defaults.stringArray(forKey: controllerResetFailuresKey) ?? []).filter { !services.contains($0) }
+        let failed = other + reset(services)
         if failed.isEmpty {
             defaults.removeObject(forKey: controllerResetFailuresKey)
         } else {

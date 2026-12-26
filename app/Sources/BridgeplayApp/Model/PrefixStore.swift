@@ -175,6 +175,8 @@ enum PrefixStore {
     static func installedTitle(_ appID: String, libraries: [SteamLibrary], userdata: URL) -> String? {
         for library in libraries {
             if let name = appName(appID: appID, in: library) { return name }
+            let manifest = library.steamapps.appending(path: "appmanifest_\(appID).acf")
+            if FileManager.default.fileExists(atPath: manifest.path(percentEncoded: false)) { return "AppID \(appID)" }
         }
         if let id = UInt32(appID), id & 0x8000_0000 != 0 { return shortcutNames(userdata: userdata)[appID] }
         // It can be on a drive that is not connected now.

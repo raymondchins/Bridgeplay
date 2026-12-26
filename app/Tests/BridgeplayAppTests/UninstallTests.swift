@@ -466,6 +466,14 @@ struct UninstallTests {
         }
         #expect(opened.value)
         #expect(FileManager.default.fileExists(atPath: layout.compatTool.path))
+        // Trying again finishes, and still says that Steam needs a new download.
+        let outcome = try await Uninstall.run(
+            app: layout.app, innerPlist: layout.innerPlist, updateBlocks: [layout.updateBlock],
+            legacyCompat: layout.legacyCompat, compatTools: layout.compatTools,
+            directories: [layout.support], libraries: [], modifications: layout.modifications,
+            lockFolder: layout.root, leftovers: layout.leftovers,
+            repair: { _, _ in }, stop: { _, _ in false })
+        #expect(outcome.steamNeedsRedownload)
     }
 
     // Restoring forwards whatever phase repair reached. Carrying the phase rather than its
@@ -578,13 +586,14 @@ struct UninstallTests {
     private func remove(_ layout: Layout, app: URL? = nil,
                          leftovers: Uninstall.Leftovers? = nil,
                          repair: @escaping Uninstall.Repair = { _, _ in },
-                         stop: Uninstall.Stop = { _, _ in false }) async throws -> UninstallOutcome {
+                         stop: Uninstall.Stop = { _, _ in false },
+                         verifySignature: (URL) throws -> Void = { _ in }) async throws -> UninstallOutcome {
         try await Uninstall.run(
             app: app ?? layout.app, innerPlist: layout.innerPlist, updateBlocks: [layout.updateBlock],
             legacyCompat: layout.legacyCompat, compatTools: layout.compatTools,
             directories: [layout.support, layout.caches], libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: leftovers ?? layout.leftovers,
-            repair: repair, stop: stop)
+            repair: repair, stop: stop, verifySignature: verifySignature)
     }
 
     @Test("A running game stops the removal before Steam is touched")

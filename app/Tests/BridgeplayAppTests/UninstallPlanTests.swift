@@ -271,7 +271,9 @@ struct UninstallPlanTests {
         let alias = SteamLibrary(root: fixture.root.appending(path: "alias"))
         try FileManager.default.createSymbolicLink(at: alias.root, withDestinationURL: away.root)
         let volume = SteamLibrary(root: URL(filePath: "/Volumes/\(UUID().uuidString)"))
-        paths.libraries += [away, gone, alias, volume]
+        let goneAlias = SteamLibrary(root: fixture.root.appending(path: "gone-alias"))
+        try FileManager.default.createSymbolicLink(at: goneAlias.root, withDestinationURL: gone.root)
+        paths.libraries += [away, gone, alias, goneAlias, volume]
 
         let result = UninstallVerification.run(paths: paths, signature: { _ in .valve }, inspect: { _ in .clean })
         #expect(!result.passed)

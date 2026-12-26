@@ -16,8 +16,10 @@ struct SteamInstallerTests {
         #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["ListenEvent"])
         #expect(SteamInstaller.resetInputAccess(["ListenEvent"], reset: { _ in [] }, defaults: defaults) == [])
         #expect(defaults.object(forKey: "steamInputResetFailures") == nil)
+        defaults.set(["PostEvent", "ListenEvent"], forKey: "steamInputResetFailures")
+        #expect(SteamInstaller.resetInputAccess(["ListenEvent"], reset: { _ in [] }, defaults: defaults) == ["PostEvent"])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["PostEvent"])
     }
-
 
     // Stage the pinned bundle and compile the probe once. Tests mutate only their own copies.
     private static let seed = URL.temporaryDirectory.appending(path: "np-install-seed-\(UUID())")
