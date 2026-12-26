@@ -203,20 +203,28 @@ extension PrefixTools {
         return slot
     }
 
-    // The copy keeps Finder's Locked flag and access lists, and either stops it being deleted.
-    // Links are skipped, so nothing outside the copy is unlocked.
+    // The copy keeps Finder's Locked flag, access lists and read-only folders, and each stops it
+    // being deleted. Nothing outside the copy is unlocked, through a link or a shared inode.
     private static func discardBackupStaging(_ staging: URL) {
         let fm = FileManager.default
         if (try? fm.removeItem(at: staging)) != nil { return }
-        for case let entry as URL in fm.enumerator(at: staging, includingPropertiesForKeys: nil) ?? .init() {
+        func unlock(_ entry: URL) {
             let path = entry.path(percentEncoded: false)
             var info = stat()
-            guard lstat(path, &info) == 0, info.st_mode & S_IFMT != S_IFLNK else { continue }
+            guard lstat(path, &info) == 0 else { return }
+            let isFolder = info.st_mode & S_IFMT == S_IFDIR
+            guard isFolder || info.st_nlink == 1 else { return }
             _ = lchflags(path, info.st_flags & ~UInt32(UF_IMMUTABLE | UF_APPEND))
+            guard info.st_mode & S_IFMT != S_IFLNK else { return }
             if let none = acl_init(0) {
                 acl_set_file(path, ACL_TYPE_EXTENDED, none)
                 acl_free(UnsafeMutableRawPointer(none))
             }
+            if isFolder { chmod(path, info.st_mode & 0o7777 | S_IRWXU) }
+        }
+        unlock(staging)
+        for case let entry as URL in fm.enumerator(at: staging, includingPropertiesForKeys: nil) ?? .init() {
+            unlock(entry)
         }
         do {
             try fm.removeItem(at: staging)

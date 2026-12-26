@@ -458,7 +458,10 @@ struct PrefixStoreTests {
         let prefix = try prefix(in: dir)
         let save = prefix.pfx.appending(path: "save")
         let outside = dir.appending(path: "outside")
+        let link = prefix.pfx.appending(path: "link")
+        let readOnly = prefix.pfx.appending(path: "read-only")
         defer {
+            try? fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: readOnly.path)
             for file in [save, outside] {
                 _ = try? Shell.run("/usr/bin/chflags", ["nouchg", file.path])
                 _ = try? Shell.run("/bin/chmod", ["-N", file.path])
@@ -467,7 +470,11 @@ struct PrefixStoreTests {
         }
         try write("save", to: save)
         try write("mine", to: outside)
-        try fm.createSymbolicLink(at: prefix.pfx.appending(path: "link"), withDestinationURL: outside)
+        try fm.createSymbolicLink(at: link, withDestinationURL: outside)
+        _ = lchflags(link.path, UInt32(UF_IMMUTABLE))
+        defer { _ = lchflags(link.path, 0) }
+        try write("dll", to: readOnly.appending(path: "a.dll"))
+        try fm.setAttributes([.posixPermissions: 0o555], ofItemAtPath: readOnly.path)
         for file in [save, outside] {
             try Shell.check(lock[0], Array(lock.dropFirst()) + [file.path])
         }
