@@ -454,7 +454,13 @@ for (const form of Object.keys(FORMS)) {
     nnodes(o).find(x => x.props.label === l || (typeof x.props.label === 'string' && x.props.label.startsWith(l + ' (')));
   globalThis.MSCXFx = { g: { MTL_HUD_ENABLED: '1', BRIDGEPLAY_FRAMEGEN: '2' }, a: { 287700: { WINEMSYNC: '1' } },
                         e: {}, d: { BRIDGEPLAY_FRAMEGEN_UI: '1', BRIDGEPLAY_FRAMEGEN_FALLBACK: '1' },
-                        ng: {}, na: {}, h: HOME };
+                        ng: {}, na: {}, h: HOME, launcher: HOME + '/.bridgeplay/np-native' };
+  for (const prefix of ['/opt/test-wrapper --flag', '/usr/bin/env SteamDeck=1', 'arch -e bad',
+                        'FOO=1 > log', 'FOO=1 /opt/tool', NAT + ' bad-name=x', 'FOO=1 -e BAR=2']) {
+    written.length = 0;
+    filter(nnodes(prefix + ' %command% -novid')).props.onChange({ data: 'nearest' });
+    t.ok(!written.length, 'unsupported native prefix stays intact: ' + prefix);
+  }
   let n = nnodes('');
   t.ok(P({ details: mac('') }) !== null && P({ details: mac('') }).props.className === 'MSCXPanel',
        'a mac build with nothing pinned renders the native panel');
@@ -551,7 +557,7 @@ for (const form of Object.keys(FORMS)) {
   // Native defaults come from np-native's confs, the per-app one first.
   globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: { BRIDGEPLAY_FRAMEGEN_UI: '1', BRIDGEPLAY_FRAMEGEN_FALLBACK: '1' },
                         ng: { MTL_HUD_ENABLED: '1', NP_PAD_MODE: 'hid', BRIDGEPLAY_FRAMEGEN: 'adaptive' },
-                        na: { 287700: { NP_PAD_MODE: 'gc' } }, h: '/Users/me' };
+                        na: { 287700: { NP_PAD_MODE: 'gc' } }, launcher: '/Users/me/.bridgeplay/np-native' };
   t.ok(nrow('', 'Metal HUD').props.checked === true, 'native-default.conf reads the HUD as on');
   t.ok(nrow('', 'Mode').props.selectedOption === 'adaptive', 'native-default.conf sets the mode');
   t.ok(nrow('', 'Controller layer').props.selectedOption === 'gc', 'the per-app native conf beats the default');
@@ -563,16 +569,23 @@ for (const form of Object.keys(FORMS)) {
   written.length = 0;
   nrow('NP_PAD_MODE=hid %command%', 'Controller layer').props.onChange({ data: 'gc' });
   t.ok(last() === '/Users/me/.bridgeplay/np-native %command%', `the conf's own layer drops the override (${last()})`);
-  // Without a home from the page the launcher already there is reused, and nothing is guessed.
-  globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: {} };
+  globalThis.MSCXFx = { h: HOME, launcher: '' };
+  for (const o of ['-novid', ARCH, NAT + ' /opt/tool %command%', '/opt/tool ' + NAT + ' %command%']) {
+    t.ok(!nnodes(o).some(x => x.props.onChange), 'no native settings or unsafe repair for ' + o);
+  }
+  for (const [path, rest] of [[NAT, ''], [NAT.replace('.bridgeplay', '.notproton'), 'BRIDGEPLAY_FPS_LIMIT=60 EXTRA="a b" ']]) {
+    written.length = 0;
+    const tail = rest + '%command%  -novid "x y"';
+    const repair = nnodes(path + ' ' + tail).find(x => x.type === 'Toggle');
+    t.ok(!written.length && repair?.props.checked, 'repair is opt-in for ' + path);
+    repair?.props.onChange(false);
+    t.ok(last() === tail, 'Off removes just the missing launcher: ' + last());
+  }
   written.length = 0;
-  nrow(NEW, 'Mode').props.onChange({ data: '2' });
-  t.ok(last() === '/Users/someone/.bridgeplay/np-native NP_PAD_MODE=hid MTL_HUD_ENABLED=1 BRIDGEPLAY_FRAMEGEN=2 %command% -novid',
-       `no home: the existing launcher path is kept (${last()})`);
-  written.length = 0;
-  nrow(ARCH, 'Mode').props.onChange({ data: '2' });
-  t.ok(written.length === 0, 'no home and no launcher: nothing is written');
+  nnodes(NAT + ' "EXTRA=a b" -- %command% -novid').find(x => x.type === 'Toggle')?.props.onChange(false);
+  t.ok(last() === '/usr/bin/env "EXTRA=a b" %command% -novid', 'quoted assignments still run after repair');
   delete globalThis.MSCXFx;
+  t.ok(!nnodes(NEW).some(x => x.props.onChange), 'no launcher is inferred from launch options');
 
   // Launch options written before 3.0: NOTPROTON_<X> and ~/.notproton/np-native still read,
   // NOTPROTON_<X> winning as in the run script, and a write moves the line to the new names.
@@ -587,18 +600,22 @@ for (const form of Object.keys(FORMS)) {
   written.length = 0;
   nodes('NOTPROTON_RETINA=0 WINEMSYNC=1').find(x => x.props.label === 'High Resolution').props.onChange(true);
   t.ok(last().trim() === 'BRIDGEPLAY_RETINA=1 WINEMSYNC=1 %command%', `a write replaces the NOTPROTON_ name (${last()})`);
-  globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: {}, ng: {}, na: {}, h: '/Users/me' };
+  globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: {}, ng: {}, na: {}, launcher: '/Users/me/.bridgeplay/np-native' };
   t.ok(nrow('/Users/me/.notproton/np-native NOTPROTON_FRAMEGEN=2 %command% -novid', 'Mode').props.selectedOption === '2',
        'a native line under the old launcher reads');
   written.length = 0;
   nrow('/Users/me/.notproton/np-native NOTPROTON_FRAMEGEN=2 %command% -novid', 'Mode').props.onChange({ data: '3' });
   t.ok(last() === '/Users/me/.bridgeplay/np-native BRIDGEPLAY_FRAMEGEN=3 %command% -novid',
        `a native write moves the launcher and the name (${last()})`);
-  globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: {} };
+  globalThis.MSCXFx = { launcher: '/Users/someone/.notproton/np-native' };
+  written.length = 0;
+  filter(nnodes('/usr/bin/env EXTRA="a b" %command% -novid')).props.onChange({ data: 'nearest' });
+  t.ok(last() === '/Users/someone/.notproton/np-native EXTRA="a b" BRIDGEPLAY_SCALING_FILTER=nearest %command% -novid',
+       'valid env assignments survive conversion to the legacy launcher');
   written.length = 0;
   nrow('/Users/someone/.notproton/np-native MTL_HUD_ENABLED=1 %command%', 'Mode').props.onChange({ data: '2' });
   t.ok(last() === '/Users/someone/.notproton/np-native MTL_HUD_ENABLED=1 BRIDGEPLAY_FRAMEGEN=2 %command%',
-       `no home: the old launcher is found and kept (${last()})`);
+       'the working legacy launcher is kept');
   delete globalThis.MSCXFx;
 
   // Use Bridgeplay defaults: only for a game that sets one of them, and it drops just those.

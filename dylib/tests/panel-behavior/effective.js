@@ -60,13 +60,29 @@ let failed = 0;
 const t0 = runner('chunk');
 let fx, legacyFx;
 try {
-  const out = execFileSync(emit, ['transform', chunk, 'bridgeplay-proton-winecx-11.17'],
-                           { encoding: 'utf8', env: Object.assign({}, process.env, { HOME: home }) });
-  // Everything from the comment on is code the browser parses at the end of the chunk.
-  const tail = out.slice(out.lastIndexOf(map));
-  const ctx = vm.createContext({});
-  vm.runInContext(tail, ctx);
-  fx = ctx.MSCXFx;
+  const readFx = () => {
+    const out = execFileSync(emit, ['transform', chunk, 'bridgeplay-proton-winecx-11.17'],
+                             { encoding: 'utf8', env: Object.assign({}, process.env, { HOME: home }) });
+    // Everything from the comment on is code the browser parses at the end of the chunk.
+    const tail = out.slice(out.lastIndexOf(map));
+    const ctx = vm.createContext({});
+    vm.runInContext(tail, ctx);
+    return ctx.MSCXFx;
+  };
+  const launcher = path.join(home, '.bridgeplay/np-native');
+  const old = path.join(home, '.notproton/np-native');
+  t0.ok(readFx().launcher === '', 'no launcher on a clean install');
+  fs.mkdirSync(launcher, { recursive: true });
+  t0.ok(readFx().launcher === '', 'an executable directory is not a launcher');
+  fs.rmdirSync(launcher);
+  fs.writeFileSync(launcher, '#!/bin/sh\n', { mode: 0o600 });
+  t0.ok(readFx().launcher === '', 'a non-executable file is not a launcher');
+  fs.mkdirSync(path.dirname(old));
+  fs.writeFileSync(old, '#!/bin/sh\n', { mode: 0o700 });
+  t0.ok(readFx().launcher === old, 'a working legacy launcher is available');
+  fs.chmodSync(launcher, 0o700);
+  fx = readFx();
+  t0.ok(fx.launcher === launcher, 'prefer the working current launcher');
   // A home the app has not moved over yet: only the pre-3.0 support folder exists.
   const legacyHome = path.join(tmp, 'legacy');
   const legacy = path.join(legacyHome, 'Library', 'Application Support', 'notproton', 'gamefixes');

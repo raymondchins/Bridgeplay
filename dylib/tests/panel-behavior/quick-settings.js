@@ -60,6 +60,16 @@ for (const form of Object.keys(FORMS)) {
   delete globalThis.MSCXFx;
 
   globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: {}, ng: {}, na: {}, h: '/Users/me' };
+  const mac = { vecPlatforms: ['osx', 'windows'], strCompatToolName: '' };
+  for (const opts of ['-novid', '/Users/me/.bridgeplay/np-native %command% -novid']) {
+    t.ok(run(opts, { BRIDGEPLAY_FPS_LIMIT: '40', BRIDGEPLAY_FPS_LIMIT_OFF: '1' }, mac) === opts &&
+         !written.length, 'quick settings never attach or detach a missing launcher');
+  }
+  globalThis.MSCXFx.launcher = '/Users/me/.bridgeplay/np-native';
+  for (const opts of ['/opt/test-wrapper --flag %command%', '/usr/bin/env SteamDeck=1 %command%']) {
+    t.ok(run(opts, { BRIDGEPLAY_SCALING_FILTER: 'nearest' }, mac) === opts && !written.length,
+         'quick settings preserve ' + opts);
+  }
   r = run('-novid', { BRIDGEPLAY_FPS_LIMIT: '40' }, { vecPlatforms: ['osx'], strCompatToolName: '' });
   t.ok(r === '/Users/me/.bridgeplay/np-native BRIDGEPLAY_FPS_LIMIT=40 %command% -novid',
        `a native game gets the change under np-native (${r})`);

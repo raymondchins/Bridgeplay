@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define NP_C1 "\001"
@@ -637,12 +638,23 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
        %command% <game args>. Assignments are read from any word before %command%, so the \
        older "/usr/bin/arch ... -e VAR=VALUE" form is understood, and rewritten without the \
        arch prefix and its DYLD_INSERT_LIBRARIES. */ \
-    "sn=ps=>{const c=E.c<0?null:E.G[E.c]," \
-    "L=Fx.h?Fx.h+\"/.bridgeplay/np-native\":(c&&E.G.slice(0,E.c).map(wv)" \
-    ".find(x=>/\\/\\.(bridgeplay|notproton)\\/np-native$/.test(x)))||\"\";" \
-    "if(!L||!c&&!ps.some(p=>p[1]))return;" \
+    "c=E.G[E.c],first=E.G[0],wrapper=first&&first.value," \
+    "isNativeLauncher=typeof wrapper===\"string\"&&/^\\/.*\\/\\.(bridgeplay|notproton)\\/np-native$/.test(wrapper)," \
+    "arch=/^(\\/usr\\/bin\\/)?arch$/.test(wrapper),env=/^(\\/usr\\/bin\\/)?env$/.test(wrapper)," \
+    /* Reject unknown words and gaps (e.g. redirections) before rebuilding the prefix. */ \
+    "known=()=>{if(!c)return !/%command%/i.test(o);" \
+    "if(!/^%command%$/i.test(c.value))return false;" \
+    "for(let i=0;i<E.c;i++){const w=E.G[i],x=w.value;" \
+    "if(x===null||!/^[ \\t]+$/.test(o.slice(w.end,E.G[i+1].start)))return false;" \
+    "if(!i&&(isNativeLauncher||arch||env))continue;" \
+    "if(arch&&/^-(arm64e?|x86_64|i386)$/.test(x))continue;" \
+    "if(arch&&x===\"-e\"&&/^[A-Z_][A-Z0-9_]*=/.test(E.G[i+1].value))continue;" \
+    "if((isNativeLauncher||arch||env)&&x===\"--\"&&i===E.c-1)continue;" \
+    "if(!/^[A-Z_][A-Z0-9_]*=/.test(x))return false}return true}," \
+    "sn=ps=>{const L=Fx.launcher;" \
+    "if(!L||!known()||!c&&!ps.some(p=>p[1]))return;" \
     "const kn=w=>{const x=wv(w);return x.slice(0,x.indexOf(\"=\"))};" \
-    "let vs=NE.filter(w=>kn(w)!==\"DYLD_INSERT_LIBRARIES\").map(w=>[kn(w),o.slice(w.start,w.end)]);" \
+    "let vs=NE.filter(w=>!arch||kn(w)!==\"DYLD_INSERT_LIBRARIES\").map(w=>[kn(w),o.slice(w.start,w.end)]);" \
     "ps.forEach(p=>{const i=vs.findIndex(x=>x[0]===p[0]);vs=vs.filter(x=>x[0]!==p[0]);" \
     "if(p[1])vs.splice(i<0?vs.length:i,0,[p[0],p[0]+\"=\"+qv(p[1])])});" \
     "const h=[qv(L)].concat(vs.map(x=>x[1])).join(\" \");" \
@@ -801,6 +813,14 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "const rw=x=>(x||\"1\")===\"1\",hd=x=>x===\"1\"," \
     "cm=rw(ev(\"BRIDGEPLAY_RAW_CONTROLLERS\"))?hd(ev(\"BRIDGEPLAY_DISABLE_HIDRAW\"))?\"twice\":\"\":\"steam\"," \
     "tv=(k,f,on)=>[k,on?(f(dv(k))?\"\":\"1\"):(f(dv(k))?\"0\":\"\")];" \
+    "if(nat&&!Fx.launcher){" \
+    "if(!Fx.h||!isNativeLauncher||!known()||![\".bridgeplay\",\".notproton\"].some(d=>wrapper===Fx.h+\"/\"+d+\"/np-native\"))return null;" \
+    "return(0," RT ".jsx)(" BARREL ".Yh,{checked:true," \
+    "label:npL(\"Missing launcher · Turn off to remove np-native\",\"启动器缺失，关闭以移除 np-native\"," \
+    "\"Launcher mancante. Disattiva per rimuovere np-native\",\"Лаунчер отсутствует. Выключите, чтобы убрать np-native\")," \
+    "onChange:on=>{if(on)return;const end=E.G[E.c-1].value===\"--\"?E.G[E.c-1]:c," \
+    "prefix=NE.some(w=>!/^[A-Z_][A-Z0-9_]*=/.test(o.slice(w.start,w.end)))?\"/usr/bin/env \":\"\";" \
+    "W(t.unAppID,o.slice(0,E.p)+prefix+o.slice(E.G[1].start,end.start)+o.slice(c.start))}})}" \
     "if(nat)return(0," RT ".jsx)(\"div\",{className:\"MSCXPanel\",children:(0," RT ".jsxs)(" RT ".Fragment,{children:[" \
     "(0," RT ".jsx)(\"style\",{children:" NP_CX_OPTIONS_CSS "})," \
     "PO(I(" NP_L_PO_TITLE "," NP_TIP_PO ")," NP_L_PO_OPTIONS ")," \
@@ -1724,6 +1744,18 @@ static int fx_build(char *buf, size_t cap) {
     if (!fx_json_apps(buf, cap, &len, root, ndirs, 1, 1)) return 0;
     if (!fx_cat(buf, cap, &len, ",\"h\":")) return 0;
     if (!fx_json_str(buf, cap, &len, home)) return 0;
+    const char *launcher = "";
+    const char *launcher_dirs[] = { ".bridgeplay", ".notproton" };
+    for (size_t i = 0; i < sizeof(launcher_dirs) / sizeof(*launcher_dirs); i++) {
+        int n = snprintf(path, sizeof(path), "%s/%s/np-native", home, launcher_dirs[i]);
+        struct stat st;
+        if (n > 0 && (size_t)n < sizeof(path) && stat(path, &st) == 0 &&
+            S_ISREG(st.st_mode) && access(path, X_OK) == 0) {
+            launcher = path;
+            break;
+        }
+    }
+    if (!fx_cat(buf, cap, &len, ",\"launcher\":") || !fx_json_str(buf, cap, &len, launcher)) return 0;
     // The frame rate limit slider's top: the fastest display's refresh rate now.
     return fx_cat(buf, cap, &len, ",\"fm\":%d};", np_display_max_hz());
 }
