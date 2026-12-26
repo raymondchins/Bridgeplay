@@ -779,7 +779,7 @@ struct LegendaryClientTests {
     }
 
     /// A game that keeps its saves beside its executable, with a fake Legendary that notes every sync.
-    private func makeInstallDirGame(folder: String, include: String?) throws -> (root: URL, install: URL, config: URL, client: LegendaryClient) {
+    private func makeInstallDirGame(folder: String, include: String?, sync: String = "") throws -> (root: URL, install: URL, config: URL, client: LegendaryClient) {
         let fm = FileManager.default
         let root = fm.temporaryDirectory.appending(path: "bp-installdir-\(UUID().uuidString)")
         let install = root.appending(path: "game")
@@ -795,7 +795,7 @@ struct LegendaryClientTests {
         case "$1" in
           list-installed) printf '[{"app_name":"TestGame","title":"T","install_path":"%s","executable":"Game.exe"}]' "\(install.plainPath)" ;;
           info) printf '{"game":{"cloud_saves_supported":true,"cloud_save_folder":"%s"}}' "\(folder)" ;;
-          *) touch "\(root.plainPath)/synced" ;;
+          *) touch "\(root.plainPath)/synced"; cd "\(install.plainPath)"; \(sync) ;;
         esac
         """, to: fakeBin)
         let config = try makeConfig(in: root, installDir: install, savePath: nil, include: include)
@@ -823,8 +823,74 @@ struct LegendaryClientTests {
         #expect(FileManager.default.fileExists(atPath: g.root.appending(path: "synced").plainPath) == allowed)
     }
 
+    @Test("A download puts back the game files it deleted, and keeps the cloud's saves")
+    func downloadPutsBackGameFiles() async throws {
+        let g = try makeInstallDirGame(
+            folder: "{InstallDir}/", include: "*.sav", sync: "rm slot.sav; printf cloud > Saves/one.sav")
+        defer { try? FileManager.default.removeItem(at: g.root) }
+        let backups = g.root.appending(path: "backups"), recovery = g.root.appending(path: "recovery")
+        #expect(try await g.client.syncSaves(
+            appName: "TestGame", prefix: g.root.appending(path: "pfx"), accountID: "0123abcd", mode: .downloadOnly,
+            backupRoot: backups, recoveryRoot: recovery, configRoot: g.config) == .synced)
+        #expect(try String(contentsOf: g.install.appending(path: "slot.sav"), encoding: .utf8) == "slot.sav")
+        #expect(try String(contentsOf: g.install.appending(path: "Saves/one.sav"), encoding: .utf8) == "cloud")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: backups.plainPath).isEmpty)
+        #expect(LegendaryClient.pendingRecovery(
+            forAppName: "TestGame", accountID: "0123abcd", recoveryRoot: recovery) == nil)
+    }
+
+    @Test("A failed first download leaves no partial saves behind")
+    func failedFirstDownloadLeavesNothing() async throws {
+        let f = try makeSyncFixture(sync: { _ in "mkdir -p \"$SAVES\"; printf part > \"$SAVES/slot1.sav\"; exit 1" })
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        try FileManager.default.removeItem(at: f.saveDir)
+        let script = f.root.appending(path: "fake-legendary.sh")
+        let text = try String(contentsOf: script, encoding: .utf8)
+        try writeScript(text.replacingOccurrences(of: "$SAVES", with: f.saveDir.plainPath), to: script)
+        await #expect(throws: LegendaryError.self) { try await sync(f, mode: .downloadOnly) }
+        #expect(FileManager.default.fileExists(atPath: f.root.appending(path: "synced").plainPath))
+        #expect(!FileManager.default.fileExists(atPath: f.saveDir.plainPath))
+    }
+
+    @Test("A recovery record that can't be read still blocks a sync, and names itself")
+    func unreadableRecoveryRecordBlocks() async throws {
+        let f = try makeSyncFixture(sync: { _ in "exit 0" })
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let url = LegendaryClient.recoveryFileURL(
+            forAppName: "TestGame", accountID: "0123abcd", recoveryRoot: f.recoveryRoot)
+        try FileManager.default.createDirectory(at: f.recoveryRoot, withIntermediateDirectories: true)
+        try Data("{".utf8).write(to: url)
+        do {
+            _ = try await sync(f)
+            Issue.record("Expected syncSaves to throw")
+        } catch let error as LegendaryError {
+            guard case .saveRestoreFailed(let path, _) = error else {
+                Issue.record("Expected saveRestoreFailed, got \(error)")
+                return
+            }
+            #expect(path == url.plainPath)
+            #expect(error.blocksLaunch)
+        }
+        #expect(!FileManager.default.fileExists(atPath: f.root.appending(path: "synced").plainPath))
+        #expect(try Data(contentsOf: url) == Data("{".utf8))
+    }
+
+    @Test("Only Epic's own pages can hand over a sign-in code", arguments: [
+        ("https://www.epicgames.com/id/api/redirect?clientId=x", true),
+        ("https://epicgames.com/id", true),
+        ("http://www.epicgames.com/id/api/redirect", false),
+        ("https://epicgames.com.example.org/id/api/redirect", false),
+        ("https://notepicgames.com/", false),
+        ("https://legendary.gl/epiclogin", false),
+    ])
+    func loginCodeOrigin(url: String, allowed: Bool) {
+        #expect(LegendaryClient.isEpicPage(URL(string: url)) == allowed)
+    }
+
     @Test("Uninstall backs up the saves in the game's folder", arguments: [
         ("{InstallDir}/", "*.sav", ["Saves", "Saves/one.sav", "slot.sav"]),
+        ("{InstallDir}/", nil, ["Game.exe", "Saves", "Saves/one.sav", "slot.sav"]),
+        ("{InstallDir}/", "*.sav,", ["Game.exe", "Saves", "Saves/one.sav", "slot.sav"]),
         ("{InstallDir}/Saves/", nil, ["one.sav"]),
         ("{AppData}/TestGame", nil, nil),
     ] as [(String, String?, [String]?)])

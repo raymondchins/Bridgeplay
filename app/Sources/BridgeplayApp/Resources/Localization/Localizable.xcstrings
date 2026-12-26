@@ -6740,6 +6740,28 @@
         }
       }
     },
+    "Cloud saves for %@ were not uploaded, because they could not be downloaded before launch. Check your progress in the game, then use Sync Cloud Saves." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I salvataggi sul cloud di %@ non sono stati caricati, perché non è stato possibile scaricarli prima dell'avvio. Controlla i tuoi progressi nel gioco, poi usa Sincronizza salvataggi nel cloud."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Облачные сохранения %@ не выгружены: их не удалось скачать перед запуском. Проверьте прогресс в игре, затем используйте «Синхронизировать облачные сохранения»."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%@ 的云存档未上传，因为启动前无法下载云存档。请先在游戏中检查进度，然后使用“同步云存档”。"
+          }
+        }
+      }
+    },
     "Cloud saves synced for %@." : {
       "localizations" : {
         "it" : {
@@ -9237,6 +9259,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "喜欢 Bridgeplay 吗？"
+          }
+        }
+      }
+    },
+    "Enter Code Manually" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Inserisci il codice manualmente"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ввести код вручную"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "手动输入授权码"
           }
         }
       }
@@ -15961,28 +16005,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "或从 Apple 下载"
-          }
-        }
-      }
-    },
-    "Or paste authorization code manually" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Oppure incolla il codice di autorizzazione manualmente"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Или вставьте код авторизации вручную"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "或手动粘贴授权码"
           }
         }
       }

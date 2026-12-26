@@ -189,7 +189,7 @@ struct EpicView: View {
             .disabled(epic.isLoading)
             .help(loadingReason ?? "")
 
-            Button(showManualCode ? "Hide Manual Code" : "Or paste authorization code manually") {
+            Button(showManualCode ? "Hide Manual Code" : "Enter Code Manually") {
                 showManualCode.toggle()
             }
             .buttonStyle(.pillPlain)
@@ -439,13 +439,18 @@ private struct EpicGameRow: View {
 
             VStack(alignment: .leading, spacing: 4) {
                 Text(game.title)
-                    .font(BP.sans(14, .semibold))
+                    .font(BP.sans(13, .semibold))
                     .foregroundStyle(BP.fg)
                     .lineLimit(1)
                 HStack(spacing: 8) {
+                    let tone: StatusTone = game.isInstalled ? .ok : .neutral
+                    Image(systemName: tone.symbol)
+                        .font(.system(size: 8))
+                        .foregroundStyle(tone.color)
+                        .accessibilityHidden(true)
                     Text(game.isInstalled ? String(localized: "Installed") : String(localized: "Not Installed"))
                         .font(BP.sans(12))
-                        .foregroundStyle(game.isInstalled ? BP.accent : BP.fg3)
+                        .foregroundStyle(game.isInstalled ? BP.fg2 : BP.fg3)
                     if let version = game.version, !version.isEmpty {
                         Text(verbatim: version)
                             .font(BP.sans(11))
@@ -731,7 +736,7 @@ private struct EpicLoginWebView: NSViewRepresentable {
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
-            guard !delivered else { return }
+            guard !delivered, LegendaryClient.isEpicPage(webView.url) else { return }
             webView.evaluateJavaScript("document.body ? document.body.innerText : ''") { [weak self] result, _ in
                 guard let self, !self.delivered, let text = result as? String else { return }
                 guard let code = Self.extractAuthCode(from: text) else { return }

@@ -338,6 +338,12 @@ struct LegendaryClient: Sendable {
 
     static let epicLoginURL = URL(string: "https://legendary.gl/epiclogin")!
 
+    /// Epic shows the authorization code on its own site; a code on any other page isn't from Epic.
+    static func isEpicPage(_ url: URL?) -> Bool {
+        guard let url, url.scheme == "https", let host = url.host()?.lowercased() else { return false }
+        return host == "epicgames.com" || host.hasSuffix(".epicgames.com")
+    }
+
     let binary: URL
 
     static func findBinary(env: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
@@ -659,8 +665,14 @@ struct LegendaryClient: Sendable {
         recoveryRoot: URL = SupportPaths.epicSaveRecovery
     ) -> SaveRecoveryRecord? {
         let url = recoveryFileURL(forAppName: appName, accountID: accountID, recoveryRoot: recoveryRoot)
-        guard let data = try? Data(contentsOf: url) else { return nil }
-        return try? JSONDecoder().decode(SaveRecoveryRecord.self, from: data)
+        guard FileManager.default.fileExists(atPath: url.plainPath) else { return nil }
+        if let data = try? Data(contentsOf: url),
+           let record = try? JSONDecoder().decode(SaveRecoveryRecord.self, from: data) { return record }
+        // A record that can't be read still names a backup, so it blocks, and points at itself.
+        return SaveRecoveryRecord(
+            appName: appName, accountID: accountID, savePath: "",
+            backupPath: url.plainPath, detail: "the recovery record can't be read"
+        )
     }
 
     static func recordPendingRecovery(
@@ -908,17 +920,14 @@ struct LegendaryClient: Sendable {
         let backup = backupRoot.appending(
             path: "\(SupportPaths.sanitizedEpicComponent(appName))-uninstall-\(UUID().uuidString)")
         do {
-            // The whole folder, unless it holds the game: then only what Epic lists as saves.
-            guard Self.isPath(installURL, withinOrEqual: saveURL) else {
+            // The whole folder, unless it holds the game and Epic lists which files are saves.
+            guard let include, Self.isPath(installURL, withinOrEqual: saveURL) else {
                 try fm.createDirectory(at: backupRoot, withIntermediateDirectories: true)
                 try fm.copyItem(at: saveURL, to: backup)
                 return backup
             }
-            guard let include else {
-                AppLog.note("epic: \(appName) keeps saves among its own files and lists no patterns; none backed up")
-                return nil
-            }
-            let patterns = include.map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            // Legendary's own reading of the patterns, plus the trimmed ones ("*.sav, *.dat").
+            let patterns = include + include.map { $0.trimmingCharacters(in: .whitespaces) }
             let saves = try fm.subpathsOfDirectory(atPath: saveURL.plainPath).filter { path in
                 var isDir: ObjCBool = false
                 return Self.matchesCloudFilter(path, patterns)
@@ -1114,6 +1123,9 @@ struct LegendaryClient: Sendable {
         let resolvedSaveURL = saveURL.resolvingSymlinksInPath()
         var backupURL: URL?
         var preSyncEntries: Set<String> = []
+        let sharesGameFolder = Self.isPath(installURL, withinOrEqual: resolvedSaveURL)
+            || Self.isPath(resolvedSaveURL, withinOrEqual: installURL)
+        let saveFolderIsNew = !isSymlink && !fm.fileExists(atPath: resolvedSaveURL.plainPath)
 
         var isDir: ObjCBool = false
         if fm.fileExists(atPath: resolvedSaveURL.path(percentEncoded: false), isDirectory: &isDir), isDir.boolValue {
@@ -1155,7 +1167,7 @@ struct LegendaryClient: Sendable {
                     try Self.restoreSaveSnapshot(
                         backup: snapshot,
                         destination: resolvedSaveURL,
-                        preserveDirectoryInPlace: isSymlink || Self.isPath(installURL, withinOrEqual: resolvedSaveURL) || Self.isPath(resolvedSaveURL, withinOrEqual: installURL),
+                        preserveDirectoryInPlace: isSymlink || sharesGameFolder,
                         preSyncEntries: preSyncEntries
                     )
                     Self.clearPendingRecovery(forAppName: appName, accountID: accountID, recoveryRoot: recoveryRoot)
@@ -1175,6 +1187,8 @@ struct LegendaryClient: Sendable {
                 }
                 throw LegendaryError.saveSyncIncomplete(detail)
             }
+            // Nothing was here before, so whatever is here now is a partial download.
+            if saveFolderIsNew { try? fm.removeItem(at: resolvedSaveURL) }
             if output.exitCode != 0 {
                 throw LegendaryError.commandFailed(code: output.exitCode, message: detail)
             }
@@ -1182,6 +1196,16 @@ struct LegendaryClient: Sendable {
         }
 
         if let snapshot = backupURL {
+            if sharesGameFolder {
+                do {
+                    try Self.putBackMissing(preSyncEntries, from: snapshot, to: resolvedSaveURL)
+                } catch {
+                    // The recovery record stays and names the backup.
+                    AppLog.note("epic: could not put game files back for \(appName): \(error.localizedDescription)")
+                    throw LegendaryError.saveRestoreFailed(
+                        backupPath: snapshot.plainPath, detail: error.localizedDescription)
+                }
+            }
             Self.clearPendingRecovery(forAppName: appName, accountID: accountID, recoveryRoot: recoveryRoot)
             try? fm.removeItem(at: snapshot)
         }
@@ -1219,6 +1243,19 @@ struct LegendaryClient: Sendable {
             }
         }
         return entries
+    }
+
+    /// Legendary deletes every file the save filter matches before a download, and the filter can match
+    /// the game's own files, which the cloud copy doesn't have.
+    private static func putBackMissing(_ entries: Set<String>, from backup: URL, to folder: URL) throws {
+        let fm = FileManager.default
+        // Sorted, a folder comes before what is in it.
+        for entry in entries.sorted() {
+            let target = folder.appending(path: entry)
+            // Not fileExists, which follows links.
+            guard (try? fm.attributesOfItem(atPath: target.plainPath)) == nil else { continue }
+            try fm.copyItem(at: backup.appending(path: entry), to: target)
+        }
     }
 
     static func restoreSaveSnapshot(

@@ -360,6 +360,7 @@ final class EpicModel {
         let syncSaves = cloudSavesEnabled
         let currentAccountID = accountID
         let client = LegendaryClient(binary: binary)
+        var downloadFailed = false
 
         if syncSaves {
             syncingAppName = game.appName
@@ -380,6 +381,7 @@ final class EpicModel {
             } catch {
                 // Non-fatal: many Epic games do not have cloud saves enabled,
                 // and any pre-existing local saves were already restored if download failed.
+                downloadFailed = true
                 AppLog.note("epic: pre-launch save sync skipped for \(game.appName): \(error.localizedDescription)")
             }
             syncingAppName = nil
@@ -399,6 +401,14 @@ final class EpicModel {
             )
         } catch {
             errorMessage = error.localizedDescription
+            return
+        }
+
+        // Uploading now could put a new game over the cloud save that never arrived.
+        if downloadFailed {
+            errorMessage = String(
+                localized: "Cloud saves for \(game.title) were not uploaded, because they could not be downloaded before launch. Check your progress in the game, then use Sync Cloud Saves."
+            )
             return
         }
 
