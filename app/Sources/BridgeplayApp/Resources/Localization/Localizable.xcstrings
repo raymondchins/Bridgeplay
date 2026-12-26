@@ -421,6 +421,28 @@
         }
       }
     },
+    "%@ exited with status %d." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ si è chiuso con stato %2$d."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@: игра завершилась с кодом %2$d."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "%1$@ 已退出，状态码为 %2$d。"
+          }
+        }
+      }
+    },
     "%@ failed with status %d." : {
       "localizations" : {
         "it" : {
@@ -5505,24 +5527,24 @@
         }
       }
     },
-    "Bridgeplay uses Legendary to sign in, download Windows Epic games, and launch them with Bridgeplay's WineCX engine." : {
+    "Bridgeplay uses Legendary, a free and open-source app, to sign in to Epic Games and download your games. It is a 15 MB download from Legendary's GitHub page." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridgeplay usa Legendary per accedere, scaricare i giochi Epic per Windows e avviarli con il motore WineCX di Bridgeplay."
+            "value" : "Bridgeplay usa Legendary, un'app gratuita e open source, per accedere a Epic Games e scaricare i tuoi giochi. È un download di 15 MB dalla pagina GitHub di Legendary."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridgeplay использует Legendary для входа, загрузки игр Epic для Windows и их запуска через движок WineCX в Bridgeplay."
+            "value" : "Для входа в Epic Games и загрузки игр Bridgeplay использует Legendary — бесплатную программу с открытым кодом. Она загружается со страницы Legendary на GitHub и занимает 15 МБ."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Bridgeplay 使用 Legendary 登录、下载 Windows 版 Epic 游戏，并通过 Bridgeplay 的 WineCX 引擎运行。"
+            "value" : "Bridgeplay 使用免费的开源应用 Legendary 登录 Epic Games 并下载你的游戏。它将从 Legendary 的 GitHub 页面下载，大小为 15 MB。"
           }
         }
       }
@@ -6718,6 +6740,28 @@
         }
       }
     },
+    "Cloud saves were not synced because local saves could not be backed up first: %@" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "I salvataggi sul cloud non sono stati sincronizzati perché non è stato possibile fare prima un backup di quelli locali: %@"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Облачные сохранения не синхронизированы: не удалось сначала создать резервную копию локальных: %@"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "未同步云存档，因为无法先备份本地存档：%@"
+          }
+        }
+      }
+    },
     "Compatibility List" : {
       "localizations" : {
         "it" : {
@@ -7354,28 +7398,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "其他磁盘上的副本 %@"
-          }
-        }
-      }
-    },
-    "Copy" : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Copia"
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Копировать"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "复制"
           }
         }
       }
@@ -11545,6 +11567,28 @@
         }
       }
     },
+    "Install Legendary" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installa Legendary"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установить Legendary"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "安装 Legendary"
+          }
+        }
+      }
+    },
     "Install Legendary to use Epic Games" : {
       "localizations" : {
         "it" : {
@@ -11939,6 +11983,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在安装 %@"
+          }
+        }
+      }
+    },
+    "Installing Legendary" : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Installazione di Legendary"
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Установка Legendary"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "正在安装 Legendary"
           }
         }
       }
@@ -26200,24 +26266,24 @@
         }
       }
     },
-    "Uninstall left files behind at %@. Remove them manually if needed." : {
+    "Uninstall left files behind at %@. They may include local saves, so check or back them up before deleting the folder." : {
       "localizations" : {
         "it" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "La disinstallazione ha lasciato alcuni file in %@. Rimuovili manualmente se necessario."
+            "value" : "La disinstallazione ha lasciato alcuni file in %@. Potrebbero includere salvataggi locali: controllali o fanne una copia prima di eliminare la cartella."
           }
         },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "После удаления остались файлы в %@. Удалите их вручную при необходимости."
+            "value" : "После удаления остались файлы в %@. Среди них могут быть локальные сохранения: проверьте их или сделайте копию, прежде чем удалять папку."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "卸载在 %@ 留下了残留文件。如有需要，请手动删除。"
+            "value" : "卸载后在 %@ 留下了一些文件，其中可能包含本地存档。删除该文件夹前，请先检查或备份。"
           }
         }
       }
@@ -26838,6 +26904,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "使用此项"
+          }
+        }
+      }
+    },
+    "Use this if you installed Legendary yourself." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Usa questo pulsante se hai installato Legendary da solo."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Нажмите, если вы установили Legendary самостоятельно."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "如果你已自行安装 Legendary，请使用此按钮。"
           }
         }
       }

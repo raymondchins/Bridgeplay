@@ -116,39 +116,38 @@ struct EpicView: View {
 
     private var missingLegendaryView: some View {
         VStack(spacing: 14) {
-            Image(systemName: "terminal")
+            Image(systemName: "arrow.down.circle")
                 .font(.system(size: 36))
                 .foregroundStyle(BP.fg3)
                 .accessibilityHidden(true)
             Text("Install Legendary to use Epic Games")
                 .font(BP.sans(16, .semibold))
                 .foregroundStyle(BP.fg)
-            Text("Bridgeplay uses Legendary to sign in, download Windows Epic games, and launch them with Bridgeplay's WineCX engine.")
+            Text("Bridgeplay uses Legendary, a free and open-source app, to sign in to Epic Games and download your games. It is a 15 MB download from Legendary's GitHub page.")
                 .font(BP.sans(13))
                 .foregroundStyle(BP.fg2)
                 .multilineTextAlignment(.center)
                 .frame(maxWidth: 420)
 
-            HStack(spacing: 8) {
-                Text(verbatim: "pipx install legendary-gl")
-                    .font(.system(size: 13, design: .monospaced))
-                    .foregroundStyle(BP.fg)
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 8)
-                    .background(BP.raise, in: RoundedRectangle(cornerRadius: 8, style: .continuous))
-                    .overlay(RoundedRectangle(cornerRadius: 8, style: .continuous).strokeBorder(BP.line, lineWidth: 1))
-
-                Button("Copy") {
-                    NSPasteboard.general.clearContents()
-                    NSPasteboard.general.setString("pipx install legendary-gl", forType: .string)
+            if let status = epic.legendaryInstallStatus {
+                HStack(spacing: 8) {
+                    ProgressView()
+                        .controlSize(.small)
+                    Text(status)
+                        .font(BP.sans(12))
+                        .foregroundStyle(BP.fg2)
+                }
+            } else {
+                Button("Install Legendary") {
+                    Task { await epic.installLegendary() }
+                }
+                .buttonStyle(.pillLarge)
+                Button("Check Again") {
+                    Task { await epic.refresh() }
                 }
                 .buttonStyle(.pillSecondary)
+                .help("Use this if you installed Legendary yourself.")
             }
-
-            Button("Check Again") {
-                Task { await epic.refresh() }
-            }
-            .buttonStyle(.pillLarge)
         }
         .padding(32)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -376,6 +375,12 @@ struct EpicView: View {
                     .foregroundStyle(BP.fg)
                     .lineLimit(2)
                 Spacer(minLength: 0)
+                if let folder = epic.errorFolder {
+                    Button("Reveal Game Folder") {
+                        NSWorkspace.shared.selectFile(nil, inFileViewerRootedAtPath: folder)
+                    }
+                    .buttonStyle(.pillSecondary)
+                }
                 Button("Dismiss") { epic.errorMessage = nil }
                     .buttonStyle(.pillSecondary)
             }
@@ -566,7 +571,7 @@ private struct EpicGameRow: View {
                 Button("Sync Cloud Saves") {
                     Task { await epic.syncSaves(game) }
                 }
-                .disabled(epic.runningAppName != nil || epic.syncingAppName != nil || epic.activeInstall?.appName == game.appName || epic.uninstallingAppName == game.appName)
+                .disabled(pendingRecovery != nil || epic.runningAppName != nil || epic.syncingAppName != nil || epic.activeInstall?.appName == game.appName || epic.uninstallingAppName == game.appName)
                 if let pendingRecovery {
                     Divider()
                     Button("Reveal Save Backup") {

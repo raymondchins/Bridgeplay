@@ -14,7 +14,9 @@ write_status() {
     {
       printf 'started=%s\n' "$runner_started"
       printf 'exit_code=%s\n' "$rc"
-      [ -n "$runner_error" ] && printf 'error=%s\n' "$runner_error"
+      if [ -n "$runner_error" ]; then
+        printf 'error=%s\n' "$runner_error"
+      fi
     } > "$tmp" 2>/dev/null && mv -f "$tmp" "$BRIDGEPLAY_STATUS_FILE" 2>/dev/null || true
   fi
 }

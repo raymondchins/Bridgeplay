@@ -77,8 +77,15 @@ struct LegendaryGameEntry: Decodable, Equatable, Sendable {
     enum CodingKeys: String, CodingKey {
         case appName = "app_name"
         case appTitle = "app_title"
-        case appVersion = "app_version"
+        case assetInfos = "asset_infos"
         case metadata
+    }
+
+    private struct AssetInfo: Decodable {
+        let buildVersion: String?
+        enum CodingKeys: String, CodingKey {
+            case buildVersion = "build_version"
+        }
     }
 
     init(
@@ -91,6 +98,14 @@ struct LegendaryGameEntry: Decodable, Equatable, Sendable {
         self.appTitle = appTitle
         self.appVersion = appVersion
         self.metadata = metadata
+    }
+
+    init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.appName = try c.decode(String.self, forKey: .appName)
+        self.appTitle = try c.decode(String.self, forKey: .appTitle)
+        self.appVersion = try c.decodeIfPresent([String: AssetInfo].self, forKey: .assetInfos)?["Windows"]?.buildVersion
+        self.metadata = try c.decodeIfPresent(LegendaryGameMetadata.self, forKey: .metadata)
     }
 
     var coverURL: URL? {
@@ -261,6 +276,7 @@ enum LegendaryError: LocalizedError, Equatable, Sendable {
     case prefixInitFailed(String)
     case runnerFailed(code: Int32, message: String)
     case saveSyncIncomplete(String)
+    case saveBackupFailed(String)
     case saveRestoreFailed(backupPath: String, detail: String)
 
     var blocksLaunch: Bool {
@@ -292,7 +308,7 @@ enum LegendaryError: LocalizedError, Equatable, Sendable {
                     ? String(localized: "Uninstall did not remove all game files.")
                     : String(localized: "Uninstall did not remove all game files: \(detail)")
             } else {
-                String(localized: "Uninstall left files behind at \(installPath). Remove them manually if needed.")
+                String(localized: "Uninstall left files behind at \(installPath). They may include local saves, so check or back them up before deleting the folder.")
             }
         case .prefixInitFailed(let detail):
             detail.isEmpty
@@ -306,6 +322,8 @@ enum LegendaryError: LocalizedError, Equatable, Sendable {
             detail.isEmpty
                 ? String(localized: "Cloud save download did not complete; local saves were restored.")
                 : String(localized: "Cloud save download did not complete; local saves were restored: \(detail)")
+        case .saveBackupFailed(let detail):
+            String(localized: "Cloud saves were not synced because local saves could not be backed up first: \(detail)")
         case .saveRestoreFailed(let backupPath, _):
             String(localized: "Cloud save sync failed and local saves could not be restored automatically. Your backup is kept at \(backupPath).")
         }
@@ -321,7 +339,7 @@ struct LegendaryClient: Sendable {
     static func findBinary(env: [String: String] = ProcessInfo.processInfo.environment) -> URL? {
         let fm = FileManager.default
         var candidates: [URL] = [
-            SupportPaths.support.appending(path: "tools/legendary"),
+            LegendaryTool.destination,
             SupportPaths.home.appending(path: ".local/bin/legendary"),
             URL(filePath: "/opt/homebrew/bin/legendary"),
             URL(filePath: "/usr/local/bin/legendary"),
@@ -448,6 +466,10 @@ struct LegendaryClient: Sendable {
         return Double(digits)
     }
 
+    func checkRuns() async throws {
+        _ = try await run(["--version"])
+    }
+
     func status() async throws -> LegendaryStatus {
         let out = try await run(["status", "--json"])
         return try JSONDecoder().decode(LegendaryStatus.self, from: Data(out.utf8))
@@ -482,8 +504,8 @@ struct LegendaryClient: Sendable {
         return try JSONDecoder().decode([LegendaryGameEntry].self, from: Data(out.utf8))
     }
 
-    func listInstalled() async throws -> [LegendaryInstalledEntry] {
-        let out = try await run(["list-installed", "--json"])
+    func listInstalled(environment: [String: String]? = nil) async throws -> [LegendaryInstalledEntry] {
+        let out = try await run(["list-installed", "--json"], environment: environment)
         return try JSONDecoder().decode([LegendaryInstalledEntry].self, from: Data(out.utf8))
     }
 
@@ -640,13 +662,10 @@ struct LegendaryClient: Sendable {
     static func recordPendingRecovery(
         _ record: SaveRecoveryRecord,
         recoveryRoot: URL = SupportPaths.epicSaveRecovery
-    ) {
-        let fm = FileManager.default
+    ) throws {
         let url = recoveryFileURL(forAppName: record.appName, accountID: record.accountID, recoveryRoot: recoveryRoot)
-        try? fm.createDirectory(at: recoveryRoot, withIntermediateDirectories: true)
-        if let data = try? JSONEncoder().encode(record) {
-            try? data.write(to: url, options: .atomic)
-        }
+        try FileManager.default.createDirectory(at: recoveryRoot, withIntermediateDirectories: true)
+        try JSONEncoder().encode(record).write(to: url, options: .atomic)
     }
 
     static func clearPendingRecovery(
@@ -668,11 +687,12 @@ struct LegendaryClient: Sendable {
 
     private struct GameInfoPayload: Decodable {
         struct GameSection: Decodable {
-            struct Metadata: Decodable {
-                struct Attr: Decodable { let value: String? }
-                let customAttributes: [String: Attr]?
+            let cloudSavesSupported: Bool?
+            let cloudSaveFolder: String?
+            enum CodingKeys: String, CodingKey {
+                case cloudSavesSupported = "cloud_saves_supported"
+                case cloudSaveFolder = "cloud_save_folder"
             }
-            let metadata: Metadata?
         }
         let game: GameSection?
     }
@@ -694,8 +714,9 @@ struct LegendaryClient: Sendable {
             environment: env
         ), infoOut.exitCode == 0,
            let payload = try? JSONDecoder().decode(GameInfoPayload.self, from: Data(infoOut.stdout.utf8)),
-           let attrs = payload.game?.metadata?.customAttributes {
-            let folder = attrs["CloudSaveFolder"]?.value?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+           let info = payload.game, info.cloudSavesSupported != nil {
+            // A null folder here means the title has no Windows cloud saves, not that metadata is missing.
+            let folder = info.cloudSaveFolder?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
             guard !folder.isEmpty else {
                 return .unsupported
             }
@@ -726,7 +747,7 @@ struct LegendaryClient: Sendable {
             if probe.stderr.localizedCaseInsensitiveContains("does not support cloud saves") {
                 return .unsupported
             }
-            candidate = try await listInstalled().first(where: { $0.appName == appName })?.savePath
+            candidate = try await listInstalled(environment: env).first(where: { $0.appName == appName })?.savePath
         }
 
         guard let rawPath = candidate, !rawPath.isEmpty else {
@@ -758,7 +779,8 @@ struct LegendaryClient: Sendable {
 
         let vars: [String: String] = [
             "{installdir}": installPath.plainPath,
-            "{epicid}": accountID ?? "",
+            // `acct-` marks an ID made up from the display name, which is not the player's Epic ID.
+            "{epicid}": accountID.flatMap { $0.hasPrefix("acct-") ? nil : $0 } ?? "",
             "{appdata}": localAppData.plainPath,
             "{roaming}": roamingAppData.plainPath,
             "{locallow}": localLow.plainPath,
@@ -782,7 +804,66 @@ struct LegendaryClient: Sendable {
         if joined.isEmpty || joined.contains("{") || joined.contains("%") {
             return nil
         }
-        return URL(filePath: joined)
+        return existingCaseVariant(of: URL(filePath: joined).standardizedFileURL)
+    }
+
+    /// Wine ignores case, so on a case-sensitive volume the folder a game made may be spelled differently.
+    private static func existingCaseVariant(of url: URL) -> URL {
+        let fm = FileManager.default
+        var result = URL(filePath: "/")
+        for part in url.pathComponents.dropFirst() {
+            let exact = result.appending(path: part)
+            if !fm.fileExists(atPath: exact.plainPath),
+               let match = (try? fm.contentsOfDirectory(atPath: result.plainPath))?
+                   .first(where: { $0.caseInsensitiveCompare(part) == .orderedSame }) {
+                result = result.appending(path: match)
+            } else {
+                result = exact
+            }
+        }
+        return result
+    }
+
+    // MARK: - Private Legendary config
+
+    /// Legendary saves any save path it is given or works out to `installed.json`, which terminal use shares.
+    /// Save syncs run on a config folder that links to the real one but has its own copy of that file.
+    static func makePrivateConfig(environment: [String: String], configRoot: URL? = nil) throws -> URL {
+        let fm = FileManager.default
+        let real: URL = if let configRoot {
+            configRoot
+        } else if let custom = environment["LEGENDARY_CONFIG_PATH"], !custom.isEmpty {
+            URL(filePath: custom)
+        } else if let xdg = environment["XDG_CONFIG_HOME"], !xdg.isEmpty {
+            URL(filePath: xdg).appending(path: "legendary")
+        } else {
+            SupportPaths.home.appending(path: ".config/legendary")
+        }
+        let dir = fm.temporaryDirectory.appending(path: "bp-epic-config-\(UUID().uuidString)")
+        try fm.createDirectory(at: dir, withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
+        do {
+            // The sign-in file is linked with its lock, so a token refresh stays safe next to another Legendary.
+            let names = Set(try fm.contentsOfDirectory(atPath: real.plainPath)).union(["user.json", "user.json.lock"])
+            for name in names where !name.hasPrefix("installed.json") {
+                try fm.createSymbolicLink(at: dir.appending(path: name), withDestinationURL: real.appending(path: name))
+            }
+            try fm.copyItem(at: real.appending(path: "installed.json"), to: dir.appending(path: "installed.json"))
+        } catch {
+            try? fm.removeItem(at: dir)
+            throw error
+        }
+        return dir
+    }
+
+    static func setSavePath(_ path: String, forAppName appName: String, inConfig dir: URL) throws {
+        let file = dir.appending(path: "installed.json")
+        guard var registry = try JSONSerialization.jsonObject(with: Data(contentsOf: file)) as? [String: Any],
+              var entry = registry[appName] as? [String: Any] else {
+            throw CocoaError(.fileReadCorruptFile)
+        }
+        entry["save_path"] = path
+        registry[appName] = entry
+        try JSONSerialization.data(withJSONObject: registry).write(to: file, options: .atomic)
     }
 
     private static func wineUserRoot(in prefix: URL) -> URL {
@@ -846,8 +927,14 @@ struct LegendaryClient: Sendable {
         runnerRoot: URL? = nil,
         mode: SaveSyncMode = .both,
         backupRoot: URL = SupportPaths.epicSaveBackups,
-        recoveryRoot: URL = SupportPaths.epicSaveRecovery
+        recoveryRoot: URL = SupportPaths.epicSaveRecovery,
+        configRoot: URL? = nil
     ) async throws -> SaveSyncResult {
+        // Syncing now would back up or upload the damaged saves in place of the recorded backup.
+        if let pending = Self.pendingRecovery(forAppName: appName, accountID: accountID, recoveryRoot: recoveryRoot) {
+            throw LegendaryError.saveRestoreFailed(backupPath: pending.backupPath, detail: pending.detail)
+        }
+
         if let runnerRoot {
             try await ensurePrefixInitialized(runnerRoot: runnerRoot, prefix: prefix)
         } else if !Self.isNonEmptyFile(prefix.appending(path: "system.reg")) {
@@ -860,6 +947,10 @@ struct LegendaryClient: Sendable {
         guard let installedEntry = try await listInstalled().first(where: { $0.appName == appName }) else {
             return .skippedUnresolvedPath
         }
+
+        let config = try Self.makePrivateConfig(environment: env, configRoot: configRoot)
+        defer { try? FileManager.default.removeItem(at: config) }
+        env["LEGENDARY_CONFIG_PATH"] = config.plainPath
 
         let bound = try await resolveBoundSavePath(
             appName: appName,
@@ -880,12 +971,13 @@ struct LegendaryClient: Sendable {
             saveURL = url
             installURL = install
         }
+        try Self.setSavePath(saveURL.plainPath, forAppName: appName, inConfig: config)
 
         let fm = FileManager.default
         if mode == .uploadOnly {
             let output = try await runCapturingOutput(
                 executable: binary,
-                arguments: ["-y", "sync-saves", appName, "--accept-path", "--save-path", saveURL.plainPath, "--skip-download"],
+                arguments: ["-y", "sync-saves", appName, "--accept-path", "--skip-download"],
                 environment: env
             )
             if output.exitCode != 0 || Self.syncDownloadIncomplete(stderr: output.stderr) {
@@ -906,14 +998,29 @@ struct LegendaryClient: Sendable {
 
         var isDir: ObjCBool = false
         if fm.fileExists(atPath: resolvedSaveURL.path(percentEncoded: false), isDirectory: &isDir), isDir.boolValue {
-            try fm.createDirectory(at: backupRoot, withIntermediateDirectories: true)
             let snapshot = backupRoot.appending(path: "\(SupportPaths.sanitizedEpicComponent(appName))-\(UUID().uuidString)")
             preSyncEntries = Self.relativeEntries(under: resolvedSaveURL)
-            try fm.copyItem(at: resolvedSaveURL, to: snapshot)
+            // The record goes to disk before Legendary can touch the saves, so a crash, or a rollback
+            // that fails on a full disk, still leaves Play blocked with the backup's path.
+            do {
+                try fm.createDirectory(at: backupRoot, withIntermediateDirectories: true)
+                try fm.copyItem(at: resolvedSaveURL, to: snapshot)
+                try Self.recordPendingRecovery(SaveRecoveryRecord(
+                    appName: appName,
+                    accountID: accountID,
+                    savePath: resolvedSaveURL.plainPath,
+                    backupPath: snapshot.plainPath,
+                    detail: "sync did not finish"
+                ), recoveryRoot: recoveryRoot)
+            } catch {
+                try? fm.removeItem(at: snapshot)
+                AppLog.note("epic: save backup failed for \(appName): \(error.localizedDescription)")
+                throw LegendaryError.saveBackupFailed(error.localizedDescription)
+            }
             backupURL = snapshot
         }
 
-        var args = ["-y", "sync-saves", appName, "--accept-path", "--save-path", saveURL.plainPath]
+        var args = ["-y", "sync-saves", appName, "--accept-path"]
         if mode == .downloadOnly {
             args.append("--skip-upload")
         }
@@ -942,7 +1049,8 @@ struct LegendaryClient: Sendable {
                         backupPath: snapshot.plainPath,
                         detail: error.localizedDescription
                     )
-                    Self.recordPendingRecovery(record, recoveryRoot: recoveryRoot)
+                    // The record written before the sync already names this backup; this only adds the reason.
+                    try? Self.recordPendingRecovery(record, recoveryRoot: recoveryRoot)
                     AppLog.note("epic: failed to restore local saves for \(appName); backup kept at \(snapshot.plainPath): \(error.localizedDescription)")
                     throw LegendaryError.saveRestoreFailed(backupPath: snapshot.plainPath, detail: error.localizedDescription)
                 }
@@ -955,6 +1063,7 @@ struct LegendaryClient: Sendable {
         }
 
         if let snapshot = backupURL {
+            Self.clearPendingRecovery(forAppName: appName, accountID: accountID, recoveryRoot: recoveryRoot)
             try? fm.removeItem(at: snapshot)
         }
         return .synced
@@ -1087,6 +1196,7 @@ struct LegendaryClient: Sendable {
         }
     }
 
+    /// Returns the game's exit code. Throws only when the game never started.
     func launch(
         appName: String,
         runnerRoot: URL,
@@ -1095,7 +1205,7 @@ struct LegendaryClient: Sendable {
         retinaMode: Bool = true,
         overlayShim: URL? = nil,
         wrapper: URL? = nil
-    ) async throws {
+    ) async throws -> Int32 {
         let script = try wrapper ?? Self.ensureStandaloneRunner()
         let scriptPath = script.path(percentEncoded: false)
         let quotedScript = "'" + scriptPath.replacingOccurrences(of: "'", with: "'\\''") + "'"
@@ -1119,37 +1229,37 @@ struct LegendaryClient: Sendable {
             environment: env
         )
 
-        if output.exitCode != 0 {
+        // Legendary launches the wrapper via Popen and returns 0 even when the wrapper fails,
+        // so the wrapper's status file says whether the game started and how it exited.
+        guard let statusText = try? String(contentsOf: statusFile, encoding: .utf8) else {
             let detail = Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
-            AppLog.note("epic: launch \(appName) failed (\(output.exitCode)): \(detail)")
-            throw LegendaryError.commandFailed(code: output.exitCode, message: detail)
-        }
-
-        // Legendary launches the wrapper via Popen and returns 0 even when the wrapper fails.
-        // Inspect the wrapper's explicit completion status file to determine whether Play succeeded.
-        if let statusText = try? String(contentsOf: statusFile, encoding: .utf8) {
-            var started = false
-            var exitCode: Int32 = 1
-            var errorMsg = ""
-            for line in statusText.split(whereSeparator: \.isNewline) {
-                if let val = line.split(separator: "=", maxSplits: 1).last {
-                    if line.hasPrefix("started=") { started = (val == "1") }
-                    else if line.hasPrefix("exit_code=") { exitCode = Int32(val) ?? 1 }
-                    else if line.hasPrefix("error=") { errorMsg = String(val) }
-                }
+            AppLog.note("epic: launch \(appName) did not produce runner status (\(output.exitCode)): \(detail)")
+            if output.exitCode != 0 {
+                throw LegendaryError.commandFailed(code: output.exitCode, message: detail)
             }
-            if !started || exitCode != 0 {
-                let detail = errorMsg.isEmpty
-                    ? Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
-                    : errorMsg
-                AppLog.note("epic: standalone-run failed for \(appName) (started=\(started), rc=\(exitCode)): \(detail)")
-                throw LegendaryError.runnerFailed(code: exitCode, message: detail)
-            }
-        } else {
-            let detail = Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
-            AppLog.note("epic: launch \(appName) did not produce runner status: \(detail)")
             throw LegendaryError.runnerFailed(code: 1, message: detail)
         }
+        var started = false
+        var exitCode: Int32 = 1
+        var errorMsg = ""
+        for line in statusText.split(whereSeparator: \.isNewline) {
+            if let val = line.split(separator: "=", maxSplits: 1).last {
+                if line.hasPrefix("started=") { started = (val == "1") }
+                else if line.hasPrefix("exit_code=") { exitCode = Int32(val) ?? 1 }
+                else if line.hasPrefix("error=") { errorMsg = String(val) }
+            }
+        }
+        guard started else {
+            let detail = errorMsg.isEmpty
+                ? Self.summarizeError(stderr: output.stderr, stdout: output.stdout)
+                : errorMsg
+            AppLog.note("epic: standalone-run failed for \(appName) (rc=\(exitCode)): \(detail)")
+            throw LegendaryError.runnerFailed(code: exitCode, message: detail)
+        }
+        if exitCode != 0 {
+            AppLog.note("epic: \(appName) exited with status \(exitCode)")
+        }
+        return exitCode
     }
 
     private static func summarizeError(stderr: String, stdout: String) -> String {
@@ -1238,11 +1348,17 @@ struct LegendaryClient: Sendable {
             proc.standardOutput = stdout
             proc.standardError = stderr
 
+            // `waitUntilExit` can miss the exit when several processes run at once, and then never returns.
+            let exited = DispatchGroup()
+            exited.enter()
+            proc.terminationHandler = { _ in exited.leave() }
+
             do {
                 try proc.run()
                 try? devNull?.close()
             } catch {
                 try? devNull?.close()
+                exited.leave()
                 continuation.resume(throwing: error)
                 return
             }
@@ -1266,7 +1382,7 @@ struct LegendaryClient: Sendable {
                     group.leave()
                 }
 
-                proc.waitUntilExit()
+                exited.wait()
                 group.wait()
 
                 let outText = String(decoding: outBox.get(), as: UTF8.self)

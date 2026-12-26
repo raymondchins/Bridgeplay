@@ -19,11 +19,17 @@ final class EpicModel {
     private var loadingOperations = 0
     var isLoading: Bool { loadingOperations > 0 }
     var activeInstall: EpicInstallProgress?
+    /// What the Legendary download is doing; nil when none is running.
+    private(set) var legendaryInstallStatus: String?
     var runningAppName: String?
     var syncingAppName: String?
     var uninstallingAppName: String?
     var activityMessage: String?
-    var errorMessage: String?
+    var errorMessage: String? {
+        didSet { errorFolder = nil }
+    }
+    /// A folder the current error tells the player to check.
+    private(set) var errorFolder: String?
     var statusMessage: String?
     var recoveryRevision: UInt64 = 0
     var cloudSavesEnabled: Bool {
@@ -32,8 +38,11 @@ final class EpicModel {
 
     private var installTask: Task<Void, Never>?
     private var libraryGeneration: UInt64 = 0
+    private var signOutGeneration: UInt64 = 0
+    private let findBinary: () -> URL?
 
-    init() {
+    init(findBinary: @escaping () -> URL? = { LegendaryClient.findBinary() }) {
+        self.findBinary = findBinary
         cloudSavesEnabled = UserDefaults.standard.object(forKey: Self.cloudSavesKey) as? Bool ?? true
     }
 
@@ -60,6 +69,8 @@ final class EpicModel {
 
     func pendingSaveRecovery(for appName: String) -> SaveRecoveryRecord? {
         _ = recoveryRevision
+        // A running sync keeps a record on disk until it is done; that one is not pending.
+        guard syncingAppName != appName else { return nil }
         return LegendaryClient.pendingRecovery(forAppName: appName, accountID: accountID)
     }
 
@@ -72,13 +83,13 @@ final class EpicModel {
     func refresh() async {
         loadingOperations += 1
         errorMessage = nil
-        let startGeneration = libraryGeneration
+        let startSignOut = signOutGeneration
         defer {
             loadingOperations = max(0, loadingOperations - 1)
             hasLoaded = true
         }
 
-        legendaryPath = LegendaryClient.findBinary()
+        legendaryPath = findBinary()
         guard let binary = legendaryPath else {
             account = nil
             accountID = nil
@@ -89,23 +100,47 @@ final class EpicModel {
         let client = LegendaryClient(binary: binary)
         do {
             let st = try await client.status()
-            guard libraryGeneration == startGeneration else { return }
+            guard signOutGeneration == startSignOut else { return }
             account = st.account
             accountID = st.account != nil
                 ? LegendaryClient.resolveAccountID(configDirectory: st.configDirectory, fallbackDisplayName: st.account)
                 : nil
             if st.account != nil {
+                var generation = libraryGeneration
                 async let available = client.listGames()
-                async let installed = client.listInstalled()
-                let merged = LegendaryClient.mergeGames(available: try await available, installed: try await installed)
-                guard libraryGeneration == startGeneration else {
-                    await refreshInstalledState()
-                    return
+                async let firstInstalled = client.listInstalled()
+                let catalog = try await available
+                var installed = try await firstInstalled
+                // An install or uninstall finished meanwhile: keep the new catalog, read what's installed again.
+                while libraryGeneration != generation, signOutGeneration == startSignOut {
+                    generation = libraryGeneration
+                    installed = try await client.listInstalled()
                 }
-                games = merged
+                guard signOutGeneration == startSignOut else { return }
+                games = LegendaryClient.mergeGames(available: catalog, installed: installed)
             } else {
                 games = []
             }
+        } catch {
+            errorMessage = error.localizedDescription
+        }
+    }
+
+    func installLegendary(obtain: LegendaryTool.Obtain? = nil, to destination: URL = LegendaryTool.destination) async {
+        guard legendaryInstallStatus == nil else { return }
+        legendaryInstallStatus = LegendaryTool.step
+        errorMessage = nil
+        defer { legendaryInstallStatus = nil }
+        do {
+            try await LegendaryTool.install(to: destination, obtain: obtain ?? { downloads in
+                try await LegendaryTool.download(into: downloads) { progress in
+                    Task { @MainActor [weak self] in
+                        guard let self, self.legendaryInstallStatus != nil else { return }
+                        self.legendaryInstallStatus = progress.label
+                    }
+                }
+            })
+            await refresh()
         } catch {
             errorMessage = error.localizedDescription
         }
@@ -145,6 +180,7 @@ final class EpicModel {
 
         do {
             try await LegendaryClient(binary: binary).logout()
+            signOutGeneration &+= 1
             libraryGeneration &+= 1
             account = nil
             accountID = nil
@@ -248,6 +284,9 @@ final class EpicModel {
             libraryGeneration &+= 1
             await refreshInstalledState()
             errorMessage = error.localizedDescription
+            if case .uninstallIncomplete(let path, _) = error as? LegendaryError, !path.isEmpty {
+                errorFolder = path
+            }
         }
     }
 
@@ -343,8 +382,9 @@ final class EpicModel {
             if blockedLaunch { return }
         }
 
+        let exitCode: Int32
         do {
-            try await client.launch(
+            exitCode = try await client.launch(
                 appName: game.appName,
                 runnerRoot: runnerRoot,
                 prefix: prefix,
@@ -357,6 +397,7 @@ final class EpicModel {
             return
         }
 
+        // The game ran, so its saves are uploaded even if it exited with an error.
         if syncSaves {
             syncingAppName = game.appName
             activityMessage = String(localized: "Uploading cloud saves for \(game.title)…")
@@ -372,14 +413,17 @@ final class EpicModel {
                     runnerRoot: runnerRoot,
                     mode: .uploadOnly
                 )
-                statusMessage = String(localized: "Launched \(game.title).")
             } catch {
                 errorMessage = String(
                     localized: "Game exited, but cloud save upload failed: \(error.localizedDescription). Use Sync Cloud Saves to retry."
                 )
+                return
             }
-        } else {
+        }
+        if exitCode == 0 {
             statusMessage = String(localized: "Launched \(game.title).")
+        } else {
+            errorMessage = String(localized: "\(game.title) exited with status \(exitCode).")
         }
     }
 

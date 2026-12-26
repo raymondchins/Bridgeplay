@@ -5,6 +5,73 @@ import Testing
 @Suite("LegendaryClient")
 struct LegendaryClientTests {
 
+    /// A Legendary config folder with one installed game, so no test reads the developer's own.
+    private func makeConfig(in root: URL, installDir: URL, savePath: String?) throws -> URL {
+        let dir = root.appending(path: "legendary-config")
+        try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        var entry: [String: Any] = ["app_name": "TestGame", "title": "Test Game", "install_path": installDir.plainPath]
+        if let savePath { entry["save_path"] = savePath }
+        try JSONSerialization.data(withJSONObject: ["TestGame": entry])
+            .write(to: dir.appending(path: "installed.json"))
+        return dir
+    }
+
+    private func writeScript(_ text: String, to url: URL) throws {
+        try text.write(to: url, atomically: true, encoding: .utf8)
+        try FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: url.plainPath)
+    }
+
+    /// A prefix and a game with one local save, and a fake Legendary that runs `sync` for `sync-saves`.
+    private struct SyncFixture {
+        let root, prefix, installDir, saveDir, saveFile, backupRoot, recoveryRoot, config: URL
+        let client: LegendaryClient
+    }
+
+    private func makeSyncFixture(
+        info: String = "exit 1",
+        savePath: String? = nil,
+        sync: (URL) -> String
+    ) throws -> SyncFixture {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "bp-sync-\(UUID().uuidString)")
+        let prefix = root.appending(path: "pfx")
+        let installDir = root.appending(path: "game")
+        let saveDir = prefix.appending(path: "drive_c/users/crossover/AppData/LocalLow/TestGame/Saves")
+        let saveFile = saveDir.appending(path: "slot1.sav")
+        try fm.createDirectory(at: saveDir, withIntermediateDirectories: true)
+        try fm.createDirectory(at: installDir, withIntermediateDirectories: true)
+        try Data("REGEDIT4\n".utf8).write(to: prefix.appending(path: "system.reg"))
+        try Data("local".utf8).write(to: saveFile)
+        let recorded = savePath ?? saveDir.plainPath
+        let config = try makeConfig(in: root, installDir: installDir, savePath: recorded)
+        let fakeBin = root.appending(path: "fake-legendary.sh")
+        try writeScript("""
+        #!/bin/sh
+        if [ "$1" = "list-installed" ]; then
+          printf '[{"app_name":"TestGame","title":"Test Game","install_path":"%s","save_path":"%s"}]\n' \
+            "\(installDir.plainPath)" "\(recorded)"
+          exit 0
+        fi
+        if [ "$1" = "info" ]; then
+          \(info)
+        fi
+        echo "$@" >> "\(root.plainPath)/synced"
+        \(sync(root))
+        """, to: fakeBin)
+        return SyncFixture(
+            root: root, prefix: prefix, installDir: installDir, saveDir: saveDir, saveFile: saveFile,
+            backupRoot: root.appending(path: "backups"), recoveryRoot: root.appending(path: "recovery"),
+            config: config, client: LegendaryClient(binary: fakeBin)
+        )
+    }
+
+    private func sync(_ f: SyncFixture, mode: LegendaryClient.SaveSyncMode = .both) async throws -> SaveSyncResult {
+        try await f.client.syncSaves(
+            appName: "TestGame", prefix: f.prefix, accountID: "0123abcd", mode: mode,
+            backupRoot: f.backupRoot, recoveryRoot: f.recoveryRoot, configRoot: f.config
+        )
+    }
+
     @Test("Decodes logged-in and logged-out status JSON")
     func decodesStatus() throws {
         let loggedIn = """
@@ -210,7 +277,8 @@ struct LegendaryClientTests {
                 accountID: "acct-1",
                 mode: .downloadOnly,
                 backupRoot: backupRoot,
-                recoveryRoot: recoveryRoot
+                recoveryRoot: recoveryRoot,
+                configRoot: try makeConfig(in: root, installDir: installDir, savePath: saveLink.plainPath)
             )
             Issue.record("Expected syncSaves to throw when stderr reports HTTP 500")
         } catch let error as LegendaryError {
@@ -275,7 +343,8 @@ struct LegendaryClientTests {
                 prefix: prefix,
                 mode: .downloadOnly,
                 backupRoot: backupRoot,
-                recoveryRoot: recoveryRoot
+                recoveryRoot: recoveryRoot,
+                configRoot: try makeConfig(in: root, installDir: installDir, savePath: installDir.plainPath)
             )
             Issue.record("Expected syncSaves to throw")
         } catch is LegendaryError {}
@@ -325,7 +394,9 @@ struct LegendaryClientTests {
             appName: "TestGame",
             prefix: prefix,
             mode: .both,
-            backupRoot: backupRoot
+            backupRoot: backupRoot,
+            recoveryRoot: root.appending(path: "recovery"),
+            configRoot: try makeConfig(in: root, installDir: installDir, savePath: saveDir.plainPath)
         )
         #expect(res == .synced)
         #expect(try String(contentsOf: saveFile, encoding: .utf8) == "new-cloud-save")
@@ -354,7 +425,7 @@ struct LegendaryClientTests {
 
         let client = LegendaryClient(binary: fakeBin)
         do {
-            try await client.launch(
+            _ = try await client.launch(
                 appName: "TestGame",
                 runnerRoot: root.appending(path: "empty-runner"),
                 prefix: root.appending(path: "pfx"),
@@ -363,10 +434,12 @@ struct LegendaryClientTests {
             )
             Issue.record("Expected launch to fail when standalone-run.sh fails with missing Wine")
         } catch let error as LegendaryError {
-            guard case .runnerFailed = error else {
+            guard case .runnerFailed(_, let message) = error else {
                 Issue.record("Expected runnerFailed, got \(error)")
                 return
             }
+            // Only the wrapper's own status file carries this text.
+            #expect(message.contains("no wine binary found"))
         }
     }
 
@@ -418,6 +491,8 @@ struct LegendaryClientTests {
         try fm.setAttributes([.posixPermissions: 0o755], ofItemAtPath: fakeBin.plainPath)
 
         let model = EpicModel()
+        let previousCloudSaves = UserDefaults.standard.object(forKey: "epicCloudSavesEnabled")
+        defer { UserDefaults.standard.set(previousCloudSaves, forKey: "epicCloudSavesEnabled") }
         model.legendaryPath = fakeBin
         model.accountID = "test-acct-\(UUID().uuidString)"
         model.runningAppName = "RunningGame"
@@ -444,11 +519,248 @@ struct LegendaryClientTests {
             backupPath: root.appending(path: "backup").plainPath,
             detail: "disk full"
         )
-        LegendaryClient.recordPendingRecovery(rec)
+        try LegendaryClient.recordPendingRecovery(rec)
         defer { LegendaryClient.clearPendingRecovery(forAppName: game.appName, accountID: model.accountID) }
 
         await model.play(game)
         #expect(!fm.fileExists(atPath: marker.plainPath))
         #expect(model.errorMessage?.contains(rec.backupPath) == true)
+
+        // Neither may a manual sync, which would replace the recorded backup.
+        await model.syncSaves(game)
+        #expect(!fm.fileExists(atPath: marker.plainPath))
+        #expect(model.pendingSaveRecovery(for: game.appName) == rec)
+        model.syncingAppName = game.appName
+        #expect(model.pendingSaveRecovery(for: game.appName) == nil)
+    }
+
+    @Test("The latest version comes from the Windows asset in Legendary's catalog JSON")
+    func decodesWindowsBuildVersion() throws {
+        let json = """
+        [{"app_name": "Zeta", "app_title": "Zeta Quest", "metadata": {},
+          "asset_infos": {"Mac": {"build_version": "9.9"}, "Windows": {"build_version": "1.2"}}},
+         {"app_name": "NoAsset", "app_title": "No Asset", "metadata": {}, "asset_infos": {}}]
+        """
+        let entries = try JSONDecoder().decode([LegendaryGameEntry].self, from: Data(json.utf8))
+        #expect(entries.map(\.appVersion) == ["1.2", nil])
+        let installed = LegendaryInstalledEntry(
+            appName: "Zeta", title: "Zeta Quest", installPath: "/Games/Zeta", executable: "Zeta.exe", version: "1.1"
+        )
+        let zeta = LegendaryClient.mergeGames(available: entries, installed: [installed]).first { $0.appName == "Zeta" }
+        #expect(zeta?.needsUpdate == true)
+    }
+
+    @Test("launch returns the exit code of a game that ran", arguments: [Int32(0), 3])
+    func launchReturnsGameExitCode(code: Int32) async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "bp-launch-ran-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let runner = root.appending(path: "runner")
+        try fm.createDirectory(at: runner.appending(path: "bin"), withIntermediateDirectories: true)
+        try fm.createDirectory(at: root.appending(path: "pfx"), withIntermediateDirectories: true)
+        try Data("REGEDIT4\n".utf8).write(to: root.appending(path: "pfx/system.reg"))
+        try writeScript("""
+        #!/bin/sh
+        [ "$1" = "Game.exe" ] && exit \(code)
+        exit 0
+        """, to: runner.appending(path: "bin/wine"))
+        let fakeBin = root.appending(path: "fake-legendary.sh")
+        try writeScript("""
+        #!/bin/sh
+        eval "$5 Game.exe" || true
+        exit 0
+        """, to: fakeBin)
+
+        let result = try await LegendaryClient(binary: fakeBin).launch(
+            appName: "TestGame",
+            runnerRoot: runner,
+            prefix: root.appending(path: "pfx"),
+            backend: .d3dmetal,
+            wrapper: try LegendaryClient.ensureStandaloneRunner(to: root.appending(path: "standalone-run.sh"))
+        )
+        #expect(result == code)
+    }
+
+    @Test("The save folder comes from Legendary's info, and the player's own save path is left alone")
+    func syncUsesInfoFolderWithoutChangingTheRegistry() async throws {
+        let f = try makeSyncFixture(
+            info: """
+            printf '{"game":{"cloud_saves_supported":true,"cloud_save_folder":"{AppData}/../LocalLow/testgame/Saves/"}}'
+              exit 0
+            """,
+            savePath: "/Users/someone/OtherPrefix/Saves",
+            sync: { "cp \"$LEGENDARY_CONFIG_PATH/installed.json\" \"\($0.plainPath)/seen.json\"; exit 0" }
+        )
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let registry = f.config.appending(path: "installed.json")
+        let before = try Data(contentsOf: registry)
+
+        #expect(try await sync(f) == .synced)
+
+        let seen = try JSONSerialization.jsonObject(
+            with: Data(contentsOf: f.root.appending(path: "seen.json"))) as? [String: [String: Any]]
+        let used = try #require(seen?["TestGame"]?["save_path"] as? String)
+        #expect(used.lowercased() == f.saveDir.plainPath.lowercased())
+        #expect(try Data(contentsOf: registry) == before)
+        #expect(try !String(contentsOf: f.root.appending(path: "synced"), encoding: .utf8).contains("--save-path"))
+    }
+
+    @Test("A title without Windows cloud saves is reported as unsupported")
+    func syncReportsUnsupportedTitle() async throws {
+        let f = try makeSyncFixture(
+            info: """
+            printf '{"game":{"cloud_saves_supported":false,"cloud_save_folder":null}}'
+              exit 0
+            """,
+            sync: { _ in "exit 0" }
+        )
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        #expect(try await sync(f) == .skippedUnsupported)
+        #expect(!FileManager.default.fileExists(atPath: f.root.appending(path: "synced").plainPath))
+    }
+
+    @Test("The recovery record is on disk while saves can change, and gone after a good sync")
+    func recoveryRecordCoversTheDownload() async throws {
+        let f = try makeSyncFixture(sync: { "ls \"\($0.plainPath)/recovery\" > \"\($0.plainPath)/during\"; exit 0" })
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        #expect(try await sync(f) == .synced)
+        let during = try String(contentsOf: f.root.appending(path: "during"), encoding: .utf8)
+        #expect(during.contains("0123abcd-TestGame.json"))
+        #expect(LegendaryClient.pendingRecovery(
+            forAppName: "TestGame", accountID: "0123abcd", recoveryRoot: f.recoveryRoot) == nil)
+    }
+
+    @Test("Nothing is downloaded when the recovery record can't be written")
+    func syncStopsWithoutRecoveryRecord() async throws {
+        let f = try makeSyncFixture(sync: { _ in "exit 0" })
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        try Data().write(to: f.recoveryRoot)   // a file where the folder should go
+
+        do {
+            _ = try await sync(f)
+            Issue.record("Expected syncSaves to throw")
+        } catch let error as LegendaryError {
+            guard case .saveBackupFailed = error else {
+                Issue.record("Expected saveBackupFailed, got \(error)")
+                return
+            }
+            #expect(!error.blocksLaunch)
+        }
+        #expect(!FileManager.default.fileExists(atPath: f.root.appending(path: "synced").plainPath))
+        #expect(try String(contentsOf: f.saveFile, encoding: .utf8) == "local")
+        #expect(try FileManager.default.contentsOfDirectory(atPath: f.backupRoot.plainPath).isEmpty)
+    }
+
+    @Test("No sync runs while a recovery is pending, and its record stays")
+    func pendingRecoveryBlocksEverySync() async throws {
+        let f = try makeSyncFixture(sync: { _ in "exit 0" })
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let record = SaveRecoveryRecord(
+            appName: "TestGame", accountID: "0123abcd", savePath: f.saveDir.plainPath,
+            backupPath: "/backups/original", detail: "disk full"
+        )
+        try LegendaryClient.recordPendingRecovery(record, recoveryRoot: f.recoveryRoot)
+
+        for mode in [LegendaryClient.SaveSyncMode.both, .downloadOnly, .uploadOnly] {
+            await #expect(throws: LegendaryError.saveRestoreFailed(backupPath: "/backups/original", detail: "disk full")) {
+                try await sync(f, mode: mode)
+            }
+        }
+        #expect(!FileManager.default.fileExists(atPath: f.root.appending(path: "synced").plainPath))
+        #expect(LegendaryClient.pendingRecovery(
+            forAppName: "TestGame", accountID: "0123abcd", recoveryRoot: f.recoveryRoot) == record)
+    }
+
+    @Test("A refresh keeps the new catalog when an uninstall finishes during it, and the error names the folder")
+    @MainActor
+    func refreshKeepsCatalogAcrossUninstall() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "bp-refresh-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        let installDir = root.appending(path: "Old")
+        try fm.createDirectory(at: installDir, withIntermediateDirectories: true)
+        try Data().write(to: root.appending(path: "installed"))
+        let fakeBin = root.appending(path: "fake-legendary.sh")
+        try writeScript("""
+        #!/bin/sh
+        cd "\(root.plainPath)"
+        case "$1" in
+          status) printf '{"account":"Player","config_directory":"%s"}' "$PWD" ;;
+          list) touch listing; n=0
+            while [ ! -f go ] && [ $n -lt 300 ]; do sleep 0.1; n=$((n+1)); done
+            printf '[{"app_name":"Old","app_title":"Old"},{"app_name":"New","app_title":"New"}]' ;;
+          list-installed)
+            if [ -f installed ]; then
+              printf '[{"app_name":"Old","title":"Old","install_path":"%s","executable":"a.exe"}]' "$PWD/Old"
+            else printf '[]'; fi ;;
+          uninstall) rm installed; echo '[Core] ERROR: Deleting failed, please remove manually.' >&2 ;;
+        esac
+        """, to: fakeBin)
+
+        let model = EpicModel(findBinary: { fakeBin })
+        model.legendaryPath = fakeBin
+        let old = EpicGame(
+            appName: "Old", title: "Old", version: nil, installPath: installDir.plainPath, installSize: nil, coverURL: nil
+        )
+        model.games = [old]
+        let refresh = Task { await model.refresh() }
+        for _ in 0..<300 where !fm.fileExists(atPath: root.appending(path: "listing").plainPath) {
+            try await Task.sleep(for: .milliseconds(100))
+        }
+        await model.uninstall(old)
+        #expect(model.errorFolder == installDir.plainPath)
+        #expect(model.errorMessage?.contains("local saves") == true)
+        try Data().write(to: root.appending(path: "go"))
+        await refresh.value
+
+        #expect(Set(model.games.map(\.appName)) == ["Old", "New"])
+        #expect(!model.games.contains { $0.isInstalled })
+        model.errorMessage = nil
+        #expect(model.errorFolder == nil)
+    }
+
+    @Test("Installing Legendary puts a working build in place, and keeps the old one when the new one can't run")
+    @MainActor
+    func installsLegendary() async throws {
+        let fm = FileManager.default
+        let root = fm.temporaryDirectory.appending(path: "bp-legendary-\(UUID().uuidString)")
+        defer { try? fm.removeItem(at: root) }
+        try fm.createDirectory(at: root, withIntermediateDirectories: true)
+        let tool = root.appending(path: "tools/legendary")
+        let working = """
+        #!/bin/sh
+        [ "$1" = "status" ] && printf '{"account":"<not logged in>"}'
+        exit 0
+        """
+        let model = EpicModel(findBinary: { fm.isExecutableFile(atPath: tool.plainPath) ? tool : nil })
+
+        await model.installLegendary(obtain: { _ in
+            let file = root.appending(path: "download")
+            try Data(working.utf8).write(to: file)
+            return file
+        }, to: tool)
+        #expect(model.legendaryPath == tool)
+        #expect(model.errorMessage == nil)
+        #expect(model.legendaryInstallStatus == nil)
+
+        await model.installLegendary(obtain: { _ in
+            let file = root.appending(path: "download")
+            try Data("#!/bin/sh\nexit 1\n".utf8).write(to: file)
+            return file
+        }, to: tool)
+        #expect(model.errorMessage != nil)
+        #expect(try String(contentsOf: tool, encoding: .utf8) == working)
+    }
+
+    @Test("The pinned Legendary build downloads and runs",
+          .enabled(if: ProcessInfo.processInfo.environment["BRIDGEPLAY_LIVE_DOWNLOAD"] != nil))
+    func downloadsPinnedLegendary() async throws {
+        let root = FileManager.default.temporaryDirectory.appending(path: "bp-legendary-live-\(UUID().uuidString)")
+        defer { try? FileManager.default.removeItem(at: root) }
+        let tool = root.appending(path: "tools/legendary")
+        try await LegendaryTool.install(to: tool, downloads: root.appending(path: "downloads")) { downloads in
+            try await LegendaryTool.download(into: downloads) { _ in }
+        }
+        #expect(Digest.sha256IfPresent(tool) == LegendaryTool.sha256)
     }
 }
