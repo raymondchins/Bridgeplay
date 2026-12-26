@@ -109,23 +109,35 @@ enum FreeEngineStatus {
     // Each free engine is judged against its own pins.
     static func isCurrent(_ install: CrossOverInstall) -> Bool {
         guard let id = buildID(of: install) else { return false }
-        if id == FreeEngine.current.build { return FreeEngine.hasRenderer(root: install.crossOverRoot) }
+        return isCurrent(build: id, root: install.crossOverRoot)
+    }
+
+    private static func isCurrent(build id: String, root: URL) -> Bool {
+        if id == FreeEngine.current.build { return FreeEngine.hasRenderer(root: root) }
         if let release = FreeEngineWinecx.release(build: id) {
-            return FreeEngineWinecx.hasBackends(root: install.crossOverRoot, release: release)
+            return FreeEngineWinecx.hasBackends(root: root, release: release)
         }
         if let release = FreeEngineArm64.release(build: id) {
-            return FreeEngineArm64.isCurrent(root: install.crossOverRoot, release: release)
+            return FreeEngineArm64.isCurrent(root: root, release: release)
         }
         return false
     }
 
-    static func capture(_ installs: [CrossOverInstall]) -> (current: Set<String>, gptkSource: String?, hasWinecx: Bool) {
+    static func capture(
+        _ installs: [CrossOverInstall], runners: URL = SupportPaths.runners,
+        sourceCurrent: (CrossOverInstall) -> Bool = isCurrent
+    ) -> (current: Set<String>, gptkSource: String?, hasWinecx: Bool) {
         var current: Set<String> = []
         var gptk: String?
         var hasWinecx = false
         for install in installs where install.isFree {
             guard let id = buildID(of: install) else { continue }
-            if isCurrent(install) { current.insert(id) }
+            let runner = SupportPaths.clonedRoot(forBuild: id, runners: runners)
+            let checkRunner = (id == FreeEngine.current.build || FreeEngineWinecx.release(build: id) != nil)
+                && RunnerInstaller.hasClone(forBuild: id, runners: runners)
+            if sourceCurrent(install), !checkRunner || isCurrent(build: id, root: runner) {
+                current.insert(id)
+            }
             if FreeEngineWinecx.release(build: id) != nil {
                 hasWinecx = true
                 if gptk == nil { gptk = WinecxD3DMetal.linkedSource(root: install.crossOverRoot) }

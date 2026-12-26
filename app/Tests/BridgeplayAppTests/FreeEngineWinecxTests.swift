@@ -419,6 +419,28 @@ struct FreeEngineWinecxTests {
         }
     }
 
+    @Test("A refreshed source keeps the update pending for an outdated runner")
+    func pendingRunnerUpdate() throws {
+        let runners = try makeDirectory("pending")
+        defer { try? FileManager.default.removeItem(at: runners) }
+        let installs = try [FreeEngineWinecx.current.build, FreeEngine.current.build].map { id in
+            let build = try #require(SupportedRunners.build(id: id))
+            return CrossOverInstall(bundle: runners.appending(path: id), releaseVersion: nil, support: .supported(build))
+        }
+        func state(_ id: String) -> FreeEngineState {
+            let snapshot = FreeEngineStatus.capture(installs, runners: runners, sourceCurrent: { _ in true })
+            return FreeEngineStatus.state(build: id, installs: installs, current: snapshot.current)
+        }
+        for id in [FreeEngineWinecx.current.build, FreeEngine.current.build] {
+            #expect(state(id) == .current)
+            let root = SupportPaths.clonedRoot(forBuild: id, runners: runners)
+            try FileManager.default.createDirectory(at: root.appending(path: "lib/wine"), withIntermediateDirectories: true)
+        }
+        let plan = SystemStatus.updatePlan(steam: .notInstalled, hasRunner: true,
+            winecx: state(FreeEngineWinecx.current.build), winehq: state(FreeEngine.current.build))
+        #expect(plan == [.winecx, .winehq])
+    }
+
     @Test("Each free engine is current, outdated or missing on its own pins")
     func perEngineState() throws {
         let winehqBuild = try #require(SupportedRunners.build(id: FreeEngine.current.build))
@@ -433,7 +455,7 @@ struct FreeEngineWinecxTests {
         #expect(FreeEngineStatus.state(build: winecxBuild.id, installs: [winehq], current: [winehqBuild.id]) == .missing)
         // Neither engine is judged by the other's pins: these empty trees match neither.
         #expect(!FreeEngineStatus.isCurrent(winehq) && !FreeEngineStatus.isCurrent(winecx))
-        #expect(FreeEngineStatus.capture(both).current.isEmpty)
+        #expect(FreeEngineStatus.capture(both, runners: URL(filePath: "/e/runners")).current.isEmpty)
         // Steam lists one tool per engine.
         let tools = SupportedRunners.tools(for: [winehqBuild, winecxBuild]).map(\.display)
         #expect(Set(tools) == ["WineHQ 11.15 - Rosetta", "WineCX 11.17 (msync, D3DMetal)"])
