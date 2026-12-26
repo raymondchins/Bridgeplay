@@ -384,7 +384,7 @@ final class SystemStatus {
         }
     }
 
-    nonisolated static func removalBlock(_ build: String, defaultTool: String?, installed: [String],
+    nonisolated static func removalBlock(_ build: String, defaultTool: String?, installed: @autoclosure () -> [String],
                                          compatTools: URL = SupportPaths.Steam.compatTools,
                                          runners: URL = SupportPaths.runners) -> String? {
         guard let release = FreeEngineWinecx.release(build: build) else { return nil }
@@ -395,7 +395,7 @@ final class SystemStatus {
               FreeEngineWinecx.upgradePath.contains(where: { $0.build == build }) else { return nil }
         // Match fallback_tool in compat_run.sh after the runner list is rebuilt.
         for other in FreeEngineWinecx.upgradePath where other.build != build {
-            guard let name = other.runner.tools.first?.name, installed.contains(name) else { continue }
+            guard let name = other.runner.tools.first?.name, installed().contains(name) else { continue }
             let run = compatTools.appending(path: name).appending(path: "run")
             let root = SupportPaths.clonedRoot(forBuild: other.build, runners: runners)
             var directory: ObjCBool = false
@@ -426,23 +426,20 @@ final class SystemStatus {
             defer { lock.release() }
             try await requireUnblockedContent()
             let changed = try await Task.detached(priority: .userInitiated) {
-                if let release = FreeEngineArm64.release(build: build) {
-                    return try Self.withUnusedArm64Engine(release) {
-                        let changed = try RunnerInstaller.removeClone(forBuild: build)
+                let arm64 = FreeEngineArm64.release(build: build)
+                guard let runner = arm64?.runner ?? FreeEngineWinecx.release(build: build)?.runner else {
+                    return try RunnerInstaller.removeClone(forBuild: build)
+                }
+                return try Self.withUnusedEngine(runner) {
+                    let changed = try RunnerInstaller.removeClone(forBuild: build)
+                    if let release = arm64 {
                         let bundle = FreeEngineArm64.bundle(for: release)
                         if FileManager.default.fileExists(atPath: bundle.path(percentEncoded: false)) {
                             try FileManager.default.removeItem(at: bundle)
                         }
-                        return changed
                     }
+                    return changed
                 }
-                if FreeEngineWinecx.release(build: build) != nil,
-                   FileManager.default.fileExists(atPath: SteamDefaultTool.config.path),
-                   let current = SteamDefaultTool.current(in: try String(contentsOf: SteamDefaultTool.config, encoding: .utf8)),
-                   let reason = Self.removalBlock(build, defaultTool: current.name, installed: CompatToolList.installed().map(\.name)) {
-                    throw StepFailure(step: RunnerInstaller.removeStep, detail: reason)
-                }
-                return try RunnerInstaller.removeClone(forBuild: build)
             }.value
             let removed = String(localized: "Removed build \(SupportedRunners.displayVersion(forID: build)).")
             return changed && SteamBundle.isRunning ? "\(removed) \(Self.toolsRestartHint)" : removed
@@ -450,23 +447,27 @@ final class SystemStatus {
     }
 
     // Choices can be queued even while the caller holds the installation lock.
-    nonisolated static func withUnusedArm64Engine(
-        _ release: Arm64Release, config: URL = SteamDefaultTool.config, queue: URL = EngineSwitch.queueFile,
+    nonisolated static func withUnusedEngine(
+        _ runner: RunnerBuild, config: URL = SteamDefaultTool.config, queue: URL = EngineSwitch.queueFile,
         remove: () throws -> Bool
     ) throws -> Bool {
         try EngineSwitch.withQueueLock(queue) {
             let text = try String(contentsOf: config, encoding: .utf8)
-            let tools = Set(release.runner.tools.map(\.name))
+            let tools = Set(runner.tools.map(\.name))
             let inUse = StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "Choose another default engine before removing this version."))
             // An unrecognized default layout cannot prove the engine is unused.
             if let current = SteamDefaultTool.current(in: text) {
+                if let reason = removalBlock(runner.id, defaultTool: current.name, installed: CompatToolList.installed().map(\.name)) {
+                    throw StepFailure(step: RunnerInstaller.removeStep, detail: reason)
+                }
                 guard !tools.contains(current.name) else { throw inUse }
-            } else if tools.contains(where: { text.contains("\"\($0)\"") }) {
+            } else if tools.union(FreeEngineArm64.toolNames).contains(where: { text.contains("\"\($0)\"") }) {
                 throw inUse
             }
+            let mapped = StepFailure(step: RunnerInstaller.removeStep, detail: String(localized: "A game still uses this engine. Change its Run With setting before removing this version."))
             // A queued switch away does not release a mapping still active in Steam.
             guard SteamDefaultTool.updated(text, tool: "") != nil,
-                  EngineSwitch.games(using: tools, config: text, pending: [:]).isEmpty else { throw inUse }
+                  EngineSwitch.games(using: tools, config: text, pending: [:]).isEmpty else { throw mapped }
 
             // The display reader treats an unreadable queue as empty. Only a missing file is safe here.
             do {
@@ -474,7 +475,7 @@ final class SystemStatus {
                 guard let choices = try JSONSerialization.jsonObject(with: data) as? [String: Any] else { throw inUse }
                 for choice in choices.values {
                     let tool = (choice as? [String: Any])?["tool"] ?? choice
-                    guard tool is NSNull || (tool as? String).map({ !tools.contains($0) }) == true else { throw inUse }
+                    guard tool is NSNull || (tool as? String).map({ !tools.contains($0) }) == true else { throw mapped }
                 }
             } catch CocoaError.fileReadNoSuchFile {}
             return try remove()

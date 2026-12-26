@@ -211,12 +211,26 @@ enum EngineSwitch {
         return tools.filter { !isArm64($0.name) }
     }
 
+    static func installedWinecxReady(_ name: String) -> Bool {
+        SteamDefaultTool.explicitWinecxTool(name, installed: CompatToolList.installed().map(\.name)) != nil
+    }
+
+    private static func missingWinecx(_ tool: String?, ready: (String) -> Bool) -> Bool {
+        guard let tool, SteamDefaultTool.winecxTools.contains(tool) || FreeEngineWinecx.candidateToolNames.contains(tool)
+        else { return false }
+        return !ready(tool)
+    }
+
     static func enqueue(
         _ tool: String?, for appID: String, queue: URL = queueFile,
+        winecxReady: (String) -> Bool = installedWinecxReady,
         arm64Ready: () -> Bool = installedArm64Ready
     ) throws {
         try withQueueLock(queue) {
             // Removal holds this same lock until the runner is gone.
+            if missingWinecx(tool, ready: winecxReady) {
+                throw StepFailure(step: SteamDefaultTool.step, detail: String(localized: "Set up the WineCX engine first."))
+            }
             if tool == FreeEngineArm64.toolName, !arm64Ready() {
                 throw StepFailure(step: SteamDefaultTool.step, detail: String(localized: "The ARM64 engine is not set up. Get it, then try again."))
             }
@@ -231,12 +245,13 @@ enum EngineSwitch {
     @discardableResult
     static func choose(
         _ tool: String?, for appID: String, config: URL = SteamDefaultTool.config, queue: URL = queueFile,
+        winecxReady: (String) -> Bool = installedWinecxReady,
         arm64Ready: () -> Bool = installedArm64Ready,
         steamRunning: () -> Bool = { SteamBundle.mayBeRunningForThisUser },
         platforms: () -> SteamPlatforms? = { SteamPlatforms.read() }
     ) throws -> Outcome {
-        try enqueue(tool, for: appID, queue: queue, arm64Ready: arm64Ready)
-        try applyQueue(config: config, queue: queue, steamRunning: steamRunning, platforms: platforms)
+        try enqueue(tool, for: appID, queue: queue, winecxReady: winecxReady, arm64Ready: arm64Ready)
+        try applyQueue(config: config, queue: queue, winecxReady: winecxReady, steamRunning: steamRunning, platforms: platforms)
         if let left = entries(queue)[appID], left.tool == tool, left.written == nil { return .queued }
         let text = try String(contentsOf: config, encoding: .utf8)
         return SteamDefaultTool.current(in: text, key: appID)?.name == tool ? .applied : .rejected
@@ -248,6 +263,7 @@ enum EngineSwitch {
     @discardableResult
     static func applyQueue(
         config: URL = SteamDefaultTool.config, queue: URL = queueFile,
+        winecxReady: (String) -> Bool = installedWinecxReady,
         steamRunning: () -> Bool = { SteamBundle.mayBeRunningForThisUser },
         platforms: () -> SteamPlatforms? = { SteamPlatforms.read() }
     ) throws -> Bool {
@@ -269,7 +285,7 @@ enum EngineSwitch {
                         continue
                     }
                 }
-                if now == choice.tool {
+                if now == choice.tool || missingWinecx(choice.tool, ready: winecxReady) {
                     pending[appID] = nil
                     continue
                 }

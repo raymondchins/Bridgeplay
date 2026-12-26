@@ -31,17 +31,17 @@ struct Arm64RemovalTests {
         #expect(!blocked(standard))
     }
 
-    @Test func checksActiveAndQueuedChoicesBeforeDeleting() throws {
+    @Test(arguments: [FreeEngineArm64.current.runner, FreeEngineWinecx.v1123.runner])
+    func checksActiveAndQueuedChoicesBeforeDeleting(_ runner: RunnerBuild) throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         defer { try? FileManager.default.removeItem(at: folder) }
         let config = folder.appending(path: "config.vdf")
         let queue = folder.appending(path: "queue.json")
-        let release = FreeEngineArm64.current
-        let tool = try #require(release.runner.tools.first?.name)
+        let tool = try #require(runner.tools.first?.name)
         var removed = false
         func attempt() throws -> Bool {
-            try SystemStatus.withUnusedArm64Engine(release, config: config, queue: queue) {
+            try SystemStatus.withUnusedEngine(runner, config: config, queue: queue) {
                 removed = true
                 return true
             }
@@ -58,7 +58,11 @@ struct Arm64RemovalTests {
         try EngineSwitch.enqueue(nil, for: "42", queue: queue)
         #expect(throws: StepFailure.self) { try attempt() }
         try EngineSwitchTests.config.write(to: config, atomically: true, encoding: .utf8)
-        try EngineSwitch.enqueue(tool, for: "42", queue: queue, arm64Ready: { !removed })
+        try EngineSwitch.enqueue(tool, for: "42", queue: queue, winecxReady: { _ in !removed }, arm64Ready: { !removed })
+        #expect(throws: StepFailure.self) { try attempt() }
+        #expect(try EngineSwitch.applyQueue(config: config, queue: queue, winecxReady: { _ in true },
+                                            steamRunning: { false }, platforms: { SteamPlatforms(windows: ["42"]) }))
+        try EngineSwitchTests.config.write(to: config, atomically: true, encoding: .utf8)
         #expect(throws: StepFailure.self) { try attempt() }
         try Data("{".utf8).write(to: queue)
         #expect(throws: (any Error).self) { try attempt() }
@@ -66,15 +70,16 @@ struct Arm64RemovalTests {
         try FileManager.default.removeItem(at: queue)
         #expect(try attempt())
         #expect(removed)
+        func ready() -> Bool {
+            let fd = open(queue.path + ".lock", O_RDWR)
+            defer { if fd >= 0 { close(fd) } }
+            #expect(fd >= 0)
+            #expect(flock(fd, LOCK_EX | LOCK_NB) == -1)
+            #expect(errno == EWOULDBLOCK)
+            return !removed
+        }
         #expect(throws: StepFailure.self) {
-            try EngineSwitch.enqueue(tool, for: "42", queue: queue) {
-                let fd = open(queue.path + ".lock", O_RDWR)
-                defer { if fd >= 0 { close(fd) } }
-                #expect(fd >= 0)
-                #expect(flock(fd, LOCK_EX | LOCK_NB) == -1)
-                #expect(errno == EWOULDBLOCK)
-                return !removed
-            }
+            try EngineSwitch.enqueue(tool, for: "42", queue: queue, winecxReady: { _ in ready() }, arm64Ready: ready)
         }
         #expect(EngineSwitch.entries(queue).isEmpty)
     }

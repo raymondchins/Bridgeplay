@@ -1908,7 +1908,8 @@ struct SteamInstallerTests {
         let config = work.appending(path: "config.vdf")
         let queue = work.appending(path: "queue")
         try EngineSwitchTests.config.write(to: config, atomically: true, encoding: .utf8)
-        try EngineSwitch.enqueue(option.id, for: "374320", queue: queue) { tools.contains { $0.name == option.id } }
+        try EngineSwitch.enqueue(option.id, for: "374320", queue: queue,
+                                 arm64Ready: { tools.contains { $0.name == option.id } })
         #expect(try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false }, platforms: { EngineSwitchTests.platforms }))
         let text = try String(contentsOf: config, encoding: .utf8)
         #expect(EngineSwitch.currentTool(appID: "374320", config: text, pending: [:]) == option.id)
