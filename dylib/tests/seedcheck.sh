@@ -378,6 +378,7 @@ for migration in 'My Documents|Documents' 'Local Settings/Application Data|AppDa
   mkdir -p "$legacy"
   printf complete > "$legacy/slot"
   (
+    # shellcheck disable=SC2329 # Called by merge_user_dir from the extracted script.
     cp() { printf short > "$3"; return 1; }
     ! migrate_user_paths "$profile"
   )
@@ -392,6 +393,7 @@ profile="$WINEPREFIX/drive_c/users/steamuser"
 mkdir -p "$profile/My Documents"
 printf complete > "$profile/My Documents/slot"
 (
+  # shellcheck disable=SC2329 # Called by merge_user_dir from the extracted script.
   cp() { command cp "$@" && printf com > "$profile/Documents/slot"; }
   ! migrate_user_paths "$profile"
 )
@@ -671,6 +673,33 @@ env functions="$functions" /bin/sh -ec "
 check test "$recovery_status" -eq 1
 check test ! -e "$STEAM_COMPAT_DATA_PATH/continued"
 check test -f "$STEAM_COMPAT_DATA_PATH/pfx.replaced.123/save"
+
+fixture
+printf save > "$WINEPREFIX/slot"
+printf '%s\n' pfx.previous-123 > "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+mv "$WINEPREFIX" "$STEAM_COMPAT_DATA_PATH/pfx.previous-123"
+recovery_status=0
+(
+  # shellcheck disable=SC2329 # Called by prepare_prefix_directory from the extracted script.
+  show_alert() { printf '%s\n' "$2" > "$case_root/alert"; }
+  prepare_prefix_directory
+) || recovery_status=$?
+check test "$recovery_status" -eq 1
+check grep -q Restore "$case_root/alert"
+check test ! -e "$WINEPREFIX"
+check test "$(cat "$STEAM_COMPAT_DATA_PATH/pfx.previous-123/slot")" = save
+# A completed swap can leave its marker behind.
+mkdir -p "$WINEPREFIX"
+printf reg > "$WINEPREFIX/user.reg"
+check prepare_prefix_directory
+exec 8>&-
+check test ! -e "$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+# Delete can deliberately leave backups behind.
+fixture
+mv "$WINEPREFIX" "$STEAM_COMPAT_DATA_PATH/pfx.previous-123"
+check prepare_prefix_directory
+exec 8>&-
+check test -d "$WINEPREFIX"
 
 fixture
 identity_before=$(template_identity)

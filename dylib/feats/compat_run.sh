@@ -5215,6 +5215,15 @@ prepare_prefix_directory() {
     /usr/sbin/lsof -- "$prefix_lock" >> "$log" 2>&1 || true
     return 1
   fi
+  swap_marker="$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+  if [ -e "$swap_marker" ] || [ -L "$swap_marker" ]; then
+    if [ ! -f "$WINEPREFIX/user.reg" ]; then
+      echo "=== interrupted prefix swap: $swap_marker ===" >> "$log" 2>&1 || true
+      show_alert "Prefix recovery required" "Open Backups in Bridgeplay and choose Restore for this game."
+      exit 1
+    fi
+    rm -f "$swap_marker" 2>/dev/null || true
+  fi
   for interrupted in "$STEAM_COMPAT_DATA_PATH"/pfx.replaced.*; do
     [ -e "$interrupted" ] || [ -L "$interrupted" ] || continue
     echo "=== interrupted prefix replacement needs recovery: $interrupted ===" >> "$log" 2>&1 || true

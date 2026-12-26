@@ -141,24 +141,13 @@ extension PrefixTools {
         }
 
         progress(.finishing)
-        // lstat, so a pfx that is a symlink is parked as the link and its target is left alone.
-        let parked = (try? fm.attributesOfItem(atPath: prefix.pfx.path(percentEncoded: false))) != nil
-        let previous = backupSlot(in: prefix.root, at: now)
-        if parked {
-            try fm.moveItem(at: prefix.pfx, to: previous)
-        }
-        do {
-            try fm.moveItem(at: fresh, to: prefix.pfx)
-        } catch {
-            if parked { try? fm.moveItem(at: previous, to: prefix.pfx) }
-            throw error
-        }
+        let previous = try swapPrefix(prefix, with: fresh, now: now, move: fm.moveItem(at:to:))
         if let record { try writeBuildRecord(record, for: prefix) }
         // A rebuild answers the crash the run script was tracking.
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
         // The old prefix always stays in Backups. Only the player moves it to the Trash there:
         // a late save write or a file the carry did not know about can still be in it.
-        return parked ? previous : nil
+        return previous
     }
 
     @discardableResult
