@@ -256,22 +256,22 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "if(x==='`'){l=0;i++;qs(x);continue}" \
     "if(x==='$'){l=0;const n=o[i+1];if(n==='('||n==='{'){i+=2;nest(n,n==='('?')':'}');continue}}" \
     "v+=x;i++}return{start:s,end:i,value:l?v:null}};" \
-    "while(i<o.length){const x=o[i],r=/^(<<-|<<|>>|<&|>&|<>|>\\||&>>|&>|<|>)/.exec(o.slice(i));" \
+    "let rd;while(i<o.length){const x=o[i],r=/^(<<-|<<|>>|<&|>&|<>|>\\||&>>|&>|<|>)/.exec(o.slice(i));" \
     "if(x===' '||x==='\\t')i++;" \
     "else if(x==='\\\\'&&o[i+1]==='\\n')i+=2;" \
     "else if(x==='#')while(i<o.length&&o[i]!=='\\n')i++;" \
-    "else if(r)i+=r[0].length;" \
+    "else if(r){rd=i;i+=r[0].length}" \
     "else if(';&|\\n()'.includes(x)){i++;cs.push(c=[])}" \
-    "else{const w=wd();if(!c.length&&/^(if|then|else|elif|do|while|until|!|\\{)$/" \
+    "else{const w=wd();w.r=rd;rd=undefined;if(!c.length&&/^(if|then|else|elif|do|while|until|!|\\{)$/" \
     ".test(o.slice(w.start,w.end)))cs.push(c=[]);else c.push(w)}}" \
     "const m=w=>/%command%/i.test(o.slice(w.start,w.end)),G=cs.find(c=>c.some(m));" \
     "if(!G)return{p:0,e:[],G:[],c:-1};" \
-    "const n=G.findIndex(w=>m(w)||!/^[A-Za-z_]\\w*=/.test(o.slice(w.start,w.end)));" \
-    "const cidx=G.findIndex(m),e=G.slice(0,n),word=w=>w.value??o.slice(w.start,w.end);" \
+    "const n=G.findIndex(w=>m(w)||!(w.r>=0)&&!/^[A-Za-z_]\\w*=/.test(o.slice(w.start,w.end)));" \
+    "const cidx=G.findIndex(m),e=G.slice(0,n).filter(w=>!(w.r>=0)),word=w=>w.value??o.slice(w.start,w.end);" \
     "if(n<cidx&&/^(\\/usr\\/bin\\/)?env$/.test(G[n].value)){" \
-    "for(let j=n+1;j<cidx&&/^[A-Za-z_]\\w*=/.test(word(G[j]));j++)e.push(G[j])}" \
+    "for(let j=n+1;j<cidx&&(G[j].r>=0||/^[A-Za-z_]\\w*=/.test(word(G[j])));j++)if(!(G[j].r>=0))e.push(G[j])}" \
     "for(const w of e)w.key=word(w).split(\"=\",1)[0];" \
-    "return{p:G[0].start,e,G,c:cidx}})(),"
+    "return{p:G[0].r??G[0].start,e,G,c:cidx}})(),"
 
 // Rewrites KEY=value entries before %command% and leaves the rest of the text byte for byte.
 #define NP_CX_LAUNCH \
@@ -1526,7 +1526,7 @@ static int fx_word(const char *v, size_t max) {
 static int fx_safe(const char *v) { return fx_word(v, 16); }
 
 typedef struct { char key[32]; char val[20]; } fx_pair_t;
-typedef struct { fx_pair_t p[24]; size_t n; char dxmt[1025]; } fx_set_t;
+typedef struct { fx_pair_t p[24]; size_t n; char dxmt[1025]; int has_dxmt; } fx_set_t;
 
 static void fx_set(fx_set_t *set, const char *key, const char *val) {
     for (size_t i = 0; i < set->n; i++)
@@ -1585,8 +1585,10 @@ static void fx_read(const char *path, fx_set_t *set, int native) {
             }
         } else {
             if (!strcmp(b, "DXMT_CONFIG") && strlen(val) < sizeof set->dxmt &&
-                !strpbrk(val, "\"'\x60\t\r") && !strstr(val, "$("))
+                !strpbrk(val, "\"'\x60\t\r") && !strstr(val, "$(")) {
                 snprintf(set->dxmt, sizeof set->dxmt, "%s", val);
+                set->has_dxmt = 1; // an empty value still overrides the defaults
+            }
             key = fx_panel_key(b);
         }
         if (key && fx_safe(val)) fx_set(set, key, val);
@@ -1613,7 +1615,7 @@ static int fx_json_set(char *buf, size_t cap, size_t *len, const fx_set_t *set) 
     for (size_t i = 0; i < set->n; i++) {
         if (!fx_cat(buf, cap, len, "%s\"%s\":\"%s\"", i ? "," : "", set->p[i].key, set->p[i].val)) return 0;
     }
-    if (*set->dxmt && (!fx_cat(buf, cap, len, "%s\"DXMT_CONFIG\":", set->n ? "," : "") ||
+    if (set->has_dxmt && (!fx_cat(buf, cap, len, "%s\"DXMT_CONFIG\":", set->n ? "," : "") ||
                        !fx_json_str(buf, cap, len, set->dxmt))) return 0;
     return fx_cat(buf, cap, len, "}");
 }
@@ -1675,7 +1677,7 @@ static int fx_json_apps(char *buf, size_t cap, size_t *len, const char *root,
             snprintf(path, sizeof(path), "%s/%s/%s.conf", root, dirs[d], seen[i]);
             fx_read(path, &app, native);
         }
-        if (!app.n && !*app.dxmt) continue;
+        if (!app.n && !app.has_dxmt) continue;
         if (!fx_cat(buf, cap, len, "%s\"%s\":", first ? "" : ",", seen[i])) return 0;
         first = 0;
         if (!fx_json_set(buf, cap, len, &app)) return 0;

@@ -21,10 +21,18 @@ for (const form of Object.keys(FORMS)) {
     t.ok(last() === 'CX_GRAPHICS_BACKEND=dxvk ' + tail + args, env + ' removes the conflicting pick');
     menu(env + ' CX_GRAPHICS_BACKEND=dxmt %command%').onChange({ data: '' });
     t.ok(last() === env + ' %command%', env + ' Automatic clears the effective setting');
+    const redirected = env + ' MTL_HUD_ENABLED=0 >MTL_HUD_ENABLED=0 FOO=1 %command%';
+    t.ok(!hud(redirected).props.checked, env + ' reads past a redirection');
+    hud(redirected).props.onChange(true);
+    t.ok(last() === 'MTL_HUD_ENABLED=1 ' + env + ' >MTL_HUD_ENABLED=0 FOO=1 %command%',
+         env + ' keeps the file a redirection names');
     const custom = env + ' wrapper CX_GRAPHICS_BACKEND=dxmt %command%';
     menu(custom).onChange({ data: 'dxvk' });
     t.ok(last() === 'CX_GRAPHICS_BACKEND=dxvk ' + custom, 'wrapper arguments are opaque');
   }
+
+  hud('>log %command%').props.onChange(true);
+  t.ok(last() === 'MTL_HUD_ENABLED=1 >log %command%', 'a new setting goes before a leading redirection');
 
   for (const assignment of ['MTL_HUD_ENABLED="1"', "MTL_HUD_ENABLED='1'",
                             'MTL_HUD_ENABLED=\\1']) {

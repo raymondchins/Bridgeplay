@@ -32,6 +32,7 @@ put('gamefixes-default/1888930.conf', 'ROSETTA_ADVERTISE_AVX=1\n');
 put('gamefixes/287701.conf', 'DXMT_METALFX_SPATIAL_SWAPCHAIN=1\n');
 put('gamefixes/287702.conf', 'DXMT_METALFX_SPATIAL_SWAPCHAIN=1\n' +
     'DXMT_CONFIG=dxgi.x=1;d3d11.metalSpatialUpscaleFactor=1.72\n');
+put('gamefixes/287703.conf', 'DXMT_CONFIG=\n');
 // Bridgeplay's shipped defaults for every game sit under the user's Game Defaults.
 put('gamefixes-default/default.conf', 'MTL_HUD_ENABLED=0\nDXMT_ENABLE_NVEXT=1\nRETINA=0\nNVAPI=1\n');
 // The run script's short keys also take the BRIDGEPLAY_ name.
@@ -172,6 +173,10 @@ for (const form of Object.keys(FORMS)) {
   const scale = (id, opts) => lab(fg(id, opts), 'MetalFX').props.children.props;
   t.ok(scale(287701, dxmt).selectedOption === '2.0', 'documented MetalFX switch defaults to 2x');
   t.ok(scale(287702, dxmt).selectedOption === '1.72', 'MetalFX reads the saved factor');
+  fx.g.DXMT_CONFIG = 'dxgi.x=1';
+  scale(287703, dxmt).onChange({ data: '1.5' });
+  t.ok(!written.at(-1).opts.includes('dxgi.x'), 'an empty per-game DXMT_CONFIG overrides the global one');
+  delete fx.g.DXMT_CONFIG;
   scale(287702, dxmt).onChange({ data: '1.5' });
   const scaled = written.at(-1).opts;
   t.ok(scaled.includes('dxgi.x=1;d3d11.metalSpatialUpscaleFactor=1.5'), 'scaling keeps other DXMT settings');
