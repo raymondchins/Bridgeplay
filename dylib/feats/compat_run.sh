@@ -1433,6 +1433,7 @@ restore_stock_dll() {
 #                            after its last; swap_recover finishes or undoes it from the
 #                            journal alone, and running it again changes nothing
 #   .NAME.bridgeplay-new     a new file, made with an exclusive create and renamed over
+#                            (.NAME.bridgeplay-new.PID in a folder that can't be locked)
 #   .NAME.bridgeplay-old     a copy being taken away, checked after it was renamed there
 # A link or folder at any of these names leaves them all alone. lock_prefix_folder holds a lock
 # on dxgi.dll.bridgeplay-lock, so two launches never swap graphics DLLs in one folder at once.
@@ -1459,15 +1460,16 @@ prefix_folder() {
 # One launch at a time in the current folder, whichever compatdata or macOS user it comes from.
 # Taken before the first write and held until the subshell in that folder ends. Status 75
 # (lockf's EX_TEMPFAIL) when another launch kept it, 1 when the folder can't be locked. The
-# answer is kept, so that subshell waits only once, and a folder in $busy_folders, which a
-# launch already waited for, is only tried.
+# answer is kept, so that subshell waits only once. With prefix_busy=1 this launch gave up on a
+# lock already, and leaves the DLLs to the launch that has it.
 lock_prefix_folder() {
   [ -z "$folder_lock" ] || return "$folder_lock"
   folder_lock=1
-  if rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock; then
+  if [ "${prefix_busy:-0}" = 1 ]; then
+    folder_lock=75
+  elif rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock; then
     folder_lock=0
-    case " ${busy_folders:-} " in *" $swap_dir "*) lock_wait=0 ;; *) lock_wait=30 ;; esac
-    /usr/bin/lockf -s -t "$lock_wait" 4 || folder_lock=$?
+    /usr/bin/lockf -s -t 30 4 || folder_lock=$?
   fi
   case "$folder_lock" in
     0) return 0 ;;
@@ -1509,14 +1511,11 @@ swap_put() {
   case "$2" in ''|*/*) return 1 ;; esac
   [ -f "$1" ] && swap_plain "$2" || return 1
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
-  # In a folder that can't be locked, a name of this launch's own keeps it off another
-  # launch's new file.
   lock_prefix_folder || [ $? != 75 ] || return 1
-  if [ "$folder_lock" != 0 ]; then
-    # Nothing else takes away such a file once its launch was killed.
-    find . -maxdepth 1 -type f -name "$sp_new.*" -mmin +60 -delete 2>/dev/null || true
-    sp_new="$sp_new.$$"
-  fi
+  # In a folder that can't be locked, a name of this launch's own keeps it off another
+  # launch's new file. One a killed launch left there is taken away after an hour.
+  find . -maxdepth 1 -type f -name "$sp_new.*" -mmin +60 -delete 2>/dev/null || true
+  [ "$folder_lock" = 0 ] || sp_new="$sp_new.$$"
   # Another launch may have changed the folder during the wait.
   swap_plain "$2" && swap_plain "$sp_new" || return 1
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
@@ -1839,6 +1838,7 @@ activate_backend() {
     fi
   fi
   staging_failed=0
+  staging_busy=0
   dxgi_builtin=0
   backend_warned=0
   backend_stamped=0
@@ -1872,12 +1872,15 @@ activate_backend() {
     case " $flags " in *" failed "*) staging_failed=1 ;; esac
     case " $flags " in *" warned "*) backend_warned=1 ;; esac
     case " $flags " in *" builtin-dxgi "*) dxgi_builtin=1 ;; esac
-    case " $flags " in *" busy "*) busy_folders="${busy_folders:-} $folder" ;; esac
+    case " $flags " in *" busy "*) staging_busy=1 ;; esac
   done
+  # Another launch is at work in the prefix, so nothing below, nor the fallback, writes there:
+  # putting Wine's DLLs back could take away the ones it just staged. The overrides are enough.
+  [ "$staging_busy" = 0 ] || prefix_busy=1
   # d3d12 is managed only on a D3DMetal engine, so a stub left from before the engine's
   # D3DMetal was unlinked goes back to Wine's copy here.
   stub="$backend_root/d3d12-stub/x86_64-windows/d3d12.dll"
-  if [ "$skip_backend_staging:$backend_stamped:$system32_state" = 0:0:ok ] && ! d3dmetal_engine && [ -f "$stub" ] \
+  if [ "$skip_backend_staging:$backend_stamped:$staging_failed:$system32_state" = 0:0:0:ok ] && ! d3dmetal_engine && [ -f "$stub" ] \
     && ! (prefix_folder system32 && { ! cmp -s "$stub" d3d12.dll || restore_stock_dll x86_64-windows d3d12 d3d12.dll; }); then
     backend_warned=1
     graphics_log "could not restore Wine's x86_64-windows/d3d12.dll in the prefix"
@@ -1928,6 +1931,8 @@ activate_backend() {
         backend_overrides="${backend_overrides:+$backend_overrides;}nvapi64=n,b"
         nv_dlls=${nv_dlls#nvapi64}
         nv_dlls=${nv_dlls#,}
+      else
+        graphics_log "nvapi-shim not staged, nvapi64 is Apple's own"
       fi
       [ -z "$nv_dlls" ] || backend_overrides="${backend_overrides:+$backend_overrides;}$nv_dlls=b"
       # D3DMetal reports an AMD adapter (0x1002) on its own, and games only offer DLSS on an

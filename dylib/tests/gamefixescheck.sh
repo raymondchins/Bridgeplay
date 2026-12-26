@@ -3205,7 +3205,7 @@ is "a linked lock leaves dxgi.dll and the link's target alone and falls back" "d
 held="$work/held" waited="$work/waited" events="$work/events"
 # shellcheck disable=SC2031 # $functions as the rockstar subshell found it
 real_functions=$functions
-lock_functions="$(printf '%s\n' "$real_functions" | sed 's|/usr/bin/lockf -s -t "$lock_wait" 4|fixture_lockf "$lock_wait"|')
+lock_functions="$(printf '%s\n' "$real_functions" | sed 's|/usr/bin/lockf -s -t 30 4|fixture_lockf|')
 "'fixture_lockf() {
 	fl_rc=0
 	/usr/bin/lockf -s -t 0 4 || fl_rc=$?
@@ -3216,11 +3216,12 @@ lock_functions="$(printf '%s\n' "$real_functions" | sed 's|/usr/bin/lockf -s -t 
 		echo waited >> "$FIXTURE_EVENTS"
 		: > "$FIXTURE_WAITED"
 	fi
-	fl_wait=$1
-	[ "$fl_wait" = 0 ] || fl_wait=${FIXTURE_WAIT:-$1}
 	fl_rc=0
-	/usr/bin/lockf -s -t "$fl_wait" 4 || fl_rc=$?
-	if [ "$fl_rc" != 0 ]; then echo "gave-up:$1" >> "$FIXTURE_EVENTS"
+	/usr/bin/lockf -s -t "${FIXTURE_WAIT:-30}" 4 || fl_rc=$?
+	if [ "$fl_rc" != 0 ]; then
+		echo gave-up >> "$FIXTURE_EVENTS"
+		# The other launch is done just then, so the lock is free for the rest of this one.
+		if [ -n "${FIXTURE_FREE:-}" ]; then rm -f "$FIXTURE_FREE"; /usr/bin/lockf -s -t 30 4 || true; fi
 	elif [ "$fl_first" = 1 ]; then echo locked >> "$FIXTURE_EVENTS"; fi
 	return "$fl_rc"
 }
@@ -3238,11 +3239,12 @@ mv() {
 is "the folder lock's wait is found in the script" 1 "$(printf '%s\n' "$lock_functions" | grep -c '[^_]fixture_lockf')"
 until_file() { while [ ! -e "$1" ] && kill -0 "$2" 2>/dev/null; do sleep 0.1; done; }
 # Starts a launch on the prefix of case $1 with backend $2, and returns once it waits or ends.
+# With $3 it waits that many seconds, and the lock is given up right after.
 waiter=""
 start_waiter() {
 	fixture_compat="$1/data" fixture_prefix="$1/data/pfx" functions=$lock_functions
 	launch waitforexitandrun "$case_dir/game/game.exe" BRIDGEPLAY_BACKEND="$2" FIXTURE_BACKEND_STAMP=1 \
-		FIXTURE_WAITED="$waited" FIXTURE_EVENTS="$events" FIXTURE_WAIT="${3:-30}" &
+		FIXTURE_WAITED="$waited" FIXTURE_EVENTS="$events" FIXTURE_WAIT="${3:-30}" FIXTURE_FREE="${3:+$held}" &
 	waiter=$!
 	unset fixture_compat fixture_prefix
 	functions=$real_functions
@@ -3263,8 +3265,9 @@ held_case() {
 	holder=$!
 	until_file "$held" "$holder"
 }
-end_waiter() { [ -z "$waiter" ] || wait "$waiter" || true; waiter=""; }
-release() { rm -f "$held"; wait "$holder" || true; end_waiter; }
+# For a waiter with $3, which ends the holder itself once it has given up.
+both_end() { wait "$waiter" || true; wait "$holder" || true; }
+release() { rm -f "$held"; both_end; }
 new_files() { find "$1/data/pfx" -name '*bridgeplay-new*'; }
 
 # The first launch stops with its new d3d11.dll written and not yet renamed. The second waits
@@ -3332,27 +3335,46 @@ for folder in system32 syswow64; do
 	is "a player's DLL put in $folder during the wait is not replaced by Wine's" "waited locked /player d3d11" \
 		"$(tr '\n' ' ' < "$events")/$(sys "$folder" d3d11)"
 
-	# Another launch keeps the lock for the whole wait: nothing is written without it. The
-	# fallback comes back to system32 for dxgi.dll, and doesn't wait there a second time.
-	again=""
-	[ "$folder" = syswow64 ] || again="gave-up:0 "
+	# Another launch keeps the lock for the whole wait: nothing is written without it, and the
+	# fallback leaves the DLLs that launch staged, though the lock is free by then.
 	held_case "$folder"
+	cp "$case_dir/$dxvk_dlls/d3d11.dll" "$dir/d3d11.dll"
 	start_waiter "$case_dir" dxvk 1
-	end_waiter
-	is "a lock on $folder that is never given up fails the staging" "waited gave-up:30 $again/wined3d/missing/" \
-		"$(tr '\n' ' ' < "$events")/$(got backend)/$(sys "$folder" d3d11)/$(new_files "$case_dir")"
+	both_end
+	is "a lock on $folder that is never given up fails the staging" "waited gave-up /wined3d/missing/" \
+		"$(tr '\n' ' ' < "$events")/$(got backend)/$(sys "$folder" d3d10core)/$(new_files "$case_dir")"
+	is "and the fallback uses builtin DLLs without touching the staged ones" \
+		"d3d10core,d3d11,dxgi=b;$trio/backend dxvk/$dll_arch/d3d11.dll" \
+		"$(got WINEDLLOVERRIDES)/$(sys "$folder" d3d11)"
 	has "and the log says why" "another launch holds the lock on $folder, left alone" "$case_dir/log"
 	lacks "and doesn't blame the DLL" "check the DLL and backup" "$case_dir/log"
-	release
 
 	held_case "$folder"
 	cp "$case_dir/$dxvk_dlls/d3d11.dll" "$dir/d3d11.dll"
 	start_waiter "$case_dir" wined3d 1
-	end_waiter
+	both_end
 	is "nor is Wine's DLL put back in $folder, and the next launch tries again" \
-		"waited gave-up:30 /backend dxvk/$dll_arch/d3d11.dll/no stamp" \
+		"waited gave-up /backend dxvk/$dll_arch/d3d11.dll/no stamp" \
 		"$(tr '\n' ' ' < "$events")/$(sys "$folder" d3d11)/$([ -e "$case_dir/data/backend.stamp" ] || echo no stamp)"
-	release
+done
+
+# NVAPI=1 on a busy system32: a shim that is in place already is still used.
+for shim in missing staged; do
+	held_case system32
+	engine d3dmetal-linked nvapi-shim/x86_64-windows/nvapi64.dll
+	echo NVAPI=1 > "$case_dir/support/gamefixes/${fixture_app_id:-4242}.conf"
+	want="nvapi64,nvngx=b"
+	if [ "$shim" = staged ]; then
+		want="nvapi64=n,b;nvngx=b"
+		cp "$case_dir/gptk/nvapi64.dll" "$dir/nvapi.dll"
+		cp "$case_dir/engine/lib/notproton-backends/nvapi-shim/x86_64-windows/nvapi64.dll" "$dir/nvapi64.dll"
+	fi
+	start_waiter "$case_dir" d3dmetal 1
+	both_end
+	is "with the nvapi shim $shim, a busy system32 gives $want" \
+		"waited gave-up /d3d10,d3d10core,d3d11,d3d12,dxgi=b;$want;$trio" \
+		"$(tr '\n' ' ' < "$events")/$(got WINEDLLOVERRIDES)"
+	[ "$shim" = staged ] || has "and says so" "nvapi-shim not staged, nvapi64 is Apple's own" "$case_dir/log"
 done
 
 # A library on another volume: steamapps/compatdata links there, the game's own folder and
