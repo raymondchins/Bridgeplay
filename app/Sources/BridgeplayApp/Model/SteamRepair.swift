@@ -53,6 +53,7 @@ enum SteamRepair {
         stopClient: SteamInstaller.ClientStopper = { app, onStopping in
             try SteamBundle.stopClient(app: app, step: String(localized: "Repair Steam"), onStopping: onStopping)
         },
+        steamClosed: @Sendable () -> Bool = SteamInstaller.steamStaysClosed,
         register: SteamInstaller.BundleRegistrar = { SteamBundle.register($0) },
         busyRunner: @Sendable () -> RunnerActivity? = { RunnerInstaller.activity() },
         report: @escaping @Sendable (RepairPhase) -> Void = { _ in }
@@ -86,7 +87,7 @@ enum SteamRepair {
 
         try modifications.prepare()
         report(.replacing)
-        try replace(app, with: staged, verify: verify)
+        try replace(app, with: staged, steamClosed: steamClosed, verify: verify)
 
         try verify(app)
         let plist = app.appending(path: "Contents/Info.plist")
@@ -102,11 +103,11 @@ enum SteamRepair {
         _ = try modifications.retireIfClean(app)
 
         report(.clearingInsert)
-        guard !SteamBundle.isRunningForThisUser else { throw SteamInstaller.ClientStarted() }
+        guard steamClosed() else { throw SteamInstaller.ClientStarted() }
         _ = try clearInsert(at: innerPlist)
 
         report(.removingUpdateBlock)
-        guard !SteamBundle.isRunningForThisUser else { throw SteamInstaller.ClientStarted() }
+        guard steamClosed() else { throw SteamInstaller.ClientStarted() }
         _ = try UpdateBlock.remove(from: updateBlocks)
 
         report(.registering)

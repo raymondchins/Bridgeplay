@@ -172,7 +172,7 @@ struct SteamRepairTests {
             _ = try await SteamRepair.run(
                 manifest: manifest, app: app, innerPlist: work.appending(path: "inner.plist"), updateBlocks: [],
                 backups: work.appending(path: "support/backups"), downloads: downloads, kept: nil,
-                modifications: modifications, stopClient: stopClient, register: { _ in },
+                modifications: modifications, stopClient: stopClient, steamClosed: { true }, register: { _ in },
                 busyRunner: busyRunner, report: report)
         }
     }
@@ -318,7 +318,7 @@ struct SteamRepairTests {
         _ = try await SteamRepair.run(
             app: app, innerPlist: work.appending(path: "inner.plist"), updateBlocks: [],
             backups: support.appending(path: "backups"), downloads: try await isolatedValveDownloads(in: work), kept: nil,
-            modifications: modifications, stopClient: { _, _ in false }, register: { _ in }, busyRunner: { nil })
+            modifications: modifications, stopClient: { _, _ in false }, steamClosed: { true }, register: { _ in }, busyRunner: { nil })
 
         #expect(try modifications.paths().isEmpty)
         try FileManager.default.moveItem(at: drive, to: work.appending(path: "disconnected"))
@@ -373,7 +373,7 @@ struct SteamRepairTests {
                 backups: work.appending(path: "backups"), downloads: work.appending(path: "downloads"),
                 kept: package.deletingLastPathComponent(), modifications: modifications,
                 verify: { _ in }, onRestored: { log.add("paused") },
-                stopClient: { _, _ in false }, register: { _ in }, busyRunner: { nil },
+                stopClient: { _, _ in false }, steamClosed: { true }, register: { _ in }, busyRunner: { nil },
                 report: { if case .removingUpdateBlock = $0 { log.add("cleanup") } })
         }
         #expect(log.all.contains("cleanup"))
@@ -555,7 +555,7 @@ struct SteamRepairTests {
         )
         try Data("stale".utf8).write(to: destination.appending(path: "Contents/MacOS/notproton.dylib"))
 
-        try SteamRepair.replace(destination, with: staged)
+        try SteamRepair.replace(destination, with: staged, steamClosed: { true })
 
         #expect(throws: Never.self) { try SteamRepair.verifyValveSignature(destination) }
         let plist = destination.appending(path: "Contents/Info.plist")
@@ -579,7 +579,7 @@ struct SteamRepairTests {
         try FileManager.default.createDirectory(
             at: destination.deletingLastPathComponent(), withIntermediateDirectories: true
         )
-        try SteamRepair.replace(destination, with: staged)
+        try SteamRepair.replace(destination, with: staged, steamClosed: { true })
 
         #expect(throws: Never.self) { try SteamRepair.verifyValveSignature(destination) }
     }
