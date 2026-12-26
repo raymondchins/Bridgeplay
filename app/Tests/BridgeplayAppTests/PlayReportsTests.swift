@@ -355,6 +355,22 @@ struct PlayReportsFlowTests {
         return PlayReports.Found(prefix: prefix, session: session, log: "log", wineLog: nil)
     }
 
+    @Test func staleConsent() throws {
+        let queue = try scratchDirectory("reports")
+        defer { try? FileManager.default.removeItem(at: queue) }
+        let (reports, _) = model("201", queue: queue)
+        let second = found("20", minutes: 30)
+        reports.handle([found("10", minutes: 30, ago: 3600), second])
+        reports.answer(.bronze, note: "no sound")
+        reports.handle([found("10", minutes: 30), second])
+        reports.consent(alsoAutoShare: false)
+        #expect(reports.hasConsent && !reports.autoShare)
+        #expect(reports.nudges.map(\.prefix.appID) == ["20", "10"])
+        #expect(reports.lastAnswer("20") == nil)
+        #expect(reports.lastAnswer("10") == nil)
+        #expect(reports.consentRequest == nil)
+    }
+
     @Test("First answer asks for consent; Not Now and answers aren't asked again")
     func consentAndDismiss() throws {
         let queue = try scratchDirectory("reports")
@@ -363,7 +379,8 @@ struct PlayReportsFlowTests {
         reports.handle([found("10", minutes: 90), found("20", minutes: 20)])
         #expect(reports.nudges.count == 2)
         reports.answer(.platinum)
-        #expect(reports.consentRequest == .answer(.platinum, note: nil))
+        let id = try #require(reports.nudge?.id)
+        #expect(reports.consentRequest == .answer(.platinum, nudgeID: id, note: nil))
         #expect(reports.nudges.count == 2, "nothing is sent before consent")
         reports.consentRequest = nil
         reports.dismiss()
@@ -379,7 +396,8 @@ struct PlayReportsFlowTests {
         let (reports, _) = model("201", queue: queue)
         reports.handle([found("10", minutes: 90)])
         reports.answer(.bronze, note: "no sound")
-        #expect(reports.consentRequest == .answer(.bronze, note: "no sound"), "the note waits for consent")
+        let id = try #require(reports.nudge?.id)
+        #expect(reports.consentRequest == .answer(.bronze, nudgeID: id, note: "no sound"))
         reports.consent(alsoAutoShare: false)
         #expect(reports.nudges.isEmpty)
         #expect(reports.thanking)
