@@ -4034,15 +4034,28 @@ merge_user_dir() {
         fi
       else
         save_stage=$(mktemp "$dst_dir/.bridgeplay-save.XXXXXX") || { failed=1; continue; }
-        if ! cp -p "$entry" "$save_stage" 2>/dev/null || ! cmp -s "$entry" "$save_stage" \
-          || ! chmod u+w "$save_stage" || ! publish_save "$save_stage" "$landing" 2>> "$log"; then
+        if ! stage_save "$entry" "$save_stage" || ! publish_save "$save_stage" "$landing" 2>> "$log"; then
           rm -f "$save_stage"
           failed=1
+          continue
         fi
+        case ",$(stat -f %Sf "$entry" 2>/dev/null)," in
+          *,uchg,*) chflags uchg "$landing" 2>> "$log" || true ;;
+        esac
       fi
     done
   done
   [ -z "$failed" ]
+}
+
+# cp -p also copies Finder's Locked flag and any access list. Either can stop the copy from
+# being moved into place or deleted, so they come off even when the copy failed.
+stage_save() {
+  copied=1
+  cp -p "$1" "$2" 2>/dev/null || copied=
+  chflags nouchg,nouappnd "$2" 2>/dev/null || true
+  chmod -N "$2" 2>/dev/null || true
+  [ -n "$copied" ] && cmp -s "$1" "$2" && chmod u+w "$2"
 }
 
 # exFAT and some network shares have no hard links, which place_seed_entry needs for a file.

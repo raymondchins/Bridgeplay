@@ -388,6 +388,34 @@ for migration in 'My Documents|Documents' 'Local Settings/Application Data|AppDa
   check test "$(cat "$modern/slot")" = complete
 done
 
+# A save the player locked in Finder, or one whose access list denies deleting it.
+for lock in uchg uappnd acl; do
+  fixture
+  profile="$WINEPREFIX/drive_c/users/steamuser"
+  legacy="$profile/My Documents"
+  modern="$profile/Documents"
+  mkdir -p "$legacy"
+  printf complete > "$legacy/slot"
+  case "$lock" in
+    acl) chmod +a 'everyone deny delete' "$legacy/slot" ;;
+    *) chflags "$lock" "$legacy/slot" ;;
+  esac
+  (
+    # shellcheck disable=SC2329 # Called by stage_save from the extracted script.
+    cp() { command cp "$@" && return 1; }
+    ! migrate_user_paths "$profile"
+  )
+  check test -z "$(ls -A "$modern")"
+  check migrate_user_paths "$profile"
+  check test "$(cat "$modern/slot")" = complete
+  check test "$(ls -A "$modern")" = slot
+  want=-
+  [ "$lock" != uchg ] || want=uchg
+  check test "$(stat -f %Sf "$modern/slot")" = "$want"
+  # The cleanup on exit can't delete locked files.
+  find "$profile" -type f -exec chflags nouchg,nouappnd {} + -exec chmod -N {} +
+done
+
 fixture
 profile="$WINEPREFIX/drive_c/users/steamuser"
 mkdir -p "$profile/My Documents"
