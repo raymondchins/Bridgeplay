@@ -204,13 +204,13 @@ public struct InstallerComponents: Sendable, Equatable {
         (try? run("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R=anchor apple", url.path])) != nil
     }
 
-    static func isMachO(_ url: URL) -> Bool {
+    public static func isMachO(_ url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
         guard let head = try? handle.read(upToCount: 4), head.count == 4 else { return false }
         // Mach-O in either byte order, and universal binaries.
         return [[0xCF, 0xFA, 0xED, 0xFE], [0xFE, 0xED, 0xFA, 0xCF], [0xCE, 0xFA, 0xED, 0xFE], [0xFE, 0xED, 0xFA, 0xCE],
-                [0xCA, 0xFE, 0xBA, 0xBE]].contains(Array(head))
+                [0xCA, 0xFE, 0xBA, 0xBE], [0xBE, 0xBA, 0xFE, 0xCA], [0xCA, 0xFE, 0xBA, 0xBF], [0xBF, 0xBA, 0xFE, 0xCA]].contains(Array(head))
     }
 
     @discardableResult

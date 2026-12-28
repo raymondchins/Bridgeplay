@@ -327,10 +327,8 @@ enum SteamInstaller {
                         try setInsert(at: stagedPlist, to: dylib)
 
                         report(.signing)
-                        let executable = candidate.appending(path: "Contents/MacOS/steam_osx")
-                        for target in [stagedDylib, executable, candidate] {
-                            try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
-                        }
+                        try sign(stagedDylib, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
+                        try signStagedSteam(candidate, identity: identity, allowAdHoc: allowAdHoc)
                         _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
                         let requirement = try requiredDesignatedRequirement(of: candidate)
                         // Recorded ahead of the exchange, so a crash right after it still
@@ -724,6 +722,39 @@ enum SteamInstaller {
         environment[SteamBundle.controllerBlockKey] = SteamBundle.controllerBlockValue
         dict[SteamBundle.environmentKey] = environment
         try SteamBundle.writeInfoPlist(dict, at: plist)
+    }
+
+    static func signStagedSteam(_ app: URL, identity: LocalSigning.Identity?, allowAdHoc: Bool) throws {
+        let macOS = app.appending(path: "Contents/MacOS")
+        func seal() throws {
+            for target in [macOS.appending(path: "steam_osx"), app] {
+                try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
+            }
+        }
+        do {
+            try seal()
+        } catch let failure as StepFailure where failure.detail.contains("code object is not signed at all")
+            && failure.detail.contains("In subcomponent:") {
+            // codesign treats every file in MacOS as nested code, even a cached image, and wants it signed.
+            guard let walk = FileManager.default.enumerator(atPath: app.path) else { throw failure }
+            var batch: [String] = []
+            for case let relative as String in walk where relative.hasPrefix("Contents/MacOS/") {
+                let path = app.appending(path: relative).path(percentEncoded: false)
+                var info = stat()
+                guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                      getxattr(path, "com.apple.cs.CodeDirectory", nil, 0, 0, XATTR_NOFOLLOW) == -1,
+                      errno == ENOATTR, !InstallerComponents.isMachO(URL(filePath: path)) else { continue }
+                // Signing data writes an extended attribute, which a read-only file refuses.
+                if info.st_mode & S_IWUSR == 0 { chmod(path, info.st_mode & 0o7777 | S_IWUSR) }
+                batch.append(path)
+                if batch.count == 128 {
+                    try Shell.check("/usr/bin/codesign", ["-s", "-"] + batch)
+                    batch.removeAll()
+                }
+            }
+            if !batch.isEmpty { try Shell.check("/usr/bin/codesign", ["-s", "-"] + batch) }
+            try seal()
+        }
     }
 
     static func adHocSign(_ url: URL, step: String = step, steamClosed: () -> Bool = steamStaysClosed) throws {
