@@ -223,6 +223,7 @@ enum ValveSteam {
 
         do {
             try InstallerComponents.run("/usr/bin/curl", ["-fL", "--retry", "3", "--connect-timeout", "20",
+                                                          "--speed-limit", "1", "--speed-time", "60",
                                                           "-o", dmg.path, url.absoluteString]) { line in
                 if let meter = InstallerDownloadProgress(curlMeter: line) { download(meter) }
             }

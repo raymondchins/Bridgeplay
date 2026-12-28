@@ -63,7 +63,9 @@ run_locked() (
     local lock="$1"
     shift
     export replace_helper app_requirement steam_requirement steam_url noninteractive here support caches migrate_later applications
-    export -f die say merge_mappings txn_for replace check_app_path verify_app recover_app publish_app verify_steam publish_steam install_steam verify_toolkit recover_components place_components install_components
+    export appcast
+    export -f app_running
+    export -f die say merge_mappings txn_for replace check_app_path verify_app recover_app publish_app check_update is_beta verify_steam publish_steam install_steam verify_toolkit recover_components place_components install_components
     "$replace_helper" lock "$lock" /bin/bash -u -o pipefail -c '"$@"' bridgeplay-replace "$@"
 )
 
@@ -96,16 +98,25 @@ check_app_path() {
         [ "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$1/Contents/Info.plist" 2>/dev/null)" = com.bridgeplay.Bridgeplay ]
 }
 
+app_running() {
+    local pids pid
+    pids=$(pgrep -x 'BridgeplayApp|Autoupdate') || { [ "$?" -eq 1 ] && return 1; return 0; }
+    for pid in $pids; do
+        "$replace_helper" idle "$pid" || return 0
+    done
+    return 1
+}
+
 # shellcheck disable=SC2329 # called by the lock helper
 verify_app() {
-    check_app_path "$1" && codesign --verify --strict --deep -R "$app_requirement" "$1" && ! pgrep -qx BridgeplayApp
+    check_app_path "$1" && codesign --verify --strict --deep -R "$app_requirement" "$1" && ! app_running
 }
 
 # shellcheck disable=SC2329 # called by the lock helper
 recover_app() {
     local target="$1" backup="${1%/*}/.Bridgeplay.app.previous"
     [ ! -L "$target" ] || return 1
-    if [ -e "$(txn_for "$target")/journal" ] && pgrep -qx BridgeplayApp; then return 1; fi
+    if [ -e "$(txn_for "$target")/journal" ] && app_running; then return 1; fi
     "$replace_helper" recover "$(txn_for "$target")" >/dev/null || return 1
     # The native installer keeps the previous release here; it covers a missing app.
     if [ ! -e "$target" ] && verify_app "$backup"; then
@@ -113,13 +124,54 @@ recover_app() {
     fi
 }
 
+is_beta() {
+    /usr/libexec/PlistBuddy -c 'Print :BridgeplayChannel' "$1/Contents/Info.plist" 2>/dev/null |
+        grep -Ei '^[[:space:]]*beta[[:space:]]*$' >/dev/null
+}
+
+check_update() {
+    local source="$1" target="$2" current offered list item
+    [ -e "$target" ] || return 0
+    if ! check_app_path "$target"; then
+        die "Identitas Bridgeplay.app lama tidak bisa diperiksa. Pindahkan app itu dari Applications, lalu coba lagi."
+    fi
+    # A damaged app can't open, so replace it whatever its version. Any valid signature will do,
+    # so a build the user made is kept.
+    [ -x "$target/Contents/MacOS/BridgeplayApp" ] && codesign --verify --deep "$target" 2>/dev/null || return 0
+    current=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$target/Contents/Info.plist") || return 0
+    [[ "$current" =~ ^[0-9]+$ ]] || return 0
+    offered=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$source/Contents/Info.plist") || return 1
+    [[ "$offered" =~ ^[0-9]+$ ]] && [ "$offered" -ge "$current" ] || return 1
+    if [ "$offered" -eq "$current" ]; then
+        current=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$target/Contents/Info.plist") || return 1
+        offered=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$source/Contents/Info.plist") || return 1
+        [ -n "$current" ] && [ "$current" = "$offered" ]
+        return
+    fi
+    is_beta "$target" || return 0
+    [ -f "${appcast:-}" ] || return 1
+    item="/rss/channel/item[not(*[local-name()='channel'])][1][*[name()='sparkle:version']='$offered']"
+    list=$(xmllint --nonet --xpath "string(${item}[count(*[name()='bridgeplay:containsBetas'])=1]/*[name()='bridgeplay:containsBetas'])" "$appcast") || return 1
+    awk -v build="$current" -v list="$list" 'BEGIN {
+        n = split(list, tokens, ",")
+        for (i = 1; i <= n; i++) {
+            gsub(/^[[:space:]]+|[[:space:]]+$/, "", tokens[i])
+            if (tokens[i] !~ /^[0-9]+(-[0-9]+)?$/) exit 1
+            last = split(tokens[i], bounds, "-")
+            low = bounds[1]+0; high = bounds[last]+0
+            if (low > high || (i > 1 && low <= previous)) exit 1
+            if (low <= build && build <= high) found = 1
+            previous = high
+        }
+        exit !found
+    }'
+}
+
 # shellcheck disable=SC2329 # called by the lock helper
 publish_app() {
     local source="$1" target="$2"
     recover_app "$target" || return 1
-    if [ -e "$target" ] && ! check_app_path "$target"; then
-        die "Identitas Bridgeplay.app lama tidak bisa diperiksa. Pindahkan app itu dari Applications, lalu coba lagi."
-    fi
+    check_update "$source" "$target" || return 1
     replace "$target" "$source" verify_app
 }
 
@@ -147,7 +199,7 @@ install_steam() (
     say "Steam belum terpasang. Mengunduh installer Steam resmi dari Valve..."
     steam_tmp="$(mktemp -d)" || die "Folder sementara tidak bisa dibuat."
     dmg="$steam_tmp/steam.dmg"
-    curl -fL --retry 3 --connect-timeout 20 -o "$dmg" "$steam_url" \
+    curl -fL --retry 3 --connect-timeout 20 --speed-limit 1 --speed-time 60 -o "$dmg" "$steam_url" \
         || die "Steam gagal diunduh. Pastikan Mac tersambung ke internet, lalu jalankan Install.command lagi."
     # A UDIF disk image ends with a 512-byte trailer that starts with "koly".
     [ "$(tail -c 512 "$dmg" | head -c 4)" = "koly" ] \
@@ -297,7 +349,7 @@ app_src="$here/Bridgeplay.app"
 if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
     say "Mengunduh Bridgeplay versi terbaru..."
     app_tmp="$(mktemp -d)"
-    curl -fL --retry 3 --connect-timeout 20 -o "$app_tmp/Bridgeplay.zip" "$app_url" \
+    curl -fL --retry 3 --connect-timeout 20 --speed-limit 1 --speed-time 60 -o "$app_tmp/Bridgeplay.zip" "$app_url" \
         || die "Bridgeplay gagal diunduh. Cek koneksi internet, lalu jalankan Install.command lagi."
     ditto -x -k "$app_tmp/Bridgeplay.zip" "$app_tmp" || die "File Bridgeplay yang diunduh rusak. Jalankan Install.command lagi."
     app_src="$app_tmp/Bridgeplay.app"
@@ -309,16 +361,31 @@ if [ "$install_app" = 1 ] && [ ! -d "$app_src" ]; then
 fi
 
 if [ "$install_app" = 1 ]; then
-    say "Memasang Bridgeplay..."
-    # quit is asynchronous: wait until the app has gone before its bundle is removed.
+    app_target=/Applications/Bridgeplay.app
+    appcast=""
+    if is_beta "$app_target"; then
+        if [ -z "$app_tmp" ]; then app_tmp=$(mktemp -d) || exit 1; fi
+        appcast="$app_tmp/appcast.xml"
+        curl -fL --retry 3 --connect-timeout 20 --max-time 60 -o "$appcast" "${app_url%/*}/appcast.xml" || appcast=""
+    fi
+    if check_update "$app_src" "$app_target"; then
+        say "Memasang Bridgeplay..."
+    else
+        say "Versi Bridgeplay yang terpasang tetap dipertahankan."
+        app_src='' app_target=''
+    fi
+    # quit is asynchronous: wait until the app has gone before its bundle is removed. A kept app
+    # quits so that it opens on its Setup Assistant, but one that stays open is no obstacle.
     osascript -e 'tell application id "com.bridgeplay.Bridgeplay" to quit' >/dev/null 2>&1 || true
     waited=0
-    while pgrep -qx BridgeplayApp; do
-        [ "$waited" -lt 30 ] || die "Bridgeplay masih berjalan. Tutup Bridgeplay dulu, lalu jalankan Install.command lagi."
+    while app_running; do
+        if [ "$waited" -ge 30 ]; then
+            [ -n "$app_target" ] || break
+            die "Bridgeplay masih berjalan. Tutup Bridgeplay dulu, lalu jalankan Install.command lagi."
+        fi
         sleep 1
         waited=$((waited + 1))
     done
-    app_target=/Applications/Bridgeplay.app
 else
     app_src='' app_target=''
 fi

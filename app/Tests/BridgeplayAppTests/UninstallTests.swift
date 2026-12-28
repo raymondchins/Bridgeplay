@@ -279,7 +279,7 @@ struct UninstallTests {
             directories: [layout.support, layout.caches],
             libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-            repair: { _, _ in throw Offline() },
+            repair: { _, _, _ in throw Offline() },
             stop: { _, _ in false }
         )
 
@@ -314,7 +314,7 @@ struct UninstallTests {
             directories: [layout.support, layout.caches],
             libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-            repair: { _, _ in repaired.set() },
+            repair: { _, _, _ in repaired.set() },
             stop: { _, _ in false }
         )
 
@@ -342,7 +342,7 @@ struct UninstallTests {
             directories: [layout.support, layout.caches],
             libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-            repair: { _, _ in },
+            repair: { _, _, _ in },
             stop: { _, _ in false }
         )
 
@@ -365,7 +365,7 @@ struct UninstallTests {
             directories: [layout.support, layout.caches],
             libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-            repair: { _, _ in },
+            repair: { _, _, _ in },
             stop: { _, _ in false }
         )
 
@@ -405,11 +405,12 @@ struct UninstallTests {
             directories: [layout.support, layout.caches],
             libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-            repair: { _, _ in throw Offline() },
+            repair: { _, _, _ in throw Offline() },
             stop: { _, _ in false }
         )
 
         #expect(outcome.steamNeedsRedownload)
+        #expect(try layout.modifications.paths().isEmpty)
     }
 
     @Test("The command line names the path it could not write")
@@ -437,7 +438,7 @@ struct UninstallTests {
             directories: [layout.support, caches],
             libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-            repair: { _, _ in
+            repair: { _, _, _ in
                 let staged = caches.appending(path: "bundle")
                 try FileManager.default.createDirectory(at: staged, withIntermediateDirectories: true)
                 try Data("2.6G of Steam".utf8).write(to: staged.appending(path: "Steam.app"))
@@ -447,6 +448,256 @@ struct UninstallTests {
 
         #expect(outcome.restoredValveSignature)
         #expect(!FileManager.default.fileExists(atPath: caches.path(percentEncoded: false)))
+    }
+
+    @Test("A try after one that stopped between detaching and restoring restores Steam")
+    func restoresAfterAStoppedTry() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        let valve = Flag()
+        let unsigned: @Sendable (URL) throws -> Void = { _ in
+            guard valve.value else { throw StepFailure(step: "test", detail: "not signed by Valve") }
+        }
+        await #expect(throws: SteamInstaller.ClientStarted.self) {
+            try await remove(layout, repair: { _, _, _ in throw SteamInstaller.ClientStarted() },
+                             verifySignature: unsigned)
+        }
+        #expect(try SteamModifications.inspect(layout.app) == .clean)
+        #expect(FileManager.default.fileExists(atPath: layout.compatTool.path))
+
+        let stops = Flag()
+        let outcome = try await remove(layout, repair: { _, _, _ in valve.set() },
+                                       stop: { _, _ in stops.set(); return true }, verifySignature: unsigned)
+        #expect(stops.value)
+        #expect(valve.value)
+        #expect(!outcome.steamNeedsRedownload)
+        #expect(!FileManager.default.fileExists(atPath: layout.compatTool.path))
+        #expect(try layout.modifications.paths().isEmpty)
+    }
+
+    @Test("A retry that still cannot restore Steam asks for a redownload")
+    func retryStillOfflineAsksForARedownload() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        _ = try Uninstall.detach(from: layout.app, innerPlist: layout.innerPlist, updateBlocks: [])
+        try layout.modifications.mark(layout.app)
+        struct Offline: Error {}
+
+        let outcome = try await remove(layout, repair: { _, _, _ in throw Offline() },
+                                       verifySignature: { _ in throw Offline() })
+
+        #expect(outcome.steamNeedsRedownload)
+        #expect(try layout.modifications.paths().isEmpty)
+    }
+
+    @Test("A Steam that another tool signed is not replaced")
+    func leavesAnotherToolsSteamAlone() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        _ = try Uninstall.detach(from: layout.app, innerPlist: layout.innerPlist, updateBlocks: [])
+        var plist = try #require(SteamBundle.readInfoPlist(at: layout.outerPlist))
+        plist[SteamBundle.environmentKey] = [SteamBundle.insertKey: "/other/cartouche.dylib"]
+        try SteamBundle.writeInfoPlist(plist, at: layout.outerPlist)
+        try SteamInstaller.adHocSign(layout.app, steamClosed: { true })
+        try layout.modifications.mark(layout.app)
+
+        let outcome = try await remove(
+            layout, repair: { _, _, _ in Issue.record("Another tool's Steam was replaced") },
+            verifySignature: { _ in throw StepFailure(step: "test", detail: "not signed by Valve") })
+
+        #expect(!outcome.steamNeedsRedownload)
+        #expect(SteamBundle.currentInsert(at: layout.outerPlist) == "/other/cartouche.dylib")
+    }
+
+    @Test("Steam opened during the restore's download is quit and the restore carries on")
+    func quitsSteamOpenedDuringTheDownload() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        let open = Mutex(false)
+        let restored = Flag()
+        var leftovers = layout.leftovers
+        leftovers.steamRunning = { open.withLock { $0 } }
+
+        let outcome = try await remove(layout, leftovers: leftovers, repair: { app, stop, _ in
+            open.withLock { $0 = true }
+            let quit = try stop(app) {}
+            #expect(quit)
+            restored.set()
+        }, stop: { _, _ in open.withLock { let was = $0; $0 = false; return was } })
+
+        #expect(restored.value)
+        #expect(!outcome.steamNeedsRedownload)
+    }
+
+    private let leftover = RunnerActivity(
+        build: "27.0.0", processes: [RunnerProcess(pid: 1, name: "wineserver", build: "27.0.0")])
+
+    @Test("A Steam or game that refuses the restore keeps everything for a retry", arguments: [true, false])
+    func refusedRestoreKeepsEverything(gameStarted: Bool) async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        let downloading = Flag()
+        var leftovers = layout.leftovers
+        leftovers.busyRunner = { gameStarted && downloading.value ? leftover : nil }
+
+        let failure = try await #require(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers, repair: { app, stop, _ in
+                downloading.set()
+                _ = try stop(app) {}
+            }, stop: { _, _ in
+                if downloading.value {
+                    if gameStarted { Issue.record("Steam was quit under a running game") }
+                    throw StepFailure(step: "test", detail: "Steam did not quit.")
+                }
+                return false
+            })
+        }
+
+        #expect(failure.detail.contains(gameStarted ? "27.0.0" : "Steam did not quit."))
+        // Status offers to stop a leftover from this.
+        #expect((failure.busyRunner != nil) == gameStarted)
+        #expect(FileManager.default.fileExists(atPath: layout.support.path))
+        #expect(try layout.modifications.paths().map(\.path) == [layout.app.standardizedFileURL.path])
+    }
+
+    @Test("A game started during a download that then fails keeps its runner")
+    func gameDuringAFailedDownloadStopsRemoval() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        let downloading = Flag()
+        var leftovers = layout.leftovers
+        leftovers.busyRunner = { downloading.value ? leftover : nil }
+        struct Offline: Error {}
+
+        let failure = try await #require(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers, repair: { _, _, _ in downloading.set(); throw Offline() },
+                             verifySignature: { _ in throw Offline() })
+        }
+
+        #expect(failure.busyRunner != nil)
+        #expect(FileManager.default.fileExists(atPath: layout.support.path))
+        #expect(try layout.modifications.paths().map(\.path) == [layout.app.standardizedFileURL.path])
+    }
+
+    @Test("A game started before the quit of a clean Steam refuses it")
+    func gameBeforeACleanSteamsQuit() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        _ = try Uninstall.detach(from: layout.app, innerPlist: layout.innerPlist, updateBlocks: [])
+        let checks = Mutex(0)
+        var leftovers = layout.leftovers
+        leftovers.busyRunner = { [leftover] in checks.withLock { $0 += 1; return $0 } > 1 ? leftover : nil }
+
+        await #expect(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers, stop: { _, _ in
+                Issue.record("Steam was quit under a running game")
+                return true
+            })
+        }
+        #expect(FileManager.default.fileExists(atPath: layout.support.path))
+    }
+
+    @Test("A refused restore leaves the other Steam copies and the patch keeper alone")
+    func refusedRestoreEndsTheLoop() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        // Sorts before the selected copy.
+        let other = layout.root.appending(path: "Other/Steam.app")
+        try FileManager.default.createDirectory(at: other.deletingLastPathComponent(), withIntermediateDirectories: true)
+        try FileManager.default.copyItem(at: layout.app, to: other)
+        try layout.modifications.mark(other)
+        let stops = Mutex(0)
+        let paused = Flag()
+        var leftovers = layout.leftovers
+        leftovers.pausePatchKeeper = { paused.set() }
+
+        await #expect(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers, repair: { app, stop, _ in _ = try stop(app) {} }, stop: { _, _ in
+                guard stops.withLock({ $0 += 1; return $0 }) == 1 else {
+                    throw StepFailure(step: "test", detail: "Steam did not quit.")
+                }
+                return false
+            })
+        }
+
+        #expect(stops.withLock { $0 } == 2)
+        #expect(try SteamModifications.inspect(other) == .clean)
+        #expect(try SteamModifications.inspect(layout.app) == .modified)
+        #expect(!paused.value)
+    }
+
+    @Test("A restore that fails after Valve's bundle is back asks for no redownload")
+    func lateRestoreFailureNeedsNoRedownload() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        struct Late: Error {}
+
+        let outcome = try await remove(layout, repair: { _, _, _ in throw Late() })
+
+        #expect(!outcome.steamNeedsRedownload)
+        #expect(try layout.modifications.paths().isEmpty)
+    }
+
+    @Test("A stopped uninstall pauses the patch keeper before the restore")
+    func pausesThePatchKeeper() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        let paused = Flag()
+        var leftovers = layout.leftovers
+        leftovers.pausePatchKeeper = { paused.set() }
+
+        await #expect(throws: SteamInstaller.ClientStarted.self) {
+            try await remove(layout, leftovers: leftovers, repair: { _, _, _ in
+                #expect(paused.value)
+                throw SteamInstaller.ClientStarted()
+            })
+        }
+        #expect(paused.value)
+    }
+
+    @Test("Uninstalling a Steam that already lost Bridgeplay pauses the patch keeper")
+    func pausesForACleanSteam() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        _ = try Uninstall.detach(from: layout.app, innerPlist: layout.innerPlist, updateBlocks: [])
+        let paused = Flag()
+        var leftovers = layout.leftovers
+        leftovers.pausePatchKeeper = { paused.set() }
+        leftovers.steamRunning = { true }
+
+        await #expect(throws: SteamInstaller.ClientStarted.self) { try await remove(layout, leftovers: leftovers) }
+        #expect(paused.value)
+    }
+
+    @Test("A Steam that won't quit before anything is removed leaves the patch keeper on")
+    func refusedQuitKeepsThePatchKeeper() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        _ = try Uninstall.detach(from: layout.app, innerPlist: layout.innerPlist, updateBlocks: [])
+        let paused = Flag()
+        var leftovers = layout.leftovers
+        leftovers.pausePatchKeeper = { paused.set() }
+
+        await #expect(throws: StepFailure.self) {
+            try await remove(layout, leftovers: leftovers,
+                             stop: { _, _ in throw StepFailure(step: "test", detail: "Steam did not quit.") })
+        }
+        #expect(!paused.value)
+    }
+
+    @Test("A detach refused before Steam changes leaves the patch keeper on")
+    func refusedDetachKeepsThePatchKeeper() async throws {
+        let layout = try layout()
+        defer { try? FileManager.default.removeItem(at: layout.root) }
+        try FileManager.default.setAttributes([.posixPermissions: 0o444], ofItemAtPath: layout.updateBlock.path)
+        let paused = Flag()
+        var leftovers = layout.leftovers
+        leftovers.pausePatchKeeper = { paused.set() }
+
+        await #expect(throws: WriteRefused.self) { try await remove(layout, leftovers: leftovers) }
+
+        #expect(!paused.value)
+        #expect(SteamBundle.currentInsert(at: layout.outerPlist) != nil)
     }
 
     // Restoring forwards whatever phase repair reached. Carrying the phase rather than its
@@ -467,7 +718,7 @@ struct UninstallTests {
             libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
             report: { log.add($0) },
-            repair: { _, report in
+            repair: { _, _, report in
                 report(.checking)
                 report(.replacing)
             },
@@ -509,7 +760,7 @@ struct UninstallTests {
             legacyCompat: layout.legacyCompat, compatTools: layout.compatTools,
             directories: [layout.support, layout.caches], libraries: [library],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-            repair: { _, _ in }, stop: { _, _ in false })
+            repair: { _, _, _ in }, stop: { _, _ in false })
 
         for template in templates { #expect(!FileManager.default.fileExists(atPath: template.path)) }
         #expect(try String(contentsOf: unrelated, encoding: .utf8) == "keep")
@@ -545,7 +796,7 @@ struct UninstallTests {
             legacyCompat: layout.legacyCompat, compatTools: layout.compatTools,
             directories: [layout.support, layout.caches], libraries: [ours, foreign, real, empty],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-            repair: { _, _ in }, stop: { _, _ in false })
+            repair: { _, _, _ in }, stop: { _, _ in false })
 
         #expect((try? files.destinationOfSymbolicLink(atPath: dll(ours).path(percentEncoded: false))) == nil)
         #expect(outcome.removed.filter { $0 == "Steam.dll" }.count == 1)
@@ -558,14 +809,15 @@ struct UninstallTests {
 
     private func remove(_ layout: Layout, app: URL? = nil,
                          leftovers: Uninstall.Leftovers? = nil,
-                         repair: @escaping Uninstall.Repair = { _, _ in },
-                         stop: Uninstall.Stop = { _, _ in false }) async throws -> UninstallOutcome {
+                         repair: @escaping Uninstall.Repair = { _, _, _ in },
+                         stop: @escaping SteamInstaller.ClientStopper = { _, _ in false },
+                         verifySignature: (URL) throws -> Void = { _ in }) async throws -> UninstallOutcome {
         try await Uninstall.run(
             app: app ?? layout.app, innerPlist: layout.innerPlist, updateBlocks: [layout.updateBlock],
             legacyCompat: layout.legacyCompat, compatTools: layout.compatTools,
             directories: [layout.support, layout.caches], libraries: [],
             modifications: layout.modifications, lockFolder: layout.root, leftovers: leftovers ?? layout.leftovers,
-            repair: repair, stop: stop)
+            repair: repair, stop: stop, verifySignature: verifySignature)
     }
 
     @Test("A running game stops the removal before Steam is touched")
@@ -719,7 +971,7 @@ struct UninstallTests {
         struct Offline: Error {}
 
         let failed = await RemoveEverythingCommand.perform { _ in
-            try await remove(layout, repair: { _, _ in
+            try await remove(layout, repair: { _, _, _ in
                 attempted.set()
                 throw Offline()
             })
@@ -731,7 +983,7 @@ struct UninstallTests {
         #expect(FileManager.default.fileExists(atPath: layout.support.path))
 
         let recovered = await RemoveEverythingCommand.perform { _ in
-            try await remove(layout, repair: { app, _ in try SteamInstaller.adHocSign(app) })
+            try await remove(layout, repair: { app, _, _ in try SteamInstaller.adHocSign(app) })
         }
 
         #expect(recovered == 0)
@@ -809,7 +1061,7 @@ struct UninstallTests {
                 legacyCompat: layout.legacyCompat, compatTools: layout.compatTools,
                 directories: [layout.support, layout.caches], libraries: [library],
                 modifications: layout.modifications, lockFolder: layout.root, leftovers: layout.leftovers,
-                repair: { _, _ in }, stop: { _, _ in false })
+                repair: { _, _, _ in }, stop: { _, _ in false })
         }
         #expect(try String(contentsOf: sentinel, encoding: .utf8) == "keep")
     }

@@ -330,6 +330,28 @@ struct BrandMigrationTests {
         #expect(!f.migration.isNeeded)
     }
 
+    @Test func largeSteamConfigs() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let padding = String(repeating: " ", count: BrandMigration.textLimit)
+        let tools = f.legacySupport.appending(path: "tools")
+        let largeTools = try f.read(tools) + "\n" + padding
+        try Self.write(largeTools, to: tools)
+        for file in [f.config, f.localConfig] {
+            try Self.write(try f.read(file) + "\n" + padding, to: file)
+        }
+        let fm = FileManager.default
+        try fm.setAttributes([.posixPermissions: 0o600], ofItemAtPath: f.path(f.config))
+        let summary = try f.migration.run()
+        #expect(summary.mappingsRewritten == 2)
+        #expect(summary.launchOptionsRewritten == 2)
+        #expect(try fm.attributesOfItem(atPath: f.path(f.config))[.posixPermissions] as? Int == 0o600)
+        #expect(try f.read(f.support.appending(path: "tools")) == largeTools)
+        let backup = f.support.appending(path: BrandMigration.backupFolder + "/config/config.vdf")
+        #expect(try f.read(backup) == Self.configText + "\n" + padding)
+        #expect(!f.migration.isNeeded)
+    }
+
     @Test("Moves every name over and is a no-op the second time")
     func migratesAndIsIdempotent() throws {
         let f = try fixture()

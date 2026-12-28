@@ -1,6 +1,19 @@
 import SwiftUI
 import BridgeplayUI
 
+extension SystemStatus {
+    func asking(_ confirmation: SystemStatus.Confirmation) -> Binding<Bool> {
+        Binding(
+            get: { self.pendingConfirmation == confirmation },
+            set: { shown in
+                if !shown, self.pendingConfirmation == confirmation {
+                    self.pendingConfirmation = nil
+                }
+            }
+        )
+    }
+}
+
 enum Pane: String, CaseIterable, Identifiable, Hashable {
     case status
     case games
@@ -47,9 +60,38 @@ struct RootView: View {
     // Ambient motion stops while the window is in the background
     @Environment(\.appearsActive) private var appearsActive
 
+    private static let updateBlockPrompt =
+        String(localized: "Steam client updates may break Bridgeplay. If you don't want to wait for Bridgeplay to be updated to be compatible with future Steam versions at the cost of not getting updates to the Steam client, you can stop the Steam client from updating itself. You also miss Steam's security fixes.")
+
     var body: some View {
         splitView
             .overlay(alignment: .top) { notices }
+            .confirmationDialog(
+                String(localized: "Block Steam client updates?"),
+                isPresented: status.asking(.blockUpdates),
+                titleVisibility: .visible
+            ) {
+                Button("Block Updates", role: .destructive) {
+                    Task { await status.setUpdateBlock(true) }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(Self.updateBlockPrompt)
+            }
+            .confirmationDialog(
+                String(localized: "Replace Steam with Valve's bundle?"),
+                isPresented: status.asking(.replaceSteam),
+                titleVisibility: .visible
+            ) {
+                Button("Replace Steam", role: .destructive) {
+                    Task { await status.repairSteam() }
+                }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text(
+                    String(localized: "This will restore Steam itself to its original state but does not remove the support components used by Bridgeplay.")
+                )
+            }
             // While Report Your Games… is open, it presents the consent sheet itself.
             .sheet(isPresented: Binding(get: { PlayReports.shared.consentRequest != nil && PlayReports.shared.bulk == nil },
                                         set: { if !$0 { PlayReports.shared.consentRequest = nil } })) {

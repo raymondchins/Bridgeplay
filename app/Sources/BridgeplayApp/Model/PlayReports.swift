@@ -237,7 +237,11 @@ final class PlayReports {
 
     // What the consent sheet is for: one answer, several from Report Your Games…, or
     // turning auto-share on.
-    enum ConsentRequest: Equatable { case answer(ReportStatus, note: String?, issue: ReportIssue? = nil), bulk([String], ReportStatus), autoShare }
+    enum ConsentRequest: Equatable {
+        case answer(ReportStatus, nudgeID: String, note: String?, issue: ReportIssue? = nil)
+        case bulk([String], ReportStatus)
+        case autoShare
+    }
 
     private(set) var nudges: [Nudge] = []
     var consentRequest: ConsentRequest?
@@ -358,7 +362,7 @@ final class PlayReports {
     func answer(_ status: ReportStatus, note: String? = nil, issue: ReportIssue? = nil) {
         guard let nudge else { return }
         guard hasConsent else {
-            consentRequest = .answer(status, note: note, issue: issue)
+            consentRequest = .answer(status, nudgeID: nudge.id, note: note, issue: issue)
             return
         }
         advance(past: nudge)
@@ -379,7 +383,9 @@ final class PlayReports {
         let request = consentRequest
         consentRequest = nil
         if alsoAutoShare || request == .autoShare { setAutoShare(true) }
-        if case .answer(let status, let note, let issue) = request { answer(status, note: note, issue: issue) }
+        if case .answer(let status, let id, let note, let issue) = request, nudge?.id == id {
+            answer(status, note: note, issue: issue)
+        }
         if case .bulk(let appIDs, let status) = request { answerBulk(appIDs, status) }
     }
 
@@ -388,11 +394,13 @@ final class PlayReports {
     func bulkCandidates(_ found: [Found]) -> [Found] {
         let never = defaults.stringArray(forKey: Self.neverKey) ?? []
         let asked = defaults.dictionary(forKey: Self.askedKey) ?? [:]
+        var seen = Set<String>()
         return found.filter { item in
             let appID = item.prefix.appID
             return !never.contains(appID) && asked[appID] as? String != version && !verifiedHere.contains(appID)
         }
         .sorted { $0.session.ended > $1.session.ended }
+        .filter { seen.insert($0.prefix.appID).inserted }
     }
 
     func openBulk() {
