@@ -347,6 +347,18 @@ is "an ARM64 engine with a d3d12.dll runs D3D12 games itself" "" "$(called "$cx"
 rm -f "$engine/lib/notproton-backends/dxmt/aarch64-windows/d3d12.dll"
 
 echo "== EXE starts another exe than Steam's"
+new_game d3d12
+pe_fixture "$game/game-dx11.exe" d3d11
+case_vars="BRIDGEPLAY_EXE=missing.exe"
+launch waitforexitandrun "$game/game.exe"
+is "a rejected EXE keeps Steam's DX12 choice" called "$(called "$cx")"
+case_vars="BRIDGEPLAY_EXE=game-dx11.exe"
+launch waitforexitandrun "$game/game.exe"
+is "choosing DX11 instead of Steam's DX12 exe stays on ARM64" 0 "$rc"
+is "the DX11 choice replaces the DX12 marker" arm64 "$(cat "$compat/bridgeplay-arm64-fallback")"
+case_vars=""
+launch run "$work/helper.exe"
+is "helpers follow the DX11 override" 0 "$rc"
 new_game plain
 pe_fixture "$game/bin/real.exe" d3d12
 mkdir -p "$support/gamefixes-default"

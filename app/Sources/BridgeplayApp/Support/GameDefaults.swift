@@ -169,8 +169,8 @@ enum GameDefaults {
     // The last accepted assignment wins, as in the run script, which skips a refused line.
     static func value(_ setting: Setting, in text: String) -> String? {
         var found: String?
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            guard let (key, value) = assignment(line), setting.keys.contains(key),
+        for line in text.components(separatedBy: "\n") {
+            guard let (key, value) = assignment(Substring(line)), setting.keys.contains(key),
                   refusal(value, for: setting) == nil
             else { continue }
             found = value
@@ -197,8 +197,8 @@ enum GameDefaults {
     // Lines for these keys that the run script refuses, with the reason.
     static func problems(in text: String) -> [Problem] {
         var found: [Problem] = []
-        for line in text.split(separator: "\n", omittingEmptySubsequences: false) {
-            guard let (key, value) = assignment(line),
+        for line in text.components(separatedBy: "\n") {
+            guard let (key, value) = assignment(Substring(line)),
                   let setting = Setting.allCases.first(where: { $0.keys.contains(key) }),
                   let reason = refusal(value, for: setting)
             else { continue }
@@ -233,13 +233,14 @@ enum GameDefaults {
 
     static func set(_ setting: Setting, to value: String?, at url: URL = file, shipped: URL = shippedFile) throws {
         if let value, let reason = refusal(value, for: setting) { throw Refused(reason: reason) }
-        let current = read(url)
-        try write(Self.setting(setting, to: value, in: current, shipped: read(shipped)), replacing: current, at: url)
+        let current = try readForEdit(url)
+        let baseline = try readForEdit(shipped)
+        try write(Self.setting(setting, to: value, in: current, shipped: baseline), replacing: current, at: url)
         AppLog.note("game defaults: \(setting.keys[0]) \(value ?? "reset")")
     }
 
     static func resetAll(at url: URL = file) throws {
-        let current = read(url)
+        let current = try readForEdit(url)
         try write(resettingAll(in: current), replacing: current, at: url)
         AppLog.note("game defaults: all reset")
     }
@@ -530,7 +531,15 @@ enum GameDefaults {
     // MARK: Text helpers
 
     static func read(_ url: URL) -> String {
-        (try? String(contentsOf: url, encoding: .utf8)) ?? ""
+        (try? readForEdit(url)) ?? ""
+    }
+
+    private static func readForEdit(_ url: URL) throws -> String {
+        do {
+            return try String(contentsOf: url, encoding: .utf8)
+        } catch CocoaError.fileReadNoSuchFile {
+            return ""
+        }
     }
 
     // KEY=VALUE with surrounding whitespace trimmed, as the run script reads it.

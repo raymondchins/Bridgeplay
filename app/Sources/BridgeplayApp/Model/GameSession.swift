@@ -13,7 +13,12 @@ struct GameSession: Equatable, Sendable {
     // Asked for from the Prefixes page with no finished session in the log.
     var byHand = false
 
-    var seconds: Int? { started.map { max(0, Int(ended.timeIntervalSince($0))) } }
+    var gameplaySeconds: Int?
+    var retained = false
+    var seconds: Int? {
+        if retained || gameplaySeconds != nil { return gameplaySeconds }
+        return started.map { max(0, Int(ended.timeIntervalSince($0))) }
+    }
 
     // A deferred helper owns the file date. Use the game's own timing, if recorded.
     static func recordedSeconds(in block: Substring) -> Int? {
@@ -31,6 +36,12 @@ struct GameSession: Equatable, Sendable {
     }
 
     static func last(in log: String, modified: Date) -> GameSession? {
+        guard let found = LastLaunch.lastRun(in: log) else { return nil }
+        let block = LastLaunch.droppingDeferredRebuilds(found, forReport: true)
+        return parse(block, modified: modified, retained: block.utf8.count != found.utf8.count)
+    }
+
+    static func parse(_ log: String, modified: Date, retained: Bool) -> GameSession? {
         let headers = ["=== bridgeplay run ", "=== notproton run "]
         let starts = headers.compactMap { header -> String.Index? in
             if let found = log.range(of: "\n" + header, options: .backwards) { return log.index(after: found.lowerBound) }
@@ -43,8 +54,10 @@ struct GameSession: Equatable, Sendable {
         let status = Int(block[exited.upperBound...].prefix { $0.isNumber }) ?? 0
         let date = header.range(of: " run ").map { header[$0.upperBound...] } ?? ""
         let started = startDate(String(date.hasSuffix(" ===") ? date.dropLast(4) : date))
-        return GameSession(id: String(header), started: started, ended: modified, exitStatus: status,
-                           stoppedBySteam: block.contains("=== termination signal received"))
+        let seconds = recordedSeconds(in: block)
+        let ended = retained ? started?.addingTimeInterval(exitOffset(in: block, seconds: seconds)) ?? modified : modified
+        return GameSession(id: String(header), started: started, ended: ended, exitStatus: status,
+                           stoppedBySteam: block.contains("=== termination signal received"), gameplaySeconds: seconds, retained: retained)
     }
 
     // `date` output, "Wed Oct 21 14:03:22 WIB 2026". Zone abbreviations don't parse reliably,

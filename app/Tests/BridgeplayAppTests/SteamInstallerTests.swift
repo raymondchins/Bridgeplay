@@ -7,6 +7,19 @@ import Testing
 // The chain seals a dylib inside a bundle inside another signature.
 @Suite("Steam installer")
 struct SteamInstallerTests {
+    @Test func backgroundResetWarning() {
+        let defaults = scratchDefaults()
+        let failed = SteamInstaller.resetInputAccess(["ListenEvent"], reset: { $0 }, defaults: defaults)
+        #expect(failed == ["ListenEvent"])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["ListenEvent"])
+        #expect(SteamInstaller.resetInputAccess([], reset: { _ in [] }, defaults: defaults) == [])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["ListenEvent"])
+        #expect(SteamInstaller.resetInputAccess(["ListenEvent"], reset: { _ in [] }, defaults: defaults) == [])
+        #expect(defaults.object(forKey: "steamInputResetFailures") == nil)
+        defaults.set(["PostEvent", "ListenEvent"], forKey: "steamInputResetFailures")
+        #expect(SteamInstaller.resetInputAccess(["ListenEvent"], reset: { _ in [] }, defaults: defaults) == ["PostEvent"])
+        #expect(defaults.stringArray(forKey: "steamInputResetFailures") == ["PostEvent"])
+    }
 
     // Stage the pinned bundle and compile the probe once. Tests mutate only their own copies.
     private static let seed = URL.temporaryDirectory.appending(path: "np-install-seed-\(UUID())")
@@ -349,6 +362,67 @@ struct SteamInstallerTests {
         #expect(environment[SteamBundle.controllerBlockKey] as? String == SteamBundle.controllerBlockValue)
         #expect(environment.count == 3, "only the insert and the controller block should have been added")
         #expect(after["CFBundleVersion"] as? String == "6.1", "the rest of the plist was disturbed")
+    }
+
+    private func signedSteam(in work: URL) throws -> URL {
+        let app = work.appending(path: "Steam.app")
+        let macOS = app.appending(path: "Contents/MacOS")
+        try FileManager.default.createDirectory(at: macOS, withIntermediateDirectories: true)
+        try SteamBundle.writeInfoPlist([
+            "CFBundleExecutable": "steam_osx", "CFBundleIdentifier": "test.steam", "CFBundlePackageType": "APPL",
+        ], at: app.appending(path: "Contents/Info.plist"))
+        try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: macOS.appending(path: "steam_osx"))
+        try Shell.check("/usr/bin/codesign", ["-f", "-s", "-", app.path])
+        return app
+    }
+
+    @Test("Staged signing preserves signed files and seals unsigned cache data", arguments: [(0, 0o644), (1, 0o755), (1, 0o444), (210, 0o755)])
+    func stagedSigningCache(count: Int, mode: Int) throws {
+        let work = try scratchDirectory("sign")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = try signedSteam(in: work)
+        let macOS = app.appending(path: "Contents/MacOS")
+        let signed = macOS.appending(path: "existing.tga")
+        try Data("signed".utf8).write(to: signed)
+        try Shell.check("/usr/bin/codesign", ["-s", "-", "-i", "test.existing", signed.path])
+        try Shell.check("/usr/bin/codesign", ["-f", "-s", "-", app.path])
+        let before = try BundlePublisher.fingerprint(macOS)
+        let files = (0..<count).map { macOS.appending(path: "steam/cached/\($0 % 3)/icon \($0).tga") }
+        for file in files {
+            try FileManager.default.createDirectory(at: file.deletingLastPathComponent(), withIntermediateDirectories: true)
+            try Data(file.lastPathComponent.utf8).write(to: file)
+            try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: file.path)
+        }
+        try SteamInstaller.replaceWithSignedBundle(app, steamClosed: { true }, keepIn: work) { candidate in
+            try SteamInstaller.signStagedSteam(candidate, identity: nil, allowAdHoc: true)
+        }
+        try Shell.check("/usr/bin/codesign", ["--verify", "--strict", app.path])
+        let after = try BundlePublisher.fingerprint(macOS)
+        #expect(after["existing.tga"] == before["existing.tga"])
+        if count == 0 { #expect(after == before) }
+        for file in files {
+            #expect(try Data(contentsOf: file) == Data(file.lastPathComponent.utf8))
+        }
+    }
+
+    @Test("An unsigned Mach-O disguised as cache data still blocks staged signing", arguments: [0o644, 0o755])
+    func stagedSigningRefusesMachO(mode: Int) throws {
+        let work = try scratchDirectory("sign")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let app = try signedSteam(in: work)
+        let macOS = app.appending(path: "Contents/MacOS")
+        let stray = macOS.appending(path: "icon.tga")
+        try FileManager.default.copyItem(at: URL(filePath: "/usr/bin/true"), to: stray)
+        try Shell.check("/usr/bin/codesign", ["--remove-signature", stray.path])
+        try FileManager.default.setAttributes([.posixPermissions: mode], ofItemAtPath: stray.path)
+        let before = try Data(contentsOf: stray)
+        do {
+            try SteamInstaller.signStagedSteam(app, identity: nil, allowAdHoc: true)
+            Issue.record("Accepted an unsigned executable")
+        } catch let failure as StepFailure {
+            #expect(failure.detail.contains("icon.tga"))
+        }
+        #expect(try Data(contentsOf: stray) == before)
     }
 
     @Test("The bundle is signed inner to outer, so every seal verifies afterwards")
@@ -1908,7 +1982,8 @@ struct SteamInstallerTests {
         let config = work.appending(path: "config.vdf")
         let queue = work.appending(path: "queue")
         try EngineSwitchTests.config.write(to: config, atomically: true, encoding: .utf8)
-        try EngineSwitch.enqueue(option.id, for: "374320", queue: queue) { tools.contains { $0.name == option.id } }
+        try EngineSwitch.enqueue(option.id, for: "374320", queue: queue,
+                                 arm64Ready: { tools.contains { $0.name == option.id } })
         #expect(try EngineSwitch.applyQueue(config: config, queue: queue, steamRunning: { false }, platforms: { EngineSwitchTests.platforms }))
         let text = try String(contentsOf: config, encoding: .utf8)
         #expect(EngineSwitch.currentTool(appID: "374320", config: text, pending: [:]) == option.id)

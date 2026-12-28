@@ -166,6 +166,27 @@ enum PrefixStore {
         manifestValue("name", appID: appID, in: library)
     }
 
+    // The name of an installed game or non-Steam shortcut, nil for one that is not on this Mac.
+    static func installedTitle(_ appID: String) -> String? {
+        let list = (try? String(contentsOf: SupportPaths.Steam.libraryFoldersVDF, encoding: .utf8)) ?? ""
+        return installedTitle(appID, libraries: libraries(), listedApps: LeftoverPrefixes.listedApps(in: list),
+                       userdata: SupportPaths.Steam.userData.appending(path: "userdata"))
+    }
+
+    static func installedTitle(_ appID: String, libraries: [SteamLibrary], listedApps: Set<String>, userdata: URL) -> String? {
+        for library in libraries {
+            if let name = appName(appID: appID, in: library) { return name }
+            let manifest = library.steamapps.appending(path: "appmanifest_\(appID).acf")
+            if FileManager.default.fileExists(atPath: manifest.path(percentEncoded: false)) {
+                return String(localized: "App \(appID)")
+            }
+        }
+        if let id = UInt32(appID), id & 0x8000_0000 != 0 { return shortcutNames(userdata: userdata)[appID] }
+        // Steam still lists the games on a drive that is not connected now.
+        let unplugged = libraries.contains { !FileManager.default.fileExists(atPath: $0.steamapps.path(percentEncoded: false)) }
+        return unplugged && listedApps.contains(appID) ? String(localized: "App \(appID)") : nil
+    }
+
     static func shortcutNames(userdata: URL) -> [String: String] {
         let accounts = (try? FileManager.default.contentsOfDirectory(
             at: userdata, includingPropertiesForKeys: nil, options: [.skipsHiddenFiles]

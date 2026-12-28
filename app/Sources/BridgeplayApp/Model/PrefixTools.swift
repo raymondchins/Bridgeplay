@@ -722,28 +722,48 @@ enum PrefixTools {
             throw StepFailure(step: step, detail: String(localized: "The backup is no longer there."))
         }
 
-        // attributesOfItem doesn't follow a final link, so a dangling pfx link still counts.
-        let current = (try? fm.attributesOfItem(atPath: prefix.pfx.path(percentEncoded: false))) != nil
-        let kept = current ? backupSlot(in: prefix.root, at: now) : nil
-        try WriteRefused.catching(prefix.root.path(percentEncoded: false)) {
-            if let kept { try move(prefix.pfx, kept) }
-            do {
-                try move(backup.url, prefix.pfx)
-            } catch {
-                if let kept {
-                    do {
-                        try move(kept, prefix.pfx)
-                    } catch let undo {
-                        AppLog.note("restore \(prefix.appID): current data left at \(kept.path(percentEncoded: false)): \(undo)")
-                    }
-                }
-                throw error
-            }
+        let kept = try WriteRefused.catching(prefix.root.path(percentEncoded: false)) {
+            try swapPrefix(prefix, with: backup.url, now: now, move: move)
         }
         // The build record names whoever ran the data that is now a backup. Without it the
         // next launch reads the restored prefix's own .update-timestamp, as for an old prefix.
         try? fm.removeItem(at: prefix.root.appending(path: buildRecordName))
         try? fm.removeItem(at: prefix.root.appending(path: "notproton-switch"))
+        return kept
+    }
+
+    // Both callers hold the prefix lock. Play must not seed the gap between renames.
+    static func swapPrefix(
+        _ prefix: WinePrefix, with replacement: URL, now: Date, move: (URL, URL) throws -> Void
+    ) throws -> URL? {
+        let fm = FileManager.default
+        let marker = prefix.root.appending(path: "notproton-prefix-swap")
+        // attributesOfItem doesn't follow a final link, so a dangling pfx link still counts.
+        let current = (try? fm.attributesOfItem(atPath: prefix.pfx.path(percentEncoded: false))) != nil
+        let kept = current ? backupSlot(in: prefix.root, at: now) : nil
+        if let kept {
+            try Data(kept.lastPathComponent.utf8).write(to: marker, options: .atomic)
+            do {
+                try move(prefix.pfx, kept)
+            } catch {
+                _ = unlink(marker.path(percentEncoded: false))
+                throw error
+            }
+        }
+        do {
+            try move(replacement, prefix.pfx)
+        } catch {
+            if let kept {
+                do {
+                    try move(kept, prefix.pfx)
+                    _ = unlink(marker.path(percentEncoded: false))
+                } catch let undo {
+                    AppLog.note("swap \(prefix.appID): current data left at \(kept.path(percentEncoded: false)): \(undo)")
+                }
+            }
+            throw error
+        }
+        _ = unlink(marker.path(percentEncoded: false))
         return kept
     }
 }

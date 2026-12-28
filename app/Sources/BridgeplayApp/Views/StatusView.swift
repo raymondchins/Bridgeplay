@@ -34,6 +34,7 @@ struct StatusAction {
     var help: String?
     var isEnabled = true
     var startsGroup = false
+    var disabledReason: String?
     let perform: () -> Void
 
     static var getCrossOver: StatusAction {
@@ -181,6 +182,7 @@ struct StatusRow: View {
             if item.startsGroup && index > 0 { Divider() }
             Button(item.label, role: item.role, action: item.perform)
                 .disabled(!item.isEnabled)
+            if let reason = item.disabledReason { Text(reason) }
         }
     }
 
@@ -203,9 +205,6 @@ struct StatusView: View {
     var openPane: ((Pane) -> Void)?
     // Two of the Game Defaults (GameDefaults), read when the page opens; the switches write them straight away.
 
-    private static let updateBlockPrompt =
-        String(localized: "Steam client updates may break Bridgeplay. If you don't want to wait for Bridgeplay to be updated to be compatible with future Steam versions at the cost of not getting updates to the Steam client, you can stop the Steam client from updating itself. You also miss Steam's security fixes.")
-
     var body: some View {
         Group {
             if let snapshot = status.snapshot {
@@ -224,36 +223,10 @@ struct StatusView: View {
             }
         }
         .confirmationDialog(
-            String(localized: "Block Steam client updates?"),
-            isPresented: asking(.blockUpdates),
-            titleVisibility: .visible
-        ) {
-            Button("Block Updates", role: .destructive) {
-                Task { await status.setUpdateBlock(true) }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(Self.updateBlockPrompt)
-        }
-        .confirmationDialog(
-            String(localized: "Replace Steam with Valve's bundle?"),
-            isPresented: asking(.replaceSteam),
-            titleVisibility: .visible
-        ) {
-            Button("Replace Steam", role: .destructive) {
-                Task { await status.repairSteam() }
-            }
-            Button("Cancel", role: .cancel) {}
-        } message: {
-            Text(
-                String(localized: "This will restore Steam itself to its original state but does not remove the support components used by Bridgeplay.")
-            )
-        }
-        .confirmationDialog(
             status.pendingRemoval.map {
                 String(localized: "Remove the \(SupportedRunners.displayVersion(forID: $0)) copy?")
             } ?? "",
-            isPresented: asking(.removeBuild),
+            isPresented: status.asking(.removeBuild),
             titleVisibility: .visible
         ) {
             Button("Remove Copy", role: .destructive) {
@@ -279,7 +252,7 @@ struct StatusView: View {
         }
         .confirmationDialog(
             String(localized: "Move these prefixes to the Trash?"),
-            isPresented: asking(.trashLeftoverPrefixes),
+            isPresented: status.asking(.trashLeftoverPrefixes),
             titleVisibility: .visible
         ) {
             Button("Move to Trash", role: .destructive) {
@@ -291,7 +264,7 @@ struct StatusView: View {
         }
         .confirmationDialog(
             String(localized: "Stop the leftover Wine processes?"),
-            isPresented: asking(.stopLeftovers),
+            isPresented: status.asking(.stopLeftovers),
             titleVisibility: .visible
         ) {
             Button("Stop Processes", role: .destructive) {
@@ -305,7 +278,7 @@ struct StatusView: View {
         }
         .confirmationDialog(
             CrossOverLicense.notActivatedTitle,
-            isPresented: asking(.installUnlicensed),
+            isPresented: status.asking(.installUnlicensed),
             titleVisibility: .visible
         ) {
             Button("Continue Anyway") {
@@ -324,7 +297,7 @@ struct StatusView: View {
         }
         .confirmationDialog(
             CrossOverLicense.notActivatedTitle,
-            isPresented: asking(.toolUnlicensed),
+            isPresented: status.asking(.toolUnlicensed),
             titleVisibility: .visible
         ) {
             Button("OK", role: .cancel) {}
@@ -332,17 +305,6 @@ struct StatusView: View {
             Text(CrossOverLicense.notActivatedAdvice)
         }
         .defaultEngineDialog()
-    }
-
-    private func asking(_ confirmation: SystemStatus.Confirmation) -> Binding<Bool> {
-        Binding(
-            get: { status.pendingConfirmation == confirmation },
-            set: { shown in
-                if !shown, status.pendingConfirmation == confirmation {
-                    status.pendingConfirmation = nil
-                }
-            }
-        )
     }
 
     private func statusForm(_ snapshot: StatusSnapshot) -> some View {
@@ -1033,14 +995,14 @@ struct StatusView: View {
                 isProminent: prominent,
                 help: String(localized: "Copy \(row.title) and set up its compatibility tool."),
                 isEnabled: status.canInstall
-            ) { Task { await status.requestCompatibilityTool(from: install) } }
+            ) { Task { await status.requestCompatibilityTool(from: install, replacingExisting: row.replaceOnSetup) } }
         case .unpatched where row.canSetUp, .damaged where row.canSetUp:
             return StatusAction(
                 label: String(localized: "Repair"),
                 isProminent: true,
                 help: String(localized: "Copy \(row.title) again."),
                 isEnabled: status.canInstall
-            ) { Task { await status.requestCompatibilityTool(from: install) } }
+            ) { Task { await status.requestCompatibilityTool(from: install, replacingExisting: row.replaceOnSetup) } }
         case .unsupported:
             return removeCopyAction(row.buildID, label: String(localized: "Remove\u{2026}"))
         default:
@@ -1106,13 +1068,14 @@ struct StatusView: View {
     }
 
     private func removeCopyAction(_ build: String, label: String) -> StatusAction {
-        let isDefault = FreeEngineWinecx.release(build: build)?.runner.tools.contains(where: { $0.name == switcher.defaultTool }) == true
+        let installed = SupportedRunners.tools(for: status.snapshot?.installedRunners ?? [])
+        let reason = SystemStatus.removalBlock(build, defaultTool: switcher.defaultTool, installed: installed.map(\.name))
         return StatusAction(
             label: label,
             role: .destructive,
-            help: isDefault ? String(localized: "Choose another default engine before removing this version.")
-                : String(localized: "Delete Bridgeplay's copy of this build."),
-            isEnabled: status.canInstall && !isDefault
+            help: reason ?? String(localized: "Delete Bridgeplay's copy of this build."),
+            isEnabled: status.canInstall && reason == nil,
+            disabledReason: reason
         ) {
             status.requestBuildRemoval(build)
         }

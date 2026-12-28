@@ -147,10 +147,28 @@ struct SetupAssistantTests {
         #expect(steamState(model) == .failed("Another task is running. Retry when it ends."))
     }
 
+    @Test @MainActor func backStopsPermissionRetry() async {
+        let model = SetupAssistant(preview: .fresh, startAt: .finish)
+        #expect(model.repairFailed("Permission denied", remedy: .appManagement))
+        model.back()
+        var ran = false
+        #expect(await model.resumeAfterPermission(SystemStatus(), canWrite: true) {
+            ran = true
+            $0.setFailure("Unexpected retry")
+        })
+        #expect(!ran)
+        #expect(!model.needsAppManagement && !model.repairPending)
+        #expect(model.step == .steam)
+        let setup = SetupAssistant(preview: .fresh, startAt: .finish)
+        setup.needsAppManagement = true
+        setup.back()
+        #expect(!setup.needsAppManagement)
+    }
+
     @Test("A repair waiting for App Management keeps waiting while Bridgeplay is busy, then resumes")
     @MainActor
     func repairResumesAfterBusy() async {
-        let model = SetupAssistant()
+        let model = SetupAssistant(preview: .fresh, startAt: .finish)
         #expect(model.repairFailed("Could not write files.", remedy: .appManagement))
         let status = SystemStatus()
         status.activity = "Installing"

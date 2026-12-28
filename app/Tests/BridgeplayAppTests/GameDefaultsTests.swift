@@ -3,6 +3,14 @@ import Testing
 @testable import BridgeplayApp
 
 @Suite struct GameDefaultsTests {
+    @Test @MainActor func dllDraftFollowsOnlySavedOverrides() {
+        let draft = "dinput8=n,b"
+        let shipped = GameDefaults.setting(.dllOverrides, to: "winmm=n", in: "")
+        #expect(GameDefaultsView.dllDraftAfterSaving(.dllOverrides, draft: draft, user: "", shipped: "") == "")
+        #expect(GameDefaultsView.dllDraftAfterSaving(.dllOverrides, draft: draft, user: "", shipped: shipped) == "winmm=n")
+        #expect(GameDefaultsView.dllDraftAfterSaving(.metalHUD, draft: draft, user: "", shipped: shipped) == draft)
+    }
+
     @Test func readsTheLastAssignmentInEitherSpelling() {
         #expect(GameDefaults.isOn(.highResolution, in: "RETINA=1\n"))
         #expect(GameDefaults.isOn(.highResolution, in: "  BRIDGEPLAY_RETINA=1  \n"))
@@ -95,6 +103,25 @@ import Testing
         #expect(GameDefaults.launchOverrides("BRIDGEPLAY_SCALING_FILTER=nearest %command%") == [.scalingFilter])
     }
 
+    @Test func unreadableDefaultsStayIntact() throws {
+        let dir = try scratchDirectory("defaults")
+        defer { try? FileManager.default.removeItem(at: dir) }
+        let user = dir.appending(path: "default.conf")
+        let shipped = dir.appending(path: "shipped.conf")
+        try GameDefaults.resetAll(at: user)
+        #expect(!FileManager.default.fileExists(atPath: user.path))
+        let bytes = Data("RETINA=1\n# ".utf8) + Data([0xff, 10])
+        try bytes.write(to: user)
+        #expect(throws: (any Error).self) { try GameDefaults.set(.backend, to: "dxvk", at: user, shipped: shipped) }
+        #expect(try Data(contentsOf: user) == bytes)
+        #expect(throws: (any Error).self) { try GameDefaults.resetAll(at: user) }
+        #expect(try Data(contentsOf: user) == bytes)
+        try bytes.write(to: shipped)
+        try Data("RETINA=1\n".utf8).write(to: user)
+        #expect(throws: (any Error).self) { try GameDefaults.set(.backend, to: "dxvk", at: user, shipped: shipped) }
+        #expect(try String(contentsOf: user, encoding: .utf8) == "RETINA=1\n")
+    }
+
     @Test func writesAndReadsBackAFile() throws {
         let dir = FileManager.default.temporaryDirectory.appending(path: "gamedefaults-\(UUID().uuidString)")
         defer { try? FileManager.default.removeItem(at: dir) }
@@ -149,6 +176,14 @@ import Testing
     @Test func d3dMetalSettingsNameTheirRequirement() {
         let needing = GameDefaults.Setting.allCases.filter { $0.requirement == .d3dmetal }
         #expect(Set(needing) == [.nvapi, .dlssFrameGen, .metalFX])
+    }
+
+    @Test func windowsLines() {
+        let other = "# test\r\nRETINA=1\r\n"
+        let user = other + "BACKEND=dxmt\r\nBACKEND=dxvk\r\nBACKEND=bad\r\n"
+        #expect(GameDefaults.resolve(.backend, user: user, shipped: "") == .init(value: "dxvk", source: .user))
+        #expect(GameDefaults.problems(in: user).map(\.setting) == [.backend])
+        #expect(GameDefaults.setting(.backend, to: nil, in: user) == other)
     }
 
     @Test func layersResolveAsTheRunScriptReadsThem() {

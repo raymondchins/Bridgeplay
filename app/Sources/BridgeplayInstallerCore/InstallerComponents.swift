@@ -89,10 +89,7 @@ public struct InstallerComponents: Sendable, Equatable {
                          progress: @escaping @Sendable (InstallerDownloadProgress) -> Void = { _ in }) async throws -> URL {
         var request = URLRequest(url: archiveURL)
         request.timeoutInterval = 60
-        let temporary: URL, response: URLResponse
-        do { (temporary, response) = try await InstallerFileDownload.run(request, total: length, control: control, progress: progress) }
-        catch is CancellationError { throw CancellationError() }
-        catch { throw InstallerError.networkFailure(error.localizedDescription) }
+        let (temporary, response) = try await InstallerFileDownload.run(request, total: length, control: control, progress: progress)
         let archive = directory.appending(path: "Bridgeplay-Installer.zip")
         do {
             guard archiveURL.isFileURL || [200, 206].contains((response as? HTTPURLResponse)?.statusCode) else { throw InstallerError.invalidRelease }
@@ -207,13 +204,13 @@ public struct InstallerComponents: Sendable, Equatable {
         (try? run("/usr/bin/codesign", ["--verify", "--strict", "--deep", "-R=anchor apple", url.path])) != nil
     }
 
-    static func isMachO(_ url: URL) -> Bool {
+    public static func isMachO(_ url: URL) -> Bool {
         guard let handle = try? FileHandle(forReadingFrom: url) else { return false }
         defer { try? handle.close() }
         guard let head = try? handle.read(upToCount: 4), head.count == 4 else { return false }
         // Mach-O in either byte order, and universal binaries.
         return [[0xCF, 0xFA, 0xED, 0xFE], [0xFE, 0xED, 0xFA, 0xCF], [0xCE, 0xFA, 0xED, 0xFE], [0xFE, 0xED, 0xFA, 0xCE],
-                [0xCA, 0xFE, 0xBA, 0xBE]].contains(Array(head))
+                [0xCA, 0xFE, 0xBA, 0xBE], [0xBE, 0xBA, 0xFE, 0xCA], [0xCA, 0xFE, 0xBA, 0xBF], [0xBF, 0xBA, 0xFE, 0xCA]].contains(Array(head))
     }
 
     @discardableResult
@@ -337,6 +334,14 @@ final class InstallerFileDownload: NSObject, URLSessionDownloadDelegate, @unchec
                 resumeData = error.downloadTaskResumeData
                 InstallerLog.write("Download interrupted (\(error.localizedDescription)), \(resumeData == nil ? "restarting" : "resuming"), try \(attempt + 1) of \(attempts)")
                 try await Task.sleep(for: .seconds(2 * attempt))
+            } catch is CancellationError {
+                throw CancellationError()
+            } catch let error as InstallerError {
+                throw error
+            } catch let error as URLError where [.cannotCreateFile, .cannotOpenFile, .cannotWriteToFile, .cannotMoveFile, .cannotCloseFile].contains(error.code) {
+                throw InstallerError.writeFailure(error.localizedDescription)
+            } catch {
+                throw InstallerError.networkFailure(error.localizedDescription)
             }
         }
         fatalError("unreachable")
@@ -380,7 +385,7 @@ final class InstallerFileDownload: NSObject, URLSessionDownloadDelegate, @unchec
             if case .success(let file) = saved { try? FileManager.default.removeItem(at: file) }
             continuation?.resume(throwing: (error as? URLError)?.code == .cancelled ? CancellationError() : error)
         } else if case .failure(let moveError) = saved {
-            continuation?.resume(throwing: moveError)
+            continuation?.resume(throwing: InstallerError.writeFailure(moveError.localizedDescription))
         } else if case .success(let file) = saved, let response = task.response {
             continuation?.resume(returning: (file, response))
         } else {

@@ -1370,6 +1370,20 @@ stage_backend_file() {
   return 1
 }
 
+# True when $3 is a regular file identical to some backend's $1/$2.dll.
+backend_dll_copy() {
+  [ -f "$3" ] && [ ! -L "$3" ] || return 1
+  # d3d12-stub counts here, so a stub the backend no longer wants goes back to Wine's d3d12.
+  for theirs in "$backend_root"/*/"$1"/*.[dD][lL][lL]; do
+    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/hwgl-shim/*) continue ;; esac
+    [ -f "$theirs" ] || continue
+    base=${theirs##*/}
+    [ "$(printf '%s' "${base%.*}" | tr '[:upper:]' '[:lower:]')" = "$2" ] || continue
+    ! cmp -s "$theirs" "$3" || return 0
+  done
+  return 1
+}
+
 # A prefix copy identical to some backend's DLL was put there by a launch, so it goes
 # back to Wine's own. Anything else in the prefix is left alone. $3 is a name in the folder
 # the caller entered.
@@ -1381,18 +1395,11 @@ restore_stock_dll() {
   [ -f "$stock" ] && [ ! -L "$stock" ] || stock="$CX_ROOT/lib/wine/$1/$2.dll"
   [ -f "$stock" ] && [ ! -L "$stock" ] || return 0
   ! cmp -s "$stock" "$3" || return 0
-  # d3d12-stub counts here, so a stub the backend no longer wants goes back to Wine's d3d12.
-  for theirs in "$backend_root"/*/"$1"/*.[dD][lL][lL]; do
-    case "$theirs" in "$backend_root"/wine-stock/*|"$backend_root"/nvapi-shim/*|"$backend_root"/rockstar-shim/*|"$backend_root"/int2e-shim/*|"$backend_root"/hwgl-shim/*) continue ;; esac
-    [ -f "$theirs" ] || continue
-    base=${theirs##*/}
-    [ "$(printf '%s' "${base%.*}" | tr '[:upper:]' '[:lower:]')" = "$2" ] || continue
-    if cmp -s "$theirs" "$3"; then
-      swap_put "$stock" "$3"
-      return
-    fi
-  done
-  return 0
+  backend_dll_copy "$1" "$2" "$3" || return 0
+  # The file may have changed while this launch waited for the lock, so it is checked again.
+  lock_prefix_folder || [ $? != 75 ] || return 1
+  backend_dll_copy "$1" "$2" "$3" || return 0
+  swap_put "$stock" "$3"
 }
 
 # Writes into the prefix go through these. A folder is entered with prefix_enter and its
@@ -1406,9 +1413,12 @@ restore_stock_dll() {
 #                            after its last; swap_recover finishes or undoes it from the
 #                            journal alone, and running it again changes nothing
 #   .NAME.bridgeplay-new     a new file, made with an exclusive create and renamed over
+#                            (.NAME.bridgeplay-new.PID in a folder that can't be locked)
 #   .NAME.bridgeplay-old     a copy being taken away, checked after it was renamed there
-# A link or folder at any of these names leaves them all alone. stage_system_dxgi holds a lock
-# on dxgi.dll.bridgeplay-lock, so two launches never swap in one system32 at once.
+# A link or folder at any of these names leaves them all alone. lock_prefix_folder holds a lock
+# on dxgi.dll.bridgeplay-lock, so two launches never swap graphics DLLs in one folder at once.
+# A folder that can't be locked at all has its dxgi.dll left alone and the other DLLs staged
+# without the lock. A lock another launch still holds after the wait fails the staging.
 
 # Enters folder $1 of the current one. The folder's inode is compared before and after, so
 # a link, even one swapped in between, is refused.
@@ -1422,8 +1432,34 @@ prefix_enter() {
 # Enters drive_c/windows/$1 of the prefix activate_backend resolved. Run it in a subshell.
 prefix_folder() {
   swap_dir=$1
+  folder_lock=""
   [ -n "$stage_pfx" ] && CDPATH='' cd "$stage_pfx" 2>/dev/null && [ "$(pwd -P)" = "$stage_pfx" ] \
     && prefix_enter drive_c && prefix_enter windows && prefix_enter "$1"
+}
+
+# One launch at a time in the current folder, whichever compatdata or macOS user it comes from.
+# Taken before the first write and held until the subshell in that folder ends. Status 75
+# (lockf's EX_TEMPFAIL) when another launch kept it, 1 when the folder can't be locked. The
+# answer is kept, so that subshell waits only once. With prefix_busy=1 this launch gave up on a
+# lock already, and leaves the DLLs to the launch that has it.
+lock_prefix_folder() {
+  [ -z "$folder_lock" ] || return "$folder_lock"
+  if [ "${prefix_busy:-0}" = 1 ]; then
+    folder_lock=75
+    graphics_log "$swap_dir left alone, another launch is at work in the prefix"
+    return 75
+  fi
+  folder_lock=1
+  if rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock; then
+    folder_lock=0
+    /usr/bin/lockf -s -t 30 4 || folder_lock=$?
+  fi
+  case "$folder_lock" in
+    0) return 0 ;;
+    75) graphics_log "another launch holds the lock on $swap_dir, left alone" ;;
+    *) folder_lock=1; graphics_log "could not lock $swap_dir in the prefix" ;;
+  esac
+  return "$folder_lock"
 }
 
 # Prints ok, missing or linked for drive_c/windows/$1 of the resolved prefix.
@@ -1456,7 +1492,14 @@ swap_shas() {
 swap_put() {
   sp_new=".$2.bridgeplay-new"
   case "$2" in ''|*/*) return 1 ;; esac
-  [ -f "$1" ] && swap_plain "$2" && swap_plain "$sp_new" || return 1
+  [ -f "$1" ] && swap_plain "$2" || return 1
+  if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
+  lock_prefix_folder || [ $? != 75 ] || return 1
+  # In a folder that can't be locked, a name of this launch's own keeps it off another
+  # launch's new file.
+  [ "$folder_lock" = 0 ] || sp_new="$sp_new.$$"
+  # Another launch may have changed the folder during the wait.
+  swap_plain "$2" && swap_plain "$sp_new" || return 1
   if [ -f "$2" ] && cmp -s "$1" "$2"; then return 0; fi
   if rm -f "$sp_new" && (umask 022; set -C; cat "$1" > "$sp_new") 2>> "$log" \
     && mv -f -h "$sp_new" "$2" 2>> "$log"; then
@@ -1644,8 +1687,7 @@ swap_pending() {
 # back over a copy of ours. Only DXMT sets the player's own dxgi.dll aside: for any other
 # backend it stays, and status 2 says the backend uses the builtin.
 stage_system_dxgi() {
-  # One launch at a time in this system32, whichever compatdata or macOS user it comes from.
-  rockstar_shim_lock_fd 4 dxgi.dll.bridgeplay-lock && /usr/bin/lockf -s -t 30 4 || return 1
+  lock_prefix_folder || return 1
   sd_stock="$backend_root/wine-stock/$np_win64/dxgi.dll"
   [ -f "$sd_stock" ] && [ ! -L "$sd_stock" ] || sd_stock="$CX_ROOT/lib/wine/$np_win64/dxgi.dll"
   [ -f "$sd_stock" ] && [ ! -L "$sd_stock" ] || sd_stock=""
@@ -1673,7 +1715,7 @@ stage_system_dxgi() {
 }
 
 # Stages the backend's $1 DLLs into folder $2 of the prefix, or puts Wine's back, in a shell
-# of its own inside that folder. Prints failed, warned or builtin-dxgi for activate_backend.
+# of its own inside that folder. Prints failed, warned, busy or builtin-dxgi for activate_backend.
 stage_prefix_folder() (
   prefix_folder "$2" || { graphics_log "could not enter $2 in the prefix"; echo failed; exit 0; }
   ships=""
@@ -1681,6 +1723,13 @@ stage_prefix_folder() (
     dxmt|dxvk) ships=$(backend_dlls "$backend_root/$backend/$1" | tr '\n' ' ') ;;
   esac
   [ "$1" != "$np_win64" ] || ships="$ships $d3d12_stub"
+  # Locked before the first look at a DLL, so one found in place stays there for the whole pass.
+  # A folder that gets none is locked only if a DLL has to go back to Wine's.
+  if [ "$1" = "$np_win64" ] || [ -n "$ships" ]; then
+    lock_prefix_folder || true
+    # Left by a launch killed in a folder it couldn't lock.
+    find . -maxdepth 1 -type f -name '.*.bridgeplay-new.*' -mmin +60 -delete 2>/dev/null || true
+  fi
   for name in $managed; do
     if [ "$1:$name" = "$np_win64:dxgi" ]; then
       dxgi_src=""
@@ -1694,7 +1743,8 @@ stage_prefix_folder() (
           graphics_log "kept the custom system32/dxgi.dll, using builtin dxgi for $backend"
           echo builtin-dxgi warned ;;
         *)
-          graphics_log "could not safely update system32/dxgi.dll; check the DLL and backup"
+          # Without the lock its own line says why.
+          [ "$folder_lock" != 0 ] || graphics_log "could not safely update system32/dxgi.dll; check the DLL and backup"
           echo warned
           [ -z "$dxgi_src" ] || echo failed ;;
       esac
@@ -1713,6 +1763,7 @@ stage_prefix_folder() (
           || { echo warned; graphics_log "could not restore Wine's $1/$name.dll in the prefix"; } ;;
     esac
   done
+  [ "$folder_lock" != 75 ] || echo busy
 )
 
 # Copies the chosen backend's DLLs into the prefix and sets them native, and sets every
@@ -1776,6 +1827,7 @@ activate_backend() {
     fi
   fi
   staging_failed=0
+  stub_left=0
   dxgi_builtin=0
   backend_warned=0
   backend_stamped=0
@@ -1809,13 +1861,17 @@ activate_backend() {
     case " $flags " in *" failed "*) staging_failed=1 ;; esac
     case " $flags " in *" warned "*) backend_warned=1 ;; esac
     case " $flags " in *" builtin-dxgi "*) dxgi_builtin=1 ;; esac
+    # Another launch is at work in the prefix, so nothing after this, nor the fallback, writes
+    # there: putting Wine's DLLs back could take away the ones it just staged.
+    case " $flags " in *" busy "*) prefix_busy=1 ;; esac
   done
   # d3d12 is managed only on a D3DMetal engine, so a stub left from before the engine's
   # D3DMetal was unlinked goes back to Wine's copy here.
   stub="$backend_root/d3d12-stub/x86_64-windows/d3d12.dll"
-  if [ "$skip_backend_staging:$backend_stamped:$system32_state" = 0:0:ok ] && ! d3dmetal_engine && [ -f "$stub" ] \
+  if [ "$skip_backend_staging:$backend_stamped:$staging_failed:$system32_state" = 0:0:0:ok ] && ! d3dmetal_engine && [ -f "$stub" ] \
     && ! (prefix_folder system32 && { ! cmp -s "$stub" d3d12.dll || restore_stock_dll x86_64-windows d3d12 d3d12.dll; }); then
     backend_warned=1
+    stub_left=1
     graphics_log "could not restore Wine's x86_64-windows/d3d12.dll in the prefix"
   fi
   if [ "$staging_failed" -eq 1 ]; then
@@ -1842,6 +1898,11 @@ activate_backend() {
       *) builtin="${builtin:+$builtin,}$name" ;;
     esac
   done
+  # Not managed on this engine, so without this Wine would load the stub.
+  case "$stub_left:,$native,$builtin," in
+    0:*|*,d3d12,*) ;;
+    *) builtin="${builtin:+$builtin,}d3d12" ;;
+  esac
   backend_overrides="${native:+$native=n,b}"
   [ -z "$builtin" ] || backend_overrides="${backend_overrides:+$backend_overrides;}$builtin=b"
   [ -z "$d3d12_stub" ] || graphics_log "d3d12 is d3d12-stub: dxmt has no Direct3D 12, so a game that tries it first falls back to Direct3D 11"
@@ -1864,6 +1925,8 @@ activate_backend() {
         backend_overrides="${backend_overrides:+$backend_overrides;}nvapi64=n,b"
         nv_dlls=${nv_dlls#nvapi64}
         nv_dlls=${nv_dlls#,}
+      else
+        graphics_log "nvapi-shim not staged, nvapi64 is Apple's own"
       fi
       [ -z "$nv_dlls" ] || backend_overrides="${backend_overrides:+$backend_overrides;}$nv_dlls=b"
       # D3DMetal reports an AMD adapter (0x1002) on its own, and games only offer DLSS on an
@@ -3885,8 +3948,22 @@ claim_prefix() {
 # Wine prefixes are only tested on APFS (and HFS+). Every run logs the file system so a
 # report from an exFAT or network library says so; a new prefix there also tells the player.
 volume_type() {
-  device=$(stat -f %Sd "$1" 2>/dev/null) || return 1
-  mount | sed -n "s|^/dev/$device on \(.*\) (\([^,)]*\).*|\2 \1|p" | head -1
+  path=$(CDPATH='' cd -P "$1" 2>/dev/null && pwd -P) || return 1
+  device=$(stat -f %Sd "$path" 2>/dev/null) || device=""
+  # Network shares have no /dev entry. Match the deepest enclosing mount instead.
+  mount | prefix_path="$path/" awk -v disk="/dev/$device" '
+    match($0, / \([^()]*\)$/) {
+      point = substr($0, 1, RSTART - 1)
+      sub(/^.* on \//, "/", point)
+      fs = substr($0, RSTART + 2)
+      sub(/[,)].*/, "", fs)
+      if ($1 == disk) { result = fs " " point; exit }
+      if (index(ENVIRON["prefix_path"], point "/") == 1 && length(point) > longest) {
+        longest = length(point)
+        result = fs " " point
+      }
+    }
+    END { if (result != "") print result }'
 }
 
 note_prefix_volume() {
@@ -3998,6 +4075,12 @@ merge_user_dir() {
       continue
     fi
     if ! mkdir -p "$dst_dir" 2>/dev/null; then failed=1; continue; fi
+    # A launch that was killed can leave its copy, which takes the space this one needs.
+    for save_stage in "$dst_dir"/.bridgeplay-save.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]; do
+      [ -f "$save_stage" ] && [ ! -L "$save_stage" ] || continue
+      unlock_file "$save_stage"
+      rm -f "$save_stage" || true
+    done
     for entry in "$src_dir"/* "$src_dir"/.[!.]* "$src_dir"/..?*; do
       [ -e "$entry" ] || [ -L "$entry" ] || continue
       name=${entry##*/}
@@ -4020,14 +4103,59 @@ merge_user_dir() {
           failed=1
         fi
       else
-        if ! cp -pn "$entry" "$landing" 2>/dev/null || ! cmp -s "$entry" "$landing"; then
+        save_stage=$(mktemp "$dst_dir/.bridgeplay-save.XXXXXX") || { failed=1; continue; }
+        if stage_save "$entry" "$save_stage" && publish_save "$save_stage" "$landing" 2>> "$log"; then
+          protect_save "$landing"
+        else
+          rm -f "$save_stage"
           failed=1
         fi
-        chmod u+w "$landing" 2>/dev/null || true
       fi
     done
   done
   [ -z "$failed" ]
+}
+
+# cp -p also copies Finder's Locked flag and any access list. Either can stop the copy from
+# being moved into place or deleted, so they come off here and protect_save puts them back.
+# cp can fail on a file's times or attributes after copying all of it, so cmp decides.
+stage_save() {
+  # The new folder's access list can deny writing to the file mktemp made, but not making one.
+  unlock_file "$2"
+  rm -f "$2" || true
+  cp -p "$1" "$2" 2>/dev/null || true
+  save_flags=$(stat -f %Sf "$2" 2>/dev/null) || save_flags=
+  # chmod -E can't read the word ls puts on an inherited entry.
+  # shellcheck disable=SC2012 # find can't print an access list
+  save_access=$(ls -lde "$2" 2>/dev/null | sed -n 's/^ *[0-9][0-9]*: //p' | sed 's/ inherited / /')
+  unlock_file "$2"
+  chmod u+rw "$2" 2>/dev/null || true
+  cmp -s "$1" "$2"
+}
+
+unlock_file() {
+  chflags nouchg,nouappnd "$1" 2>/dev/null || true
+  chmod -N "$1" 2>/dev/null || true
+}
+
+protect_save() {
+  # shellcheck disable=SC2216 # chmod -E reads the list from stdin
+  [ -z "$save_access" ] || printf '%s\n' "$save_access" | chmod -E "$1" 2>> "$log" || true
+  for flag in uchg uappnd; do
+    case ",$save_flags," in
+      *",$flag,"*) chflags "$flag" "$1" 2>> "$log" || true ;;
+    esac
+  done
+}
+
+# exFAT and some network shares have no hard links, which place_seed_entry needs for a file.
+publish_save() {
+  place_seed_entry "$1" "$2" && return
+  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n "$1" "$2" && [ ! -e "$1" ] || return 1
+  [ -d "$2" ] || return 0
+  # A folder appeared at $2 and took the copy inside it.
+  rm -f "$2/${1##*/}"
+  return 1
 }
 
 # Steam Cloud stuff
@@ -4382,9 +4510,23 @@ hidraw_lines() {
       printf '%s\r\n' "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" \
         '"Hidraw"=dword:00000000' ''
     else
-      printf '%s\r\n' "[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" ''
+      printf '%s\r\n' "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" \
+        '"Hidraw"=-' ''
     fi
   done
+}
+
+# Older versions kept these records beside the prefix. The first launch after an update moves
+# them in, and into backups made before it, or what Bridgeplay set back then could never be
+# taken out again.
+adopt_prefix_record() {
+  old_record="$STEAM_COMPAT_DATA_PATH/${1##*/}"
+  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ -f "$old_record" ] && [ ! -L "$old_record" ] || return 0
+  for backup in "$STEAM_COMPAT_DATA_PATH"/pfx.previous*; do
+    [ -d "$backup" ] && [ ! -L "$backup" ] || continue
+    [ -L "$backup/${1##*/}" ] || cp -n "$old_record" "$backup/${1##*/}" 2>/dev/null || true
+  done
+  if [ -e "$1" ] || [ -L "$1" ]; then rm -f "$old_record"; else mv -n "$old_record" "$1"; fi || true
 }
 
 write_owned_controllers() {
@@ -4401,17 +4543,28 @@ write_owned_controllers() {
 # so Hidraw=0 hides those too. The Switch controllers get Hidraw=0 even when Steam Input
 # is off, to avoid silently breaking controller support in most games.
 plan_hidden_controllers() {
-  controllers_file="$STEAM_COMPAT_DATA_PATH/notproton-hidden-controllers"
+  controllers_file="$WINEPREFIX/notproton-hidden-controllers"
+  adopt_prefix_record "$controllers_file"
   controllers_add=""
   controllers_remove=""
   controllers_wanted=""
-  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ ! -L "$controllers_file" ] || return 1
+  [ -n "$WINEPREFIX" ] && [ ! -L "$controllers_file" ] && [ ! -L "$controllers_file.new" ] || return 1
   owned=""
   [ ! -f "$controllers_file" ] || owned=$(sed -n '/^[0-9a-f]\{4\}\/[0-9a-f]\{4\}$/p' "$controllers_file")
-  in_registry=""
-  [ ! -f "$WINEPREFIX/system.reg" ] || in_registry=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
-    | sed -n 's/^\[system\\\\controlset001\\\\services\\\\winebus\\\\devices\\\\\([0-9a-f]\{4\}\/[0-9a-f]\{4\}\)\].*/\1/p' \
-    | sort -u)
+  # A value-only removal leaves the device key in place. It can be hidden again later.
+  hidraw_entries=""
+  [ ! -f "$WINEPREFIX/system.reg" ] || hidraw_entries=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
+    | awk '/^\[/ {
+        id = ""
+        if (sub(/^\[system\\\\controlset001\\\\services\\\\winebus\\\\devices\\\\/, "")) {
+          sub(/\].*$/, "")
+          if ($0 ~ /^[0-9a-f]{4}\/[0-9a-f]{4}$/) id = $0
+        }
+        next
+      }
+      id && /^"hidraw"=/ { print id, ($0 == "\"hidraw\"=dword:00000000" ? "zero" : "custom") }')
+  in_registry=$(printf '%s\n' "$hidraw_entries" | cut -d ' ' -f 1)
+  owned=$(ids_without "$owned" "$(printf '%s\n' "$hidraw_entries" | sed -n 's/ custom$//p')")
   if [ "$NOTPROTON_RAW_CONTROLLERS" != "1" ]; then
     controllers_wanted=$(ids_without "$(controller_ids "$SDL_GAMECONTROLLER_IGNORE_DEVICES")" \
       "$(controller_ids "$SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT")")
@@ -4424,6 +4577,8 @@ plan_hidden_controllers() {
   fi
   controllers_add=$(ids_without "$controllers_wanted" "$in_registry")
   controllers_remove=$(ids_without "$owned" "$controllers_wanted")
+  controllers_remove=$(printf '%s\n' "$hidraw_entries" "$controllers_remove" \
+    | awk '$2 == "zero" { zero[$1] } NF == 1 && ($1 in zero)')
   write_owned_controllers "$owned
 $controllers_wanted"
 }
@@ -4431,15 +4586,20 @@ $controllers_wanted"
 # Sets Wine's DisableHidraw for games with BRIDGEPLAY_DISABLE_HIDRAW=1 (the panel's "Fix a pad
 # that shows up twice"). When it's off, the value is removed only if Bridgeplay set it.
 plan_disable_hidraw() {
-  hidraw_file="$STEAM_COMPAT_DATA_PATH/notproton-disable-hidraw"
+  hidraw_file="$WINEPREFIX/notproton-disable-hidraw"
+  adopt_prefix_record "$hidraw_file"
   hidraw_value=""
-  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ ! -L "$hidraw_file" ] || return 1
+  [ -n "$WINEPREFIX" ] && [ ! -L "$hidraw_file" ] || return 1
   hidraw_set=""
   [ ! -f "$WINEPREFIX/system.reg" ] || hidraw_set=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
     | awk '/^\[/ { s = index($0, "[system\\\\controlset001\\\\services\\\\winebus]") == 1; next }
-      s && $0 == "\"disablehidraw\"=dword:00000001" { print 1; exit }')
+      s && /^"disablehidraw"=/ { print ($0 == "\"disablehidraw\"=dword:00000001" ? "1" : "custom"); exit }')
+  if [ "$hidraw_set" = custom ] && [ "$NOTPROTON_DISABLE_HIDRAW" != "1" ]; then
+    rm -f "$hidraw_file"
+    return
+  fi
   if [ "$NOTPROTON_DISABLE_HIDRAW" = "1" ]; then
-    [ -n "$hidraw_set" ] || hidraw_value='"DisableHidraw"=dword:00000001'
+    [ "$hidraw_set" = 1 ] || hidraw_value='"DisableHidraw"=dword:00000001'
   elif [ -f "$hidraw_file" ] && [ -n "$hidraw_set" ]; then
     hidraw_value='"DisableHidraw"=-'
   fi
@@ -4658,12 +4818,12 @@ arm64_fallback() {
     log=/dev/null
     launcher_skip "$1" || true
     log=$fb_log
-    fb_exe=$skip_exe
-    if { [ -f "$1" ] && imports_d3d12 "$1"; } || { [ -n "$fb_exe" ] && imports_d3d12 "$fb_exe"; }; then
+    fb_exe=${skip_exe:-$1}
+    if [ -f "$fb_exe" ] && imports_d3d12 "$fb_exe"; then
       fb_code=d3d12 fb_why="the game imports d3d12.dll and this engine has no Direct3D 12"
     # An exe importing neither Direct3D is a launcher (The Last of Us Part I starts
     # launcher.exe), so the game's own exes decide; one importing d3d11.dll is the game.
-    elif ! pe_imports_d3d12 "${fb_exe:-$1}" d3d11.dll && install_dir_imports_d3d12; then
+    elif ! pe_imports_d3d12 "$fb_exe" d3d11.dll && install_dir_imports_d3d12; then
       fb_code=d3d12 fb_why="the game starts through a launcher, and an exe of the game imports d3d12.dll"
     fi
   elif [ "$fb_last" = d3d12 ]; then
@@ -5196,6 +5356,26 @@ prepare_prefix_directory() {
     echo "=== another launch is preparing this prefix ===" >> "$log" 2>&1 || true
     /usr/sbin/lsof -- "$prefix_lock" >> "$log" 2>&1 || true
     return 1
+  fi
+  swap_marker="$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+  if [ -e "$swap_marker" ] || [ -L "$swap_marker" ]; then
+    parked=$(cat "$swap_marker" 2>/dev/null) || parked=""
+    if [ -n "$parked" ]; then
+      parked="$STEAM_COMPAT_DATA_PATH/$parked"
+    else
+      # The marker can't be read, so any backup may be the prefix that was moved aside.
+      for parked in "$STEAM_COMPAT_DATA_PATH"/pfx.previous*; do
+        if [ -d "$parked" ] || [ -L "$parked" ]; then break; fi
+        parked="$swap_marker.none"
+      done
+    fi
+    # The player may have deleted that backup since. Then there is nothing left to restore.
+    if [ ! -f "$WINEPREFIX/user.reg" ] && { [ -e "$parked" ] || [ -L "$parked" ]; }; then
+      echo "=== interrupted prefix swap: $swap_marker ===" >> "$log" 2>&1 || true
+      show_alert "Prefix recovery required" "Open Backups in Bridgeplay and choose Restore for this game."
+      exit 1
+    fi
+    rm -f "$swap_marker" 2>/dev/null || true
   fi
   for interrupted in "$STEAM_COMPAT_DATA_PATH"/pfx.replaced.*; do
     [ -e "$interrupted" ] || [ -L "$interrupted" ] || continue
@@ -6406,9 +6586,12 @@ kill_wine_prefix() {
 
 # Steam's "Exit Game" and the client shutting the game down both send a
 # termination signal to this run script, this handles it
+np_terminated=0
+open_pid=""
 # shellcheck disable=SC2329 # the trap below invokes this
 terminate() {
   np_terminated=1
+  np_signalled=1
   echo "=== termination signal received, killing wine prefix ===" >> "$log" 2>&1 || true
   kill_wine_prefix
   [ -n "$open_pid" ] && kill "$open_pid" 2>/dev/null || true
@@ -6492,12 +6675,12 @@ for shortcut in "$HOME"/Applications/*.app; do
   [ ! -x "$iconmaker" ] || "$iconmaker" --games-category "$app_id" >> "$log" 2>&1 || true
   break
 done
-trap hwgl_shim_release EXIT
+[ "$np_terminated" = 0 ] || exit 0
 mark "game start"
 np_started=$np_ms
-np_terminated=0
 launch_step start
 if [ "${NOTPROTON_LAUNCH_SERVICES:-0}" = "1" ]; then
+  [ "$np_terminated" = 0 ] || exit 0
   open -n -W -a "$loader_app" "$@" >> "$log" 2>&1 5>&- 6>&- &
 else
   # A bundle started by `open` is its own TCC responsible process, so every game
@@ -6526,10 +6709,14 @@ else
     esac
   done
   echo "launching bundle directly so input permission stays with Steam" >> "$log" 2>&1 || true
+  [ "$np_terminated" = 0 ] || exit 0
   env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" TMPDIR="$TMPDIR" \
     __CF_USER_TEXT_ENCODING="$__CF_USER_TEXT_ENCODING" "$@" >> "$log" 2>&1 5>&- 6>&- &
 fi
 open_pid=$!
+trap hwgl_shim_release EXIT
+# Stop can arrive between spawning the launcher and saving its PID.
+[ "$np_terminated" = 0 ] || kill "$open_pid" 2>/dev/null || true
 /usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- 6>&- &
 status=0
 wait "$open_pid" || status=$?
