@@ -318,21 +318,42 @@ early 'stage_step="prefix seed"; trap "abandon_seed 143" TERM; kill -TERM $$; sl
 is "Steam's Stop while the prefix is seeded, whose trap exits 143" "code=aborted exit= seconds=0 stopped=steam" "$(record_line)"
 is "and the log says it stopped there" "=== stopped during prefix seed before launch ===" "$(cat "$log")"
 
+prepare=$(sed -n '/^# Steam.s "Exit Game"/,/^open_pid=\$!$/p' "$SRC" |
+	sed 's/^  env -i HOME=.*/  spawn \\/;s/^  open -n /  spawn -n /')
+for signal in TERM INT HUP; do
+	for services in 0 1; do
+		early "signal=$signal; NOTPROTON_LAUNCH_SERVICES=$services
+HOME=\$log.home; bundle_fast=1; bundle_registered=1
+kill_wine_prefix() { :; }
+hwgl_shim_release() { echo release >> \"\$log\"; }
+seed_game_files() { kill -\"\$signal\" \$\$; }
+fill_display_args() { :; }
+mark() { :; }
+launch_step() { :; }
+spawn() { echo spawned >> \"\$log\"; }
+set -e
+$prepare
+wait"
+		is "$signal during preparation (Launch Services $services)" "code=aborted exit= seconds=0 stopped=steam" "$(record_line)"
+		is "release once without launching" release "$(grep -E '^(spawned|release)$' "$log")"
+	done
+done
+
 echo "== order =="
 at() { grep -n -- "$1" "$SRC" | head -1 | cut -d: -f1; }
 summary_at=$(at '^exit_summary "$status"')
 record_at=$(at '^write_last_launch "${outcome')
 handoff_at=$(at '^trap hwgl_shim_release EXIT$')
-start_at=$(at '^launch_step start$')
+start_at=$(at '^open_pid=\$!$')
 if [ -n "$summary_at" ] && [ -n "$record_at" ] && [ "$summary_at" -lt "$record_at" ]; then
 	ok "the record is written after the exit summary"
 else
 	bad "the record is written after the exit summary" "exit_summary before write_last_launch" "$summary_at, $record_at"
 fi
-if [ -n "$handoff_at" ] && [ -n "$start_at" ] && [ "$handoff_at" -lt "$start_at" ] && [ $((start_at - handoff_at)) -lt 6 ]; then
+if [ -n "$handoff_at" ] && [ -n "$start_at" ] && [ "$handoff_at" -eq $((start_at + 1)) ]; then
 	ok "a game launch keeps the abort report until the game starts"
 else
-	bad "a game launch keeps the abort report until the game starts" "the HWGL cleanup trap just before launch_step start" "$handoff_at, $start_at"
+	bad "a game launch keeps the abort report until the game starts" "the HWGL cleanup trap after PID capture" "$handoff_at, $start_at"
 fi
 # A hwgl_mark from the environment (a launch option, say) must never reach rm in the traps.
 mark_at=$(at '^hwgl_mark=""$')
