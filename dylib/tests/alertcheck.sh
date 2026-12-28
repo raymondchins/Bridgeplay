@@ -1,7 +1,7 @@
 #!/bin/sh
 # alertcheck: the run script's alerts in the player's language (alert_language, alert_text,
 # show_alert, notify_user in compat_run.sh) and the table dylib/alert_strings.py builds from
-# the app's catalogue. Every English string an alert uses must have it, ru and zh-Hans.
+# the app's catalogue. Every English string an alert uses must have it, ja, ru and zh-Hans.
 # shellcheck disable=SC2034 # the functions under test read np_tool_dir and verb
 set -e
 SRC="${1:-$(dirname "$0")/../feats/compat_run.sh}"
@@ -31,7 +31,7 @@ bad() { printf '  FAIL  %s\n         want [%s]\n         got  [%s]\n' "$1" "$2" 
 is() { if [ "$2" = "$3" ]; then ok "$1"; else bad "$1" "$2" "$3"; fi; }
 
 echo "== every alert string is translated =="
-if python3 - "$SRC" "$work/tool/bridgeplay-alerts.tsv" <<'PY'; then ok "all alert strings in it, ru, zh-Hans"; else fails=$((fails + 1)); fi
+if python3 - "$SRC" "$work/tool/bridgeplay-alerts.tsv" <<'PY'; then ok "all alert strings in it, ja, ru, zh-Hans"; else fails=$((fails + 1)); fi
 import re, sys
 src = open(sys.argv[1], encoding="ascii").read()
 have = {}
@@ -63,8 +63,8 @@ for m in re.finditer(r"\b(?:show_alert|notify_user|rebuild_prefix|alert_text) (?
     used.update(literals(src, m.end()))
 used.update(re.findall(r'^\s*fex_(?:title|body)="([^"$]*)"$', src, re.M))
 used -= {"", "$1", "$2"}
-missing = [f"{key!r}: {', '.join(sorted({'it', 'ru', 'zh-Hans'} - have.get(key, set())))}"
-           for key in sorted(used) if have.get(key, set()) != {"it", "ru", "zh-Hans"}]
+missing = [f"{key!r}: {', '.join(sorted({'it', 'ja', 'ru', 'zh-Hans'} - have.get(key, set())))}"
+           for key in sorted(used) if have.get(key, set()) != {"it", "ja", "ru", "zh-Hans"}]
 if len(used) < 40:
     missing.append(f"only {len(used)} alert strings found, the scan is broken")
 print(f"  ok    {len(used)} alert strings found")
@@ -81,7 +81,7 @@ strings = json.load(open(sys.argv[2], encoding="utf-8"))["strings"]
 args = re.search(r'static void notify_trip\(void\) \{\s*notify\((.*?)\);', c, re.S)
 words = [re.sub(r'"\s*"', "", w) for w in re.findall(r'"(?:[^"\\]|\\.)*"(?:\s*"(?:[^"\\]|\\.)*")*', args[1])] if args else []
 words = [w[1:-1] for w in words]
-bad = [w for w in words if not all(strings.get(w, {}).get("localizations", {}).get(l, {}).get("stringUnit", {}).get("state") == "translated" for l in ("it", "ru", "zh-Hans"))]
+bad = [w for w in words if not all(strings.get(w, {}).get("localizations", {}).get(l, {}).get("stringUnit", {}).get("state") == "translated" for l in ("it", "ja", "ru", "zh-Hans"))]
 if len(words) != 2 or bad:
     print(f"  FAIL  notify_trip's subtitle and body are not translated catalogue keys: {bad or words}")
     sys.exit(1)
@@ -105,9 +105,10 @@ is "Russian Mac" ru "$(lang_case - "ru-RU en-US")"
 is "first language the alerts have" it "$(lang_case - "id-ID it-IT ru-RU")"
 is "Traditional Chinese is not Simplified" ru "$(lang_case - "zh-Hant-TW ru-RU")"
 is "Simplified Chinese" zh-Hans "$(lang_case - "zh-Hans-CN en-US")"
+is "Japanese" ja "$(lang_case - "ja-JP en-US")"
 is "Bridgeplay's own language wins" it "$(lang_case "it" "ru-RU")"
-is "an app language the alerts lack falls back to the Mac's" ru "$(lang_case "ja" "ru-RU")"
-is "no language the alerts have" en "$(lang_case - "id-ID ja-JP")"
+is "an app language the alerts lack falls back to the Mac's" ru "$(lang_case "ko" "ru-RU")"
+is "no language the alerts have" en "$(lang_case - "id-ID ko-KR")"
 is "no defaults at all" en "$(lang_case - -)"
 
 echo "== text =="
@@ -118,12 +119,14 @@ is "English fills the args" "exfat has no symbolic links. Move the game to an AP
 is "Russian" "Rosetta 2 не установлена" "$(t ru "Rosetta 2 is not installed")"
 is "Chinese, two args in order" "Rosetta 游戏容器需重建后才能用于 FEX。" \
 	"$(t zh-Hans "A {1} prefix must be rebuilt for {2}." Rosetta FEX)"
+is "Japanese, two args in another order" "CrossOver 25（Rosettaで実行）" "$(t ja "{1}, running through {2}" "CrossOver 25" Rosetta)"
 is "Italian" "CrossOver 25, tramite Rosetta" "$(t it "{1}, running through {2}" "CrossOver 25" Rosetta)"
 is "an arg is never read as a placeholder" "Check bridgeplay-run.log at /a/{2}/b." "$(t en "Check bridgeplay-run.log at {1}." "/a/{2}/b" x)"
 is "a missing arg is empty" "Check bridgeplay-run.log at ." "$(t en "Check bridgeplay-run.log at {1}.")"
 is "a string not in the table stays English" "Not in the table {1}" "$(t ru "Not in the table {1}" "{1}")"
 is "already translated text passes through" "Rosetta 2 не установлена" "$(t ru "Rosetta 2 не установлена")"
 is "Chinese sentences join without a space" "甲。乙。" "$(np_alert_lang=zh-Hans && alert_join "甲。" "乙。")"
+is "Japanese sentences join without a space" "甲。乙。" "$(np_alert_lang=ja && alert_join "甲。" "乙。")"
 is "others with one" "A. B." "$(np_alert_lang=ru && alert_join "A." "B.")"
 is "an empty first sentence adds no space" "B." "$(alert_join "" "B.")"
 np_tool_dir="$work/nowhere"

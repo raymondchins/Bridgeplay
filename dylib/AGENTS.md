@@ -35,7 +35,7 @@ main `Steam Helper` (no `--type=` argument) it only installs the spawn hook.
     `modloadercheck`, `anticheatcheck`, `alertcheck`, `padcheck`, `shortcutcheck`.
   - Alerts: `show_alert`, `notify_user` and `alert_text` take English with `{1}`…`{9}` for
     their arguments. Each string is a key in the app's `Localizable.xcstrings` with a comment
-    starting "Run script", translated in it, ru and zh-Hans; `alert_strings.py` builds the
+    starting "Run script", translated in it, ja, ru and zh-Hans; `alert_strings.py` builds the
     table the dylib writes beside `run` (`bridgeplay-alerts.tsv`). `make alertcheck`.
   - Controllers: the script starts the game's launcher bundle itself rather than through
     `open`, so macOS charges HID access to Steam and games need no Input Monitoring grant of

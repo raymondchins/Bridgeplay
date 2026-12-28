@@ -15,6 +15,12 @@
             "value" : "È già installata una build più recente di Bridgeplay. È stata mantenuta."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "新しいビルドのBridgeplayがすでにインストールされています。そのまま残しました。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -41,6 +47,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Un’altra applicazione occupa già il percorso di installazione. Spostala nel Finder prima di riprovare."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール先は別のアプリケーションが使っています。もう一度試す前に、Finderで移動してください。"
           }
         },
         "ru" : {
@@ -71,6 +83,12 @@
             "value" : "È in corso un’altra installazione o non è possibile accedere al blocco del programma di installazione. Riprova al termine."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "別のインストールが進行中か、インストーラのロックにアクセスできません。終わってからもう一度お試しください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -91,6 +109,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il Game Porting Toolkit di Apple e i livelli grafici di Bridgeplay, verificati con la firma di Bridgeplay. Più avanti Setup aggiunge il motore WineCX."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AppleのGame Porting ToolkitとBridgeplayのグラフィックス層です。Bridgeplayの署名で確認します。WineCXエンジンはあとで設定アシスタントが追加します。"
           }
         },
         "ru" : {
@@ -116,6 +140,12 @@
             "value" : "Il Game Porting Toolkit di Apple non ha superato i controlli di Apple ed è stato escluso, quindi i giochi DirectX 12 non possono ancora funzionare. Aggiungilo dalla pagina Stato di Bridgeplay."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "AppleのGame Porting ToolkitがAppleのチェックに通らなかったため除外しました。まだDirectX 12のゲームは実行できません。Bridgeplayの「ステータス」ページから追加してください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -137,6 +167,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Il Game Porting Toolkit di Apple non era in questo download, quindi i giochi DirectX 12 non possono ancora funzionare. Aggiungilo dalla pagina Stato di Bridgeplay."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このダウンロードにはAppleのGame Porting Toolkitが含まれていなかったため、まだDirectX 12のゲームは実行できません。Bridgeplayの「ステータス」ページから追加してください。"
           }
         },
         "ru" : {
@@ -161,6 +197,12 @@
             "value" : "Installatore Bridgeplay"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayインストーラ"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -181,6 +223,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bridgeplay è installato, ma non è stato possibile configurare Steam, la grafica di Apple o il motore. Riprova."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayはインストールされましたが、Steam、Appleのグラフィックス、エンジンのいずれかを設定できませんでした。もう一度お試しください。"
           }
         },
         "ru" : {
@@ -205,6 +253,12 @@
             "value" : "Bridgeplay è installato. Puoi espellere il programma di installazione e spostare il DMG nel Cestino dal Finder."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayがインストールされました。Finderでインストーラを取り出し、DMGをゴミ箱に入れてかまいません。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -225,6 +279,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Bridgeplay è pronto"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayの準備ができました"
           }
         },
         "ru" : {
@@ -249,6 +309,12 @@
             "value" : "Bridgeplay è aggiornato"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayは最新です"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -269,6 +335,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Annulla"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "キャンセル"
           }
         },
         "ru" : {
@@ -293,6 +365,12 @@
             "value" : "Verifica"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -313,6 +391,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Controlla l'installazione"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールを確認"
           }
         },
         "ru" : {
@@ -337,6 +421,12 @@
             "value" : "Controllo l'ultima versione e l'applicazione su questo Mac."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "最新のリリースと、このMacのアプリケーションを確認しています。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -359,6 +449,12 @@
             "value" : "Chiudi Bridgeplay prima di aggiornare. Dopo l'installazione, Bridgeplay configurerà Steam e richiederà le autorizzazioni necessarie."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデートする前にBridgeplayを閉じてください。Steamの設定と必要な許可は、インストール後にBridgeplayが行います。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -379,6 +475,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Copia della grafica di Apple, del motore e delle impostazioni"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appleのグラフィックス、エンジン、設定をコピー中"
           }
         },
         "ru" : {
@@ -409,6 +511,12 @@
             "value" : "Impossibile raggiungere il server delle versioni. Controlla la connessione e riprova."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リリースサーバに接続できませんでした。接続を確認して、もう一度お試しください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -429,6 +537,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Download"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード"
           }
         },
         "ru" : {
@@ -453,6 +567,12 @@
             "value" : "Download in corso"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロード中"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -473,6 +593,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Download della grafica di Apple"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Appleのグラフィックスをダウンロード中"
           }
         },
         "ru" : {
@@ -497,6 +623,12 @@
             "value" : "Download di Bridgeplay"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayをダウンロード中"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -517,6 +649,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Espelli il programma di installazione e sposta il DMG nel Cestino"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストーラを取り出し、DMGをゴミ箱に入れる"
           }
         },
         "ru" : {
@@ -541,6 +679,12 @@
             "value" : "Fine"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "完了"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -563,6 +707,12 @@
             "value" : "Completa la configurazione di Bridgeplay"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayのセットアップを完了"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -581,6 +731,12 @@
       "comment" : "Row label on the installer's done screen; Apple's product name, not translated.",
       "localizations" : {
         "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Game Porting Toolkit"
+          }
+        },
+        "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "Game Porting Toolkit"
@@ -608,6 +764,12 @@
             "value" : "Dati di gioco"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ゲームのデータ"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -628,6 +790,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Nel tuo Steam sul Mac."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "MacのSteamの中です。"
           }
         },
         "ru" : {
@@ -652,6 +820,12 @@
             "value" : "Installa"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -672,6 +846,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Installa Bridgeplay"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayをインストール"
           }
         },
         "ru" : {
@@ -696,6 +876,12 @@
             "value" : "Impossibile continuare l'installazione"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストールを続けられませんでした"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -716,6 +902,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Installato"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストール済み"
           }
         },
         "ru" : {
@@ -740,6 +932,12 @@
             "value" : "Impossibile completare la pulizia del programma di installazione"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "インストーラの後片付けを完了できませんでした"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -760,6 +958,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Installazione di Bridgeplay"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayをインストール中"
           }
         },
         "ru" : {
@@ -784,6 +988,12 @@
             "value" : "Installazione di Steam da Valve"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ValveからSteamをインストール中"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -804,6 +1014,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Installazione di Steam, della grafica di Apple, del motore e delle impostazioni predefinite. Lascia aperto il programma di installazione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Steam、Appleのグラフィックス、エンジン、デフォルトの設定をインストールしています。インストーラは開いたままにしてください。"
           }
         },
         "ru" : {
@@ -828,6 +1044,12 @@
             "value" : "Conservati"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "そのまま残しました"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -850,6 +1072,12 @@
             "value" : "Posizione"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "場所"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -867,6 +1095,12 @@
     "OK" : {
       "localizations" : {
         "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "OK"
+          }
+        },
+        "ja" : {
           "stringUnit" : {
             "state" : "translated",
             "value" : "OK"
@@ -894,6 +1128,12 @@
             "value" : "Qui viene scaricata solo l'applicazione. La firma viene verificata prima dell'installazione."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ここでダウンロードするのはアプリケーションだけです。インストール前に署名を確認します。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -914,6 +1154,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Apri Bridgeplay"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayを開く"
           }
         },
         "ru" : {
@@ -938,6 +1184,12 @@
             "value" : "Apri Bridgeplay per completare la configurazione: Rosetta, accesso a Steam e un paio di richieste standard di macOS."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayを開いてセットアップを完了してください：Rosetta、Steamへのサインイン、macOSの標準的な確認がいくつかあります。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -960,6 +1212,12 @@
             "value" : "Pausa"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一時停止"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -980,6 +1238,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "In pausa"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "一時停止中"
           }
         },
         "ru" : {
@@ -1010,6 +1274,12 @@
             "value" : "Chiudi Bridgeplay e il suo programma di aggiornamento, poi riprova."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayとそのアップデータを終了してから、もう一度お試しください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1030,6 +1300,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Segnala su GitHub"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "GitHubで報告"
           }
         },
         "ru" : {
@@ -1054,6 +1330,12 @@
             "value" : "Riprendi"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再開"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1074,6 +1356,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Riepilogo"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "内容の確認"
           }
         },
         "ru" : {
@@ -1098,6 +1386,12 @@
             "value" : "Controlla i dettagli qui sotto e riprova. Il programma di installazione non rimuove i dati di gioco."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "下の詳細を確認してから、もう一度お試しください。インストーラはゲームのデータを取り除きません。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1118,6 +1412,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Configurazione di Bridgeplay"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayをセットアップ中"
           }
         },
         "ru" : {
@@ -1142,6 +1442,12 @@
             "value" : "Mostra registro"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ログを表示"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1164,6 +1470,12 @@
             "value" : "Si è verificato un problema"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "問題が起きました"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1184,6 +1496,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Vengono installati anche Steam e la grafica di Apple. Più avanti Setup aggiunge il motore WineCX."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "SteamとAppleのグラフィックスもインストールされます。WineCXエンジンはあとで設定アシスタントが追加します。"
           }
         },
         "ru" : {
@@ -1214,6 +1532,12 @@
             "value" : "Impossibile sostituire l’applicazione. Controlla l’app e il backup della versione precedente in Applicazioni prima di riprovare."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリケーションを置き換えられませんでした。もう一度試す前に、「アプリケーション」フォルダにあるアプリと、前のバージョンのバックアップを確認してください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1234,6 +1558,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "L'applicazione viene installata in Applicazioni. Le impostazioni, i prefissi di gioco e i salvataggi vengono mantenuti."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリケーションは「アプリケーション」フォルダに入ります。設定、ゲームのプレフィックス、セーブデータは残ります。"
           }
         },
         "ru" : {
@@ -1264,6 +1594,12 @@
             "value" : "Il percorso dell’applicazione non può essere aggiornato in sicurezza."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリケーションの場所が、安全にアップデートできる状態ではありません。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1292,6 +1628,12 @@
             "value" : "Impossibile salvare il download. Controlla lo spazio disponibile e i permessi della cartella."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードを保存できませんでした。空き容量とフォルダのアクセス権を確認してください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1312,6 +1654,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Impossibile verificare il download. L'applicazione installata è stata conservata."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードを確認できませんでした。インストール済みのアプリケーションはそのままです。"
           }
         },
         "ru" : {
@@ -1342,6 +1690,12 @@
             "value" : "Il download è incompleto o ha dimensioni inattese. Riprova."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードが不完全か、サイズが想定と違います。もう一度お試しください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1368,6 +1722,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "L’applicazione scaricata non ha superato la verifica. L’applicazione installata è stata mantenuta."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ダウンロードしたアプリケーションが検証に通りませんでした。インストール済みのアプリケーションはそのままです。"
           }
         },
         "ru" : {
@@ -1398,6 +1758,12 @@
             "value" : "Impossibile leggere l’applicazione esistente. Controllala nel Finder prima di riprovare."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "既存のアプリケーションを読み込めませんでした。もう一度試す前に、Finderでアプリケーションを確認してください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1424,6 +1790,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Non è stato possibile completare la sostituzione interrotta del Game Porting Toolkit."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "中断したGame Porting Toolkitの置き換えを完了できませんでした。"
           }
         },
         "ru" : {
@@ -1454,6 +1826,12 @@
             "value" : "Le informazioni sulla versione non sono valide. Riprova più tardi."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "リリースの情報が正しくありません。しばらくしてからもう一度お試しください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1480,6 +1858,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Non è stato possibile leggere le configurazioni dei giochi incluse nel pacchetto."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "同梱のゲームの設定を読み込めませんでした。"
           }
         },
         "ru" : {
@@ -1510,6 +1894,12 @@
             "value" : "Questa versione di Bridgeplay è già installata. Controlla di nuovo per continuare."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このバージョンのBridgeplayはすでにインストールされています。続けるには、もう一度確認してください。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1538,6 +1928,12 @@
             "value" : "Questa versione richiede una versione più recente di macOS o un Mac con chip Apple."
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "このリリースには、より新しいmacOSと、Appleシリコン搭載のMacが必要です。"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1558,6 +1954,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Riprova"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "再試行"
           }
         },
         "ru" : {
@@ -1582,6 +1984,12 @@
             "value" : "Aggiorna"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アップデート"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1602,6 +2010,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Aggiorna Bridgeplay"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Bridgeplayをアップデート"
           }
         },
         "ru" : {
@@ -1626,6 +2040,12 @@
             "value" : "Verifica e installazione"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "確認してインストール中"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1646,6 +2066,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Verifica e sostituzione dell'applicazione. Lascia aperto il programma di installazione."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "アプリケーションを確認して置き換えています。インストーラは開いたままにしてください。"
           }
         },
         "ru" : {
@@ -1670,6 +2096,12 @@
             "value" : "Versione"
           }
         },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "バージョン"
+          }
+        },
         "ru" : {
           "stringUnit" : {
             "state" : "translated",
@@ -1690,6 +2122,12 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "Giochi Windows."
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Windowsのゲーム。"
           }
         },
         "ru" : {

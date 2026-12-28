@@ -283,7 +283,7 @@ Capitalization and punctuation follow macOS.
 - Product names as their makers write them: CrossOver, WineCX, D3DMetal, DXMT.
 - Our words: engine, prefix, compatibility tool.
 - Sizes use `.byteCount(style: .file)`. Join parts with " · ".
-- Every app string is in en, it, ru and zh-Hans: `make l10ncheck`.
+- Every app string is in en, it, ja, ru and zh-Hans: `make l10ncheck`.
 
 ## Definition of done
 
@@ -298,7 +298,7 @@ Capitalization and punctuation follow macOS.
 - [ ] Readable with Increase Contrast on.
 - [ ] Loading, empty and failed states; failed offers a next step.
 - [ ] Destructive actions ask first and say what is kept.
-- [ ] Copy follows the table, in all four languages.
+- [ ] Copy follows the table, in all five languages.
 - [ ] State changes take 0.45 s or less and respect Reduce Motion.
 - [ ] SF Symbols; icon-only buttons are labelled.
 - [ ] Works at 800 × 600 and with the longest translation.

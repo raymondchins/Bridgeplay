@@ -63,7 +63,7 @@ static const char TOOL_DECLARATION_FMT[] =
     "}\n";
 
 #include "compat_run.h"  // RUN_SCRIPT, generated from compat_run.sh
-#include "alert_strings.h"  // ALERT_STRINGS, the run script's alerts in it, ru and zh-Hans
+#include "alert_strings.h"  // ALERT_STRINGS, the run script's alerts in it, ja, ru and zh-Hans
 
 // Written to a temporary file next to path and renamed over it, so a game launched
 // while Steam starts never runs a half-written run script.
