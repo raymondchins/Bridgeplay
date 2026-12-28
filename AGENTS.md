@@ -24,6 +24,7 @@ A full build needs an Apple Silicon Mac with Xcode 27 ([docs/BUILD-LOCAL.md](doc
 ```sh
 scripts/build-local.sh            # full build in CI order (output: build/Bridgeplay.app)
 scripts/build-local.sh --checks   # the same, then make ci-checks
+scripts/check                     # between edits: the source checks your change can affect
 make ci-checks                    # every check the app workflow runs (CI_CHECKS in the Makefile)
 make scriptcheck runcheck         # the lint workflow; works on Linux with shellcheck 0.12.0
 make <target>                     # one check; make tests-list prints the test folders

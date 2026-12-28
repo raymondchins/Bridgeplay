@@ -114,8 +114,11 @@ struct InstallerFileDownloadTests {
         let port = try await server.start()
         let request = URLRequest(url: URL(string: "http://127.0.0.1:\(port)/archive")!)
         let missingDirectory = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
-        await #expect(throws: CocoaError.self) {
+        do {
             _ = try await InstallerFileDownload.run(request, total: Int64(body.count), temporaryDirectory: missingDirectory) { _ in }
+            Issue.record("Saving in a missing directory should fail")
+        } catch InstallerError.writeFailure {
+            // Both archive callers show the disk space and permissions message.
         }
         #expect(server.lock.withLock { server.requests.count } == 1)
     }
@@ -135,6 +138,7 @@ struct InstallerFileDownloadTests {
         #expect(InstallerError.signatureMismatch.mayBeReleaseSwap)
         #expect(InstallerError.invalidRelease.mayBeReleaseSwap)
         #expect(!InstallerError.networkFailure("x").mayBeReleaseSwap)
+        #expect(!InstallerError.writeFailure("x").mayBeReleaseSwap)
     }
 
     @Test("curl's progress meter reads as bytes, total and speed")

@@ -24,6 +24,7 @@ struct RunnerPrepareTests {
     private final class Calls: @unchecked Sendable {
         var staged: [String] = []
         var patched: [String] = []
+        var order: [String] = []
     }
 
     private func makeRunners(cloning builds: [RunnerBuild]) throws -> URL {
@@ -82,7 +83,12 @@ struct RunnerPrepareTests {
                 try Self.writeStaged(for: build, into: bridge)
                 return []
             },
+            stageBridge: { bridge in
+                #expect(bridge == runners.appending(path: "bridge"))
+                calls.order.append("bridge")
+            },
             patch: { build, _, _ in
+                calls.order.append("patch")
                 calls.patched.append(build.id)
                 if failPatch { throw StepFailure(step: "test", detail: "patch failed") }
                 return RunnerPatcher.Outcome()
@@ -105,6 +111,8 @@ struct RunnerPrepareTests {
         #expect(outcome.toolsChanged)
         #expect(calls.staged == [Self.release.id])
         #expect(calls.patched == [Self.release.id])
+        // The bridge gets what it lacks before the builtins are copied from it (#6901).
+        #expect(calls.order == ["bridge", "patch"])
         #expect(toolList(runners) == CompatToolList.contents(
             SupportedRunners.tools(for: [Self.release, Self.fex])
         ))

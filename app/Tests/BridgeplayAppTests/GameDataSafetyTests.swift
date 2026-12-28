@@ -123,6 +123,40 @@ struct GameDataSafetyTests {
         #expect(save(in: backup.url) == "old")
     }
 
+    @MainActor
+    @Test("A backup stays listed without a permanent delete offer when its drive has no Trash")
+    func modelKeepsBackupWithoutTrash() async throws {
+        let f = try fixture("backup-no-trash")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let backup = try makeBackup(f.prefix, stamp: "20260101-120000", save: "old")
+        let library = f.library
+        let model = PrefixesModel(libraries: { [library] }, trash: { [unsupported] _ in throw unsupported }, caches: nil)
+        await model.load()
+        await model.deleteBackups(model.backups)
+
+        #expect(model.pendingConfirmation == nil)
+        #expect(model.report?.message.contains("This drive has no Trash") == true)
+        #expect(model.backups.map(\.url.lastPathComponent) == [backup.url.lastPathComponent])
+        #expect(save(in: backup.url) == "old")
+        #expect(save(in: f.prefix.pfx) == "save")
+    }
+
+    @Test("A parked link stays listed and reserved while its drive is disconnected")
+    func parkedLinkWithoutTarget() throws {
+        let f = try fixture("parked-link")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let now = Date.now
+        let link = PrefixTools.backupSlot(in: f.prefix.root, at: now)
+        try FileManager.default.createSymbolicLink(at: link, withDestinationURL: f.dir.appending(path: "offline"))
+        #expect(PrefixTools.backupSlot(in: f.prefix.root, at: now).lastPathComponent != link.lastPathComponent)
+        let backup = try #require(PrefixStore.backupDetails(of: f.prefix).first)
+        #expect(backup.url.lastPathComponent == link.lastPathComponent)
+        #expect(throws: StepFailure.self) { try PrefixTools.restore(backup) }
+        #expect(save(in: f.prefix.pfx) == "save")
+        try PrefixTools.deletePermanently(f.prefix, keepingBackups: true)
+        #expect(PrefixStore.backupOnly(libraries: [f.library]).map(\.appID) == [f.prefix.appID])
+    }
+
     @Test("A folder that went away is reported as gone, not as a drive without a Trash")
     func goneIsNotNoTrash() throws {
         let f = try fixture("gone")
@@ -215,6 +249,7 @@ struct GameDataSafetyTests {
         #expect(save(in: f.prefix.pfx) == "old")
         #expect(save(in: kept) == "save")
         #expect(kept.lastPathComponent == "pfx.previous-20260301-090000")
+        #expect(!exists(f.prefix.root.appending(path: "notproton-prefix-swap")))
         #expect(!exists(backup.url))
         #expect(PrefixStore.backups(of: f.prefix).map(\.lastPathComponent) == [kept.lastPathComponent])
         // The record named the build of the data that is now the backup.
@@ -245,9 +280,29 @@ struct GameDataSafetyTests {
         }
 
         #expect(throws: NoTrashHere.self) { try PrefixTools.restore(backup, move: failingSecond) }
+        #expect(!exists(f.prefix.root.appending(path: "notproton-prefix-swap")))
         #expect(save(in: f.prefix.pfx) == "save")
         #expect(save(in: backup.url) == "old")
         #expect(PrefixStore.backups(of: f.prefix).map(\.lastPathComponent) == [backup.url.lastPathComponent])
+    }
+
+    @Test("A failed rollback keeps the recorded backup until Restore succeeds")
+    func restoreInterrupted() throws {
+        let f = try fixture("restore-interrupted")
+        defer { try? FileManager.default.removeItem(at: f.dir) }
+        let backup = try makeBackup(f.prefix, stamp: "20260101-120000", save: "old")
+        let marker = f.prefix.root.appending(path: "notproton-prefix-swap")
+        let failInstall: (URL, URL) throws -> Void = { from, to in
+            guard from == f.prefix.pfx else { throw NoTrashHere() }
+            #expect(try String(contentsOf: marker, encoding: .utf8) == to.lastPathComponent)
+            try FileManager.default.moveItem(at: from, to: to)
+        }
+        #expect(throws: NoTrashHere.self) { try PrefixTools.restore(backup, move: failInstall) }
+        let parked = try String(contentsOf: marker, encoding: .utf8)
+        #expect(save(in: f.prefix.root.appending(path: parked)) == "save")
+        try PrefixTools.restore(backup)
+        #expect(!exists(marker))
+        #expect(save(in: f.prefix.pfx) == "old")
     }
 
     @Test("Restore refuses while the game holds its prefix, and a backup from elsewhere")
@@ -291,12 +346,12 @@ struct GameDataSafetyTests {
 
         await model.delete([prefix])
 
-        #expect(model.pendingConfirmation == .deletePermanently([prefix], []))
+        #expect(model.pendingConfirmation == .deletePermanently([prefix]))
         #expect(model.outcome == nil)
         #expect(save(in: prefix.pfx) == "save")
 
         model.pendingConfirmation = nil
-        await model.deletePermanently([prefix], [])
+        await model.deletePermanently([prefix])
         #expect(!exists(prefix.root))
         #expect(model.prefixes.isEmpty)
     }

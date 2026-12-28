@@ -54,7 +54,7 @@ for (const form of Object.keys(FORMS)) {
   const t = runner(form);
   const fex = panel(emit, form, undefined, { fexTools: ['fex-tool'] });
   const { render } = panel(emit, form);
-  globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: {} };
+  globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: {}, launcher: '/Users/me/.bridgeplay/np-native' };
   const labelled = ns => ns.filter(n => n.props && n.props.tip);
   const wine = [
     ...walk(render({ details: details('BRIDGEPLAY_FRAMEGEN=2 %command%') })),

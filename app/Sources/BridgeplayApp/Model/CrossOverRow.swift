@@ -26,6 +26,7 @@ struct CrossOverRow: Identifiable, Equatable {
     }
 
     var canSetUp: Bool { install != nil && unsupportedVersion == nil }
+    var replaceOnSetup: Bool { canSetUp && (copy == .damaged || copy == .unpatched) }
     var isManual: Bool { install?.isManual ?? false }
 
     // The free engines Bridgeplay downloads list here too: apps in its engines folder, and

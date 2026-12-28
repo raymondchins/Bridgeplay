@@ -181,8 +181,22 @@ struct UninstallPlanTests {
         #expect(plan.otherSteamCopies.map(\.standardizedFileURL.path) == [other.standardizedFileURL.path])
         // A clean tracked copy is not named, and the selected one never is.
         let clean = UninstallPlan.make(paths: fixture.paths, steamModified: { _ in false },
-                                       keptOffline: { true }, measure: { _ in 0 })
+                                       awaitsRestore: { _ in false }, keptOffline: { true }, measure: { _ in 0 })
         #expect(!clean.steamModified && clean.otherSteamCopies.isEmpty)
+    }
+
+    @Test("A Steam that a stopped uninstall left detached is planned for restoring, once tracked")
+    func planNamesADetachedSteam() throws {
+        let fixture = try fixture(modified: false)
+        defer { try? FileManager.default.removeItem(at: fixture.root) }
+        func restored() -> Bool {
+            UninstallPlan.make(paths: fixture.paths, steamModified: { _ in false }, awaitsRestore: { _ in true },
+                               keptOffline: { true }, measure: { _ in 0 }).steamModified
+        }
+
+        #expect(!restored())
+        try fixture.paths.modifications.mark(fixture.paths.app)
+        #expect(restored())
     }
 
     @Test("Other accounts are named, without this one, Shared or plain files")
@@ -268,11 +282,16 @@ struct UninstallPlanTests {
         let away = SteamLibrary(root: fixture.root.appending(path: "Unplugged/SteamLibrary"), volume: "Unplugged")
         let gone = SteamLibrary(root: fixture.root.appending(path: "DeletedLibrary"), volume: nil)
         var paths = fixture.paths
-        paths.libraries += [away, gone]
+        let alias = SteamLibrary(root: fixture.root.appending(path: "alias"))
+        try FileManager.default.createSymbolicLink(at: alias.root, withDestinationURL: away.root)
+        let volume = SteamLibrary(root: URL(filePath: "/Volumes/\(UUID().uuidString)"))
+        let goneAlias = SteamLibrary(root: fixture.root.appending(path: "gone-alias"))
+        try FileManager.default.createSymbolicLink(at: goneAlias.root, withDestinationURL: gone.root)
+        paths.libraries += [away, gone, alias, goneAlias, volume]
 
         let result = UninstallVerification.run(paths: paths, signature: { _ in .valve }, inspect: { _ in .clean })
         #expect(!result.passed)
-        #expect(result.leftInSteam.map(\.url) == [away.root])
+        #expect(result.leftInSteam.map(\.url) == [away.root, alias.root, volume.root])
         #expect(result.leftInSteam.first?.note?.hasPrefix("Not checked") == true)
     }
 

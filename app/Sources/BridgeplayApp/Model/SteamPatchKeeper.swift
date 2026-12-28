@@ -7,9 +7,15 @@ import Foundation
 // (a try that hits a Steam still settling gets a couple of retries, see reapply).
 enum SteamPatchKeeper {
 
-    // Set by Repair Steam, cleared by any install: a Steam the user restored on purpose
-    // stays restored.
+    // Set by Repair Steam and uninstalling, cleared by any install: a Steam the user restored
+    // on purpose stays restored.
     static let pausedKey = "steamPatchKeeperPaused"
+
+    static func pause() {
+        UserDefaults.standard.set(true, forKey: pausedKey)
+        AppLog.note("patch keeper: paused until Bridgeplay is installed again")
+    }
+
     static let cooldown: TimeInterval = 15 * 60
     // Window focus can arrive in bursts; checks closer together than this are skipped.
     static let checkInterval: TimeInterval = 20

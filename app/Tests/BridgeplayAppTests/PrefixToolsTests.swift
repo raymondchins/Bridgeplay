@@ -2222,7 +2222,7 @@ struct PrefixToolsTests {
         #expect(PrefixStore.backups(of: prefix).isEmpty)
     }
 
-    @Test("Deleting a backup permanently takes that one and leaves the live prefix")
+    @Test("Trashing a backup moves just that one and leaves the live prefix")
     func deleteBackupsClearsThemAll() throws {
         let fm = FileManager.default
         let dir = fm.temporaryDirectory.appending(path: "np-clear-\(UUID().uuidString)")
@@ -2240,13 +2240,16 @@ struct PrefixToolsTests {
         let kept = PrefixStore.backups(of: prefix)
         #expect(kept.count == 2)
 
-        try PrefixTools.deleteBackupPermanently(kept[0])
+        let trash: PrefixTools.Trash = { url in
+            try FileManager.default.moveItem(at: url, to: dir.appending(path: url.lastPathComponent))
+        }
+        try PrefixTools.deleteBackup(kept[0], trash: trash)
 
         #expect(PrefixStore.backups(of: prefix).map(\.lastPathComponent)
             == ["pfx.previous-20260102-133000"])
         #expect(fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false)))
 
-        try PrefixTools.deleteBackupPermanently(kept[1])
+        try PrefixTools.deleteBackup(kept[1], trash: trash)
         #expect(PrefixStore.backups(of: prefix).isEmpty)
         #expect(fm.fileExists(atPath: prefix.pfx.path(percentEncoded: false)))
     }

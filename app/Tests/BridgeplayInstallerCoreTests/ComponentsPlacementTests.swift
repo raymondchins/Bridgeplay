@@ -62,6 +62,39 @@ struct ComponentsPlacementTests {
         FileManager.default.contents(atPath: url.path).map { String(decoding: $0, as: UTF8.self) }
     }
 
+    @Test("A failed mappings merge keeps setup pending until a successful retry")
+    func failedMerge() throws {
+        let f = try fixture()
+        defer { try? FileManager.default.removeItem(at: f.root) }
+        let setup = placement(f, Calls())
+        try setup.place()
+        let shipped = f.source.appending(path: "config/gamecontrollerdb.txt")
+        try FileManager.default.removeItem(at: shipped)
+        #expect(throws: InstallerError.self) { try setup.place() }
+        let pending = f.support.appending(path: ComponentsPlacement.pendingPath)
+        #expect(FileManager.default.fileExists(atPath: pending.path))
+        try Data().write(to: shipped)
+        try setup.place()
+        #expect(!FileManager.default.fileExists(atPath: pending.path))
+    }
+
+    @Test("ValveSteam verifies staging and preserves a concurrent Steam install")
+    func steamFirstInstall() throws {
+        let f = try fixture(steam: false)
+        let fm = FileManager.default
+        defer { try? fm.removeItem(at: f.root) }
+        let target = f.applications.appending(path: "Steam.app")
+        let txn = TreeReplacement.transaction(for: target)
+        try ValveSteam.publish(f.source, into: f.applications) { staged in
+            #expect(staged.path == txn.appending(path: "new").path)
+            #expect(!fm.fileExists(atPath: target.path))
+            try fm.createDirectory(at: target, withIntermediateDirectories: false)
+            try Data().write(to: target.appending(path: "other"))
+        }
+        #expect(fm.fileExists(atPath: target.appending(path: "other").path))
+        #expect(!fm.fileExists(atPath: txn.path))
+    }
+
     @Test("A fresh Mac gets GPTK, the engine archives, the shipped confs and the mappings")
     func freshMac() throws {
         let f = try fixture()

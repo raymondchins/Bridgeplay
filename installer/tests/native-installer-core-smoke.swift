@@ -233,7 +233,10 @@ struct NativeInstallerCoreSmoke {
             if journaled {
                 // The journal alone finishes it, even from a package without a toolkit.
                 try fm.removeItem(at: source.appending(path: "gptk"))
-                let outcome = try InstallerComponents.place(placement, download: { _ in })
+                try InstallerComponents.recoverIfNeeded(home: placement.home, applications: placement.applications)
+                try Data().write(to: toolkit.appending(path: "License.rtf"))
+                try Data([0xcf, 0xfa, 0xed, 0xfe]).write(to: toolkit.appending(path: "lib.dylib"))
+                let outcome = try InstallerComponents.place(placement, check: { _ in true }, download: { _ in })
                 try require(outcome == .placed, "recovered toolkit is reported as placed")
             } else {
                 try placement.place()
@@ -339,6 +342,9 @@ struct NativeInstallerCoreSmoke {
     private static func testNewerPackageAfterInterruptedSwap(root: URL, hook: String) throws {
         let fm = FileManager.default
         var (placement, toolkit) = try interruptedToolkit(root.appending(path: "toolkit-newer-package"), hook: hook)
+        try InstallerComponents.recoverIfNeeded(home: placement.home, applications: placement.applications)
+        try require(try String(contentsOf: toolkit.appending(path: "version"), encoding: .utf8) == "staged",
+                    "startup recovers the toolkit before a download")
         // This retry carries a newer toolkit than the interrupted one.
         placement.placesToolkit = true
         try fm.createDirectory(at: placement.source.appending(path: "gptk"), withIntermediateDirectories: true)
@@ -368,10 +374,11 @@ struct NativeInstallerCoreSmoke {
         try fm.createDirectory(at: txn.appending(path: "new"), withIntermediateDirectories: false)
         try Data("valve".utf8).write(to: txn.appending(path: "new/marker"))
         try crashHelperCommit(txn, target: "Steam.app", hook: hook, point: "before", at: steam)
-        try placement.place()
+        try InstallerComponents.recoverIfNeeded(home: placement.home, applications: placement.applications)
         try require(try String(contentsOf: steam.appending(path: "marker"), encoding: .utf8) == "valve",
                     "native setup finishes the shell's Steam copy")
         try require(!fm.fileExists(atPath: txn.path), "Steam transaction cleared")
+        try placement.place()
         print("PASS native setup finishes a first Steam copy the shell installer journaled")
     }
 
@@ -568,11 +575,28 @@ struct NativeInstallerCoreSmoke {
         }
         try require(currentBuild == 34 && currentVersion == "3.4.1", "update detection")
 
-        let olderRelease = try makeRelease(build: 33, version: "3.3.0", archive: archive, key: key)
+        let beta = root.appending(path: "beta/Bridgeplay.app")
+        try writeApp(at: beta, version: "4.0.0-beta.1", build: "34")
+        let betaService = InstallerService(destination: beta, recoveryRequirement: nil, ensureAppIsClosed: {})
+        // A kept app counts as current, so the wizard goes on to Steam and the toolkit.
+        try require(try betaService.state(for: release) == .upToDate(build: 34, version: "4.0.0-beta.1"),
+                    "keep beta when inclusion is unknown")
+        try expectInstallerError("recheck beta under lock") {
+            try betaService.install(release: release, archive: archive)
+        } matches: { if case .downgrade = $0 { return true }; return false }
+        let feed = appcast(signature: release.signature.base64EncodedString())
+        let xml = String(decoding: feed, as: UTF8.self).replacingOccurrences(of: "<item>", with:
+            "<item><bridgeplay:containsBetas xmlns:bridgeplay=\"https://bridgeplay.dev/ns/appcast/1\">32-34</bridgeplay:containsBetas>")
+        let inclusive = try InstallerRelease.parse(appcast: Data(xml.utf8))
+        guard case .updateAvailable = try betaService.state(for: inclusive) else {
+            throw SmokeFailure("Stable containing installed beta should be offered")
+        }
+
+        try require(try service.state(for: release) == .upToDate(build: 36, version: "0.7.0"), "keep newer app")
         try expectInstallerError("downgrade") {
-            _ = try updateService.state(for: olderRelease)
+            try service.install(release: release, archive: archive)
         } matches: {
-            if case .downgrade(current: 34, offered: 33) = $0 { return true }
+            if case .downgrade(current: 36, offered: 35) = $0 { return true }
             return false
         }
         let unsupported = try makeRelease(build: 35, version: "3.5.0", minimumOS: "99.0", archive: archive, key: key)
@@ -843,6 +867,7 @@ struct NativeInstallerCoreSmoke {
         let info: [String: Any] = [
             "CFBundleIdentifier": identifier,
             "CFBundleShortVersionString": version,
+            "BridgeplayChannel": version.contains("-beta.") ? "beta" : "stable",
             "CFBundleVersion": build,
             "CFBundleExecutable": "BridgeplayApp",
         ]

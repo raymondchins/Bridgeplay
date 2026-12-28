@@ -167,11 +167,18 @@ static int check_files(const char *self, const char *home)
 	FILE *keep = fopen(path, "w");
 	CHECK(keep != NULL, "cannot write %s", path);
 	fclose(keep);
+	char personal[1400];
+	snprintf(personal, sizeof(personal), "%s/1080p-baseline.csv", dir);
+	keep = fopen(personal, "w");
+	CHECK(keep != NULL, "cannot write %s", personal);
+	fputs("keep", keep);
+	fclose(keep);
 
 	if ((rc = run_child(self, "on", home, &frames)) != 0)
 		return rc;
 	CHECK(stat(path, &st) == 0, "pruning removed a file that is not a capture");
-	int count = count_csv(dir, newest, sizeof(newest));
+	CHECK(stat(personal, &st) == 0 && st.st_size == 4, "pruning removed the player's CSV");
+	int count = count_csv(dir, newest, sizeof(newest)) - 1;
 	CHECK(count == 20, "%d captures kept, not 20", count);
 	snprintf(path, sizeof(path), "%s/2001%04dT000000Z-1.csv", dir, 5);
 	CHECK(stat(path, &st) != 0, "the oldest captures were kept");

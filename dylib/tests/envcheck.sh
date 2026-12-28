@@ -125,6 +125,22 @@ is "nothing to ignore logs nothing" "" "$np_dropped"
 unset -v CX_GRAPHICS_BACKEND DXMT_CONFIG
 
 echo "== Rosetta AVX =="
+merged=$(sed -n '/^np_dropped=""$/,/^fi$/p; /^gamefix_apply_env() {$/,/^}$/p; /^load_gamefixes || true$/p' "$SRC")
+avx_settings() {
+  # shellcheck disable=SC2016 # The child shell runs the merge.
+  env -i PATH="$PATH" wine_unix="$1" merged="$merged" ${2+"ROSETTA_ADVERTISE_AVX=$2"} sh -ec '
+    gamefix_log() { :; }
+    load_gamefixes() {
+      gamefix_apply_env ROSETTA_ADVERTISE_AVX 0 global
+      gamefix_apply_env D3DM_ENABLE_METALFX 1 global
+    }
+    eval "$merged"
+    printf "%s|%s" "${ROSETTA_ADVERTISE_AVX-unset}" "${D3DM_ENABLE_METALFX-unset}"'
+}
+is "Rosetta respects Game Defaults Off" "0|1" "$(avx_settings x86_64-unix)"
+is "explicit On wins over Off" "1|1" "$(avx_settings x86_64-unix 1)"
+is "empty still means On" "1|1" "$(avx_settings x86_64-unix '')"
+is "FEX drops Rosetta and Metal settings from defaults" "unset|unset" "$(avx_settings aarch64-unix)"
 wine_unix="/R R/lib/wine/x86_64-unix"
 eval "$drop"
 is "x86_64 Wine turns it on" "1" "$ROSETTA_ADVERTISE_AVX"

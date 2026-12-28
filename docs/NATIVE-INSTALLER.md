@@ -34,8 +34,9 @@ notarization.
 ## Behavior
 
 The wizard checks the release and installed app, then offers Install or Update. An already
-current app requires no download. A newer installed build is kept; the installer refuses a
-downgrade. A different application or unsafe destination is not replaced.
+current app requires no download. A newer installed build, or a beta the release doesn't
+include, is kept, and missing components are still installed. A different application or unsafe
+destination is not replaced.
 
 The app archive is authenticated with the same public key as the installed app's Sparkle
 updater. The app's identity, build, version and code signature are checked before replacement.

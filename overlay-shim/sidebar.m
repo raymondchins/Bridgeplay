@@ -137,6 +137,8 @@ static void sb_support(char *out, size_t cap)
 }
 
 static void sb_maybe_hint(void);
+static void sb_close(void);
+static CAMetalLayer *sb_current_layer(void);
 
 // Render thread: remember the layer the game draws to. Another layer takes over only once
 // this one has gone quiet (a launcher window closing, the game replacing a splash).
@@ -159,6 +161,8 @@ static void sidebar_note_layer(id layer)
 	os_unfair_lock_unlock(&sb_lock);
 	if (dropped != nil)
 		dispatch_async(dispatch_get_main_queue(), ^{
+			if (sb_open && sb_host == dropped && sb_current_layer() != dropped)
+				sb_close();
 			[dropped release];
 		});
 	if (first)

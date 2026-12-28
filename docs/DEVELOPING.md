@@ -206,11 +206,15 @@ and `time:` lines of each Play for an old script and the current one.
 
 | Command | Runs |
 |---|---|
+| `scripts/check` | On a Mac, between edits: the source checks and lint your change can affect. The others already passed on the same input, in this worktree or another |
 | `make ci-checks` | Every check the `app` workflow runs. The list is `CI_CHECKS` in the Makefile |
 | `make scriptcheck runcheck` | shellcheck over the build scripts and the run script; the `lint` workflow, also on Linux |
 | `make app-tests` | The Swift tests |
 | `make <target>` | One suite, by its name in `CI_CHECKS` |
 | `make tests-list` | The folders that hold tests |
+
+`make gamefixescheck PART=dxgi` runs only the parts of the suite with that text in their name;
+`warmcheck` has parts too. That is a quick look while you edit, not a pass.
 
 A check whose tool or input is missing prints `skipped` and exits 0. That is not a pass:
 install the tool, or say the check didn't run.

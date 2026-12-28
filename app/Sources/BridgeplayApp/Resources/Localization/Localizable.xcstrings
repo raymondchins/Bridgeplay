@@ -201,28 +201,6 @@
         }
       }
     },
-    "%@ could not be moved to the Trash. Nothing was deleted." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Impossibile spostare %@ nel Cestino. Non è stato eliminato nulla."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Не удалось переместить %@ в Корзину. Ничего не удалено."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "无法将“%@”移到废纸篓。未删除任何内容。"
-          }
-        }
-      }
-    },
     "%@ could not be read as a property list." : {
       "localizations" : {
         "it" : {
@@ -7875,50 +7853,6 @@
         }
       }
     },
-    "Deleted %lld backups for %@." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Eliminati %1$lld backup di %2$@."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Удалено копий для %2$@: %1$lld."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已删除“%2$@”的 %1$lld 个备份。"
-          }
-        }
-      }
-    },
-    "Deleted %lld backups." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "%lld backup eliminati."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Копии удалены: %lld."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已删除 %lld 个备份。"
-          }
-        }
-      }
-    },
     "Deleted %lld prefixes." : {
       "localizations" : {
         "it" : {
@@ -7937,28 +7871,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "已删除 %lld 个游戏容器。"
-          }
-        }
-      }
-    },
-    "Deleted backup for %@." : {
-      "localizations" : {
-        "it" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Backup di %@ eliminato."
-          }
-        },
-        "ru" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Копия %@ удалена."
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "已删除“%@”的备份。"
           }
         }
       }
@@ -11749,6 +11661,28 @@
         }
       }
     },
+    "Keep a standard WineCX version installed. ARM64 needs it for DirectX 12 games." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Mantieni installata una versione standard di WineCX. ARM64 ne ha bisogno per i giochi DirectX 12."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Оставьте установленной стандартную версию WineCX. Она нужна ARM64 для запуска игр с DirectX 12."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请保留一个标准版 WineCX。ARM64 需要它才能运行 DirectX 12 游戏。"
+          }
+        }
+      }
+    },
     "Keeping the shipped %@ failed. " : {
       "localizations" : {
         "it" : {
@@ -14596,6 +14530,30 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "打开 Apple 的下载页面。登录后，下载最新的 Game Porting Toolkit .dmg。"
+          }
+        }
+      }
+    },
+    "Open Backups in Bridgeplay and choose Restore for this game." : {
+      "comment" : "Run script alert.",
+      "extractionState" : "manual",
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "In Bridgeplay, apri Backup e scegli Ripristina per questo gioco."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Откройте «Резервные копии» в Bridgeplay и выберите «Восстановить» для этой игры."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "请在 Bridgeplay 中打开“备份”，然后为此游戏选择“恢复”。"
           }
         }
       }
@@ -21809,6 +21767,28 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "仍在启动…"
+          }
+        }
+      }
+    },
+    "Still used by %@. Change Run With for these games. If you already did, quit Steam first." : {
+      "localizations" : {
+        "it" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Ancora usato da %@. Cambia «Avvia con» per questi giochi. Se l’hai già fatto, chiudi prima Steam."
+          }
+        },
+        "ru" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Всё ещё используется: %@. Выберите для этих игр другой движок. Если вы это уже сделали, сначала закройте Steam."
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "以下游戏仍在使用此引擎：%@。请为这些游戏选择其他引擎。如果已经更改，请先退出 Steam。"
           }
         }
       }

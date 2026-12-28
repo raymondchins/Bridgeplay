@@ -1,7 +1,7 @@
 {
  "source": "AppleGamingWiki, CrossOver ratings (https://www.applegamingwiki.com)",
  "license": "CC BY-NC-SA 3.0 (https://creativecommons.org/licenses/by-nc-sa/3.0/)",
- "fetched": "2026-12-14",
+ "fetched": "2026-12-28",
  "games": [
   {
    "appid": 1132070,
@@ -670,6 +670,12 @@
    "page": "https://www.applegamingwiki.com/wiki/DEATH_STRANDING_2%3A_ON_THE_BEACH"
   },
   {
+   "appid": 1252330,
+   "name": "Deathloop",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Deathloop"
+  },
+  {
    "appid": 1036240,
    "name": "Definitely Not Fried Chicken",
    "crossover": "perfect",
@@ -800,6 +806,12 @@
    "name": "DREDGE",
    "crossover": "perfect",
    "page": "https://www.applegamingwiki.com/wiki/DREDGE"
+  },
+  {
+   "appid": 2356780,
+   "name": "Dungeon Clawler",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Dungeon_Clawler"
   },
   {
    "appid": 249050,
@@ -1682,6 +1694,12 @@
    "name": "Schedule I",
    "crossover": "perfect",
    "page": "https://www.applegamingwiki.com/wiki/Schedule_I"
+  },
+  {
+   "appid": 1244090,
+   "name": "Sea of Stars",
+   "crossover": "perfect",
+   "page": "https://www.applegamingwiki.com/wiki/Sea_of_Stars"
   },
   {
    "appid": 814380,

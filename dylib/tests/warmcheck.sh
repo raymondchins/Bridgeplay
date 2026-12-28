@@ -14,6 +14,8 @@ if [ "${2:-}" = --bench ]; then
 	[ -f "$BENCH" ] || { echo "FAIL: --bench needs the old script"; exit 1; }
 fi
 command -v perl >/dev/null 2>&1 || { echo "FAIL: warmcheck needs perl for the fake server's socket"; exit 1; }
+# shellcheck disable=SC1091 # linted on its own
+[ -n "$BENCH" ] || . "$(dirname "$0")/parts.sh"
 
 # The pieces of a launch this check runs as they are. The old script has no launch stamps.
 program() {
@@ -183,7 +185,7 @@ if [ -n "$BENCH" ]; then
 	exit 0
 fi
 
-echo "== a Play whose helper and game share an environment boots Wine once"
+if part "a Play whose helper and game share an environment boots Wine once"; then
 new_case
 play p1
 is "one boot" 1 "$(boots)"
@@ -196,8 +198,9 @@ is "the game ends the session" no "$([ -e "$case_dir/server" ] && echo yes || ec
 is "no Wine process the session keeps holds the prefix lock" "" "$(grep 'holds the prefix lock' "$case_dir/events")"
 play p2
 is "every Play boots once" 2 "$(boots)"
+fi
 
-echo "== the helper boots Wine's system processes with the game's environment"
+if part "the helper boots Wine's system processes with the game's environment"; then
 new_case
 play p1 HELPER_SDL_PLAYTEST=helper HELPER_SDL_HELPERTEST=1 GAME_SDL_PLAYTEST=game
 is "a first Play with another environment boots twice" 2 "$(boots)"
@@ -214,8 +217,9 @@ case "$record" in *WINEPREFIX=*|*WINESERVER=*|*CX_ROOT=*) bad "the record keeps 
 : > "$case_dir/events"
 play p3 HELPER_SDL_PLAYTEST=helper GAME_SDL_PLAYTEST=changed
 is "a game whose environment changed boots its own" 2 "$(boots)"
+fi
 
-echo "== the helper honors the current USB XInput opt-in"
+if part "the helper honors the current USB XInput opt-in"; then
 new_case
 play usb-on SDL_JOYSTICK_IOUSBXINPUT=1
 record="$case_dir/compat/bridgeplay-boot-env"
@@ -227,8 +231,9 @@ printf 'SDL_JOYSTICK_IOUSBXINPUT=1\n' >> "$record"
 : > "$case_dir/events"
 play usb-off SDL_JOYSTICK_IOUSBXINPUT=0
 is "a stale opt-in record cannot enable USB in the helper" "usb boot: 0" "$(grep '^usb boot:' "$case_dir/events")"
+fi
 
-echo "== anything that differs from the helper's session kills it"
+if part "anything that differs from the helper's session kills it"; then
 new_case
 play msync HELPER_WINEMSYNC=1 GAME_WINEMSYNC=0
 logged "another WINEMSYNC" "not reusing the helper's Wine session, the engine, prefix, WINEMSYNC or boot environment differs" msync-game
@@ -261,14 +266,16 @@ play link
 between=""
 unlogged "a note that is a link is not read" "warm start: reusing" link-game
 is "and it is gone" no "$([ -e "$case_dir/compat/bridgeplay-warm-server" ] || [ -L "$case_dir/compat/bridgeplay-warm-server" ] && echo yes || echo no)"
+fi
 
-echo "== a restart for new controller settings ends the session as before"
+if part "a restart for new controller settings ends the session as before"; then
 new_case
 play pad HELPER_FAKE_PAD=057e/2009
 is "the game boots after the helper's restart" 3 "$(boots)"
 unlogged "the helper leaves nothing" "left up for the game" pad-helper
+fi
 
-echo "== a helper that fails takes its session and the stamps with it"
+if part "a helper that fails takes its session and the stamps with it"; then
 new_case
 play ok
 : > "$case_dir/events"
@@ -279,15 +286,17 @@ is "its server is killed before the game starts" "server killed" \
 	"$(awk '/^client C:/ { on = 1; next } on && /^server started/ { exit } on' "$case_dir/events")"
 unlogged "the game finds none" "warm start: reusing" failed-game
 logged "the game runs every step" "launch stamps: every step runs in full" failed-game
+fi
 
-echo "== BRIDGEPLAY_FULL_LAUNCH=1 runs the old way"
+if part "BRIDGEPLAY_FULL_LAUNCH=1 runs the old way"; then
 new_case
 play full NOTPROTON_FULL_LAUNCH=1
 is "two boots" 2 "$(boots)"
 unlogged "no server is kept" "warm start:" full-helper
 logged "every step runs" "launch stamps: every step runs in full (BRIDGEPLAY_FULL_LAUNCH=1)" full-game
+fi
 
-echo "== launch stamps"
+if part "launch stamps"; then
 new_case
 play p1
 logged "nothing on record runs in full" "launch stamps: every step runs in full (no last launch on record)" p1-helper
@@ -307,6 +316,6 @@ logged "after a crash every step runs" "launch stamps: every step runs in full (
 unlogged "fonts too" "fonts: unchanged" after-crash-helper
 play again
 logged "a good launch after it skips again" "fonts: unchanged" again-game
+fi
 
-[ "$fails" -eq 0 ] || { echo "==> warmcheck: $fails failed"; exit 1; }
-echo "==> warmcheck: one Wine boot per Play, the session and the stamps are dropped on any change"
+parts_done

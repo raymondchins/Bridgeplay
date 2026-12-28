@@ -2,7 +2,7 @@
 const fs = require('fs');
 const os = require('os');
 const path = require('path');
-const { spawnSync } = require('child_process');
+const { spawn } = require('child_process');
 const { panel, walk, details, runner, FORMS, overlay, hud, limit, filter } = require('./harness');
 
 const emit = process.argv[2];
@@ -54,14 +54,31 @@ function steamLine(options) {
 
 const shells = ['/bin/sh', '/bin/dash'].filter(s => fs.existsSync(s));
 
+// What each shell gives the game for one launch-options line. The panel's two forms and many
+// actions lead to the same line, so each line runs once per shell, several at a time.
+const runs = new Map();
+const line = (shell, options) => shell + '\0' + steamLine(options);
+async function launchAll(wanted) {
+  const queue = [...wanted];
+  let n = 0;
+  const worker = async () => {
+    for (let key; (key = queue.pop()) !== undefined;) {
+      const [shell, command] = key.split('\0');
+      const out = path.join(dir, `runs.${n++}`);
+      await new Promise((done, fail) => spawn(shell, ['-c', command], {
+        env: { PATH: dir + ':/usr/bin:/bin', HOME: process.env.HOME, NP_PROBE_OUT: out },
+        cwd: dir, timeout: 10000, stdio: 'ignore',
+      }).on('error', fail).on('close', (code, signal) =>
+        signal ? fail(new Error(`${signal} ended ${command}`)) : done()));
+      runs.set(key, fs.existsSync(out) ? records(fs.readFileSync(out, 'utf8')) : []);
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(8, Number(process.env.CHECK_JOBS) || os.availableParallelism()) }, worker));
+}
 function launch(shell, options) {
-  const out = path.join(dir, 'runs');
-  fs.rmSync(out, { force: true });
-  spawnSync(shell, ['-c', steamLine(options)], {
-    env: { PATH: dir + ':/usr/bin:/bin', HOME: process.env.HOME, NP_PROBE_OUT: out },
-    cwd: dir, timeout: 10000, stdio: 'ignore',
-  });
-  return fs.existsSync(out) ? records(fs.readFileSync(out, 'utf8')) : [];
+  const key = line(shell, options);
+  if (!runs.has(key)) throw new Error(`${JSON.stringify(options)} was not launched`);
+  return runs.get(key);
 }
 
 function view(form, options) {
@@ -231,39 +248,54 @@ const CASES = [
   '  MTL_HUD_ENABLED=1   %command%  --offline  ',
 ];
 
-let failed = 0;
-for (const shell of shells) {
-  for (const form of Object.keys(FORMS)) {
-    const t = runner(`${path.basename(shell)} ${form}`);
-    for (const options of CASES) {
-      const before = launch(shell, options);
-      const v0 = view(form, options);
-      const label = JSON.stringify(options);
-      if (before.length) agrees(t, v0, before[0].env, label);
-      for (const a of ACTIONS) {
-        const v = view(form, options);
-        a.run(v);
-        const next = v.written.length ? v.written[v.written.length - 1].opts : options;
-        const after = launch(shell, next);
-        const what = `${label} ${a.name} -> ${JSON.stringify(next)}`;
-        t.ok(after.length === before.length, `${what}: game runs ${after.length}x, was ${before.length}x`);
-        const v1 = view(form, next);
-        t.ok(a.want(v0, v1), `${what}: panel shows the change`);
-        if (!after.length || after.length !== before.length) continue;
-        agrees(t, v1, after[0].env, what);
-        before.forEach((run, n) => {
-          t.ok(JSON.stringify(after[n].argv) === JSON.stringify(run.argv),
-               `${what}: game arguments kept ${JSON.stringify(after[n].argv)}`);
-          for (const k of OTHER_KEYS)
-            t.ok(after[n].env[k] === run.env[k], `${what}: ${k} kept`);
-          t.ok(userDxmt(after[n].env) === userDxmt(run.env),
-               `${what}: DXMT_CONFIG entries kept ${userDxmt(after[n].env)}`);
-        });
-      }
-    }
-    failed += t.failed;
-  }
+// The options after an action, as the panel writes them.
+function acted(v, a, options) {
+  a.run(v);
+  return v.written.length ? v.written[v.written.length - 1].opts : options;
 }
-fs.rmSync(dir, { recursive: true, force: true });
-console.log(failed ? `\n${failed} failure(s)` : `\npanel agrees with ${shells.join(' and ')}`);
-process.exit(failed ? 1 : 0);
+
+async function main() {
+  const wanted = new Set();
+  for (const form of Object.keys(FORMS))
+    for (const options of CASES)
+      for (const next of [options, ...ACTIONS.map(a => acted(view(form, options), a, options))])
+        for (const shell of shells) wanted.add(line(shell, next));
+  await launchAll(wanted);
+
+  let failed = 0;
+  for (const shell of shells) {
+    for (const form of Object.keys(FORMS)) {
+      const t = runner(`${path.basename(shell)} ${form}`);
+      for (const options of CASES) {
+        const before = launch(shell, options);
+        const v0 = view(form, options);
+        const label = JSON.stringify(options);
+        if (before.length) agrees(t, v0, before[0].env, label);
+        for (const a of ACTIONS) {
+          const next = acted(view(form, options), a, options);
+          const after = launch(shell, next);
+          const what = `${label} ${a.name} -> ${JSON.stringify(next)}`;
+          t.ok(after.length === before.length, `${what}: game runs ${after.length}x, was ${before.length}x`);
+          const v1 = view(form, next);
+          t.ok(a.want(v0, v1), `${what}: panel shows the change`);
+          if (!after.length || after.length !== before.length) continue;
+          agrees(t, v1, after[0].env, what);
+          before.forEach((run, n) => {
+            t.ok(JSON.stringify(after[n].argv) === JSON.stringify(run.argv),
+                 `${what}: game arguments kept ${JSON.stringify(after[n].argv)}`);
+            for (const k of OTHER_KEYS)
+              t.ok(after[n].env[k] === run.env[k], `${what}: ${k} kept`);
+            t.ok(userDxmt(after[n].env) === userDxmt(run.env),
+                 `${what}: DXMT_CONFIG entries kept ${userDxmt(after[n].env)}`);
+          });
+        }
+      }
+      failed += t.failed;
+    }
+  }
+  console.log(failed ? `\n${failed} failure(s)` : `\npanel agrees with ${shells.join(' and ')}`);
+  return failed;
+}
+main()
+  .finally(() => fs.rmSync(dir, { recursive: true, force: true }))
+  .then(failed => process.exit(failed ? 1 : 0), e => { console.error(e); process.exit(1); });

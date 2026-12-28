@@ -6,6 +6,7 @@
 //   replace-tree recover T                      finish or drop T from its journal alone
 //   replace-tree restore FROM TO                exclusive rename that never replaces TO
 //   replace-tree lock    FILE COMMAND...        hold FILE's lock in COMMAND and its children
+//   replace-tree idle    PID                    check a BridgeplayApp or Autoupdate process
 //
 // T, TARGET and KEEP are siblings. TARGET and KEEP are names, not paths. The caller holds the
 // target's lock and verifies T/new before commit. See TreeReplacement.swift for the contract.
@@ -14,12 +15,14 @@
 #include <fts.h>
 #include <inttypes.h>
 #include <libgen.h>
+#include <libproc.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <sys/file.h>
 #include <sys/stat.h>
+#include <sys/sysctl.h>
 #include <unistd.h>
 
 enum { ABSENT = 0, FOUND = 1 };
@@ -86,6 +89,16 @@ static int open_dir(struct txn *t)
     return t->dir < 0 ? fail(t->name) : FOUND;
 }
 
+// Mark intent before rename so a later deletion is respected even if we die at publication.
+static int publish_fallback(int dir, int parent, const char *target)
+{
+    uint64_t ino;
+    if (mkdirat(dir, "publishing", 0700) != 0 &&
+        (errno != EEXIST || dir_at(dir, "publishing", &ino) != FOUND)) return -1;
+    fsync(dir);
+    return renameatx_np(dir, "new", parent, target, RENAME_EXCL);
+}
+
 // Puts FROM at TO. Without RENAME_SWAP (HFS+), TO goes to ASIDE first; the journal finishes it.
 static int place(int from_dir, const char *from, int to_dir, const char *to, int aside_dir, const char *aside,
                  int to_exists)
@@ -94,6 +107,7 @@ static int place(int from_dir, const char *from, int to_dir, const char *to, int
     if (renameatx_np(from_dir, from, to_dir, to, RENAME_SWAP) == 0) return 0;
     if (errno != ENOTSUP) return -1;
     if (renameatx_np(to_dir, to, aside_dir, aside, RENAME_EXCL) != 0) return -1;
+    if (strcmp(aside, "old") == 0) return publish_fallback(from_dir, to_dir, to);
     return renameatx_np(from_dir, from, to_dir, to, RENAME_EXCL);
 }
 
@@ -107,25 +121,33 @@ static int owns(const struct txn *t, const char *target)
 
 static int read_journal(struct txn *t, struct journal *j)
 {
-    int fd = openat(t->dir, "journal", O_RDONLY | O_NOFOLLOW);
+    int fd = openat(t->dir, "journal", O_RDONLY | O_NOFOLLOW | O_NONBLOCK);
     if (fd < 0) return errno == ENOENT ? ABSENT : fail("journal");
+    struct stat info;
+    if (fstat(fd, &info) != 0 || !S_ISREG(info.st_mode)) {
+        close(fd);
+        errno = EINVAL;
+        return fail("journal");
+    }
     char buf[2048];
     ssize_t n = read(fd, buf, sizeof buf - 1);
     close(fd);
     if (n <= 0) { errno = 0; return fail("journal"); }
     buf[n] = 0;
     char again[2048];
-    if (sscanf(buf, "bridgeplay-replace 1\ntarget %255[^\n]\nkeep %255[^\n]\nnew %" SCNu64 "\nold %" SCNu64 "\n",
-               j->target, j->keep, &j->new_ino, &j->old_ino) != 4 ||
+    char version;
+    if (sscanf(buf, "bridgeplay-replace %c\ntarget %255[^\n]\nkeep %255[^\n]\nnew %" SCNu64 "\nold %" SCNu64 "\n",
+               &version, j->target, j->keep, &j->new_ino, &j->old_ino) != 5 ||
+        (version != '1' && version != '2') ||
         !valid_name(j->target) || (strcmp(j->keep, "-") != 0 && !valid_name(j->keep)) || j->new_ino == 0 ||
         !owns(t, j->target)) {
         errno = 0;
         return fail("malformed journal");
     }
     // The whole record, nothing more, so a damaged or appended journal is refused.
-    snprintf(again, sizeof again, "bridgeplay-replace 1\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
-             j->target, j->keep, j->new_ino, j->old_ino);
-    if (strcmp(again, buf) != 0) { errno = 0; return fail("malformed journal"); }
+    snprintf(again, sizeof again, "bridgeplay-replace %c\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
+             version, j->target, j->keep, j->new_ino, j->old_ino);
+    if (n != info.st_size || (size_t)n != strlen(again) || memcmp(again, buf, (size_t)n) != 0) { errno = 0; return fail("malformed journal"); }
     return FOUND;
 }
 
@@ -203,7 +225,8 @@ static int roll(struct txn *t, const struct journal *j)
     int committed = 0;
     if (target == FOUND && live == j->new_ino) {
         committed = 1;
-    } else if ((target == ABSENT && j->old_ino == 0) || (target == FOUND && live == j->old_ino)) {
+    } else if ((target == ABSENT && j->old_ino == 0) ||
+               (target == FOUND && live == j->old_ino && strcmp(j->target, "Steam.app") != 0)) {
         if (has_new) {
             if (place(t->dir, "new", t->parent, j->target, t->dir, "old", target == FOUND) != 0)
                 return fail(j->target);
@@ -213,10 +236,14 @@ static int roll(struct txn *t, const struct journal *j)
         // Stopped between the two renames of the fallback. Without T/old the target was
         // removed on purpose, so nothing comes back.
         if (has_new) {
-            if (renameatx_np(t->dir, "new", t->parent, j->target, RENAME_EXCL) != 0) return fail(j->target);
+            if (publish_fallback(t->dir, t->parent, j->target) != 0) return fail(j->target);
             committed = 1;
-        } else if (renameatx_np(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0) {
-            return fail(j->target);
+        } else {
+            uint64_t ino;
+            int state = dir_at(t->dir, "publishing", &ino);
+            if (state < 0) return -1;
+            if (state == ABSENT && renameatx_np(t->dir, "old", t->parent, j->target, RENAME_EXCL) != 0)
+                return fail(j->target);
         }
     }
     // Otherwise someone replaced the target since: leave it and drop this transaction.
@@ -256,14 +283,21 @@ static int commit(struct txn *t, const char *target, const char *keep)
     if (dir_at(t->dir, "new", &j.new_ino) != FOUND) { errno = 0; return fail("new"); }
     int live = dir_at(t->parent, target, &ino);
     if (live < 0) return -1;
+    // Steam is first-install only, even if it appeared while ditto was running.
+    if (live == FOUND && strcmp(target, "Steam.app") == 0) {
+        if (discard(t) != 0) return -1;
+        puts("abandoned");
+        return 0;
+    }
     j.old_ino = live == FOUND ? ino : 0;
     if (strcmp(keep, "-") != 0 && dir_at(t->parent, keep, &ino) < 0) return -1;
     strcpy(j.target, target);
     strcpy(j.keep, keep);
 
     char text[1024];
-    int len = snprintf(text, sizeof text, "bridgeplay-replace 1\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
-                       j.target, j.keep, j.new_ino, j.old_ino);
+    // Version 1 readers ignore the publication marker and can undo a later deletion.
+    int len = snprintf(text, sizeof text, "bridgeplay-replace %d\ntarget %s\nkeep %s\nnew %" PRIu64 "\nold %" PRIu64 "\n",
+                       j.old_ino ? 2 : 1, j.target, j.keep, j.new_ino, j.old_ino);
     unlinkat(t->dir, "journal.tmp", 0);
     int fd = openat(t->dir, "journal.tmp", O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
     if (fd < 0 || write(fd, text, (size_t)len) != len || fsync(fd) != 0) return fail("journal");
@@ -293,8 +327,47 @@ static int run_txn(int argc, char **argv)
     return rc == 0 ? 0 : 1;
 }
 
+// Exited, or running from an app that has since been replaced.
+static int gone(pid_t pid)
+{
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    return proc_pidpath(pid, path, sizeof path) <= 0;
+}
+
+// Match InstallerService.blocksInstall. ps flattens argv and loses empty arguments.
+static int idle(pid_t pid)
+{
+    char path[PROC_PIDPATHINFO_MAXSIZE];
+    if (pid <= 0) return 1;
+    if (proc_pidpath(pid, path, sizeof path) <= 0) return 0;
+    const char *name = strrchr(path, '/');
+    if (name && !strcmp(name, "/Autoupdate"))
+        return strstr(path, "/Bridgeplay.app/") || strstr(path, "/com.bridgeplay.Bridgeplay/");
+    if (!name || strcmp(name, "/BridgeplayApp")) return 1;
+
+    int mib[] = { CTL_KERN, KERN_PROCARGS2, pid };
+    size_t size = 0;
+    if (sysctl(mib, 3, NULL, &size, NULL, 0) || size <= sizeof(int)) return !gone(pid);
+    char *buf = malloc(size);
+    if (!buf) return 1;
+    int blocked = 1;
+    if (!sysctl(mib, 3, buf, &size, NULL, 0) && size > sizeof(int) && *(int *)buf == 2) {
+        // Executable path, padding, argv[0], then the sole argument.
+        char *end = buf + size, *p = buf + sizeof(int);
+        while (p < end && *p) p++;
+        while (p < end && !*p) p++;
+        while (p < end && *p) p++;
+        static const char flag[] = "--background-check";
+        if (p < end && (size_t)(end - p - 1) >= sizeof flag && !memcmp(p + 1, flag, sizeof flag))
+            blocked = 0;
+    }
+    free(buf);
+    return blocked && !gone(pid);
+}
+
 int main(int argc, char **argv)
 {
+    if (argc == 3 && !strcmp(argv[1], "idle")) return idle(atoi(argv[2]));
     if (argc >= 3 && (strcmp(argv[1], "begin") == 0 || strcmp(argv[1], "recover") == 0 ||
                       strcmp(argv[1], "commit") == 0))
         return run_txn(argc, argv);

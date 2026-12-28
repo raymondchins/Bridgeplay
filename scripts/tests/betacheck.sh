@@ -23,6 +23,23 @@ fi
 
 work=$(mktemp -d "${TMPDIR:-/tmp}/np-betacheck.XXXXXX")
 trap 'rm -rf "$work"' EXIT
+
+# The history comes in two halves that run side by side, each in its own fixture.
+half=${1:-}
+if [ -z "$half" ]; then
+	set -m   # each half gets a process group, so that a stop also reaches what it started
+	sh "$0" 1 </dev/null >"$work/1" 2>&1 &
+	first=$!
+	sh "$0" 2 </dev/null >"$work/2" 2>&1 &
+	second=$!
+	set +m
+	trap 'kill -TERM "-$first" "-$second" 2>/dev/null || :; wait || :; exit 130' INT TERM
+	rc=0
+	wait "$first" || rc=1
+	wait "$second" || rc=1
+	cat "$work/1" "$work/2"
+	exit "$rc"
+fi
 unset BRIDGEPLAY_LEDGER_REMOTE_URL SPARKLE_KEY_FILE GH_STUB_FAIL GH_STUB_FAIL_LATEST GH_STUB_CORRUPT GH_STUB_BREAK_CREATE GH_STUB_WITHDRAW_ON_RENAME \
 	GH_STUB_FAIL_UPLOAD BRIDGEPLAY_SIGN_IDENTITY BRIDGEPLAY_NOTARY_PROFILE CX_ROOT BRIDGEPLAY_BETA \
 	BRIDGEPLAY_BETA_BUILD BRIDGEPLAY_BETA_PLANNED BRIDGEPLAY_HIGHEST_BUILD BETACHECK_RACE
@@ -528,6 +545,10 @@ bump 0.7.64 81
 p0=$(sha)
 push main
 
+highest() { (cd "$fx" && sh scripts/build-ledger-real.sh highest -q); }
+
+if [ "$half" = 1 ]; then
+
 # --- a stable from before the ledger heads the feed, from its appcast.xml -------------------
 
 expect_code "a pre-ledger stable" 0 dry --beta --rebuild-feeds
@@ -855,7 +876,7 @@ feed_is "the release candidate in the feed" "0.7.66-beta.2:beta:$brc
 
 checkout main
 merge release/0.7.66
-h=$(cd "$fx" && sh scripts/build-ledger-real.sh highest -q)
+h=$(highest)
 bump 0.7.66 $((h + 1))
 push main
 # A stable dry run refreshes the beta feed in out/ only.
@@ -880,6 +901,25 @@ feed_is "promotion: the stable alone" "0.7.66:stable:$((h + 1))" "$f"
 expect_eq "promotion: the builds as expected" "92 93 93" "$b6 $brc $h"
 expect_eq "promotion: it lists every beta it contains" "82,85,89-93" "$(contains_of "$f")"
 expect_eq "promotion: as its ledger does" "$(ledger_of v0.7.66 contains-betas)" "$(contains_of "$f")"
+
+else
+
+# --- the second half's past: a stable, two betas, and their promotion to 0.7.66 ----------------
+
+expect_code "past: stable 0.7.64" 0 release
+for b in develop release/0.7.66; do
+	git_in "$fx" checkout -q -b "$b"
+	change src/past.c "$b" "feat: from $b"
+	push "$b"
+	expect_code "past: a beta from $b" 0 release --beta "- feat: from $b"
+done
+checkout main
+merge release/0.7.66
+h=$(highest)
+bump 0.7.66 $((h + 1))
+push main
+expect_code "past: stable 0.7.66" 0 release
+feed_is "past: the feed" "0.7.66:stable:$((h + 1))"
 
 # --- a damaged upload is deleted, and the feed is left alone -----------------------------------
 
@@ -932,7 +972,6 @@ wait "$holder"
 
 # --- R4: main moved past the release candidate, and the documented recovery -------------------
 
-highest() { (cd "$fx" && sh scripts/build-ledger-real.sh highest -q); }
 checkout develop
 git_in "$fx" checkout -q -b release/0.7.67
 change src/rc.c rc "fix: last one for 0.7.67"
@@ -1003,8 +1042,10 @@ expect_has "race: the recovery" "run scripts/release-local.sh --beta --rebuild-f
 expect_code "race: rebuilt" 0 release --beta --rebuild-feeds
 expect_eq "race: the withdrawn beta is gone" 0 "$(items "$(feed)" | grep -c '^0.7.68-beta.1:' || true)"
 
+fi
+
 if [ "$failures" -ne 0 ]; then
 	echo "==> betacheck: $failures of $checks checks failed" >&2
 	exit 1
 fi
-echo "==> betacheck: $checks checks passed"
+echo "==> betacheck, half $half: $checks checks passed"

@@ -1,0 +1,247 @@
+#!/usr/bin/env python3
+"""Run the checks a change can affect: those of `make ci-checks-source` and the lint workflow that haven't passed yet on
+the same input. Takes no arguments. macOS only.
+
+Each check runs in its own copy of the checkout's files, without ignored ones. Access times in that copy show which
+files it opened. A pass counts as long as those files, the list of all files, the tools, the environment and the day are
+the same, in any worktree. Passes are kept in ~/.cache/bridgeplay-check, which can be deleted at any time.
+
+This is for work between edits. `make ci-checks` reads no earlier pass, and also runs the checks that need the built app.
+"""
+import concurrent.futures
+import contextlib
+import datetime
+import hashlib
+import json
+import os
+import re
+import shutil
+import signal
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+HOME = Path(os.path.realpath(os.environ.get("BRIDGEPLAY_CHECK_HOME") or Path.home() / ".cache/bridgeplay-check"))
+JOBS = int(os.environ.get("CHECK_JOBS") or os.cpu_count())
+LIMIT = 900   # seconds one check may take
+OWN_SANDBOX = "check-memory"   # starts sandboxes, which can't nest
+SKIPPED = re.compile(r"^==> [^ ]*: .*skipped", re.M)   # CI_SKIP_PATTERN in the Makefile
+TELLING = re.compile(r"FAIL|[Ee]rror:|^not ok|^In .* line ")
+running = set()
+
+
+def digest(*parts):
+    return hashlib.sha256(json.dumps(parts).encode()).hexdigest()
+
+
+def read(root, names):
+    """{name: [kind, hash]}. The kind is what a check sees without opening the file. CEILING: a check that looks only at
+    a file's size or date isn't run again when just that changes."""
+    tree = {}
+    for name in names:
+        path = root / name
+        if path.is_symlink():
+            sys.exit(f"{name} is a symbolic link, and reads through it can't be seen. Use make ci-checks")
+        data = path.read_bytes() if path.exists() else None
+        kind = "gone" if data is None else ("x" if os.access(path, os.X_OK) else "-") + ("" if data else " empty")
+        tree[name] = [kind, hashlib.sha256(data or b"").hexdigest()]
+    return tree
+
+
+def checkout():
+    """What Git tracks or would add. A file deleted without telling Git is `gone`."""
+    listed = subprocess.check_output(["git", "ls-files", "-coz", "--exclude-standard"], cwd=ROOT).split(b"\0")
+    return read(ROOT, sorted({n for n in map(os.fsdecode, filter(None, listed)) if not (ROOT / n).is_dir() or (ROOT / n).is_symlink()}))
+
+
+def copy_checkout(tree, target):
+    """The files, a Git index that lists them (scriptcheck asks for it), and access times of 0: the next read sets one."""
+    for name, (kind, _) in tree.items():
+        (target / name).parent.mkdir(parents=True, exist_ok=True)
+        if kind == "gone":
+            (target / name).touch()
+        else:
+            shutil.copy2(ROOT / name, target / name)
+    for git in (["init", "-q"], ["add", "-fN", "."]):
+        subprocess.run(["git", *git], cwd=target, check=True)
+    for name, (kind, _) in tree.items():
+        if kind == "gone":
+            (target / name).unlink()
+    copied = read(target, tree)
+    for name, (kind, _) in copied.items():
+        if kind != "gone":
+            os.utime(target / name, ns=(0, os.stat(target / name).st_mtime_ns))
+    return copied
+
+
+def opened(root, tree):
+    """{name: hash} of the files read, changed, moved or linked."""
+    found = {}
+    for name, (_, content) in tree.items():
+        with contextlib.suppress(OSError):
+            s = os.stat(root / name)
+            if s.st_atime_ns == 0 and s.st_nlink == 1:
+                continue
+        found[name] = content
+    if "Makefile" not in found:   # make reads it every time, so this disk doesn't keep access times
+        return {name: content for name, (_, content) in tree.items()}
+    return found
+
+
+def environment():
+    """The variables a check gets, and a digest of them and of the tools behind them. No other variable reaches a check,
+    and no settings of the user (run() gives it an empty home) or of Git's system file."""
+    env = {k: os.environ[k] for k in ("USER", "LOGNAME", "TMPDIR", "PATH", "DEVELOPER_DIR") if k in os.environ}
+    env |= {"LANG": "en_US.UTF-8", "GIT_CONFIG_NOSYSTEM": "1", "CHECK_JOBS": str((JOBS + 1) // 2)}
+
+    def stat(path):
+        with contextlib.suppress(OSError):
+            s = os.stat(path)
+            return [path, os.path.realpath(path), s.st_mode, s.st_size, s.st_mtime_ns]
+        return [path]
+    system = ("/usr/bin", "/bin", "/usr/sbin", "/sbin")   # these change only with macOS
+    packages = [p for p in sys.path if p.endswith("site-packages")]   # some checks import what is installed there
+    folders = [f for f in (*env["PATH"].split(":"), *packages) if f not in system and os.path.isdir(f)]
+    xcodes = [env.get("DEVELOPER_DIR", ""), "/var/db/xcode_select_link", "/Library/Developer/CommandLineTools",
+              *(f"/Applications/{x}.app/Contents/Developer" for x in ("Xcode-beta", "Xcode"))]
+    tools = [*(f"{f}/{name}" for f in folders for name in sorted(os.listdir(f))),
+             *(f"{x}/{name}" for x in xcodes for name in ("usr/bin/xcodebuild", "usr/bin/clang", "../version.plist")),
+             "/System/Library/CoreServices/SystemVersion.plist", "/etc/localtime"]
+    key = digest(Path(__file__).read_text(), str(datetime.date.today()), env, [stat(t) for t in tools])
+    return env, key
+
+
+def stop(processes):
+    for sig in (signal.SIGTERM, signal.SIGKILL):
+        for p in processes:
+            with contextlib.suppress(OSError):
+                os.killpg(p.pid, sig)
+        time.sleep(0.3)
+
+
+def sandbox(folder):
+    """Files in `folder` can't be cloned, because a clone doesn't count as a read: ditto and FileManager copy the bytes
+    instead. ps is setuid, which a sandbox refuses unless told otherwise."""
+    return ["/usr/bin/sandbox-exec", "-p", f"(version 1)(allow default)(deny file-clone (subpath {json.dumps(str(folder))}))"
+            '(allow process-exec (with no-sandbox) (literal "/bin/ps"))']
+
+
+def run(check, folder, env):
+    """Exit code and output of `make check`."""
+    command = [*([] if check == OWN_SANDBOX else sandbox(folder)), "make", "-s", check]
+    home = Path(f"{folder}.home")
+    home.mkdir()
+    p = subprocess.Popen(command, cwd=folder, env={**env, "HOME": str(home)}, stdin=subprocess.DEVNULL,
+                         stdout=subprocess.PIPE, stderr=subprocess.STDOUT, start_new_session=True)
+    running.add(p)
+    try:
+        text, code = p.communicate(timeout=LIMIT)[0], p.returncode
+    except subprocess.TimeoutExpired:
+        stop([p])
+        text, code = p.communicate()[0] + f"\nerror: stopped after {LIMIT} s".encode(), 124
+    running.discard(p)
+    return code, text.decode(errors="replace").replace(str(folder), str(ROOT))
+
+
+def common(key, tree):
+    """What every pass depends on, whatever the check opened."""
+    return digest(key, [[name, kind] for name, (kind, _) in tree.items()])
+
+
+def passed(check, shared, tree):
+    for path in (HOME / "passed" / check).glob("*.json"):
+        with contextlib.suppress(OSError, ValueError):
+            old = json.loads(path.read_text())
+            if old["common"] == shared and all(tree[name][1] == content for name, content in old["opened"].items()):
+                return True
+    return False
+
+
+def remember(check, shared, files):
+    folder = HOME / "passed" / check
+    folder.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=folder, delete=False) as f:
+        json.dump({"common": shared, "opened": files}, f)
+    os.replace(f.name, f"{f.name}.json")
+
+
+def main():
+    if sys.platform != "darwin":
+        sys.exit("scripts/check needs macOS. Elsewhere: make scriptcheck runcheck")
+    if sys.argv[1:]:
+        sys.exit(__doc__)
+    if not os.path.exists("/usr/bin/sandbox-exec") or subprocess.run([*sandbox(ROOT), "/usr/bin/true"]).returncode:
+        sys.exit("scripts/check can't start sandbox-exec here, maybe because it runs in a sandbox itself. Use make ci-checks-source")
+    HOME.mkdir(mode=0o700, parents=True, exist_ok=True)
+    if HOME.stat().st_uid != os.getuid() or HOME.stat().st_mode & 0o077:
+        sys.exit(f"Other users can get into {HOME}, so the passes in it can't be trusted. Delete it and try again")
+    start = time.monotonic()
+    env, key = environment()
+    tree = checkout()
+    checks = ["scriptcheck", "runcheck",
+              *subprocess.check_output(["make", "-s", "ci-checks-source-list"], cwd=ROOT, env=env, text=True).split()]
+    shared = common(key, tree)
+    if all(passed(c, shared, tree) for c in checks):
+        return print(f"ok: all {len(checks)} checks already passed on these files")
+
+    for old in [*HOME.glob("run-*"), *HOME.glob("passed/*/*")]:   # the day is in every pass
+        with contextlib.suppress(OSError):
+            if time.time() - old.stat().st_mtime > 2 * 86400:
+                shutil.rmtree(old) if old.is_dir() else old.unlink()
+    logs = ROOT / "out/check-logs"
+    logs.mkdir(parents=True, exist_ok=True)
+    failed, skipped, printing = [], [], threading.Lock()
+
+    def one(check):
+        began, copy = time.monotonic(), work / check
+        subprocess.run(["cp", "-cRp", work / "tree", copy], check=True)
+        code, text = run(check, copy, env)
+        files = opened(copy, tree)
+        shutil.rmtree(copy, ignore_errors=True)
+        (logs / f"{check}.log").write_text(text)
+        result = "passed"
+        if code:
+            failed.append(check)
+            lines = [line for line in text.splitlines() if TELLING.search(line)][:30] or text.splitlines()[-30:]
+            result = "\n    ".join([f"FAILED, all of it in out/check-logs/{check}.log", *lines])
+        elif SKIPPED.search(text):
+            skipped.append(check)
+            result = SKIPPED.search(text)[0]
+        else:
+            remember(check, shared, files)
+        with printing:
+            print(f"--> {check} ({time.monotonic() - began:.1f}s) {result}", flush=True)
+
+    with tempfile.TemporaryDirectory(prefix="run-", dir=HOME) as folder:
+        work = Path(folder)
+
+        def interrupted(*_):
+            stop(list(running))
+            shutil.rmtree(work, ignore_errors=True)
+            os._exit(130)
+        signal.signal(signal.SIGINT, interrupted)
+        signal.signal(signal.SIGTERM, interrupted)
+        # Only this copy is tested, so an edit made during the run can't end up under a pass
+        if copy_checkout(tree, work / "tree") != tree:
+            sys.exit("==> the files changed just now: run it again")
+        todo = [c for c in checks if not passed(c, shared, tree)]
+        print(f"==> {len(todo)} of {len(checks)} checks to run, the rest already passed on the same input", flush=True)
+        with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+            list(pool.map(one, todo))
+    if skipped:
+        print(f"==> skipped, so not passed: {' '.join(skipped)}")
+    if failed:
+        sys.exit(f"==> failed: {' '.join(failed)}")
+    if checkout() != tree:
+        sys.exit("==> passed, but the files changed meanwhile: run it again")
+    if skipped:
+        sys.exit(2)
+    print(f"ok: {len(checks)} checks passed, {time.monotonic() - start:.1f}s. Not run, they need the built app: make ci-checks-built")
+
+
+if __name__ == "__main__":
+    main()

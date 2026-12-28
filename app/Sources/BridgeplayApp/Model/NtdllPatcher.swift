@@ -10,6 +10,13 @@ struct NtdllHook: Sendable {
     let stolen: [UInt8]
 }
 
+// An in-place rewrite of Wine's own code, same length, checked against `old` first.
+struct NtdllFix: Sendable {
+    let rva: Int
+    let old: [UInt8]
+    let new: [UInt8]
+}
+
 enum CavePlacement: Sendable {
     case padding
     case section
@@ -36,6 +43,8 @@ struct NtdllPatch: Sendable {
     let imageBase: UInt64
 
     var placement: CavePlacement = .padding
+
+    var fixes: [NtdllFix] = []
 }
 
 enum NtdllPatcher {
@@ -472,6 +481,20 @@ enum NtdllPatcher {
             branches.append(
                 (offset, try branch(patch, from: hook.rva, filling: hook.stolen.count))
             )
+        }
+
+        for fix in patch.fixes {
+            // Worded as a hook site so the refusal reuses its translated strings.
+            let offset = try fileOffset(of: fix.rva, in: bytes, describing: String(localized: "hook site"), patch: patch)
+            try requireRange(offset, fix.old.count, in: bytes, describing: String(localized: "The hook site"))
+            let present = Array(bytes[offset ..< offset + fix.old.count])
+            guard fix.new.count == fix.old.count, present == fix.old else {
+                throw StepFailure(
+                    step: step,
+                    detail: String(localized: "The \(patch.arch.rawValue) hook site at \(hex(fix.rva)) holds \(hex(present)) instead of \(hex(fix.old)), so the offsets do not belong to this ntdll.")
+                )
+            }
+            branches.append((offset, fix.new))
         }
 
         bytes.replaceSubrange(payloadOffset ..< payloadOffset + payload.count, with: payload)

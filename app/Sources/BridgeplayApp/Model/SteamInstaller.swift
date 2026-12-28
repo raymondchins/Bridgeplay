@@ -118,8 +118,9 @@ enum SteamInstaller {
         lockFolder: URL = SupportPaths.applicationSupport,
         modifications: SteamModifications = .shared,
         runnerIsRunning: @Sendable (URL) -> Bool = { RunnerInstaller.isRunning(from: $0) },
-        runnerProcesses: (String, URL) -> [RunnerProcess] = { RunnerInstaller.processes(under: [($0, $1)]) ?? [] },
-        launchingBuild: (URL) -> String? = { RunnerInstaller.launchingBuild(tools: SupportPaths.Steam.ourTools(in: $0)) },
+        runnerProcesses: (String, URL) -> [RunnerProcess]? = { RunnerInstaller.processes(under: [($0, $1)]) },
+        launchingBuild: (URL) throws -> String? = { try RunnerInstaller.launchingScript(tools: SupportPaths.Steam.ourTools(in: $0)) },
+        gameMayRun: () -> Bool = { RunnerInstaller.gameMayRun() },
         verifyRunner: (RunnerBuild, URL) throws -> Void = RunnerInstaller.verifyClone,
         patchRunner: (RunnerBuild, URL, URL) throws -> Void = { build, root, bridge in
             _ = try NtdllPatcher.stage(build: build, runnerRoot: root, bridge: bridge)
@@ -129,7 +130,7 @@ enum SteamInstaller {
         unattended: Bool = false,
         steamClosed: () -> Bool = steamStaysClosed,
         register: BundleRegistrar = { SteamBundle.register($0) },
-        resetInputAccess: ([String]) -> [String] = resetInputAccess,
+        resetInputAccess: ([String]) -> [String] = { resetInputAccess($0) },
         onInputReset: ([String]) -> Void = { _ in },
         swapSupported: (URL) -> Bool = BundlePublisher.swapSupported,
         // Tests pass { nil }: the real identity's keychain asks the user for each new test build.
@@ -172,15 +173,32 @@ enum SteamInstaller {
             throw StepFailure(step: step, detail: String(localized: "A newer Bridgeplay build is installed. Use that build to update or repair the installed files."))
         }
         func refuseRunningRunners() throws {
-            let starting = launchingBuild(compatTools)
+            let starting: String?, maybeStarting: Bool
+            do {
+                starting = try launchingBuild(compatTools)
+                maybeStarting = starting != nil
+            } catch {
+                starting = nil
+                maybeStarting = true
+            }
             let running = RunnerStore.clonedBuilds(in: runners).compactMap { id -> (id: String, root: URL)? in
                 let root = SupportPaths.runnerRoot(forBuild: id, runners: runners)
                 return runnerIsRunning(root) ? (id, root) : nil
             }
             if let first = running.first {
                 // Every busy clone's processes, so Status offers to stop all it names.
-                let busy = RunnerActivity(build: first.id, processes: running.flatMap { runnerProcesses($0.id, $0.root) },
-                                          launching: starting != nil)
+                var found: [RunnerProcess] = []
+                var unknown = false
+                for clone in running {
+                    if let list = runnerProcesses(clone.id, clone.root) {
+                        found.append(contentsOf: list)
+                    } else {
+                        unknown = true
+                    }
+                }
+                var busy = RunnerActivity(build: first.id, processes: unknown ? [] : found,
+                                          launching: maybeStarting, processesUnknown: unknown)
+                if starting != nil, !unknown { busy.noteSteam(gameMayRun: gameMayRun) }
                 throw busy.refusal(
                     step: step,
                     plain: String(localized: "A game or Wine tool is running on build \(first.id). Quit it before updating Bridgeplay."),
@@ -309,10 +327,8 @@ enum SteamInstaller {
                         try setInsert(at: stagedPlist, to: dylib)
 
                         report(.signing)
-                        let executable = candidate.appending(path: "Contents/MacOS/steam_osx")
-                        for target in [stagedDylib, executable, candidate] {
-                            try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
-                        }
+                        try sign(stagedDylib, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
+                        try signStagedSteam(candidate, identity: identity, allowAdHoc: allowAdHoc)
                         _ = try Shell.check("/usr/bin/codesign", ["--verify", candidate.path])
                         let requirement = try requiredDesignatedRequirement(of: candidate)
                         // Recorded ahead of the exchange, so a crash right after it still
@@ -708,6 +724,39 @@ enum SteamInstaller {
         try SteamBundle.writeInfoPlist(dict, at: plist)
     }
 
+    static func signStagedSteam(_ app: URL, identity: LocalSigning.Identity?, allowAdHoc: Bool) throws {
+        let macOS = app.appending(path: "Contents/MacOS")
+        func seal() throws {
+            for target in [macOS.appending(path: "steam_osx"), app] {
+                try sign(target, identity: identity, allowAdHoc: allowAdHoc, steamClosed: { true })
+            }
+        }
+        do {
+            try seal()
+        } catch let failure as StepFailure where failure.detail.contains("code object is not signed at all")
+            && failure.detail.contains("In subcomponent:") {
+            // codesign treats every file in MacOS as nested code, even a cached image, and wants it signed.
+            guard let walk = FileManager.default.enumerator(atPath: app.path) else { throw failure }
+            var batch: [String] = []
+            for case let relative as String in walk where relative.hasPrefix("Contents/MacOS/") {
+                let path = app.appending(path: relative).path(percentEncoded: false)
+                var info = stat()
+                guard lstat(path, &info) == 0, info.st_mode & S_IFMT == S_IFREG,
+                      getxattr(path, "com.apple.cs.CodeDirectory", nil, 0, 0, XATTR_NOFOLLOW) == -1,
+                      errno == ENOATTR, !InstallerComponents.isMachO(URL(filePath: path)) else { continue }
+                // Signing data writes an extended attribute, which a read-only file refuses.
+                if info.st_mode & S_IWUSR == 0 { chmod(path, info.st_mode & 0o7777 | S_IWUSR) }
+                batch.append(path)
+                if batch.count == 128 {
+                    try Shell.check("/usr/bin/codesign", ["-s", "-"] + batch)
+                    batch.removeAll()
+                }
+            }
+            if !batch.isEmpty { try Shell.check("/usr/bin/codesign", ["-s", "-"] + batch) }
+            try seal()
+        }
+    }
+
     static func adHocSign(_ url: URL, step: String = step, steamClosed: () -> Bool = steamStaysClosed) throws {
         try sign(url, identity: "-", step: step, steamClosed: steamClosed)
     }
@@ -840,11 +889,20 @@ enum SteamInstaller {
     // or Steam Input will silently not work.
     static let inputAccessServices = ["Accessibility", "PostEvent", "ListenEvent"]
 
+    static let controllerResetFailuresKey = "steamInputResetFailures"
+
     // Returns what macOS refused to reset, so the Status page can say so.
-    static func resetInputAccess(_ services: [String]) -> [String] {
-        let failed = failedInputAccessResets(services)
-        for service in failed {
-            AppLog.note("install: could not reset \(service) for Steam")
+    static func resetInputAccess(_ services: [String], reset: ([String]) -> [String] = failedInputAccessResets,
+                                 defaults: UserDefaults = .standard) -> [String] {
+        guard !services.isEmpty else { return [] }
+        // A failure this call does not retry still stands.
+        let other = (defaults.stringArray(forKey: controllerResetFailuresKey) ?? []).filter { !services.contains($0) }
+        let failed = other + reset(services)
+        if failed.isEmpty {
+            defaults.removeObject(forKey: controllerResetFailuresKey)
+        } else {
+            defaults.set(failed, forKey: controllerResetFailuresKey)
+            AppLog.note("controller permission: macOS kept \(failed.joined(separator: ", ")) for Steam")
         }
         return failed
     }

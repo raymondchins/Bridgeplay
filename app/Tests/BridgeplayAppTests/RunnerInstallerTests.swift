@@ -81,6 +81,39 @@ struct RunnerInstallerTests {
         }
     }
 
+    @Test("An immutable file without quarantine doesn't block setup")
+    func clearQuarantineAcceptsCleanImmutableFile() throws {
+        let runners = try makeRunners()
+        let file = runners.appending(path: "clean").path(percentEncoded: false)
+        defer {
+            _ = try? Shell.run("/usr/bin/chflags", ["nouchg", file])
+            try? FileManager.default.removeItem(at: runners)
+        }
+        try Data().write(to: URL(filePath: file))
+        try Shell.check("/usr/bin/chflags", ["uchg", file])
+        try RunnerInstaller.clearQuarantine(at: runners)
+        try FileManager.default.removeItem(at: runners)
+    }
+
+    @Test("Setup never unlocks an immutable file shared outside staging")
+    func clearQuarantineRejectsSharedLockedFile() throws {
+        let root = try makeRunners()
+        let tree = root.appending(path: "stage")
+        let file = root.appending(path: "original")
+        let fm = FileManager.default
+        defer {
+            try? fm.setAttributes([.immutable: false], ofItemAtPath: file.path)
+            try? fm.removeItem(at: root)
+        }
+        try fm.createDirectory(at: tree, withIntermediateDirectories: false)
+        try Data().write(to: file)
+        try fm.linkItem(at: file, to: tree.appending(path: "shared"))
+        try fm.setAttributes([.immutable: true], ofItemAtPath: file.path)
+        #expect(throws: CommandFailure.self) { try RunnerInstaller.clearQuarantine(at: tree) }
+        let attributes = try fm.attributesOfItem(atPath: file.path)
+        #expect(attributes[.immutable] as? Bool == true)
+    }
+
     @Test("A file whose quarantine can't be cleared fails the step")
     func clearQuarantineReportsFailure() throws {
         let runners = try makeRunners()
@@ -140,6 +173,34 @@ struct RunnerInstallerTests {
             bundle: bundle, releaseVersion: build.releaseVersion, support: .supported(build)
         )
         return (install, build)
+    }
+
+    @Test("A failed reinstall keeps the working copy and tool list")
+    func failedReinstallKeepsRunner() throws {
+        let runners = try makeRunners()
+        defer { try? FileManager.default.removeItem(at: runners) }
+        let (install, build) = try makeSupportedInstall(in: runners.appending(path: "src"))
+        _ = try RunnerInstaller.clone(from: install, runners: runners)
+        let live = SupportPaths.clonedRoot(forBuild: build.id, runners: runners)
+        let marker = live.appending(path: "working")
+        try Data().write(to: marker)
+        let tools = runners.appending(path: "tools")
+        #expect(throws: POSIXError(.ENOSPC)) {
+            try RunnerSetup.prepare(build, copying: install, replacingExisting: true, runners: runners,
+                bridge: runners.appending(path: "bridge"), toolList: tools, compatTools: runners.appending(path: "compat"),
+                license: { _ in .init(licensed: true, detail: "", diagnostic: "") },
+                stage: { _, _, _ in throw POSIXError(.ENOSPC) })
+        }
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        let failure = #expect(throws: StepFailure.self) {
+            try RunnerSetup.prepare(build, copying: install, replacingExisting: true, runners: runners,
+                bridge: runners.appending(path: "bridge"), toolList: tools, compatTools: runners.appending(path: "compat"),
+                license: { _ in .init(licensed: true, detail: "", diagnostic: "") },
+                stage: { _, _, _ in [] }, stageBridge: { _ in }, patch: { _, _, _ in .init() })
+        }
+        #expect(failure?.detail.contains("lsteamclient") == true)
+        #expect(FileManager.default.fileExists(atPath: marker.path))
+        #expect(!FileManager.default.fileExists(atPath: tools.path))
     }
 
     @Test("A payload that never finished copying is replaced rather than kept")

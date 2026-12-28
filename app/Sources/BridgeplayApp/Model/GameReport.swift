@@ -111,8 +111,8 @@ enum GameReport {
     //   runner: build winecx-11.17 (WineCX 11.17 (msync, D3DMetal)) at /…
     //   graphics: backend=d3dmetal (carried over from the last launch)
     // A run aborted before launch (another tool picked to try a fix, refused by the prefix
-    // check) never ran the game, so it does not replace the run before it. A log of nothing
-    // but aborted runs still names what was tried.
+    // check) or one of Steam's helpers never ran the game, so it does not replace the run
+    // before it. A log of nothing but aborted runs still names what was tried.
     static func lastLaunch(in log: String) -> (engine: String?, backend: String?, id: String?) {
         typealias Launch = (engine: String?, backend: String?, id: String?)
         var found: Launch = (nil, nil, nil)
@@ -138,7 +138,8 @@ enum GameReport {
             } else if line.hasPrefix("graphics: backend=") {
                 let value = line.dropFirst("graphics: backend=".count).prefix { !$0.isWhitespace }
                 if backends.contains(String(value)) { run.backend = String(value) }
-            } else if line.hasPrefix("=== aborted ") {
+            } else if line.hasPrefix("=== aborted ")
+                        || (line.hasPrefix("verb=") && line != "verb=waitforexitandrun") {
                 aborted = true
             }
         }
