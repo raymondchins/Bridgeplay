@@ -218,7 +218,9 @@ struct ControllersView: View {
     @ViewBuilder
     private var testStep: some View {
         let value = monitor.input == nil
-            ? (monitor.pads.contains(where: \.usable)
+            ? (monitor.pads.contains(where: \.isSteamController)
+                ? String(localized: "Steam Input handles this controller, so it can't be tested here. Try it in Steam's controller settings or in a game.")
+                : monitor.pads.contains(where: \.usable)
                 ? String(localized: "Live testing is unavailable for this controller. Try its buttons in a game.")
                 : String(localized: "Connect a controller to try its buttons here."))
             : step == .ready

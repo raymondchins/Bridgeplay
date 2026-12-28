@@ -71,6 +71,8 @@ enum ControllerSetup {
         var usbXInputReleaseEnabled = false
 
         var usable: Bool { !usbXInput || usbXInputReleaseEnabled }
+        // Games see it through Steam Input's virtual pad, not directly.
+        var isSteamController: Bool { vendor == valveVendor }
 
         var ids: String { String(format: "%04x:%04x", vendor, product) }
     }
@@ -88,6 +90,17 @@ enum ControllerSetup {
         usagePage == 1 && [4, 5, 8].contains(usage ?? 0)
     }
 
+    static let valveVendor = 0x28de
+
+    // A real Valve controller. It reports itself as a mouse and keyboard, not a gamepad;
+    // Steam Input's own virtual devices share the vendor ID but use the Virtual transport.
+    static func isSteamController(vendor: Int?, transport: String?) -> Bool {
+        vendor == valveVendor && !isVirtual(transport: transport)
+    }
+
+    // Steam Input's virtual pad mirrors a real controller that is listed on its own.
+    static func isVirtual(transport: String?) -> Bool { transport?.lowercased() == "virtual" }
+
     // Xbox 360 (0xFF/0x5D/0x01) and Xbox One (0xFF/0x47/0xD0) style USB interfaces.
     static func isUSBXInput(interfaceClass: Int?, subclass: Int?, protocol: Int?) -> Bool {
         guard interfaceClass == 0xFF else { return false }
@@ -102,12 +115,21 @@ enum ControllerSetup {
         let releaseEnabled = FileManager.default.fileExists(atPath: releaseMarker.path)
         forEachService("IOHIDDevice") { service in
             let pairs = property(service, "DeviceUsagePairs") as? [[String: Int]] ?? []
+            let vendor = int(service, "VendorID") ?? 0, product = int(service, "ProductID") ?? 0
+            let transport = string(service, "Transport")
+            guard !isVirtual(transport: transport) else { return }
+            if isSteamController(vendor: vendor, transport: transport) {
+                // One entry per controller, even when it exposes several HID interfaces.
+                guard !pads.contains(where: { $0.vendor == vendor && $0.product == product }) else { return }
+                pads.append(Pad(id: entryID(service), name: "Steam Controller", vendor: vendor, product: product,
+                                connection: connection(transport: transport), usbXInput: false))
+                return
+            }
             guard isGamepad(usagePage: int(service, "PrimaryUsagePage"), usage: int(service, "PrimaryUsage"))
                 || pairs.contains(where: { isGamepad(usagePage: $0["DeviceUsagePage"], usage: $0["DeviceUsage"]) })
             else { return }
-            pads.append(Pad(id: entryID(service), name: string(service, "Product"),
-                            vendor: int(service, "VendorID") ?? 0, product: int(service, "ProductID") ?? 0,
-                            connection: connection(transport: string(service, "Transport")), usbXInput: false))
+            pads.append(Pad(id: entryID(service), name: string(service, "Product"), vendor: vendor, product: product,
+                            connection: connection(transport: transport), usbXInput: false))
         }
         forEachService("IOUSBHostInterface") { service in
             guard isUSBXInput(interfaceClass: int(service, "bInterfaceClass"), subclass: int(service, "bInterfaceSubClass"),
