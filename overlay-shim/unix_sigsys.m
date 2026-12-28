@@ -51,9 +51,10 @@ static size_t append_hex(char *dst, size_t off, size_t cap, uint64_t val)
 }
 
 static void log_sigsys_guard(uint64_t rip, uint64_t rsp, uint64_t stack_limit,
-                             uint64_t stack_base, uint64_t rax, const char *action)
+                             uint64_t stack_base, uint64_t frame, uint64_t rax,
+                             const char *teb_src, const char *action)
 {
-	char buf[256];
+	char buf[320];
 	size_t n = 0;
 	n = append_str(buf, n, sizeof(buf), "unix-sigsys: ");
 	n = append_str(buf, n, sizeof(buf), action);
@@ -65,7 +66,11 @@ static void log_sigsys_guard(uint64_t rip, uint64_t rsp, uint64_t stack_limit,
 	n = append_hex(buf, n, sizeof(buf), stack_limit);
 	n = append_str(buf, n, sizeof(buf), "..");
 	n = append_hex(buf, n, sizeof(buf), stack_base);
-	n = append_str(buf, n, sizeof(buf), "] rax=");
+	n = append_str(buf, n, sizeof(buf), "] src=");
+	n = append_str(buf, n, sizeof(buf), teb_src);
+	n = append_str(buf, n, sizeof(buf), " frame=");
+	n = append_hex(buf, n, sizeof(buf), frame);
+	n = append_str(buf, n, sizeof(buf), " rax=");
 	n = append_hex(buf, n, sizeof(buf), rax);
 	n = append_str(buf, n, sizeof(buf), "\n");
 	(void)write(STDERR_FILENO, buf, n);
@@ -74,7 +79,7 @@ static void log_sigsys_guard(uint64_t rip, uint64_t rsp, uint64_t stack_limit,
 static int read_mem(uint64_t addr, void *out, size_t len)
 {
 	vm_size_t out_size = 0;
-	if (addr < 0x10000ULL)
+	if (addr < 0x10000ULL || len > UINT64_MAX - addr)
 		return 0;
 	kern_return_t kr = vm_read_overwrite(mach_task_self(),
 	                                     (vm_address_t)addr,
@@ -86,7 +91,7 @@ static int read_mem(uint64_t addr, void *out, size_t len)
 
 static int write_mem(uint64_t addr, const void *data, size_t len)
 {
-	if (addr < 0x10000ULL)
+	if (addr < 0x10000ULL || len > UINT64_MAX - addr)
 		return 0;
 	kern_return_t kr = vm_write(mach_task_self(),
 	                            (vm_address_t)addr,
@@ -95,21 +100,16 @@ static int write_mem(uint64_t addr, const void *data, size_t len)
 	return kr == KERN_SUCCESS;
 }
 
-// Reads the Windows TEB stack bounds (StackBase at +0x08, StackLimit at +0x10)
-// via %gs:0x30 on Wine x86_64. Returns 0 if %gs:0x30 is unset or unreadable.
-static int read_teb_stack(uint64_t *stack_limit, uint64_t *stack_base)
+static int read_valid_teb_stack(uint64_t teb, uint64_t *stack_limit, uint64_t *stack_base,
+                                uint64_t *syscall_frame)
 {
-	uint64_t teb = 0;
-	// On macOS, %gs:0x30 points to the Wine TEB only on Windows/Wine threads.
-	__asm__ volatile(
-	    "movq %%gs:0x30, %0\n"
-	    : "=r"(teb)
-	    :
-	    : "memory");
 	if (teb < 0x10000ULL)
 		return 0;
+	uint64_t self = 0;
 	uint64_t base = 0;
 	uint64_t limit = 0;
+	if (!read_mem(teb + 0x30ULL, &self, sizeof(self)) || self != teb)
+		return 0;
 	if (!read_mem(teb + 0x08ULL, &base, sizeof(base)) ||
 	    !read_mem(teb + 0x10ULL, &limit, sizeof(limit)))
 		return 0;
@@ -117,7 +117,45 @@ static int read_teb_stack(uint64_t *stack_limit, uint64_t *stack_base)
 		return 0;
 	*stack_limit = limit;
 	*stack_base = base;
+	if (syscall_frame != NULL) {
+		uint64_t frame = 0;
+		if (!read_mem(teb + 0x378ULL, &frame, sizeof(frame)))
+			frame = 0;
+		*syscall_frame = frame;
+	}
 	return 1;
+}
+
+// During a Unix call, ___wine_unix_call_dispatcher switches %gs to macOS's
+// pthread TSD base, so %gs:0x30 is no longer the Windows TEB. Wine's own
+// sigsys_handler reads the TEB from the base of its 64 KiB signal stack.
+static int read_teb_stack(uint64_t *stack_limit, uint64_t *stack_base,
+                          uint64_t *syscall_frame, const char **teb_src)
+{
+	uint64_t sig_rsp = 0;
+	__asm__ volatile("movq %%rsp, %0" : "=r"(sig_rsp));
+	uint64_t alt_teb = 0;
+	if (read_mem(sig_rsp & ~0xffffULL, &alt_teb, sizeof(alt_teb)) &&
+	    read_valid_teb_stack(alt_teb, stack_limit, stack_base, syscall_frame)) {
+		if (teb_src != NULL)
+			*teb_src = "alt";
+		return 1;
+	}
+	uint64_t teb = 0;
+	// On macOS, %gs:0x30 points to the Wine TEB on Windows-mode threads.
+	__asm__ volatile(
+	    "movq %%gs:0x30, %0\n"
+	    : "=r"(teb)
+	    :
+	    : "memory");
+	if (read_valid_teb_stack(teb, stack_limit, stack_base, syscall_frame)) {
+		if (teb_src != NULL)
+			*teb_src = "gs";
+		return 1;
+	}
+	if (teb_src != NULL)
+		*teb_src = "none";
+	return 0;
 }
 
 static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
@@ -128,7 +166,9 @@ static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
 	uint64_t rax = uc->uc_mcontext->__ss.__rax;
 	uint64_t stack_limit = 0;
 	uint64_t stack_base = 0;
-	int have_teb = read_teb_stack(&stack_limit, &stack_base);
+	uint64_t syscall_frame = 0;
+	const char *teb_src = "none";
+	int have_teb = read_teb_stack(&stack_limit, &stack_base, &syscall_frame, &teb_src);
 	int on_win_stack = have_teb && rsp >= stack_limit && rsp < stack_base;
 
 	if (rsp >= 0x100000000ULL && !on_win_stack) {
@@ -143,15 +183,18 @@ static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
 			strlcpy(u.version, "#1 SMP PREEMPT_DYNAMIC", sizeof(u.version));
 			strlcpy(u.machine, "x86_64", sizeof(u.machine));
 			if (!write_mem(rdi, &u, sizeof(u))) {
-				log_sigsys_guard(rip, rsp, stack_limit, stack_base, rax, "uname-efault");
+				log_sigsys_guard(rip, rsp, stack_limit, stack_base, syscall_frame,
+				                 rax, teb_src, "uname-efault");
 				uc->uc_mcontext->__ss.__rax = (uint64_t)(int64_t)-14; // -EFAULT
 				return;
 			}
-			log_sigsys_guard(rip, rsp, stack_limit, stack_base, rax, "uname");
+			log_sigsys_guard(rip, rsp, stack_limit, stack_base, syscall_frame,
+			                 rax, teb_src, "uname");
 			uc->uc_mcontext->__ss.__rax = 0;
 			return;
 		}
-		log_sigsys_guard(rip, rsp, stack_limit, stack_base, rax, "enosys");
+		log_sigsys_guard(rip, rsp, stack_limit, stack_base, syscall_frame,
+		                 rax, teb_src, "enosys");
 		uc->uc_mcontext->__ss.__rax = (uint64_t)(int64_t)-38; // -ENOSYS
 		return;
 	}
@@ -173,15 +216,23 @@ static int unix_sigsys_sigaction(int sig, const struct sigaction *act, struct si
 		unix_sigsys_fn prev = __atomic_load_n(&orig_unix_sigsys, __ATOMIC_ACQUIRE);
 		int rc;
 		if (act != NULL && (act->sa_flags & SA_SIGINFO) != 0 &&
-		    act->sa_sigaction != NULL && act->sa_sigaction != unix_sigsys_handler) {
+		    act->sa_sigaction != NULL && act->sa_sigaction != unix_sigsys_handler &&
+		    (uintptr_t)act->sa_sigaction != (uintptr_t)SIG_IGN) {
 			struct sigaction copy = *act;
+			unix_sigsys_fn next = act->sa_sigaction;
 			copy.sa_sigaction = unix_sigsys_handler;
+			// Publish before installing so a SIGSYS arriving during registration
+			// cannot observe orig_unix_sigsys == NULL.
+			__atomic_store_n(&orig_unix_sigsys, next, __ATOMIC_RELEASE);
 			rc = sigaction(sig, &copy, oact);
-			if (rc == 0)
-				__atomic_store_n(&orig_unix_sigsys, act->sa_sigaction,
-				                 __ATOMIC_RELEASE);
+			if (rc != 0)
+				__atomic_store_n(&orig_unix_sigsys, prev, __ATOMIC_RELEASE);
 		} else {
+			int is_self = act != NULL && (act->sa_flags & SA_SIGINFO) != 0 &&
+			              act->sa_sigaction == unix_sigsys_handler;
 			rc = sigaction(sig, act, oact);
+			if (rc == 0 && act != NULL && !is_self)
+				__atomic_store_n(&orig_unix_sigsys, NULL, __ATOMIC_RELEASE);
 		}
 		if (rc == 0 && oact != NULL && (oact->sa_flags & SA_SIGINFO) != 0 &&
 		    oact->sa_sigaction == unix_sigsys_handler && prev != NULL)

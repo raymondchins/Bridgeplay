@@ -70,6 +70,54 @@ static int test_low_rsp_forwards(void)
 	return 0;
 }
 
+static int test_altstack_teb_forwards_high_rsp(void)
+{
+	called_a = 0;
+	__atomic_store_n(&orig_unix_sigsys, handler_a, __ATOMIC_RELEASE);
+
+	// Simulate Wine's 64 KiB aligned signal stack with a TEB pointer at base.
+	uint8_t *alt = NULL;
+	uint8_t *fake_teb = NULL;
+	CHECK(posix_memalign((void **)&alt, 0x10000, 0x10000) == 0, "posix_memalign alt failed");
+	CHECK(posix_memalign((void **)&fake_teb, 0x1000, 0x1000) == 0, "posix_memalign teb failed");
+	memset(alt, 0, 0x10000);
+	memset(fake_teb, 0, 0x1000);
+
+	uint64_t teb_addr = (uint64_t)(uintptr_t)fake_teb;
+	uint64_t win_limit = 0x200000000ULL;
+	uint64_t win_base = 0x200100000ULL;
+	memcpy(fake_teb + 0x08, &win_base, sizeof(win_base));
+	memcpy(fake_teb + 0x10, &win_limit, sizeof(win_limit));
+	memcpy(fake_teb + 0x30, &teb_addr, sizeof(teb_addr));
+	memcpy(alt, &teb_addr, sizeof(teb_addr));
+
+	uint64_t fake_sig_rsp = (uint64_t)(uintptr_t)(alt + 0x8000);
+	ucontext_t uc;
+	_STRUCT_MCONTEXT64 mctx;
+	memset(&uc, 0, sizeof(uc));
+	memset(&mctx, 0, sizeof(mctx));
+	uc.uc_mcontext = &mctx;
+	mctx.__ss.__rsp = 0x200080000ULL;
+	mctx.__ss.__rax = 0x3f;
+	mctx.__ss.__rdi = 0;
+
+	// Run unix_sigsys_handler on the simulated 64 KiB aligned signal stack.
+	void (*fn)(int, siginfo_t *, void *) = unix_sigsys_handler;
+	__asm__ volatile(
+	    "movq %%rsp, -8(%0)\n"
+	    "leaq -16(%0), %%rsp\n"
+	    "callq *%1\n"
+	    "movq 8(%%rsp), %%rsp\n"
+	    :
+	    : "r"(fake_sig_rsp), "r"(fn), "D"(SIGSYS), "S"((siginfo_t *)NULL), "d"(&uc)
+	    : "rax", "rcx", "r8", "r9", "r10", "r11", "memory", "cc");
+	free(fake_teb);
+	free(alt);
+	CHECK(called_a == 1, "expected altstack TEB high-rsp within [limit,base) to forward");
+	printf("alt-teb    forwarded high-rsp SIGSYS inside TEB bounds\n");
+	return 0;
+}
+
 static int run_child(const char *mode)
 {
 	struct sigaction sa_a;
@@ -173,7 +221,34 @@ static int run_child(const char *mode)
 	CHECK(enosys == -38, "expected -ENOSYS (-38) for other syscall, got %ld", enosys);
 	CHECK(called_b == 0, "expected handler_b not called for high-stack syscall");
 
-	printf("on         oact preserved, sys_uname -> Linux/localhost/0, bad rdi -> -14, other -> -38\n");
+	// Reuse the same sigaction struct for act and oact.
+	struct sigaction sa_c = sa_b;
+	sa_c.sa_sigaction = handler_a;
+	CHECK(sigaction(SIGSYS, &sa_c, &sa_c) == 0, "sigaction(act==oact) failed");
+	CHECK(sa_c.sa_sigaction == handler_b,
+	      "expected oact.sa_sigaction == handler_b when act==oact");
+
+	// Restoring SIG_DFL returns previous handler in oact.
+	struct sigaction sa_dfl;
+	memset(&sa_dfl, 0, sizeof(sa_dfl));
+	sa_dfl.sa_handler = SIG_DFL;
+	memset(&prev, 0, sizeof(prev));
+	CHECK(sigaction(SIGSYS, &sa_dfl, &prev) == 0, "sigaction(SIG_DFL) failed");
+	CHECK(prev.sa_sigaction == handler_a,
+	      "expected oact.sa_sigaction == handler_a on SIG_DFL");
+	CHECK(sigaction(SIGSYS, NULL, &cur) == 0, "sigaction(query dfl) failed");
+	CHECK(cur.sa_handler == SIG_DFL, "expected SIG_DFL after reset");
+
+	// SIG_IGN must not be wrapped even if SA_SIGINFO is set.
+	struct sigaction sa_ign;
+	memset(&sa_ign, 0, sizeof(sa_ign));
+	sa_ign.sa_flags = SA_SIGINFO;
+	sa_ign.sa_handler = SIG_IGN;
+	CHECK(sigaction(SIGSYS, &sa_ign, NULL) == 0, "sigaction(SIG_IGN) failed");
+	CHECK(sigaction(SIGSYS, NULL, &cur) == 0, "sigaction(query ign) failed");
+	CHECK(cur.sa_handler == SIG_IGN, "expected SIG_IGN unwrapped");
+
+	printf("on         oact preserved, act==oact, SIG_DFL/SIG_IGN reset, sys_uname -> Linux/localhost/0, bad rdi -> -14, other -> -38\n");
 	return 0;
 }
 
@@ -204,6 +279,8 @@ int main(int argc, char **argv)
 		return run_child(argv[2]);
 
 	if (test_low_rsp_forwards() != 0)
+		return 1;
+	if (test_altstack_teb_forwards_high_rsp() != 0)
 		return 1;
 
 	const char *shim = getenv("NOTPROTON_OVERLAY_SHIM");
