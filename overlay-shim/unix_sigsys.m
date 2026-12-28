@@ -158,6 +158,18 @@ static int read_teb_stack(uint64_t *stack_limit, uint64_t *stack_base,
 	return 0;
 }
 
+static int is_syscall_sigsys(const siginfo_t *info, uint64_t rip)
+{
+	// On macOS/Rosetta, kill() and pthread_kill() deliver si_code=0 with si_pid!=0,
+	// whereas a raw x86_64 syscall trap delivers si_code=0, si_pid=0 right after 0f 05.
+	if (info != NULL && (info->si_code != 0 || info->si_pid != 0))
+		return 0;
+	uint8_t insn[2] = { 0, 0 };
+	if (rip < 0x10002ULL || !read_mem(rip - 2, insn, sizeof(insn)))
+		return 0;
+	return insn[0] == 0x0f && insn[1] == 0x05;
+}
+
 static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
 {
 	ucontext_t *uc = (ucontext_t *)uctx_void;
@@ -171,7 +183,7 @@ static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
 	int have_teb = read_teb_stack(&stack_limit, &stack_base, &syscall_frame, &teb_src);
 	int on_win_stack = have_teb && rsp >= stack_limit && rsp < stack_base;
 
-	if (rsp >= 0x100000000ULL && !on_win_stack) {
+	if (rsp >= 0x100000000ULL && !on_win_stack && is_syscall_sigsys(info, rip)) {
 		if (rax == 0x3f) {
 			uint64_t rdi = uc->uc_mcontext->__ss.__rdi;
 			struct unix_linux_utsname u;
@@ -204,6 +216,10 @@ static void unix_sigsys_handler(int sig, siginfo_t *info, void *uctx_void)
 }
 
 #ifndef UNIX_SIGSYS_NO_INTERPOSE
+#include <pthread.h>
+
+static pthread_mutex_t unix_sigsys_lock = PTHREAD_MUTEX_INITIALIZER;
+
 static int unix_sigsys_enabled(void)
 {
 	const char *v = getenv("NOTPROTON_UNIX_SIGSYS");
@@ -213,6 +229,7 @@ static int unix_sigsys_enabled(void)
 static int unix_sigsys_sigaction(int sig, const struct sigaction *act, struct sigaction *oact)
 {
 	if (sig == SIGSYS && unix_sigsys_enabled()) {
+		pthread_mutex_lock(&unix_sigsys_lock);
 		unix_sigsys_fn prev = __atomic_load_n(&orig_unix_sigsys, __ATOMIC_ACQUIRE);
 		int rc;
 		if (act != NULL && (act->sa_flags & SA_SIGINFO) != 0 &&
@@ -237,6 +254,7 @@ static int unix_sigsys_sigaction(int sig, const struct sigaction *act, struct si
 		if (rc == 0 && oact != NULL && (oact->sa_flags & SA_SIGINFO) != 0 &&
 		    oact->sa_sigaction == unix_sigsys_handler && prev != NULL)
 			oact->sa_sigaction = prev;
+		pthread_mutex_unlock(&unix_sigsys_lock);
 		return rc;
 	}
 	return sigaction(sig, act, oact);

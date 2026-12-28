@@ -118,6 +118,35 @@ static int test_altstack_teb_forwards_high_rsp(void)
 	return 0;
 }
 
+static int test_user_origin_sigsys_forwards(void)
+{
+	called_a = 0;
+	__atomic_store_n(&orig_unix_sigsys, handler_a, __ATOMIC_RELEASE);
+
+	// User-origin SIGSYS (si_pid != 0) on a high stack must forward with rax intact.
+	uint8_t fake_insn[2] = { 0x0f, 0x05 };
+	siginfo_t info;
+	memset(&info, 0, sizeof(info));
+	info.si_signo = SIGSYS;
+	info.si_pid = getpid();
+
+	ucontext_t uc;
+	_STRUCT_MCONTEXT64 mctx;
+	memset(&uc, 0, sizeof(uc));
+	memset(&mctx, 0, sizeof(mctx));
+	uc.uc_mcontext = &mctx;
+	mctx.__ss.__rip = (uint64_t)(uintptr_t)(fake_insn + 2);
+	mctx.__ss.__rsp = 0x300000000ULL;
+	mctx.__ss.__rax = 42;
+
+	unix_sigsys_handler(SIGSYS, &info, &uc);
+	CHECK(called_a == 1, "expected user-origin SIGSYS to forward");
+	CHECK(mctx.__ss.__rax == 42, "expected rax preserved (42), got %llu",
+	      (unsigned long long)mctx.__ss.__rax);
+	printf("user-sig   forwarded kill/user SIGSYS with rax intact\n");
+	return 0;
+}
+
 static int run_child(const char *mode)
 {
 	struct sigaction sa_a;
@@ -281,6 +310,8 @@ int main(int argc, char **argv)
 	if (test_low_rsp_forwards() != 0)
 		return 1;
 	if (test_altstack_teb_forwards_high_rsp() != 0)
+		return 1;
+	if (test_user_origin_sigsys_forwards() != 0)
 		return 1;
 
 	const char *shim = getenv("NOTPROTON_OVERLAY_SHIM");
