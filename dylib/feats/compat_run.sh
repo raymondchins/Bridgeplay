@@ -3947,8 +3947,22 @@ claim_prefix() {
 # Wine prefixes are only tested on APFS (and HFS+). Every run logs the file system so a
 # report from an exFAT or network library says so; a new prefix there also tells the player.
 volume_type() {
-  device=$(stat -f %Sd "$1" 2>/dev/null) || return 1
-  mount | sed -n "s|^/dev/$device on \(.*\) (\([^,)]*\).*|\2 \1|p" | head -1
+  path=$(CDPATH='' cd -P "$1" 2>/dev/null && pwd -P) || return 1
+  device=$(stat -f %Sd "$path" 2>/dev/null) || device=""
+  # Network shares have no /dev entry. Match the deepest enclosing mount instead.
+  mount | prefix_path="$path/" awk -v disk="/dev/$device" '
+    match($0, / \([^()]*\)$/) {
+      point = substr($0, 1, RSTART - 1)
+      sub(/^.* on \//, "/", point)
+      fs = substr($0, RSTART + 2)
+      sub(/[,)].*/, "", fs)
+      if ($1 == disk) { result = fs " " point; exit }
+      if (index(ENVIRON["prefix_path"], point "/") == 1 && length(point) > longest) {
+        longest = length(point)
+        result = fs " " point
+      }
+    }
+    END { if (result != "") print result }'
 }
 
 note_prefix_volume() {
@@ -4060,6 +4074,12 @@ merge_user_dir() {
       continue
     fi
     if ! mkdir -p "$dst_dir" 2>/dev/null; then failed=1; continue; fi
+    # A launch that was killed can leave its copy, which takes the space this one needs.
+    for save_stage in "$dst_dir"/.bridgeplay-save.[A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9][A-Za-z0-9]; do
+      [ -f "$save_stage" ] && [ ! -L "$save_stage" ] || continue
+      unlock_file "$save_stage"
+      rm -f "$save_stage" || true
+    done
     for entry in "$src_dir"/* "$src_dir"/.[!.]* "$src_dir"/..?*; do
       [ -e "$entry" ] || [ -L "$entry" ] || continue
       name=${entry##*/}
@@ -4082,14 +4102,59 @@ merge_user_dir() {
           failed=1
         fi
       else
-        if ! cp -pn "$entry" "$landing" 2>/dev/null || ! cmp -s "$entry" "$landing"; then
+        save_stage=$(mktemp "$dst_dir/.bridgeplay-save.XXXXXX") || { failed=1; continue; }
+        if stage_save "$entry" "$save_stage" && publish_save "$save_stage" "$landing" 2>> "$log"; then
+          protect_save "$landing"
+        else
+          rm -f "$save_stage"
           failed=1
         fi
-        chmod u+w "$landing" 2>/dev/null || true
       fi
     done
   done
   [ -z "$failed" ]
+}
+
+# cp -p also copies Finder's Locked flag and any access list. Either can stop the copy from
+# being moved into place or deleted, so they come off here and protect_save puts them back.
+# cp can fail on a file's times or attributes after copying all of it, so cmp decides.
+stage_save() {
+  # The new folder's access list can deny writing to the file mktemp made, but not making one.
+  unlock_file "$2"
+  rm -f "$2" || true
+  cp -p "$1" "$2" 2>/dev/null || true
+  save_flags=$(stat -f %Sf "$2" 2>/dev/null) || save_flags=
+  # chmod -E can't read the word ls puts on an inherited entry.
+  # shellcheck disable=SC2012 # find can't print an access list
+  save_access=$(ls -lde "$2" 2>/dev/null | sed -n 's/^ *[0-9][0-9]*: //p' | sed 's/ inherited / /')
+  unlock_file "$2"
+  chmod u+rw "$2" 2>/dev/null || true
+  cmp -s "$1" "$2"
+}
+
+unlock_file() {
+  chflags nouchg,nouappnd "$1" 2>/dev/null || true
+  chmod -N "$1" 2>/dev/null || true
+}
+
+protect_save() {
+  # shellcheck disable=SC2216 # chmod -E reads the list from stdin
+  [ -z "$save_access" ] || printf '%s\n' "$save_access" | chmod -E "$1" 2>> "$log" || true
+  for flag in uchg uappnd; do
+    case ",$save_flags," in
+      *",$flag,"*) chflags "$flag" "$1" 2>> "$log" || true ;;
+    esac
+  done
+}
+
+# exFAT and some network shares have no hard links, which place_seed_entry needs for a file.
+publish_save() {
+  place_seed_entry "$1" "$2" && return
+  [ ! -e "$2" ] && [ ! -L "$2" ] && mv -n "$1" "$2" && [ ! -e "$1" ] || return 1
+  [ -d "$2" ] || return 0
+  # A folder appeared at $2 and took the copy inside it.
+  rm -f "$2/${1##*/}"
+  return 1
 }
 
 # Steam Cloud stuff
@@ -4444,9 +4509,23 @@ hidraw_lines() {
       printf '%s\r\n' "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" \
         '"Hidraw"=dword:00000000' ''
     else
-      printf '%s\r\n' "[-HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" ''
+      printf '%s\r\n' "[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\WineBus\\Devices\\$id]" \
+        '"Hidraw"=-' ''
     fi
   done
+}
+
+# Older versions kept these records beside the prefix. The first launch after an update moves
+# them in, and into backups made before it, or what Bridgeplay set back then could never be
+# taken out again.
+adopt_prefix_record() {
+  old_record="$STEAM_COMPAT_DATA_PATH/${1##*/}"
+  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ -f "$old_record" ] && [ ! -L "$old_record" ] || return 0
+  for backup in "$STEAM_COMPAT_DATA_PATH"/pfx.previous*; do
+    [ -d "$backup" ] && [ ! -L "$backup" ] || continue
+    [ -L "$backup/${1##*/}" ] || cp -n "$old_record" "$backup/${1##*/}" 2>/dev/null || true
+  done
+  if [ -e "$1" ] || [ -L "$1" ]; then rm -f "$old_record"; else mv -n "$old_record" "$1"; fi || true
 }
 
 write_owned_controllers() {
@@ -4463,17 +4542,28 @@ write_owned_controllers() {
 # so Hidraw=0 hides those too. The Switch controllers get Hidraw=0 even when Steam Input
 # is off, to avoid silently breaking controller support in most games.
 plan_hidden_controllers() {
-  controllers_file="$STEAM_COMPAT_DATA_PATH/notproton-hidden-controllers"
+  controllers_file="$WINEPREFIX/notproton-hidden-controllers"
+  adopt_prefix_record "$controllers_file"
   controllers_add=""
   controllers_remove=""
   controllers_wanted=""
-  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ ! -L "$controllers_file" ] || return 1
+  [ -n "$WINEPREFIX" ] && [ ! -L "$controllers_file" ] && [ ! -L "$controllers_file.new" ] || return 1
   owned=""
   [ ! -f "$controllers_file" ] || owned=$(sed -n '/^[0-9a-f]\{4\}\/[0-9a-f]\{4\}$/p' "$controllers_file")
-  in_registry=""
-  [ ! -f "$WINEPREFIX/system.reg" ] || in_registry=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
-    | sed -n 's/^\[system\\\\controlset001\\\\services\\\\winebus\\\\devices\\\\\([0-9a-f]\{4\}\/[0-9a-f]\{4\}\)\].*/\1/p' \
-    | sort -u)
+  # A value-only removal leaves the device key in place. It can be hidden again later.
+  hidraw_entries=""
+  [ ! -f "$WINEPREFIX/system.reg" ] || hidraw_entries=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
+    | awk '/^\[/ {
+        id = ""
+        if (sub(/^\[system\\\\controlset001\\\\services\\\\winebus\\\\devices\\\\/, "")) {
+          sub(/\].*$/, "")
+          if ($0 ~ /^[0-9a-f]{4}\/[0-9a-f]{4}$/) id = $0
+        }
+        next
+      }
+      id && /^"hidraw"=/ { print id, ($0 == "\"hidraw\"=dword:00000000" ? "zero" : "custom") }')
+  in_registry=$(printf '%s\n' "$hidraw_entries" | cut -d ' ' -f 1)
+  owned=$(ids_without "$owned" "$(printf '%s\n' "$hidraw_entries" | sed -n 's/ custom$//p')")
   if [ "$NOTPROTON_RAW_CONTROLLERS" != "1" ]; then
     controllers_wanted=$(ids_without "$(controller_ids "$SDL_GAMECONTROLLER_IGNORE_DEVICES")" \
       "$(controller_ids "$SDL_GAMECONTROLLER_IGNORE_DEVICES_EXCEPT")")
@@ -4486,6 +4576,8 @@ plan_hidden_controllers() {
   fi
   controllers_add=$(ids_without "$controllers_wanted" "$in_registry")
   controllers_remove=$(ids_without "$owned" "$controllers_wanted")
+  controllers_remove=$(printf '%s\n' "$hidraw_entries" "$controllers_remove" \
+    | awk '$2 == "zero" { zero[$1] } NF == 1 && ($1 in zero)')
   write_owned_controllers "$owned
 $controllers_wanted"
 }
@@ -4493,15 +4585,20 @@ $controllers_wanted"
 # Sets Wine's DisableHidraw for games with BRIDGEPLAY_DISABLE_HIDRAW=1 (the panel's "Fix a pad
 # that shows up twice"). When it's off, the value is removed only if Bridgeplay set it.
 plan_disable_hidraw() {
-  hidraw_file="$STEAM_COMPAT_DATA_PATH/notproton-disable-hidraw"
+  hidraw_file="$WINEPREFIX/notproton-disable-hidraw"
+  adopt_prefix_record "$hidraw_file"
   hidraw_value=""
-  [ -n "$STEAM_COMPAT_DATA_PATH" ] && [ ! -L "$hidraw_file" ] || return 1
+  [ -n "$WINEPREFIX" ] && [ ! -L "$hidraw_file" ] || return 1
   hidraw_set=""
   [ ! -f "$WINEPREFIX/system.reg" ] || hidraw_set=$(tr '[:upper:]' '[:lower:]' < "$WINEPREFIX/system.reg" \
     | awk '/^\[/ { s = index($0, "[system\\\\controlset001\\\\services\\\\winebus]") == 1; next }
-      s && $0 == "\"disablehidraw\"=dword:00000001" { print 1; exit }')
+      s && /^"disablehidraw"=/ { print ($0 == "\"disablehidraw\"=dword:00000001" ? "1" : "custom"); exit }')
+  if [ "$hidraw_set" = custom ] && [ "$NOTPROTON_DISABLE_HIDRAW" != "1" ]; then
+    rm -f "$hidraw_file"
+    return
+  fi
   if [ "$NOTPROTON_DISABLE_HIDRAW" = "1" ]; then
-    [ -n "$hidraw_set" ] || hidraw_value='"DisableHidraw"=dword:00000001'
+    [ "$hidraw_set" = 1 ] || hidraw_value='"DisableHidraw"=dword:00000001'
   elif [ -f "$hidraw_file" ] && [ -n "$hidraw_set" ]; then
     hidraw_value='"DisableHidraw"=-'
   fi
@@ -4720,12 +4817,12 @@ arm64_fallback() {
     log=/dev/null
     launcher_skip "$1" || true
     log=$fb_log
-    fb_exe=$skip_exe
-    if { [ -f "$1" ] && imports_d3d12 "$1"; } || { [ -n "$fb_exe" ] && imports_d3d12 "$fb_exe"; }; then
+    fb_exe=${skip_exe:-$1}
+    if [ -f "$fb_exe" ] && imports_d3d12 "$fb_exe"; then
       fb_code=d3d12 fb_why="the game imports d3d12.dll and this engine has no Direct3D 12"
     # An exe importing neither Direct3D is a launcher (The Last of Us Part I starts
     # launcher.exe), so the game's own exes decide; one importing d3d11.dll is the game.
-    elif ! pe_imports_d3d12 "${fb_exe:-$1}" d3d11.dll && install_dir_imports_d3d12; then
+    elif ! pe_imports_d3d12 "$fb_exe" d3d11.dll && install_dir_imports_d3d12; then
       fb_code=d3d12 fb_why="the game starts through a launcher, and an exe of the game imports d3d12.dll"
     fi
   elif [ "$fb_last" = d3d12 ]; then
@@ -5258,6 +5355,26 @@ prepare_prefix_directory() {
     echo "=== another launch is preparing this prefix ===" >> "$log" 2>&1 || true
     /usr/sbin/lsof -- "$prefix_lock" >> "$log" 2>&1 || true
     return 1
+  fi
+  swap_marker="$STEAM_COMPAT_DATA_PATH/notproton-prefix-swap"
+  if [ -e "$swap_marker" ] || [ -L "$swap_marker" ]; then
+    parked=$(cat "$swap_marker" 2>/dev/null) || parked=""
+    if [ -n "$parked" ]; then
+      parked="$STEAM_COMPAT_DATA_PATH/$parked"
+    else
+      # The marker can't be read, so any backup may be the prefix that was moved aside.
+      for parked in "$STEAM_COMPAT_DATA_PATH"/pfx.previous*; do
+        if [ -d "$parked" ] || [ -L "$parked" ]; then break; fi
+        parked="$swap_marker.none"
+      done
+    fi
+    # The player may have deleted that backup since. Then there is nothing left to restore.
+    if [ ! -f "$WINEPREFIX/user.reg" ] && { [ -e "$parked" ] || [ -L "$parked" ]; }; then
+      echo "=== interrupted prefix swap: $swap_marker ===" >> "$log" 2>&1 || true
+      show_alert "Prefix recovery required" "Open Backups in Bridgeplay and choose Restore for this game."
+      exit 1
+    fi
+    rm -f "$swap_marker" 2>/dev/null || true
   fi
   for interrupted in "$STEAM_COMPAT_DATA_PATH"/pfx.replaced.*; do
     [ -e "$interrupted" ] || [ -L "$interrupted" ] || continue
@@ -6468,9 +6585,12 @@ kill_wine_prefix() {
 
 # Steam's "Exit Game" and the client shutting the game down both send a
 # termination signal to this run script, this handles it
+np_terminated=0
+open_pid=""
 # shellcheck disable=SC2329 # the trap below invokes this
 terminate() {
   np_terminated=1
+  np_signalled=1
   echo "=== termination signal received, killing wine prefix ===" >> "$log" 2>&1 || true
   kill_wine_prefix
   [ -n "$open_pid" ] && kill "$open_pid" 2>/dev/null || true
@@ -6554,12 +6674,12 @@ for shortcut in "$HOME"/Applications/*.app; do
   [ ! -x "$iconmaker" ] || "$iconmaker" --games-category "$app_id" >> "$log" 2>&1 || true
   break
 done
-trap hwgl_shim_release EXIT
+[ "$np_terminated" = 0 ] || exit 0
 mark "game start"
 np_started=$np_ms
-np_terminated=0
 launch_step start
 if [ "${NOTPROTON_LAUNCH_SERVICES:-0}" = "1" ]; then
+  [ "$np_terminated" = 0 ] || exit 0
   open -n -W -a "$loader_app" "$@" >> "$log" 2>&1 5>&- 6>&- &
 else
   # A bundle started by `open` is its own TCC responsible process, so every game
@@ -6588,10 +6708,14 @@ else
     esac
   done
   echo "launching bundle directly so input permission stays with Steam" >> "$log" 2>&1 || true
+  [ "$np_terminated" = 0 ] || exit 0
   env -i HOME="$HOME" USER="$USER" LOGNAME="$LOGNAME" SHELL="$SHELL" TMPDIR="$TMPDIR" \
     __CF_USER_TEXT_ENCODING="$__CF_USER_TEXT_ENCODING" "$@" >> "$log" 2>&1 5>&- 6>&- &
 fi
 open_pid=$!
+trap hwgl_shim_release EXIT
+# Stop can arrive between spawning the launcher and saving its PID.
+[ "$np_terminated" = 0 ] || kill "$open_pid" 2>/dev/null || true
 /usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- 6>&- &
 status=0
 wait "$open_pid" || status=$?
