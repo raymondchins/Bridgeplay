@@ -213,6 +213,11 @@ dappermint/winecx-gptk's GitHub release on the user's Mac. Installers up to
 Bridgeplay 0.7.50 carried it, which is why it was taken out;
 those old installer downloads have been removed from the releases.
 
+Also not shipped: Legendary (https://github.com/legendary-gl/legendary, GPL-3.0), the
+command-line client the Epic Games section uses. When the user clicks Install Legendary,
+the app downloads the project's own macOS build from its GitHub release, pinned in
+app/Sources/BridgeplayApp/Model/LegendaryTool.swift. Its source is at the same release.
+
 Written offer for source code: the Corresponding Source of each binary above is
 the upstream source at the commit named above plus the patch or file named next
 to it, all of which are public: winecx at https://github.com/dappermint/winecx,
