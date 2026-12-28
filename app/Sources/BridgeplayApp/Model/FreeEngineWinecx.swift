@@ -224,6 +224,14 @@ enum FreeEngineWinecx {
             WinecxBundledFile(resource: "mfreadwrite-winecx-11.17-i386", ext: "dll",
                               path: "lib/wine/i386-windows/mfreadwrite.dll",
                               sha256: "740b1f0573ffd6a4acabcb3429b9592115c4e8c35af0be305f2b5242524b528c"),
+            // winegstreamer.dll: winecx e0aa380's PE halves with winegstreamer-patch/, so the
+            // H.264 decoder lists NV12 on macOS (UE5's Electra player takes only NV12).
+            WinecxBundledFile(resource: "winegstreamer-winecx-11.17", ext: "dll",
+                              path: "lib/wine/x86_64-windows/winegstreamer.dll",
+                              sha256: "28a3026174987f7d2bd7d7630e2e8ea6ca376e5a5c293a35f41f7f810ab52a3a"),
+            WinecxBundledFile(resource: "winegstreamer-winecx-11.17-i386", ext: "dll",
+                              path: "lib/wine/i386-windows/winegstreamer.dll",
+                              sha256: "4eceaf082616ced69fb976c8d406e927548399ef777d917b7e88690fd5d887e9"),
         ],
         // ws2_32.dll: winecx e0aa380's PE half with ws2_32-patch/winecx-own-hostname.patch.
         network: [

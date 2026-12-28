@@ -19,7 +19,9 @@ struct FreeEngineWinecxTests {
         #expect(info["base"] as? String == release.build)
         #expect(info["filePins"] as? [String: String] == FreeEngineWinecx.expectedFiles())
         #expect(Set(release.media.map(\.path)) == ["lib/wine/i386-windows/mfreadwrite.dll",
-                                                  "lib/wine/x86_64-windows/mfreadwrite.dll"])
+                                                  "lib/wine/x86_64-windows/mfreadwrite.dll",
+                                                  "lib/wine/i386-windows/winegstreamer.dll",
+                                                  "lib/wine/x86_64-windows/winegstreamer.dll"])
         let file = root.appending(path: path)
         try data.write(to: file)
         #expect(!FreeEngineWinecx.layoutProblems(root: root).contains(path))
