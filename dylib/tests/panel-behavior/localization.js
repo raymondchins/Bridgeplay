@@ -63,7 +63,9 @@ for (const form of Object.keys(FORMS)) {
       dropdowns[1].props.onChange({ data: 'hud' });
       assert.equal(written.at(-1).opts, 'MTL_HUD_ENABLED=1 CX_GRAPHICS_BACKEND=dxmt %command%');
       // A native Mac game gets its own panel, in the same four languages.
+      globals.MSCXFx = { launcher: '/Users/me/.bridgeplay/np-native' };
       const nat = walk(render({ details: details('', { vecPlatforms: ['osx'], strCompatToolName: '' }) }));
+      delete globals.MSCXFx;
       const label = l => nat.find(n => n.props.label === l);
       assert(label(t('Performance Overlay',
         '性能叠加层',

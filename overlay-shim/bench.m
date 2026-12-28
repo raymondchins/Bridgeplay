@@ -48,8 +48,13 @@ static int bench_wanted(void)
 
 static int bench_name_ours(const char *name)
 {
-	size_t n = strlen(name);
-	return n > 4 && name[0] >= '0' && name[0] <= '9' && strcmp(name + n - 4, ".csv") == 0;
+	const char *digits = "0123456789";
+	if (strspn(name, digits) != 8 || name[8] != 'T' || strspn(name + 9, digits) != 6 ||
+	    strncmp(name + 15, "Z-", 2) != 0)
+		return 0;
+	const char *pid = name + 17;
+	size_t n = strspn(pid, digits);
+	return n > 0 && strcmp(pid + n, ".csv") == 0;
 }
 
 static int bench_cmp(const void *a, const void *b)

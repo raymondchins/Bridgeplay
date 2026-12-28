@@ -201,6 +201,9 @@ static pid_t stub_waitpid(pid_t pid, int *status, int options) {
 #define waitpid stub_waitpid
 
 #include "../feats/quicksettings.c"
+int np_webpatch_quick_defaults(const char *root, uint32_t appid, char *buf, size_t cap) {
+    return 0;
+}
 #include "../feats/compatsvc.c"
 
 // Minimal protobuf decoder for the captured reply. Enough to find field values.

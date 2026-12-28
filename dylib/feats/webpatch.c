@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #define NP_C1 "\001"
@@ -255,32 +256,36 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "if(x==='`'){l=0;i++;qs(x);continue}" \
     "if(x==='$'){l=0;const n=o[i+1];if(n==='('||n==='{'){i+=2;nest(n,n==='('?')':'}');continue}}" \
     "v+=x;i++}return{start:s,end:i,value:l?v:null}};" \
-    "while(i<o.length){const x=o[i],r=/^(<<-|<<|>>|<&|>&|<>|>\\||&>>|&>|<|>)/.exec(o.slice(i));" \
+    "let rd;while(i<o.length){const x=o[i],r=/^(<<-|<<|>>|<&|>&|<>|>\\||&>>|&>|<|>)/.exec(o.slice(i));" \
     "if(x===' '||x==='\\t')i++;" \
     "else if(x==='\\\\'&&o[i+1]==='\\n')i+=2;" \
     "else if(x==='#')while(i<o.length&&o[i]!=='\\n')i++;" \
-    "else if(r)i+=r[0].length;" \
+    "else if(r){rd=i;i+=r[0].length}" \
     "else if(';&|\\n()'.includes(x)){i++;cs.push(c=[])}" \
-    "else{const w=wd();if(!c.length&&/^(if|then|else|elif|do|while|until|!|\\{)$/" \
+    "else{const w=wd();w.r=rd;rd=undefined;if(!c.length&&/^(if|then|else|elif|do|while|until|!|\\{)$/" \
     ".test(o.slice(w.start,w.end)))cs.push(c=[]);else c.push(w)}}" \
     "const m=w=>/%command%/i.test(o.slice(w.start,w.end)),G=cs.find(c=>c.some(m));" \
     "if(!G)return{p:0,e:[],G:[],c:-1};" \
-    "const n=G.findIndex(w=>m(w)||!/^[A-Za-z_]\\w*=/.test(o.slice(w.start,w.end)));" \
-    "return{p:G[0].start,e:G.slice(0,n<0?G.length:n),G:G,c:G.findIndex(m)}})(),"
+    "const n=G.findIndex(w=>m(w)||!(w.r>=0)&&!/^[A-Za-z_]\\w*=/.test(o.slice(w.start,w.end)));" \
+    "const cidx=G.findIndex(m),e=G.slice(0,n).filter(w=>!(w.r>=0)),word=w=>w.value??o.slice(w.start,w.end);" \
+    "if(n<cidx&&/^(\\/usr\\/bin\\/)?env$/.test(G[n].value)){" \
+    "for(let j=n+1;j<cidx&&(G[j].r>=0||/^[A-Za-z_]\\w*=/.test(word(G[j])));j++)if(!(G[j].r>=0))e.push(G[j])}" \
+    "for(const w of e)w.key=word(w).split(\"=\",1)[0];" \
+    "return{p:G[0].r??G[0].start,e,G,c:cidx}})(),"
 
 // Rewrites KEY=value entries before %command% and leaves the rest of the text byte for byte.
 #define NP_CX_LAUNCH \
     "(o,id)=>{const " NP_CX_LAUNCH_PARSE \
-    "g=k=>{const p=E.e.filter(w=>o.startsWith(k+\"=\",w.start)).pop();" \
+    "g=k=>{const p=E.e.filter(w=>w.key===k).pop();" \
     "return p?(p.value===null?o.slice(p.start+k.length+1,p.end):p.value.slice(k.length+1)):\"\"}," \
     "qv=v=>/^[\\w.,:=\\/+@%-]*$/.test(v)?v:\"'\"+v.replace(/'/g,\"'\\\\''\")+\"'\"," \
     "s=ps=>{const add=ps.filter(p=>p[1]).map(p=>p[0]+\"=\"+qv(p[1])).join(\" \");let r;" \
     "if(!/%command%/i.test(o)){if(!add)return;r=add+\" %command%\"+(o.trim()?\" \"+o:\"\")}" \
     "else{let at=E.p;r=o.slice(0,at)+(add?add+\" \":\"\");" \
-    "E.e.forEach(w=>{if(ps.some(p=>o.startsWith(p[0]+\"=\",w.start))){" \
+    "E.e.forEach(w=>{if(ps.some(p=>p[0]===w.key)){" \
     "r+=o.slice(at,w.start);at=w.end;while(o[at]===\" \"||o[at]===\"\\t\")at++}});r+=o.slice(at)}" \
     "SteamClient.Apps.SetAppLaunchOptions(id,r.trim()===\"%command%\"?\"\":r)};" \
-    "return{g,s,k:E.e.map(w=>o.slice(w.start,w.end).split(\"=\")[0])}}"
+    "return{g,s,k:E.e.map(w=>w.key)}}"
 
 #define NP_CX_PICK \
     "(t,n)=>{const o=t.strLaunchOptions||\"\";" \
@@ -623,26 +628,37 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "NE=E.c<0?[]:E.G.slice(0,E.c).filter(w=>/^[A-Za-z_]\\w*=/.test(wv(w)))," \
     /* The panel writes BRIDGEPLAY_<X>. NOTPROTON_<X>, from launch options written before 3.0, \
        is read too and wins, as it does in the run script and np-native. */ \
-    "A1=k=>(nat?NE.filter(w=>wv(w).startsWith(k+\"=\")):E.e.filter(w=>o.startsWith(k+\"=\",w.start))).pop()," \
+    "A1=k=>(nat?NE.filter(w=>wv(w).startsWith(k+\"=\")):E.e.filter(w=>w.key===k)).pop()," \
     "A=k=>/^BRIDGEPLAY_/.test(k)&&A1(\"NOTPROTON_\"+k.slice(11))||A1(k)," \
     "g=k=>{const p=A(k);if(!p)return\"\";const x=wv(p);return x.slice(x.indexOf(\"=\")+1)}," \
     "qv=v=>/^[\\w.,:=\\/+@%-]*$/.test(v)?v:\"'\"+v.replace(/'/g,\"'\\\\''\")+\"'\"," \
     "sl=ps=>{const add=ps.filter(p=>p[1]).map(p=>p[0]+\"=\"+qv(p[1])).join(\" \");let r;" \
     "if(!/%command%/i.test(o)){if(!add)return;r=add+\" %command%\"+(o.trim()?\" \"+o:\"\")}" \
     "else{let at=E.p;r=o.slice(0,at)+(add?add+\" \":\"\");" \
-    "E.e.forEach(w=>{if(ps.some(p=>o.startsWith(p[0]+\"=\",w.start))){" \
+    "E.e.forEach(w=>{if(ps.some(p=>p[0]===w.key)){" \
     "r+=o.slice(at,w.start);at=w.end;while(o[at]===\" \"||o[at]===\"\\t\")at++}});r+=o.slice(at)}" \
     "W(t.unAppID,r.trim()===\"%command%\"?\"\":r)}," \
     /* Native games run through np-native, which also forces arm64: <launcher> VAR=VALUE ... \
        %command% <game args>. Assignments are read from any word before %command%, so the \
        older "/usr/bin/arch ... -e VAR=VALUE" form is understood, and rewritten without the \
        arch prefix and its DYLD_INSERT_LIBRARIES. */ \
-    "sn=ps=>{const c=E.c<0?null:E.G[E.c]," \
-    "L=Fx.h?Fx.h+\"/.bridgeplay/np-native\":(c&&E.G.slice(0,E.c).map(wv)" \
-    ".find(x=>/\\/\\.(bridgeplay|notproton)\\/np-native$/.test(x)))||\"\";" \
-    "if(!L||!c&&!ps.some(p=>p[1]))return;" \
+    "c=E.G[E.c],first=E.G[0],wrapper=first&&first.value," \
+    "isNativeLauncher=typeof wrapper===\"string\"&&/^\\/.*\\/\\.(bridgeplay|notproton)\\/np-native$/.test(wrapper)," \
+    "arch=/^(\\/usr\\/bin\\/)?arch$/.test(wrapper),env=/^(\\/usr\\/bin\\/)?env$/.test(wrapper)," \
+    /* Reject unknown words and gaps (e.g. redirections) before rebuilding the prefix. */ \
+    "known=()=>{if(!c)return !/%command%/i.test(o);" \
+    "if(!/^%command%$/i.test(c.value))return false;" \
+    "for(let i=0;i<E.c;i++){const w=E.G[i],x=w.value;" \
+    "if(x===null||!/^[ \\t]+$/.test(o.slice(w.end,E.G[i+1].start)))return false;" \
+    "if(!i&&(isNativeLauncher||arch||env))continue;" \
+    "if(arch&&/^-(arm64e?|x86_64|i386)$/.test(x))continue;" \
+    "if(arch&&x===\"-e\"&&/^[A-Z_][A-Z0-9_]*=/.test(E.G[i+1].value))continue;" \
+    "if((isNativeLauncher||arch||env)&&x===\"--\"&&i===E.c-1)continue;" \
+    "if(!/^[A-Z_][A-Z0-9_]*=/.test(x))return false}return true}," \
+    "sn=ps=>{const L=Fx.launcher;" \
+    "if(!L||!known()||!c&&!ps.some(p=>p[1]))return;" \
     "const kn=w=>{const x=wv(w);return x.slice(0,x.indexOf(\"=\"))};" \
-    "let vs=NE.filter(w=>kn(w)!==\"DYLD_INSERT_LIBRARIES\").map(w=>[kn(w),o.slice(w.start,w.end)]);" \
+    "let vs=NE.filter(w=>!arch||kn(w)!==\"DYLD_INSERT_LIBRARIES\").map(w=>[kn(w),o.slice(w.start,w.end)]);" \
     "ps.forEach(p=>{const i=vs.findIndex(x=>x[0]===p[0]);vs=vs.filter(x=>x[0]!==p[0]);" \
     "if(p[1])vs.splice(i<0?vs.length:i,0,[p[0],p[0]+\"=\"+qv(p[1])])});" \
     "const h=[qv(L)].concat(vs.map(x=>x[1])).join(\" \");" \
@@ -764,18 +780,18 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "onChange:v=>s([[\"BRIDGEPLAY_SCALING_FILTER\",sq(dv(\"BRIDGEPLAY_SCALING_FILTER\"))===v.data?\"\":v.data]])})]},\"scf\")," \
     /* A toggle that is on unless set to "0" (upstream 1.2.0: AVX2, FEX x87 precision). */ \
     "X=(k,l)=>(0," RT ".jsx)(" BARREL ".Yh,{className:\"MSCXRow\",label:l," \
-    "checked:\"0\"!==ev(k),onChange:v=>s([[k,v?\"\":\"0\"]])},k)," \
+    "checked:\"0\"!==ev(k),onChange:v=>s([[k,v?(dv(k)===\"0\"?\"1\":\"\"):\"0\"]])},k)," \
     /* The run script takes a valid BRIDGEPLAY_BACKEND over CX_GRAPHICS_BACKEND, so the menu \
        shows that one, and a pick from the menu drops it. */ \
     "pb=g(\"BRIDGEPLAY_BACKEND\"),bv=/^(dxmt|dxvk|wined3d|d3dmetal)$/.test(pb)?pb:g(\"CX_GRAPHICS_BACKEND\")," \
     "b=fex&&\"d3dmetal\"===bv?\"\":bv," \
     "dm=!fex&&(\"\"===b||\"d3dmetal\"===b)," \
     "dx=\"\"===b||\"dxmt\"===b," \
-    "sw=\"1\"===g(\"DXMT_METALFX_SPATIAL_SWAPCHAIN\")," \
+    "sw=\"1\"===ev(\"DXMT_METALFX_SPATIAL_SWAPCHAIN\")," \
     "F=\"d3d11.metalSpatialUpscaleFactor=\"," \
-    "fe=g(\"DXMT_CONFIG\").split(\";\").filter(e=>e.trim())," \
+    "fe=ev(\"DXMT_CONFIG\").split(\";\").filter(e=>e.trim())," \
     "fk=e=>/^[ \\t\\r]*d3d11\\.metalSpatialUpscaleFactor[ \\t\\r]*=/.test(e)," \
-    "fx=v=>fe.filter(e=>!fk(e)).concat(v?[F+v]:[]).join(\";\")," \
+    "fx=v=>!v&&!A(\"DXMT_CONFIG\")?\"\":fe.filter(e=>!fk(e)).concat(v?[F+v]:[]).join(\";\")," \
     "fv=(fe.filter(fk).pop()||\"=2\").replace(/^[^=]*=/,\"\").replace(/\"/g,\"\").trim().split(/\\s/)[0]," \
     "fn=Math.max(isNaN(+fv)?2:+fv,1)," \
     "U=[{data:\"\",label:" NP_L_OFF "}," \
@@ -793,7 +809,7 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "OV=[\"CX_GRAPHICS_BACKEND\",\"MTL_HUD_ENABLED\",\"D3DM_ENABLE_METALFX\",\"DXMT_ENABLE_NVEXT\"," \
     "\"ROSETTA_ADVERTISE_AVX\",\"WINEMSYNC\",\"BRIDGEPLAY_RETINA\",\"DXMT_METALFX_SPATIAL_SWAPCHAIN\",\"DXMT_CONFIG\"," \
     "\"BRIDGEPLAY_FRAMEGEN\",\"BRIDGEPLAY_FRAMEGEN_QUALITY\",\"BRIDGEPLAY_FRAMEGEN_UI\",\"BRIDGEPLAY_FRAMEGEN_FALLBACK\"," \
-    "\"BRIDGEPLAY_FRAMEGEN_ENGINE\",\"BRIDGEPLAY_VSYNC\",\"BRIDGEPLAY_BACKEND\",\"BRIDGEPLAY_PERF_OVERLAY\",\"BRIDGEPLAY_FPS_LIMIT\",\"BRIDGEPLAY_FPS_LIMIT_OFF\",\"BRIDGEPLAY_SCALING_FILTER\",\"BRIDGEPLAY_NVAPI\",\"BRIDGEPLAY_SUSTAINED\"].filter(k=>\"DXMT_CONFIG\"===k?fe.some(fk):!!A(k));" \
+    "\"BRIDGEPLAY_FRAMEGEN_ENGINE\",\"BRIDGEPLAY_VSYNC\",\"BRIDGEPLAY_BACKEND\",\"BRIDGEPLAY_PERF_OVERLAY\",\"BRIDGEPLAY_FPS_LIMIT\",\"BRIDGEPLAY_FPS_LIMIT_OFF\",\"BRIDGEPLAY_SCALING_FILTER\",\"BRIDGEPLAY_NVAPI\",\"BRIDGEPLAY_SUSTAINED\"].filter(k=>A(k)&&(k!==\"DXMT_CONFIG\"||fe.some(fk)));" \
     "const AO=globalThis.MSCXAdvOpen||(globalThis.MSCXAdvOpen={}),ga=(Fx.a||{})[t.unAppID]||{}," \
     "ao=t.unAppID in AO?AO[t.unAppID]:[!fex&&\"ROSETTA_ADVERTISE_AVX\",\"WINEMSYNC\"," \
     "fex&&\"FEX_X87REDUCEDPRECISION\",dx&&\"DXMT_METALFX_SPATIAL_SWAPCHAIN\"].some(k=>k&&(!!A(k)||k in ga))||dx&&fe.some(fk);" \
@@ -801,6 +817,14 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "const rw=x=>(x||\"1\")===\"1\",hd=x=>x===\"1\"," \
     "cm=rw(ev(\"BRIDGEPLAY_RAW_CONTROLLERS\"))?hd(ev(\"BRIDGEPLAY_DISABLE_HIDRAW\"))?\"twice\":\"\":\"steam\"," \
     "tv=(k,f,on)=>[k,on?(f(dv(k))?\"\":\"1\"):(f(dv(k))?\"0\":\"\")];" \
+    "if(nat&&!Fx.launcher){" \
+    "if(!Fx.h||!isNativeLauncher||!known()||![\".bridgeplay\",\".notproton\"].some(d=>wrapper===Fx.h+\"/\"+d+\"/np-native\"))return null;" \
+    "return(0," RT ".jsx)(" BARREL ".Yh,{checked:true," \
+    "label:npL(\"Missing launcher · Turn off to remove np-native\",\"启动器缺失，关闭以移除 np-native\"," \
+    "\"Launcher mancante. Disattiva per rimuovere np-native\",\"Лаунчер отсутствует. Выключите, чтобы убрать np-native\")," \
+    "onChange:on=>{if(on)return;const end=E.G[E.c-1].value===\"--\"?E.G[E.c-1]:c," \
+    "prefix=NE.some(w=>!/^[A-Z_][A-Z0-9_]*=/.test(o.slice(w.start,w.end)))?\"/usr/bin/env \":\"\";" \
+    "W(t.unAppID,o.slice(0,E.p)+prefix+o.slice(E.G[1].start,end.start)+o.slice(c.start))}})}" \
     "if(nat)return(0," RT ".jsx)(\"div\",{className:\"MSCXPanel\",children:(0," RT ".jsxs)(" RT ".Fragment,{children:[" \
     "(0," RT ".jsx)(\"style\",{children:" NP_CX_OPTIONS_CSS "})," \
     "PO(I(" NP_L_PO_TITLE "," NP_TIP_PO ")," NP_L_PO_OPTIONS ")," \
@@ -863,7 +887,8 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "{label:I(\"MetalFX\"," NP_TIP_METALFX ")," \
     "children:(0," RT ".jsx)(" BARREL ".m,{rgOptions:U," \
     "selectedOption:sw?(U.find(u=>u.data&&+u.data===fn)||{data:String(fn)}).data:\"\"," \
-    "onChange:v=>s([[\"DXMT_METALFX_SPATIAL_SWAPCHAIN\",v.data?\"1\":\"\"],[\"DXMT_CONFIG\",fx(v.data)]])})},\"usf\")," \
+    "onChange:v=>s([[\"DXMT_METALFX_SPATIAL_SWAPCHAIN\",v.data?\"1\":dv(\"DXMT_METALFX_SPATIAL_SWAPCHAIN\")===\"1\"?\"0\":\"\"]," \
+    "[\"DXMT_CONFIG\",fx(v.data)]])})},\"usf\")," \
     "fex&&(0," RT ".jsx)(" BARREL ".XY,{label:\"FEX\"," \
     "children:X(\"FEX_X87REDUCEDPRECISION\"," \
     "I(npL(\"Reduced x87 precision\"," \
@@ -913,7 +938,11 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "for(const id of Object.keys(q||{}))w[id]={ch:Object.assign({},w[id]&&w[id].ch,q[id]),n:0};" \
     "for(const id of Object.keys(w)){let t=null;" \
     "try{t=await globalThis.window.appDetailsStore.RequestAppDetails(+id)}catch(e){}" \
-    "if(t){try{console.log(\"Bridgeplay: quick settings for app \"+id+\" saved: \"+MSCXApply(t,w[id].ch))}" \
+    "if(t){try{const f=globalThis.MSCXFx;if(f&&globalThis.MSCXRoute){" \
+    "const saved=JSON.parse(await globalThis.MSCXRoute(\"NotProton.TakeQuickSettings#1\",+id));" \
+    "for(const k of [\"a\",\"na\"])if(saved[k])(f[k]||={})[id]=saved[k]}}" \
+    "catch(e){console.warn(\"Bridgeplay: could not refresh quick settings\",e)}" \
+    "try{console.log(\"Bridgeplay: quick settings for app \"+id+\" saved: \"+MSCXApply(t,w[id].ch))}" \
     "catch(e){console.warn(\"Bridgeplay: quick settings for app \"+id+\" not saved\",e)}}" \
     "else if(++w[id].n<30)globalThis.MSCXSyncWait[id]=w[id];" \
     "else console.warn(\"Bridgeplay: quick settings for app \"+id+\" dropped, Steam has no details for it\")}}"
@@ -1452,6 +1481,7 @@ static const char *fx_bridgeplay_key(const char *key, const char *prefix) {
 static const char *fx_panel_key(const char *key) {
     static const char *const same[] = {
         "MTL_HUD_ENABLED", "ROSETTA_ADVERTISE_AVX", "D3DM_ENABLE_METALFX", "DXMT_ENABLE_NVEXT",
+        "DXMT_METALFX_SPATIAL_SWAPCHAIN",
         // A maintainer-confirmed anti-cheat (docs/GAMEFIXES.md), for the verdict row.
         "ANTICHEAT",
     };
@@ -1496,7 +1526,7 @@ static int fx_word(const char *v, size_t max) {
 static int fx_safe(const char *v) { return fx_word(v, 16); }
 
 typedef struct { char key[32]; char val[20]; } fx_pair_t;
-typedef struct { fx_pair_t p[24]; size_t n; } fx_set_t;
+typedef struct { fx_pair_t p[24]; size_t n; char dxmt[1025]; int has_dxmt; } fx_set_t;
 
 static void fx_set(fx_set_t *set, const char *key, const char *val) {
     for (size_t i = 0; i < set->n; i++)
@@ -1521,7 +1551,7 @@ static char *fx_trim(char *b) {
 static void fx_read(const char *path, fx_set_t *set, int native) {
     FILE *f = fopen(path, "r");
     if (!f) return;
-    char line[256];
+    char line[1152];
     // np-native lets NOTPROTON_<X> win over BRIDGEPLAY_<X> from the same file, whatever
     // the order, so a BRIDGEPLAY_ line does not replace a key this file set the old way.
     const char *legacy[sizeof(set->p) / sizeof(set->p[0])];
@@ -1554,6 +1584,11 @@ static void fx_read(const char *path, fx_set_t *set, int native) {
                 }
             }
         } else {
+            if (!strcmp(b, "DXMT_CONFIG") && strlen(val) < sizeof set->dxmt &&
+                !strpbrk(val, "\"'\x60\t\r") && !strstr(val, "$(")) {
+                snprintf(set->dxmt, sizeof set->dxmt, "%s", val);
+                set->has_dxmt = 1; // an empty value still overrides the defaults
+            }
             key = fx_panel_key(b);
         }
         if (key && fx_safe(val)) fx_set(set, key, val);
@@ -1573,11 +1608,15 @@ static int fx_cat(char *buf, size_t cap, size_t *len, const char *fmt, ...) {
     return 1;
 }
 
+static int fx_json_str(char *buf, size_t cap, size_t *len, const char *v);
+
 static int fx_json_set(char *buf, size_t cap, size_t *len, const fx_set_t *set) {
     if (!fx_cat(buf, cap, len, "{")) return 0;
     for (size_t i = 0; i < set->n; i++) {
         if (!fx_cat(buf, cap, len, "%s\"%s\":\"%s\"", i ? "," : "", set->p[i].key, set->p[i].val)) return 0;
     }
+    if (set->has_dxmt && (!fx_cat(buf, cap, len, "%s\"DXMT_CONFIG\":", set->n ? "," : "") ||
+                       !fx_json_str(buf, cap, len, set->dxmt))) return 0;
     return fx_cat(buf, cap, len, "}");
 }
 
@@ -1638,12 +1677,27 @@ static int fx_json_apps(char *buf, size_t cap, size_t *len, const char *root,
             snprintf(path, sizeof(path), "%s/%s/%s.conf", root, dirs[d], seen[i]);
             fx_read(path, &app, native);
         }
-        if (!app.n) continue;
+        if (!app.n && !app.has_dxmt) continue;
         if (!fx_cat(buf, cap, len, "%s\"%s\":", first ? "" : ",", seen[i])) return 0;
         first = 0;
         if (!fx_json_set(buf, cap, len, &app)) return 0;
     }
     return fx_cat(buf, cap, len, "}");
+}
+
+int np_webpatch_quick_defaults(const char *root, uint32_t appid, char *buf, size_t cap) {
+    char path[768];
+    size_t len = 0;
+    fx_set_t wine = {0}, native = {0};
+    snprintf(path, sizeof path, "%s/gamefixes-default/%u.conf", root, appid);
+    fx_read(path, &wine, 0);
+    snprintf(path, sizeof path, "%s/gamefixes/%u.conf", root, appid);
+    fx_read(path, &wine, 0);
+    snprintf(path, sizeof path, "%s/gamefixes/native/%u.conf", root, appid);
+    fx_read(path, &native, 1);
+    return fx_cat(buf, cap, &len, "{\"a\":") && fx_json_set(buf, cap, &len, &wine) &&
+           fx_cat(buf, cap, &len, ",\"na\":") && fx_json_set(buf, cap, &len, &native) &&
+           fx_cat(buf, cap, &len, "}");
 }
 
 static int fx_build(char *buf, size_t cap) {
@@ -1724,6 +1778,18 @@ static int fx_build(char *buf, size_t cap) {
     if (!fx_json_apps(buf, cap, &len, root, ndirs, 1, 1)) return 0;
     if (!fx_cat(buf, cap, &len, ",\"h\":")) return 0;
     if (!fx_json_str(buf, cap, &len, home)) return 0;
+    const char *launcher = "";
+    const char *launcher_dirs[] = { ".bridgeplay", ".notproton" };
+    for (size_t i = 0; i < sizeof(launcher_dirs) / sizeof(*launcher_dirs); i++) {
+        int n = snprintf(path, sizeof(path), "%s/%s/np-native", home, launcher_dirs[i]);
+        struct stat st;
+        if (n > 0 && (size_t)n < sizeof(path) && stat(path, &st) == 0 &&
+            S_ISREG(st.st_mode) && access(path, X_OK) == 0) {
+            launcher = path;
+            break;
+        }
+    }
+    if (!fx_cat(buf, cap, &len, ",\"launcher\":") || !fx_json_str(buf, cap, &len, launcher)) return 0;
     // The frame rate limit slider's top: the fastest display's refresh rate now.
     return fx_cat(buf, cap, &len, ",\"fm\":%d};", np_display_max_hz());
 }

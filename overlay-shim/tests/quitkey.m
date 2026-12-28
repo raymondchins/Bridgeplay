@@ -93,6 +93,7 @@ int main(void)
 			                 unsetenv("BRIDGEPLAY_COMMAND_Q");
 			CHECK(rc == 0, "setting BRIDGEPLAY_COMMAND_Q to %s failed", label);
 			BOOL enabled = settings[i].enabled;
+			CHECK(unsetenv("NOTPROTON_COMMAND_Q") == 0, "clearing legacy option failed");
 			installs = 0;
 			quitkey_init();
 			CHECK(installs == (unsigned)enabled, "BRIDGEPLAY_COMMAND_Q=%s: unexpected install count", label);
@@ -111,6 +112,9 @@ int main(void)
 			quits = forwards = 0;
 			hook_send_event(nil, @selector(sendEvent:), nil);
 			CHECK(quits == 0 && forwards == 1, "BRIDGEPLAY_COMMAND_Q=%s: expected nil event to forward", label);
+			CHECK(setenv("NOTPROTON_COMMAND_Q", enabled ? "0" : "1", 1) == 0, "setting legacy option failed");
+			quitkey_init();
+			CHECK(quit_enabled == !enabled, "legacy option should override BRIDGEPLAY_COMMAND_Q=%s", label);
 		}
 	}
 	puts("Command-Q handling passed");

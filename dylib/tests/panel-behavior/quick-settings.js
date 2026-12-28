@@ -60,6 +60,16 @@ for (const form of Object.keys(FORMS)) {
   delete globalThis.MSCXFx;
 
   globalThis.MSCXFx = { g: {}, a: {}, e: {}, d: {}, ng: {}, na: {}, h: '/Users/me' };
+  const mac = { vecPlatforms: ['osx', 'windows'], strCompatToolName: '' };
+  for (const opts of ['-novid', '/Users/me/.bridgeplay/np-native %command% -novid']) {
+    t.ok(run(opts, { BRIDGEPLAY_FPS_LIMIT: '40', BRIDGEPLAY_FPS_LIMIT_OFF: '1' }, mac) === opts &&
+         !written.length, 'quick settings never attach or detach a missing launcher');
+  }
+  globalThis.MSCXFx.launcher = '/Users/me/.bridgeplay/np-native';
+  for (const opts of ['/opt/test-wrapper --flag %command%', '/usr/bin/env SteamDeck=1 %command%']) {
+    t.ok(run(opts, { BRIDGEPLAY_SCALING_FILTER: 'nearest' }, mac) === opts && !written.length,
+         'quick settings preserve ' + opts);
+  }
   r = run('-novid', { BRIDGEPLAY_FPS_LIMIT: '40' }, { vecPlatforms: ['osx'], strCompatToolName: '' });
   t.ok(r === '/Users/me/.bridgeplay/np-native BRIDGEPLAY_FPS_LIMIT=40 %command% -novid',
        `a native game gets the change under np-native (${r})`);
@@ -100,6 +110,22 @@ async function takeChecks(form) {
     t.ok(globals.MSCXSyncWait['7'], 'no details at all waits too');
     for (let i = 0; i < 40; i++) await take({});
     t.ok(Object.keys(globals.MSCXSyncWait).length === 0, 'and after about a minute the change is dropped');
+    globals.MSCXFx = { a: {}, na: { 287700: { BRIDGEPLAY_FPS_LIMIT: '55' } } };
+    const saved = { BRIDGEPLAY_SCALING_FILTER: 'nearest', BRIDGEPLAY_PERF_OVERLAY: 'fps',
+                    BRIDGEPLAY_FPS_LIMIT: '42', BRIDGEPLAY_FPS_LIMIT_OFF: '1' };
+    globals.MSCXRoute = async (route, id) => {
+      t.ok(route === 'NotProton.TakeQuickSettings#1' && id === 287700, 'refresh just this game');
+      return JSON.stringify({ a: saved, na: globals.MSCXFx.na[id] });
+    };
+    written.length = 0;
+    await take({ 287700: saved });
+    t.ok(!written.length, 'mirrored picks already apply without launch overrides');
+    await take({ 287700: { BRIDGEPLAY_SCALING_FILTER: '0', BRIDGEPLAY_PERF_OVERLAY: '0',
+                           BRIDGEPLAY_FPS_LIMIT: '60', BRIDGEPLAY_FPS_LIMIT_OFF: '0' } });
+    const line = written.at(-1)?.opts || '';
+    for (const [key, value] of Object.entries(saved))
+      t.ok(line.includes(key + '=' + (value === '42' ? '60' : '0')), 'failed mirror still overrides ' + key);
+    t.ok(globals.MSCXFx.na[287700].BRIDGEPLAY_FPS_LIMIT === '55', 'native defaults stay separate');
   } finally {
     console.log = log;
     console.warn = warn;

@@ -65,5 +65,12 @@ ok "a refusal does not stop the rest" \
 ok "a name with a dash is not matched" "$(forwarded 'NOTPROTON_ENV_BAD-NAME=x')" ""
 ok "the bare prefix is not matched" "$(forwarded 'NOTPROTON_ENV_=x')" ""
 
+# shellcheck disable=SC2016 # Match the literal normalization and forwarding loops.
+sed -n '/^for np_name in $(env /,/^done$/p; /^for name in $(env /,/^done$/p' "$SRC" > "$work/block.sh"
+ok "Command-Q opt-out reaches the shim" "$(forwarded BRIDGEPLAY_COMMAND_Q=0 BRIDGEPLAY_PERF_OVERLAY=fps)" \
+  "NOTPROTON_COMMAND_Q=0 NOTPROTON_PERF_OVERLAY=fps "
+ok "legacy Command-Q takes precedence" "$(forwarded NOTPROTON_COMMAND_Q=1 BRIDGEPLAY_COMMAND_Q=0)" "NOTPROTON_COMMAND_Q=1 "
+ok "no Command-Q option leaves the shim default alone" "$(forwarded)" ""
+
 [ "$fail" -eq 0 ] || exit 1
 echo "==> envpasscheck: launch options reach the game, reserved names do not"

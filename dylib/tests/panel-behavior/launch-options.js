@@ -11,6 +11,28 @@ for (const form of Object.keys(FORMS)) {
   const nodes = opts => walk(P({ details: details(opts) }));
   const last = () => written[written.length - 1].opts;
   const hud = opts => hudOf(nodes(opts));
+  for (const env of ['env', '/usr/bin/env']) {
+    const menu = opts => nodes(opts).find(x => x.type === 'Dropdown').props;
+    const tail = env + ' FOO="a b" ';
+    const args = '%command% --name "two words"';
+    const before = 'CX_GRAPHICS_BACKEND=wined3d ' + tail + '"CX_GRAPHICS_BACKEND=dxmt" ' + args;
+    t.ok(menu(before).selectedOption === 'dxmt', env + ' assignments win over earlier ones');
+    menu(before).onChange({ data: 'dxvk' });
+    t.ok(last() === 'CX_GRAPHICS_BACKEND=dxvk ' + tail + args, env + ' removes the conflicting pick');
+    menu(env + ' CX_GRAPHICS_BACKEND=dxmt %command%').onChange({ data: '' });
+    t.ok(last() === env + ' %command%', env + ' Automatic clears the effective setting');
+    const redirected = env + ' MTL_HUD_ENABLED=0 >MTL_HUD_ENABLED=0 FOO=1 %command%';
+    t.ok(!hud(redirected).props.checked, env + ' reads past a redirection');
+    hud(redirected).props.onChange(true);
+    t.ok(last() === 'MTL_HUD_ENABLED=1 ' + env + ' >MTL_HUD_ENABLED=0 FOO=1 %command%',
+         env + ' keeps the file a redirection names');
+    const custom = env + ' wrapper CX_GRAPHICS_BACKEND=dxmt %command%';
+    menu(custom).onChange({ data: 'dxvk' });
+    t.ok(last() === 'CX_GRAPHICS_BACKEND=dxvk ' + custom, 'wrapper arguments are opaque');
+  }
+
+  hud('>log %command%').props.onChange(true);
+  t.ok(last() === 'MTL_HUD_ENABLED=1 >log %command%', 'a new setting goes before a leading redirection');
 
   for (const assignment of ['MTL_HUD_ENABLED="1"', "MTL_HUD_ENABLED='1'",
                             'MTL_HUD_ENABLED=\\1']) {

@@ -218,6 +218,12 @@ static int child(const char *path, const char *mode, const char *home)
 	CHECK(set("BRIDGEPLAY_FPS_LIMIT", "0"), "Off was refused again");
 	CHECK(!cover.displaySyncEnabled && !layer.displaySyncEnabled, "Off left display sync on (game %d, cover %d)",
 	      layer.displaySyncEnabled, cover.displaySyncEnabled);
+	// A sublayer the game set for itself gets its own choice back, not its parent's
+	layer.displaySyncEnabled = YES;
+	CHECK(set("BRIDGEPLAY_FPS_LIMIT", "30") && set("BRIDGEPLAY_FPS_LIMIT", "0"), "the limit was refused once more");
+	CHECK(layer.displaySyncEnabled && !cover.displaySyncEnabled, "Off mixed up two layers (game %d, sublayer %d)",
+	      layer.displaySyncEnabled, cover.displaySyncEnabled);
+	layer.displaySyncEnabled = NO;
 	[cover removeFromSuperlayer];
 
 	// While the sidebar shows, a modifier press stays out of the game; releases reach it
@@ -322,6 +328,19 @@ static int child(const char *path, const char *mode, const char *home)
 	CHECK(![[NSFileManager defaultManager] fileExistsAtPath:[elsewhere stringByAppendingString:@"/4242.conf"]],
 	      "saving wrote through a link in place of the quick-settings folder");
 	CHECK(set("BRIDGEPLAY_FPS_LIMIT", "0"), "Off was refused with the folder linked away");
+	CHECK(present_for(layer, 0.05) > 0 && send(event(10, 35, CMD | OPT)), "cannot open on the splash");
+	CHECK(present_for(next, 0.05) > 0, "second window did not draw");
+	[[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+	CHECK(send(event(10, 126, 0)), "a transient window closed Quick Settings");
+	CHECK(present_for(next, 1.1) > 0, "game did not replace the splash");
+	[[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+	int up = send(event(10, 126, 0)), click = send(event(1, 0, 0));
+	CHECK(!up && !click, "closed splash consumed Up %d, click %d", up, click);
+	CHECK(send(event(10, 35, CMD | OPT)), "cannot reopen on the game");
+	CHECK(present_for(layer, 1.1) > 0, "previous window did not resume");
+	CHECK(send(event(10, 53, 0)) && send(event(10, 35, CMD | OPT)), "cannot reopen before queued cleanup");
+	[[NSRunLoop mainRunLoop] runUntilDate:[NSDate dateWithTimeIntervalSinceNow:0.1]];
+	CHECK(send(event(10, 53, 0)), "queued cleanup closed a reopened panel");
 	printf("%-10s %.0f fps, 30 limit %.1f fps, Off %.0f fps; overlay, filter and save follow\n", mode, before,
 	       capped, after);
 	return 0;
