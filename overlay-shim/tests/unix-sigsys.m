@@ -123,12 +123,12 @@ static int test_user_origin_sigsys_forwards(void)
 	called_a = 0;
 	__atomic_store_n(&orig_unix_sigsys, handler_a, __ATOMIC_RELEASE);
 
-	// User-origin SIGSYS (si_pid != 0) on a high stack must forward with rax intact.
+	// User-origin SIGSYS (foreign si_pid or non-syscall insn) must forward with rax intact.
 	uint8_t fake_insn[2] = { 0x0f, 0x05 };
 	siginfo_t info;
 	memset(&info, 0, sizeof(info));
 	info.si_signo = SIGSYS;
-	info.si_pid = getpid();
+	info.si_pid = getpid() + 1;
 
 	ucontext_t uc;
 	_STRUCT_MCONTEXT64 mctx;
@@ -140,10 +140,18 @@ static int test_user_origin_sigsys_forwards(void)
 	mctx.__ss.__rax = 42;
 
 	unix_sigsys_handler(SIGSYS, &info, &uc);
-	CHECK(called_a == 1, "expected user-origin SIGSYS to forward");
+	CHECK(called_a == 1, "expected foreign-sender SIGSYS to forward");
 	CHECK(mctx.__ss.__rax == 42, "expected rax preserved (42), got %llu",
 	      (unsigned long long)mctx.__ss.__rax);
-	printf("user-sig   forwarded kill/user SIGSYS with rax intact\n");
+
+	called_a = 0;
+	uint8_t nop_insn[2] = { 0x90, 0x90 };
+	info.si_pid = 0;
+	mctx.__ss.__rip = (uint64_t)(uintptr_t)(nop_insn + 2);
+	unix_sigsys_handler(SIGSYS, &info, &uc);
+	CHECK(called_a == 1, "expected non-syscall SIGSYS to forward");
+	CHECK(mctx.__ss.__rax == 42, "expected rax preserved (42) on non-syscall");
+	printf("user-sig   forwarded foreign/non-syscall SIGSYS with rax intact\n");
 	return 0;
 }
 
