@@ -298,6 +298,33 @@ The entries go before the conf's `DLLOVERRIDES`, so a conf entry or the launch o
 options, or `MOD_LOADERS=0` in the game's conf, turns detection off for that game. It runs
 for the game launch only, not for installers and other helpers.
 
+## Unreal Engine 5 video proxy
+
+Drunken Goddess Reflux (4150720) can show black videos on WineCX 11.17: Unreal's Electra player
+needs NV12 output, which the engine's H.264 decoder leaves out on macOS
+([#6288](https://github.com/raymondchins/Bridgeplay/issues/6288)). An engine fix is proposed in
+[#7275](https://github.com/raymondchins/Bridgeplay/pull/7275) and may make this workaround unnecessary.
+
+Until then there is an optional, experimental third-party proxy,
+[pukey-crossover-video-fix v0.2.0](https://github.com/Litehubs/pukey-crossover-video-fix/releases/tag/v0.2.0)
+by Litehubs (GPL-3.0), based on [MacGameFix](https://github.com/MathiasKowoll/MacGameFix) and
+[ue5-media-wine-fix](https://github.com/makabaka1880/ue5-media-wine-fix). Bridgeplay does not ship,
+download or support it. With it, one player's intro video played on an M3 Pro (WineCX 11.17, DXMT);
+the other cutscenes were not checked. Its own installer is for CrossOver bottles, so with the game closed:
+
+1. In the game's install folder, open `PUKEY_GODDESS_SHOT_TRICK/Binaries/Win64`, which holds
+   `PUKEY_GODDESS_SHOT_TRICK-Win64-Shipping.exe`. Back up any `version.dll` or `version_real.dll` there.
+2. Copy the proxy's `version.dll` into that folder.
+3. Copy the WineCX 11.17 engine's own `version.dll` beside it as `version_real.dll`, from
+   `~/Library/Application Support/bridgeplay/runners/crossover-winecx-11.17/CrossOver/lib/wine/x86_64-windows/`.
+   Copy it again after changing or updating the engine.
+4. Add `DLLOVERRIDES=version=n,b` to your own `gamefixes/4150720.conf`. The shipped conf leaves it
+   out because it is only of use with the proxy in place, and mod loader detection does not
+   recognise this `version.dll`.
+
+To undo it, remove both DLLs and that line, and restore any backup. A Steam update or file check can
+also remove the DLLs.
+
 ## In-game quick settings
 
 While a game runs with overlay-shim loaded (a Steam game with the Steam overlay on, or one that
