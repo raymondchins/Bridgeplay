@@ -152,6 +152,22 @@ struct GameReportTests {
         #expect(text.contains("userdata/<id>/730"))
     }
 
+    @Test("A drive name in a Windows path is hidden")
+    func windowsDrivePaths() {
+        let raw = #"""
+            could not open working directory L"Z:\\Volumes\\Tester's T7\\SteamLibrary\\steamapps"
+            Z:\Volumes\Tester's T7\SteamLibrary\steamapps\common\Game\game.exe
+            L"Z:\\Volumes\\Cl\00e9 perso\\SteamLibrary"
+            Z:\Volumes\Macintosh HD\Games
+            """#
+        let text = GameReport.redacted(raw, home: "/Users/tester", user: "tester", computerNames: [])
+        #expect(!text.contains("T7") && !text.contains("perso"))
+        #expect(text.contains(#"L"Z:\\Volumes\\<drive>\\SteamLibrary\\steamapps""#))
+        #expect(text.contains(#"Z:\Volumes\<drive>\SteamLibrary\steamapps\common\Game\game.exe"#))
+        #expect(text.contains(#"L"Z:\\Volumes\\<drive>\\SteamLibrary""#))
+        #expect(text.contains(#"Z:\Volumes\Macintosh HD\Games"#))
+    }
+
     @Test("A home folder that isn't spelled like this one's is hidden too")
     func otherHomes() {
         let raw = """
