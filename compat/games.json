@@ -604,15 +604,15 @@
   {
     "appid": 2385530,
     "name": "PGA TOUR 2K25",
-    "api": "unknown",
-    "anticheat": "none known",
-    "status": "borked",
-    "backend": "d3dmetal",
+    "api": "D3D11",
+    "anticheat": "Denuvo",
+    "status": "bronze",
+    "backend": "dxmt",
     "engine": "winecx-11.17",
-    "notes": "The window opens, then the game crashes 14-72s in on every launch (access violation). Denuvo under Rosetta is suspected, not confirmed. From a player report (#2162).",
-    "last_tested": "2026-11-01",
+    "notes": "Boots and plays with the included DXMT and SIGSYS fix. Expect stutters during course generation and shader compilation on an external exFAT hard drive.",
+    "last_tested": "2026-12-18",
     "fork_commit": null,
-    "tested_on": "M3 · macOS 27.0.1"
+    "tested_on": "M3 · macOS 27.2.1"
   },
   {
     "appid": 3219030,
