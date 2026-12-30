@@ -11,7 +11,8 @@ to check the result. Code: `app/Sources/BridgeplayApp/Model/Uninstall.swift` (th
    confirm.
 2. A running game or Wine tool stops the removal before Steam is touched.
 3. Steam quits (`steam://exit`, then the Dock's quit). On a terminal the command line asks
-   first. A Steam open in another macOS account stops the removal of Steam.app.
+   first unless passed `--yes`. A Steam open in another macOS account stops the removal of
+   Steam.app.
 4. Steam.app is detached, then replaced by Valve's signed bundle through Repair Steam: the
    pinned copy kept in `bridgeplay/steam-restore` when it still matches its sha256, otherwise
    the same bundle downloaded from Valve. Its signature is checked against Apple's root and

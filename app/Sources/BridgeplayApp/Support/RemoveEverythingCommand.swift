@@ -17,7 +17,8 @@ enum RemoveEverythingCommand {
                 FileHandle.standardError.write(Data("\(error.localizedDescription)\n".utf8))
                 exit(AppLog.finished(2))
             }
-            guard confirmQuittingSteam() else {
+            let assumeYes = CommandLine.arguments.contains("--yes")
+            guard confirmQuittingSteam(assumeYes: assumeYes) else {
                 FileHandle.standardError.write(Data("Nothing was changed.\n".utf8))
                 exit(AppLog.finished(1))
             }
@@ -49,13 +50,15 @@ enum RemoveEverythingCommand {
         return found.filter { ids.contains($0.appID) }
     }
 
-    // Asks on a terminal only; a script that runs --remove-everything has already asked.
+    // A script can pass --yes when it has already confirmed this destructive operation.
     static func confirmQuittingSteam(
+        assumeYes: Bool = false,
         interactive: Bool = isatty(STDIN_FILENO) == 1,
         steamRunning: () -> Bool = { SteamBundle.isRunningForThisUser },
         answer: () -> String? = { readLine() },
         ask: (String) -> Void = { FileHandle.standardOutput.write(Data($0.utf8)) }
     ) -> Bool {
+        guard !assumeYes else { return true }
         guard interactive, steamRunning() else { return true }
         ask("Steam is running. Quit Steam and remove Bridgeplay? [y/N] ")
         return ["y", "yes"].contains(answer()?.trimmingCharacters(in: .whitespaces).lowercased() ?? "")
