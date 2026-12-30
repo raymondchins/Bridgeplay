@@ -160,11 +160,9 @@ static int read_teb_stack(uint64_t *stack_limit, uint64_t *stack_base,
 
 static int is_syscall_sigsys(const siginfo_t *info, uint64_t rip)
 {
-	// On Rosetta 2, a raw syscall trap inside Wine's Unix call path delivers
-	// si_code=0 with si_pid==getpid(), so reject only non-zero si_code,
-	// foreign senders, or non-syscall instructions (not 0f 05).
-	if (info != NULL && (info->si_code != 0 ||
-	                     (info->si_pid != 0 && info->si_pid != getpid())))
+	// On macOS/Rosetta 2, raw syscall traps in Wine deliver si_code=0 with a
+	// non-zero si_pid (not necessarily getpid()), so do not filter on si_pid.
+	if (info != NULL && info->si_code != 0)
 		return 0;
 	uint8_t insn[2] = { 0, 0 };
 	if (rip < 0x10002ULL || !read_mem(rip - 2, insn, sizeof(insn)))
