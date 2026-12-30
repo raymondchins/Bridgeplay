@@ -1,7 +1,10 @@
-// Strips DYLD_INSERT_LIBRARIES and the SDL block list from child processes
+// Strips DYLD_INSERT_LIBRARIES and the SDL block list from child processes, and starts
+// universal ones as arm64 when Rosetta 2 is missing
 #include "hooks.h"
 #include "../util/log.h"
 
+#include <errno.h>
+#include <mach/machine.h>
 #include <spawn.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -142,6 +145,35 @@ static int np_hook_execve(const char *path, char *const argv[], char *const envp
     return rc;
 }
 
+// Steam starts compat tools as x86_64 first, arm64 second. macOS picks the x86_64 half of
+// /bin/sh and, without Rosetta 2, fails instead of trying the next one.
+static int np_spawn_any_arch(fn_posix_spawn orig,
+                             pid_t *pid, const char *path,
+                             const posix_spawn_file_actions_t *fa,
+                             const posix_spawnattr_t *attr,
+                             char *const argv[], char *const envp[]) {
+    int rc = orig(pid, path, fa, attr, argv, envp);
+    cpu_type_t pref[4] = {0};
+    size_t n = 0;
+    if (rc != EBADARCH || !attr || posix_spawnattr_getbinpref_np(attr, 4, pref, &n) != 0)
+        return rc;
+
+    int takes_arm64 = 0;
+    for (size_t i = 0; i < n; i++)
+        takes_arm64 |= pref[i] == CPU_TYPE_ARM64;
+    if (!takes_arm64)
+        return rc;
+
+    posix_spawnattr_t *own = (posix_spawnattr_t *)attr;
+    cpu_type_t arm64 = CPU_TYPE_ARM64;
+    if (posix_spawnattr_setbinpref_np(own, 1, &arm64, NULL) != 0)
+        return rc;
+    int retry = orig(pid, path, fa, attr, argv, envp);
+    posix_spawnattr_setbinpref_np(own, n, pref, NULL);
+    NP_LOG("[spawn] '%s' cannot start as x86_64, arm64 retry rc=%d", path ? path : "", retry);
+    return retry == 0 ? 0 : rc;
+}
+
 static int np_spawn_filtered(fn_posix_spawn orig, const char *api,
                                    pid_t *pid, const char *path,
                                    const posix_spawn_file_actions_t *fa,
@@ -150,10 +182,10 @@ static int np_spawn_filtered(fn_posix_spawn orig, const char *api,
     int keep = np_target_keeps_insert(path);
     char **clean = keep ? np_with_insert(envp) : np_without_insert(envp);
     if (!clean)
-        return orig(pid, path, fa, attr, argv, envp);
+        return np_spawn_any_arch(orig, pid, path, fa, attr, argv, envp);
 
     NP_DBG("[spawn] %s '%s' %s the insert", api, path, keep ? "with" : "without");
-    int rc = orig(pid, path, fa, attr, argv, (char *const *)clean);
+    int rc = np_spawn_any_arch(orig, pid, path, fa, attr, argv, (char *const *)clean);
     free(clean);
     return rc;
 }
