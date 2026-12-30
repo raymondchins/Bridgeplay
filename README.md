@@ -141,6 +141,7 @@ From Terminal:
 ```sh
 /Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp --uninstall-plan       # what would go, changes nothing
 /Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp --remove-everything    # add --trash-prefixes <appid,...|all> for prefixes
+/Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp --remove-everything --yes  # skip the terminal confirmation
 /Applications/Bridgeplay.app/Contents/MacOS/BridgeplayApp --verify-uninstall     # exit 0: Steam is Valve's and holds nothing of Bridgeplay's
 codesign --verify -R '=anchor apple generic and certificate leaf[subject.OU] = "MXGJJ98X76"' /Applications/Steam.app
 ```

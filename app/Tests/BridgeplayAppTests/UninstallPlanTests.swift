@@ -530,6 +530,9 @@ struct UninstallPlanTests {
 
     @Test("The command line asks before quitting Steam, on a terminal only")
     func asksBeforeQuittingSteam() {
+        #expect(RemoveEverythingCommand.confirmQuittingSteam(assumeYes: true, interactive: true,
+                                                              steamRunning: { true }, answer: { nil },
+                                                              ask: { _ in Issue.record("--yes must not prompt") }))
         #expect(RemoveEverythingCommand.confirmQuittingSteam(interactive: false, steamRunning: { true }, answer: { nil }))
         #expect(RemoveEverythingCommand.confirmQuittingSteam(interactive: true, steamRunning: { false }, answer: { nil }))
         #expect(RemoveEverythingCommand.confirmQuittingSteam(interactive: true, steamRunning: { true }, answer: { "Y" }, ask: { _ in }))
