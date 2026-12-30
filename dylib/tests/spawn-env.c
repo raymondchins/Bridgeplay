@@ -57,7 +57,47 @@ static void survives(char *const envp[], const char *const want[], const char *w
     free(got);
 }
 
+// A Mac without Rosetta 2: any spawn that prefers x86_64 fails.
+static int spawns;
+static int no_rosetta(pid_t *pid, const char *path, const posix_spawn_file_actions_t *fa,
+                      const posix_spawnattr_t *attr, char *const argv[], char *const envp[]) {
+    (void)path; (void)fa; (void)argv; (void)envp;
+    cpu_type_t first = 0;
+    size_t n = 0;
+    spawns++;
+    if (attr)
+        posix_spawnattr_getbinpref_np(attr, 1, &first, &n);
+    if (first != CPU_TYPE_ARM64)
+        return EBADARCH;
+    *pid = 42;
+    return 0;
+}
+
+static void spawn_arch(cpu_type_t *pref, size_t n, int want_rc, int want_spawns, const char *what) {
+    char *argv[] = { (char *)"/bin/sh", NULL };
+    char *envp[] = { (char *)"PATH=/bin", NULL };
+    posix_spawnattr_t attr;
+    posix_spawnattr_init(&attr);
+    posix_spawnattr_setbinpref_np(&attr, n, pref, NULL);
+    pid_t pid = -1;
+    spawns = 0;
+    int rc = np_spawn_filtered(no_rosetta, "posix_spawn", &pid, "/bin/sh", NULL, &attr, argv, envp);
+    cpu_type_t after = 0;
+    size_t got = 0;
+    posix_spawnattr_getbinpref_np(&attr, 1, &after, &got);
+    check(rc == want_rc && spawns == want_spawns && after == pref[0]
+          && pid == (want_rc ? -1 : 42), what);
+    posix_spawnattr_destroy(&attr);
+}
+
 int main(void) {
+    cpu_type_t steam[] = { CPU_TYPE_X86_64, CPU_TYPE_ARM64 };
+    cpu_type_t intel[] = { CPU_TYPE_X86_64 };
+    cpu_type_t arm[] = { CPU_TYPE_ARM64 };
+    spawn_arch(steam, 2, 0, 2, "without Rosetta, Steam's x86_64-first launch is retried as arm64");
+    spawn_arch(intel, 1, EBADARCH, 1, "an Intel-only launch is not retried");
+    spawn_arch(arm, 1, 0, 1, "a launch that works is not repeated");
+
     // The client's own re-exec is the one child that has to keep the insert, because the
     // hooks install in that process and an exec does not get LSEnvironment.
     keeps("/Applications/Steam.app/Contents/MacOS/steam_osx", 1, "an absolute steam_osx keeps it");
@@ -136,6 +176,6 @@ int main(void) {
         printf("==> spawn env: %d check(s) failed\n", failures);
         return 1;
     }
-    printf("==> spawn env: steam_osx and Steam Helper keep the insert, every other child loses it\n");
+    printf("==> spawn env: steam_osx and Steam Helper keep the insert, every other child loses it, and arm64 is retried without Rosetta\n");
     return 0;
 }
