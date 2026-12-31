@@ -168,6 +168,20 @@ struct GameReportTests {
         #expect(text.contains(#"Z:\Volumes\Macintosh HD\Games"#))
     }
 
+    @Test("Hiding a Windows drive name keeps what follows it", arguments: [
+        (#"Z:\Volumes\Backup\2026\Game.exe"#, #"Z:\Volumes\<drive>\2026\Game.exe"#),
+        (#"Z:\Volumes\Backup\Decade\game.exe"#, #"Z:\Volumes\<drive>\Decade\game.exe"#),
+        (#"L"Z:\\Volumes\\Backup\\2026\\Game.exe""#, #"L"Z:\\Volumes\\<drive>\\2026\\Game.exe""#),
+        (#"L"Z:\\Volumes\\Backup" (access denied)"#, #"L"Z:\\Volumes\\<drive>" (access denied)"#),
+        (#"L"Z:\\Volumes\\Backup" L"Z:\\Users\\alice\\file""#, #"L"Z:\\Volumes\\<drive>" L"Z:\\Users\\<user>\\file""#),
+        (#"Z:\Volumes\Preboot"#, #"Z:\Volumes\Preboot"#),
+        (#"L"Z:\\Volumes\\Macintosh HD""#, #"L"Z:\\Volumes\\Macintosh HD""#),
+        (#"L"Z:\\Volumes\\Preboot\00e9 perso\\Games""#, #"L"Z:\\Volumes\\<drive>\\Games""#),
+    ])
+    func windowsDrivePathEnds(raw: String, expected: String) {
+        #expect(GameReport.redacted(raw, home: "/Users/tester", user: "tester", computerNames: []) == expected)
+    }
+
     @Test("A home folder that isn't spelled like this one's is hidden too")
     func otherHomes() {
         let raw = """
