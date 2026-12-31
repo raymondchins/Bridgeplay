@@ -152,6 +152,36 @@ struct GameReportTests {
         #expect(text.contains("userdata/<id>/730"))
     }
 
+    @Test("A drive name in a Windows path is hidden")
+    func windowsDrivePaths() {
+        let raw = #"""
+            could not open working directory L"Z:\\Volumes\\Tester's T7\\SteamLibrary\\steamapps"
+            Z:\Volumes\Tester's T7\SteamLibrary\steamapps\common\Game\game.exe
+            L"Z:\\Volumes\\Cl\00e9 perso\\SteamLibrary"
+            Z:\Volumes\Macintosh HD\Games
+            """#
+        let text = GameReport.redacted(raw, home: "/Users/tester", user: "tester", computerNames: [])
+        #expect(!text.contains("T7") && !text.contains("perso"))
+        #expect(text.contains(#"L"Z:\\Volumes\\<drive>\\SteamLibrary\\steamapps""#))
+        #expect(text.contains(#"Z:\Volumes\<drive>\SteamLibrary\steamapps\common\Game\game.exe"#))
+        #expect(text.contains(#"L"Z:\\Volumes\\<drive>\\SteamLibrary""#))
+        #expect(text.contains(#"Z:\Volumes\Macintosh HD\Games"#))
+    }
+
+    @Test("Hiding a Windows drive name keeps what follows it", arguments: [
+        (#"Z:\Volumes\Backup\2026\Game.exe"#, #"Z:\Volumes\<drive>\2026\Game.exe"#),
+        (#"Z:\Volumes\Backup\Decade\game.exe"#, #"Z:\Volumes\<drive>\Decade\game.exe"#),
+        (#"L"Z:\\Volumes\\Backup\\2026\\Game.exe""#, #"L"Z:\\Volumes\\<drive>\\2026\\Game.exe""#),
+        (#"L"Z:\\Volumes\\Backup" (access denied)"#, #"L"Z:\\Volumes\\<drive>" (access denied)"#),
+        (#"L"Z:\\Volumes\\Backup" L"Z:\\Users\\alice\\file""#, #"L"Z:\\Volumes\\<drive>" L"Z:\\Users\\<user>\\file""#),
+        (#"Z:\Volumes\Preboot"#, #"Z:\Volumes\Preboot"#),
+        (#"L"Z:\\Volumes\\Macintosh HD""#, #"L"Z:\\Volumes\\Macintosh HD""#),
+        (#"L"Z:\\Volumes\\Preboot\00e9 perso\\Games""#, #"L"Z:\\Volumes\\<drive>\\Games""#),
+    ])
+    func windowsDrivePathEnds(raw: String, expected: String) {
+        #expect(GameReport.redacted(raw, home: "/Users/tester", user: "tester", computerNames: []) == expected)
+    }
+
     @Test("A home folder that isn't spelled like this one's is hidden too")
     func otherHomes() {
         let raw = """

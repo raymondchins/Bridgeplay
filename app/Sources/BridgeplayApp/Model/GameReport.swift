@@ -162,6 +162,10 @@ enum GameReport {
             (#"(?i)(userdata[/\\]+)\d+"#, "$1<id>"),
             (#"[\w.+-]{1,64}@[\w-]{1,63}(\.[\w-]{1,63})+"#, "<email>"),
             (#"/Volumes/(?!Preboot/|Macintosh HD/)[^/\n:]+"#, "/Volumes/<drive>"),
+            // The same path in Windows form, up to the next folder or the closing quote.
+            (#"(?i)\b([A-Z]:\\Volumes\\)(?!\\|(?:Preboot|Macintosh HD)(?:[\\"\n]|$))[^\\\n:"]+"#, "$1<drive>"),
+            // Wine's logs double each separator and write é as \00e9, which doesn't end the name.
+            (#"(?i)\b([A-Z]:\\{2,}Volumes\\{2,})(?!(?:Preboot|Macintosh HD)(?:\\\\|["\n]|$))(?:[^\\\n:"]|\\[0-9a-f]{4})+"#, "$1<drive>"),
             // Wine's view of a home folder whose name differs from the account name.
             (#"(?i)\b([A-Za-z]:\\+Users\\+)(?!(?:crossover|public|steamuser)\b)[^\\\s:'"]+"#, "$1<user>"),
             // Any other Mac home folder: another account, or the home path spelled differently.
