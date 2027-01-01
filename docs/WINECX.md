@@ -684,7 +684,7 @@ rebuilt Mach-O file needs its line there updated too; `SignedPinTests` fails unt
 | `opengl32-hwgl-shim.dll` | `hwgl-shim/` | `72093f31699c267b80c2bacc740fff87d7b47121ce85d24df045329312e1eba6` | `FreeEngineWinecx.v1117.hwgl` |
 | `version-int2e-shim.dll` | `int2e-shim/` | `8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be` | `FreeEngineWinecx.v1117.int2e` |
 | `d3d12-stub.dll` | `d3d12-stub/` | `d802d04ae9fb18a3dda90984bb11def0bda89b4d929b6297fe026b6cf883d1db` | `FreeEngineWinecx.v1117.dxmt` |
-| `discord-bridge.exe` | `discord-bridge/` | `3b74e8932009351547f16aa4abda891137a5d16d62828cf9dfe657b6b78efe13` | `InstallPayload.discordBridgePin` |
+| `discord-bridge.exe` | `discord-bridge/` | `2cea0f76049cf3f98ae8fa69780747dcdc46f1ebfdcf9a42663b7cbbed2e0214` | `InstallPayload.discordBridgePin` |
 | `winemac-winecx-11.17.so` | `winemac-patch/winecx-11.17-d3dmetal-retina.patch` | `aa192f846ad15d56de200fc92752eaf2d455700846ae2cf1ccc7b27b535f1c00` | `FreeEngineWinecx.v1117.macDriver` |
 | `winebus-winecx-11.17.so` | Controllers (SDL2 build) | `6223c035c824c90708abbc3e733f8d1d6ed6b8b4e9a3e1a5c813493ceba50473` | `FreeEngineWinecx.v1117.gamepad` |
 | `winebus-winecx-11.17.sys` | `winebus-patch/` | `6c428002e99937837c9ebc408d4ab8f6ec73172003e880e517c1691410e13403` | `FreeEngineWinecx.v1117.gamepad` |

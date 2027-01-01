@@ -1,5 +1,9 @@
+#ifndef BRIDGE_TEST
 #include <winsock2.h>
 #include <windows.h>
+#include <winternl.h>
+#include <tlhelp32.h>
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -126,6 +130,53 @@ static DWORD WINAPI accept_thread(LPVOID lp)
     return 0;
 }
 
+static int steam_process_exists(void)
+{
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+    if (snapshot == INVALID_HANDLE_VALUE) return -1;
+    PROCESSENTRY32 entry;
+    entry.dwSize = sizeof(entry);
+    int found = 0;
+    if (!Process32First(snapshot, &entry)) {
+        CloseHandle(snapshot);
+        return -1;
+    }
+    do {
+        if (entry.th32ProcessID != GetCurrentProcessId() &&
+            _stricmp(entry.szExeFile, "steam.exe") == 0) {
+            found = 1;
+            break;
+        }
+    } while (Process32Next(snapshot, &entry));
+    CloseHandle(snapshot);
+    return found;
+}
+
+/* A long-lived user process keeps wineserver's shutdown event from firing after the
+ * game exits, so the Steam shim waits forever. Wait for steam.exe (bounded only when
+ * process enumeration fails), become a system process, then leave when wineserver
+ * begins shutting down. */
+static HANDLE become_system_process(void)
+{
+    int failures = 0;
+    for (;;) {
+        int found = steam_process_exists();
+        if (found > 0) break;
+        if (found < 0 && ++failures >= 20) break;
+        if (found == 0) failures = 0;
+        Sleep(50);
+    }
+    HANDLE shutdown = NULL;
+    NTSTATUS status = NtSetInformationProcess(GetCurrentProcess(),
+        (PROCESSINFOCLASS)1000, &shutdown, sizeof(shutdown));
+    if (status != 0 || !shutdown) {
+        fprintf(stderr, "discord-bridge: could not become a system process (0x%lx)\n", (unsigned long)status);
+        fflush(stderr);
+        return NULL;
+    }
+    return shutdown;
+}
+
 int main(int argc, char **argv)
 {
     WSADATA wsa;
@@ -155,6 +206,8 @@ int main(int argc, char **argv)
         HANDLE th = CreateThread(NULL, 0, accept_thread, (LPVOID)(intptr_t)i, 0, NULL);
         if (th) CloseHandle(th);
     }
-    Sleep(INFINITE);
+    HANDLE shutdown = become_system_process();
+    if (!shutdown) return 1;
+    WaitForSingleObject(shutdown, INFINITE);
     return 0;
 }

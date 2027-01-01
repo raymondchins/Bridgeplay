@@ -99,6 +99,7 @@ DEPS := $(OBJS:.o=.d)
         tests-list overlay-shim overlay-shim-install overlay-shim-tests \
         overlay-shim-bench iconmaker icon \
         appinfo discord-presence helpers-install ntdll-resolve detourcheck bridge runcheck compatcheck \
+        discordbridgecheck \
         compatsvc-check prefixstate-check breakercheck clientgatecheck pauselistcheck inputmonitorcheck shortcutcheck scriptcheck envcheck buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck \
         gamefixescheck hwglcachecheck modloadercheck launchercheck padcheck mappingscheck launch-shell activatecheck stamp-check versioncheck ledgercheck stablecheck betacheck cicheck g1check compat-reported-check compat-export-check steamcanarycheck discordcheck discordpresencecheck FORCE
 
@@ -813,6 +814,13 @@ discordpresencecheck: $(DISCORD_PRESENCE)
 	@if [ ! -f dylib/tests/discordpresence.py ]; then $(call SKIP,discordpresencecheck,dylib/tests/discordpresence.py); exit 0; fi; \
 	python3 dylib/tests/discordpresence.py $(DISCORD_PRESENCE)
 
+# The bridge's game-exit lifecycle, compiled on the host with Win32 calls stubbed.
+discordbridgecheck:
+	@if [ ! -f dylib/tests/discordbridgecheck.c ]; then $(call SKIP,discordbridgecheck,dylib/tests/discordbridgecheck.c); exit 0; fi; \
+	mkdir -p $(OUT_DIR) && \
+	$(TEST_CC) -o $(OUT_DIR)/discordbridgecheck dylib/tests/discordbridgecheck.c && \
+	$(OUT_DIR)/discordbridgecheck
+
 helpers-install: $(ICONMAKER) $(APPINFO) $(DISCORD_PRESENCE)
 	$(call install_atomically,$(ICONMAKER),$(SUPPORT_DIR)/iconmaker)
 	$(call install_atomically,$(APPINFO),$(SUPPORT_DIR)/appinfo)
@@ -1188,7 +1196,7 @@ CI_CHECKS := mincheck l10ncheck arm64-build-check \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
 	activatecheck breakercheck clientgatecheck pauselistcheck inputmonitorcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck fallbackcheck \
-	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck check-memory np-native-tests native-shim-tests hwglcheck discordcheck discordpresencecheck \
+	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck check-memory np-native-tests native-shim-tests hwglcheck discordcheck discordpresencecheck discordbridgecheck \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a

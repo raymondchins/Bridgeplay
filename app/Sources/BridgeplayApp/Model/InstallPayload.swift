@@ -6,7 +6,7 @@ enum InstallPayload {
     static let step = String(localized: "Find Bridgeplay's components")
 
     // sha256 of app/Sources/BridgeplayApp/Resources/discord-bridge.exe, built by discord-bridge/build.sh.
-    static let discordBridgePin = "3b74e8932009351547f16aa4abda891137a5d16d62828cf9dfe657b6b78efe13"
+    static let discordBridgePin = "2cea0f76049cf3f98ae8fa69780747dcdc46f1ebfdcf9a42663b7cbbed2e0214"
 
     struct Located: Sendable {
         let dylib: URL
