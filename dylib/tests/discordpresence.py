@@ -6,6 +6,7 @@ The helper talks to a fake Discord IPC socket in a temp TMPDIR and a fake Window
 """
 import json
 import os
+import select
 import shutil
 import socket
 import struct
@@ -63,8 +64,12 @@ class FakeDiscord:
     def __init__(self, path, activity_mode="ok"):
         self.path = path
         self.activity_mode = activity_mode
+        self.reject_activities = False
+        self.reject_clears = False
+        self.drop_clears = False
         self.lock = threading.Lock()
         self.conns = []
+        self._clear_nonces = []
         self.next_id = 1
         if os.path.exists(path):
             os.unlink(path)
@@ -108,14 +113,23 @@ class FakeDiscord:
                     with self.lock:
                         rec["activities"].append(act)
                     if act is None:
-                        c.sendall(frame(1, {"cmd": "SET_ACTIVITY", "data": None,
-                                            "evt": None, "nonce": obj.get("nonce")}))
+                        with self.lock:
+                            self._clear_nonces.append(obj.get("nonce"))
+                        if self.drop_clears:
+                            pass
+                        elif self.reject_clears:
+                            c.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                                "data": {"code": 4000, "message": "rejected"},
+                                                "evt": "ERROR", "nonce": obj.get("nonce")}))
+                        else:
+                            c.sendall(frame(1, {"cmd": "SET_ACTIVITY", "data": None,
+                                                "evt": None, "nonce": obj.get("nonce")}))
                     else:
                         data = dict(act)
                         data["name"] = "Fake Game"
                         ack = {"cmd": "SET_ACTIVITY", "data": data,
                                "evt": None, "nonce": obj.get("nonce")}
-                        if self.activity_mode == "error":
+                        if self.activity_mode == "error" or self.reject_activities:
                             c.sendall(frame(1, {"cmd": "SET_ACTIVITY",
                                                 "data": {"code": 4000, "message": "rejected"},
                                                 "evt": "ERROR", "nonce": obj.get("nonce")}))
@@ -157,6 +171,23 @@ class FakeDiscord:
         with self.lock:
             return sum(r["pongs"] for r in self.conns)
 
+    def clear_nonces(self):
+        with self.lock:
+            return list(self._clear_nonces)
+
+    def close_client(self, client_id):
+        with self.lock:
+            targets = [r["sock"] for r in self.conns if r["client_id"] == client_id and not r["closed"]]
+        for c in targets:
+            try:
+                c.shutdown(socket.SHUT_RDWR)
+            except OSError:
+                pass
+            try:
+                c.close()
+            except OSError:
+                pass
+
     def close(self):
         self.running = False
         try:
@@ -185,9 +216,9 @@ def register(support, pid, appid, name):
         raise RuntimeError(f"register printed unexpected output: {out.stdout!r}")
     return int(parts[0]), parts[1]
 
-def unregister(support, pid):
-    subprocess.run([HELPER, "--support-dir", support, "unregister", "--pid", str(pid)],
-                   capture_output=True, timeout=5)
+def unregister(support, pid, env=None):
+    return subprocess.run([HELPER, "--support-dir", support, "unregister", "--pid", str(pid)],
+                          capture_output=True, timeout=10, env=env)
 
 def main():
     global HELPER
@@ -216,6 +247,10 @@ def main():
     env["TMPDIR"] = tmp
     # Never reach the live detectable list during the test.
     env["BRIDGEPLAY_DISCORD_GAMES_URL"] = "http://127.0.0.1:1/detectable"
+    env["BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS"] = "0"
+    env["BRIDGEPLAY_DISCORD_REPLY_TIMEOUT_MS"] = "700"
+    env["BRIDGEPLAY_DISCORD_RETRY_MS"] = "400"
+    env["BRIDGEPLAY_DISCORD_REQUEST_TIMEOUT_MS"] = "700"
     log_path = os.path.join(support, "discord-presence.log")
     daemon = subprocess.Popen([HELPER, "--support-dir", support, "--daemon"],
                               env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
@@ -286,22 +321,27 @@ def main():
                                  "args": {"pid": 1, "activity": {"details": "in a run"}},
                                  "nonce": "x"}))
         read_frame(client)
-        cleared = wait_for(lambda: all(r[3] for r in d0.snapshot()
+        cleared = wait_for(lambda: all(r[2] and r[2][-1] is None for r in d0.snapshot()
                                        if r[1] == "900001"), 5)
-        check("synthetic connection clears when the game sets its own activity",
+        check("synthetic activity clears when the game sets its own activity",
               cleared is not None, f"connections: {d0.snapshot()}")
         client.close()
         resumed = wait_for(lambda: next((r for r in d0.snapshot()
-                                         if r[1] == "900001" and r[2] and not r[3]), None), 6)
+                                         if r[1] == "900001" and r[2]
+                                         and isinstance(r[2][-1], dict)), None), 6)
         check("synthetic presence returns when the game's RPC disconnects",
               resumed is not None, f"connections: {d0.snapshot()}")
+        check("the synthetic connection is reused instead of reconnecting",
+              len([r for r in d0.snapshot() if r[1] == "900001"]) == 1,
+              f"connections: {d0.snapshot()}")
 
         # A second game becomes the fallback selection, and pipe index 1 maps to socket 1.
         s2 = subprocess.Popen(["sleep", "60"])
         sleepers.append(s2)
         port2, token2 = register(support, s2.pid, "2222", "Game Two")
         rec_b = wait_for(lambda: next((r for r in d0.snapshot()
-                                       if r[1] == "900002" and r[2] and not r[3]), None), 5)
+                                       if r[1] == "900002" and r[2]
+                                       and isinstance(r[2][-1], dict)), None), 5)
         check("later game takes the synthetic presence",
               rec_b is not None, f"connections: {d0.snapshot()}")
         client1 = socket.create_connection(("127.0.0.1", port2), timeout=3)
@@ -319,7 +359,8 @@ def main():
         s2.terminate()
         s2.wait(timeout=5)
         rec_a = wait_for(lambda: next((r for r in d0.snapshot()
-                                       if r[1] == "900001" and r[2] and not r[3]), None), 6)
+                                       if r[1] == "900001" and r[2]
+                                       and isinstance(r[2][-1], dict)), None), 6)
         check("pruning a dead game falls back to the older running game",
               rec_a is not None, f"connections: {d0.snapshot()}")
 
@@ -327,7 +368,7 @@ def main():
         s1.terminate()
         s1.wait(timeout=5)
         sleepers.remove(s1)
-        cleared_all = wait_for(lambda: all(r[3] for r in d0.snapshot()
+        cleared_all = wait_for(lambda: all(r[2] and r[2][-1] is None for r in d0.snapshot()
                                            if r[1] in ("900001", "900002")), 5)
         check("no running game clears the synthetic presence",
               cleared_all is not None, f"connections: {d0.snapshot()}")
@@ -350,6 +391,863 @@ def main():
         check("unregister closes the relay listener",
               wait_for(lambda: port_refused(port3), 3) is not None,
               f"port {port3} still accepts")
+
+        # Background RPC games lose their Discord activity while another game is selected.
+        gate_root = tempfile.mkdtemp(prefix="dpc-gate-", dir="/tmp")
+        gate_daemon = None
+        gate_discord = None
+        gate_sleepers = []
+        gate_client = None
+        try:
+            gate_support = os.path.join(gate_root, "support")
+            gate_tmp = os.path.join(gate_root, "tmp")
+            os.makedirs(gate_support)
+            os.makedirs(gate_tmp)
+            with open(os.path.join(gate_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                    "2222": {"id": "900002", "name": "Game Two"},
+                }}, f)
+            gate_discord = FakeDiscord(os.path.join(gate_tmp, "discord-ipc-0"))
+            gate_env = dict(env)
+            gate_env["TMPDIR"] = gate_tmp
+            gate_daemon = subprocess.Popen([HELPER, "--support-dir", gate_support, "--daemon"],
+                                           env=gate_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            gate_sock = os.path.join(gate_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(gate_sock), 5):
+                bad("gating daemon socket appears", f"missing {gate_sock}")
+            else:
+                g1 = subprocess.Popen(["sleep", "60"])
+                gate_sleepers.append(g1)
+                port1, token1 = register(gate_support, g1.pid, "1111", "Game One")
+                wait_for(lambda: next((r for r in gate_discord.snapshot()
+                                       if r[1] == "900001" and r[2] and not r[3]), None), 5)
+                gate_client = socket.create_connection(("127.0.0.1", port1), timeout=3)
+                gate_client.sendall(token1.encode() + b"\x00" + frame(0, {"v": 1, "client_id": "555"}))
+                read_frame(gate_client)
+                gate_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                              "args": {"pid": 1, "activity": {"details": "one"}},
+                                              "nonce": "n1"}))
+                read_frame(gate_client)
+                selected = wait_for(lambda: next((r for r in gate_discord.snapshot()
+                                                  if r[1] == "555" and any(a and a.get("details") == "one"
+                                                                            for a in r[2] if isinstance(a, dict))), None), 5)
+                check("the selected RPC game sends its activity", selected is not None,
+                      f"conns={gate_discord.snapshot()}")
+                g2 = subprocess.Popen(["sleep", "60"])
+                gate_sleepers.append(g2)
+                register(gate_support, g2.pid, "2222", "Game Two")
+                cleared = wait_for(lambda: next((r for r in gate_discord.snapshot()
+                                                 if r[1] == "555" and None in r[2]), None), 5)
+                synthetic2 = wait_for(lambda: next((r for r in gate_discord.snapshot()
+                                                    if r[1] == "900002" and r[2] and not r[3]), None), 5)
+                check("a new selected game clears the background RPC activity",
+                      cleared is not None and synthetic2 is not None,
+                      f"conns={gate_discord.snapshot()}")
+                quiet = not select.select([gate_client], [], [], 0.4)[0]
+                check("the helper's clear reply does not reach the game", quiet,
+                      "the relayed game received a frame")
+                gate_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                              "args": {"pid": 1, "activity": {"details": "two"}},
+                                              "nonce": "n2"}))
+                time.sleep(0.4)
+                hidden = not any(a and isinstance(a, dict) and a.get("details") == "two"
+                                 for r in gate_discord.snapshot() if r[1] == "555" for a in r[2])
+                check("background SET_ACTIVITY frames are dropped", hidden,
+                      f"conns={gate_discord.snapshot()}")
+                unregister(gate_support, g2.pid)
+                g2.terminate()
+                g2.wait(timeout=5)
+                restored = wait_for(lambda: next((r for r in gate_discord.snapshot()
+                                                  if r[1] == "555" and any(a and a.get("details") == "two"
+                                                                            for a in r[2] if isinstance(a, dict))), None), 5)
+                check("selecting the RPC game again restores its last activity", restored is not None,
+                      f"conns={gate_discord.snapshot()}")
+                gate_client.settimeout(2)
+                reply = read_frame(gate_client)
+                check("the restored activity reply reaches the game",
+                      reply is not None and isinstance(reply[1], dict) and reply[1].get("nonce") == "n2",
+                      f"reply={reply}")
+        finally:
+            if gate_client is not None:
+                gate_client.close()
+            for proc in gate_sleepers:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+            if gate_daemon is not None:
+                try:
+                    gate_daemon.terminate()
+                    gate_daemon.wait(timeout=3)
+                except Exception:
+                    gate_daemon.kill()
+            if gate_discord is not None:
+                gate_discord.close()
+            shutil.rmtree(gate_root, ignore_errors=True)
+
+        # Relay activity gating shares the update throttle and cancels a pending clear.
+        relay_gate_root = tempfile.mkdtemp(prefix="dpc-relaygate-", dir="/tmp")
+        relay_gate_daemon = None
+        relay_gate_discord = None
+        relay_gate_sleepers = []
+        relay_gate_client = None
+        try:
+            rg_support = os.path.join(relay_gate_root, "support")
+            rg_tmp = os.path.join(relay_gate_root, "tmp")
+            os.makedirs(rg_support)
+            os.makedirs(rg_tmp)
+            with open(os.path.join(rg_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                    "2222": {"id": "900002", "name": "Game Two"},
+                }}, f)
+            relay_gate_discord = FakeDiscord(os.path.join(rg_tmp, "discord-ipc-0"))
+            rg_env = dict(env)
+            rg_env["TMPDIR"] = rg_tmp
+            rg_env["BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS"] = "1000"
+            relay_gate_daemon = subprocess.Popen([HELPER, "--support-dir", rg_support, "--daemon"],
+                                                 env=rg_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            rg_sock = os.path.join(rg_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(rg_sock), 5):
+                bad("relay throttle daemon socket appears", f"missing {rg_sock}")
+            else:
+                rg1 = subprocess.Popen(["sleep", "60"])
+                relay_gate_sleepers.append(rg1)
+                rg_port, rg_token = register(rg_support, rg1.pid, "1111", "Game One")
+                wait_for(lambda: next((r for r in relay_gate_discord.snapshot()
+                                       if r[1] == "900001" and r[2]), None), 5)
+                relay_gate_client = socket.create_connection(("127.0.0.1", rg_port), timeout=3)
+                relay_gate_client.sendall(rg_token.encode() + b"\x00"
+                                          + frame(0, {"v": 1, "client_id": "555"}))
+                read_frame(relay_gate_client)
+                relay_gate_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                                   "args": {"pid": 1, "activity": {"details": "one"}},
+                                                   "nonce": "r1"}))
+                read_frame(relay_gate_client)
+                wait_for(lambda: next((r for r in relay_gate_discord.snapshot()
+                                       if r[1] == "555" and r[2]
+                                       and isinstance(r[2][-1], dict)), None), 5)
+                rg2 = subprocess.Popen(["sleep", "60"])
+                relay_gate_sleepers.append(rg2)
+                register(rg_support, rg2.pid, "2222", "Game Two")
+                time.sleep(0.2)
+                held = next((r for r in relay_gate_discord.snapshot() if r[1] == "555"), None)
+                check("a background RPC activity clears only after the interval",
+                      held is not None and len(held[2]) == 1 and held[2][-1].get("details") == "one",
+                      f"conns={relay_gate_discord.snapshot()}")
+                unregister(rg_support, rg2.pid)
+                rg2.terminate()
+                rg2.wait(timeout=5)
+                time.sleep(1.1)
+                canceled = next((r for r in relay_gate_discord.snapshot() if r[1] == "555"), None)
+                check("returning within the interval cancels the pending clear",
+                      canceled is not None and len(canceled[2]) == 1
+                      and canceled[2][-1].get("details") == "one",
+                      f"conns={relay_gate_discord.snapshot()}")
+                rg3 = subprocess.Popen(["sleep", "60"])
+                relay_gate_sleepers.append(rg3)
+                register(rg_support, rg3.pid, "2222", "Game Two")
+                cleared = wait_for(lambda: next((r for r in relay_gate_discord.snapshot()
+                                                 if r[1] == "555" and r[2]
+                                                 and r[2][-1] is None), None), 5)
+                check("a background RPC activity clear lands after the interval",
+                      cleared is not None, f"conns={relay_gate_discord.snapshot()}")
+                restore_started = time.monotonic()
+                unregister(rg_support, rg3.pid)
+                rg3.terminate()
+                rg3.wait(timeout=5)
+                restored = wait_for(lambda: next((r for r in relay_gate_discord.snapshot()
+                                                  if r[1] == "555" and r[2]
+                                                  and isinstance(r[2][-1], dict)), None), 5)
+                restore_elapsed = time.monotonic() - restore_started
+                check("re-enabling a cleared RPC activity waits for the interval",
+                      restored is not None and restore_elapsed >= 0.75,
+                      f"elapsed={restore_elapsed:.1f}s conns={relay_gate_discord.snapshot()}")
+        finally:
+            if relay_gate_client is not None:
+                relay_gate_client.close()
+            for proc in relay_gate_sleepers:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+            if relay_gate_daemon is not None:
+                try:
+                    relay_gate_daemon.terminate()
+                    relay_gate_daemon.wait(timeout=3)
+                except Exception:
+                    relay_gate_daemon.kill()
+            if relay_gate_discord is not None:
+                relay_gate_discord.close()
+            shutil.rmtree(relay_gate_root, ignore_errors=True)
+
+        # Relay hides require a successful clear reply and retry after rejection or timeout.
+        hide_root = tempfile.mkdtemp(prefix="dpc-hide-", dir="/tmp")
+        hide_daemon = None
+        hide_discord = None
+        hide_sleepers = []
+        hide_client = None
+        try:
+            hide_support = os.path.join(hide_root, "support")
+            hide_tmp = os.path.join(hide_root, "tmp")
+            os.makedirs(hide_support)
+            os.makedirs(hide_tmp)
+            with open(os.path.join(hide_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                    "2222": {"id": "900002", "name": "Game Two"},
+                }}, f)
+            hide_fake = FakeDiscord(os.path.join(hide_tmp, "discord-ipc-0"))
+            hide_discord = hide_fake
+            hide_env = dict(env)
+            hide_env["TMPDIR"] = hide_tmp
+            hide_env["BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS"] = "300"
+            hide_env["BRIDGEPLAY_DISCORD_REPLY_TIMEOUT_MS"] = "2000"
+            hide_env["BRIDGEPLAY_DISCORD_REQUEST_TIMEOUT_MS"] = "4000"
+            hide_daemon = subprocess.Popen([HELPER, "--support-dir", hide_support, "--daemon"],
+                                           env=hide_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            hide_sock = os.path.join(hide_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(hide_sock), 5):
+                bad("hide-clear daemon socket appears", f"missing {hide_sock}")
+            else:
+                h1 = subprocess.Popen(["sleep", "60"])
+                hide_sleepers.append(h1)
+                hide_port, hide_token = register(hide_support, h1.pid, "1111", "Game One")
+                wait_for(lambda: next((r for r in hide_fake.snapshot()
+                                       if r[1] == "900001" and r[2] and not r[3]), None), 5)
+                hide_client = socket.create_connection(("127.0.0.1", hide_port), timeout=3)
+                hide_client.sendall(hide_token.encode() + b"\x00"
+                                    + frame(0, {"v": 1, "client_id": "555"}))
+                read_frame(hide_client)
+                hide_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                              "args": {"pid": 1, "activity": {"details": "bg"}},
+                                              "nonce": "h1"}))
+                read_frame(hide_client)
+                def relay_record():
+                    return next((r for r in hide_fake.snapshot() if r[1] == "555" and not r[3]), None)
+                started_hidden = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                                    and isinstance(rec[2][-1], dict) else None)(relay_record()), 5)
+                wait_for(lambda: next((r for r in hide_fake.snapshot()
+                                       if r[1] == "900001" and not r[3] and r[2]
+                                       and r[2][-1] is None), None), 5)
+                hide_log = os.path.join(hide_support, "discord-presence.log")
+                def hide_log_text():
+                    return open(hide_log).read() if os.path.exists(hide_log) else ""
+                h2 = subprocess.Popen(["sleep", "60"])
+                hide_sleepers.append(h2)
+                hide_fake.reject_clears = True
+                register(hide_support, h2.pid, "2222", "Game Two")
+                rejected_clear = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                                   and None in rec[2] else None)(relay_record()), 5)
+                rejected_count = len(rejected_clear[2]) if rejected_clear else 0
+                retried_reject = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                                   and len(rec[2]) >= rejected_count + 1
+                                                   and rec[2][-1] is None else None)(relay_record()), 4)
+                reject_nonces = [n for n in hide_fake.clear_nonces()
+                                 if isinstance(n, str) and n.startswith("bridgeplay-clear-")]
+                check("relay hide clear retries use distinct nonces",
+                      len(reject_nonces) >= 2 and len(set(reject_nonces)) == len(reject_nonces),
+                      f"nonces={reject_nonces}")
+                check("a rejected relay clear is retried without hiding the activity",
+                      started_hidden is not None and rejected_clear is not None
+                      and retried_reject is not None
+                      and "activity hidden" not in hide_log_text(),
+                      f"conns={hide_fake.snapshot()} log={hide_log_text()}")
+                previous_count = len(retried_reject[2]) if retried_reject else rejected_count
+                hide_fake.reject_clears = False
+                hide_fake.drop_clears = True
+                dropped_clear = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                                  and len(rec[2]) >= previous_count + 1
+                                                  and rec[2][-1] is None else None)(relay_record()), 4)
+                drop_count = len(dropped_clear[2]) if dropped_clear else previous_count
+                retried_drop = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                                 and len(rec[2]) >= drop_count + 1
+                                                 and rec[2][-1] is None else None)(relay_record()), 6)
+                check("a dropped relay clear reply is retried without hiding the activity",
+                      dropped_clear is not None and retried_drop is not None
+                      and "activity hidden" not in hide_log_text(),
+                      f"conns={hide_fake.snapshot()} log={hide_log_text()}")
+                hide_fake.drop_clears = False
+                hidden = wait_for(lambda: "activity hidden" in hide_log_text(), 5)
+                settled = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                            and rec[2][-1] is None else None)(relay_record()), 5)
+                settled_count = len(settled[2]) if settled else 0
+                time.sleep(0.8)
+                after_idle = relay_record()
+                check("a hidden background connection sends no repeated clear",
+                      hidden is not None and after_idle is not None
+                      and len(after_idle[2]) == settled_count,
+                      f"hidden={hidden is not None} before={settled_count} after={len(after_idle[2]) if after_idle else None}")
+                restore_before = hide_log_text().count("activity restored")
+                unregister(hide_support, h2.pid, env=hide_env)
+                h2.terminate()
+                h2.wait(timeout=5)
+                restored_bg = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                                and isinstance(rec[2][-1], dict)
+                                                and rec[2][-1].get("details") == "bg" else None)(relay_record()), 5)
+                first_restore = wait_for(lambda: hide_log_text().count("activity restored") > restore_before, 5)
+                try:
+                    hide_reply = read_frame(hide_client)
+                except OSError:
+                    hide_reply = None
+                check("returning focus re-sends the same hidden activity",
+                      restored_bg is not None and first_restore is not None
+                      and hide_reply is not None and isinstance(hide_reply[1], dict)
+                      and hide_reply[1].get("nonce") == "h1",
+                      f"reply={hide_reply} conns={hide_fake.snapshot()}")
+                restore_count = hide_log_text().count("activity restored")
+                relay_before = relay_record()
+                count_before = len(relay_before[2]) if relay_before else 0
+                hide_fake.drop_clears = True
+                h3 = subprocess.Popen(["sleep", "60"])
+                hide_sleepers.append(h3)
+                register(hide_support, h3.pid, "2222", "Game Two")
+                dropped_hide = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                                 and len(rec[2]) >= count_before + 1
+                                                 and rec[2][-1] is None else None)(relay_record()), 5)
+                unregister(hide_support, h3.pid, env=hide_env)
+                h3.terminate()
+                h3.wait(timeout=5)
+                resent = wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                           and len(rec[2]) >= count_before + 2
+                                           and isinstance(rec[2][-1], dict)
+                                           and rec[2][-1].get("details") == "bg" else None)(relay_record()), 5)
+                restored_log = wait_for(lambda: hide_log_text().count("activity restored") > restore_count, 5)
+                try:
+                    resend_reply = read_frame(hide_client)
+                except OSError:
+                    resend_reply = None
+                check("returning focus after a dropped hide reply re-sends the activity",
+                      dropped_hide is not None and resent is not None
+                      and restored_log is not None
+                      and resend_reply is not None and isinstance(resend_reply[1], dict)
+                      and resend_reply[1].get("nonce") == "h1",
+                      f"reply={resend_reply} conns={hide_fake.snapshot()} log={hide_log_text()}")
+        finally:
+            if hide_client is not None:
+                hide_client.close()
+            for proc in hide_sleepers:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+            if hide_daemon is not None:
+                try:
+                    hide_daemon.terminate()
+                    hide_daemon.wait(timeout=3)
+                except Exception:
+                    hide_daemon.kill()
+            if hide_discord is not None:
+                hide_discord.close()
+            shutil.rmtree(hide_root, ignore_errors=True)
+
+        # Focus leaving for a non-game app keeps the last focused Bridgeplay game.
+        keep_root = tempfile.mkdtemp(prefix="dpc-keep-", dir="/tmp")
+        keep_daemon = None
+        keep_discord = None
+        keep_sleepers = []
+        try:
+            keep_support = os.path.join(keep_root, "support")
+            keep_tmp = os.path.join(keep_root, "tmp")
+            os.makedirs(keep_support)
+            os.makedirs(keep_tmp)
+            with open(os.path.join(keep_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                    "2222": {"id": "900002", "name": "Game Two"},
+                }}, f)
+            focus_file = os.path.join(keep_root, "frontmost")
+            one = "/tmp/launchers/1111/Game One.app"
+            two = "/tmp/launchers/2222/Game Two.app"
+            with open(focus_file, "w") as f:
+                f.write(one + "\n")
+            keep_discord = FakeDiscord(os.path.join(keep_tmp, "discord-ipc-0"))
+            keep_env = dict(env)
+            keep_env["TMPDIR"] = keep_tmp
+            keep_env["BRIDGEPLAY_DISCORD_FRONTMOST_FILE"] = focus_file
+            keep_daemon = subprocess.Popen([HELPER, "--support-dir", keep_support, "--daemon"],
+                                           env=keep_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            keep_sock = os.path.join(keep_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(keep_sock), 5):
+                bad("keep-focus daemon socket appears", f"missing {keep_sock}")
+            else:
+                k1 = subprocess.Popen(["sleep", "60"])
+                keep_sleepers.append(k1)
+                register(keep_support, k1.pid, "1111", "Game One")
+                k2 = subprocess.Popen(["sleep", "60"])
+                keep_sleepers.append(k2)
+                register(keep_support, k2.pid, "2222", "Game Two")
+                def active_synths():
+                    return {r[1] for r in keep_discord.snapshot()
+                            if not r[3] and r[2] and isinstance(r[2][-1], dict)
+                            and r[1].startswith("9000")}
+                wait_for(lambda: active_synths() == {"900001"}, 5)
+                check("the focused game is selected while another launches",
+                      active_synths() == {"900001"}, f"active={active_synths()}")
+                with open(focus_file, "w") as f:
+                    f.write("/Applications/Steam.app\n")
+                time.sleep(0.7)
+                check("focus leaving for another app keeps the last game",
+                      active_synths() == {"900001"}, f"active={active_synths()}")
+                with open(focus_file, "w") as f:
+                    f.write(two + "\n")
+                wait_for(lambda: active_synths() == {"900002"}, 5)
+                check("focusing another Bridgeplay game switches presence",
+                      active_synths() == {"900002"}, f"active={active_synths()}")
+                with open(focus_file, "w") as f:
+                    f.write("/Applications/Steam.app\n")
+                time.sleep(0.7)
+                check("the newly focused game stays selected after focus leaves",
+                      active_synths() == {"900002"}, f"active={active_synths()}")
+                with open(focus_file, "w") as f:
+                    f.write("\n")
+                time.sleep(0.7)
+                check("an empty focus file keeps the last focused game",
+                      active_synths() == {"900002"}, f"active={active_synths()}")
+                os.unlink(focus_file)
+                time.sleep(0.7)
+                check("a missing focus file keeps the last focused game",
+                      active_synths() == {"900002"}, f"active={active_synths()}")
+                keep_discord.close_client("900001")
+                wait_for(lambda: all(r[3] for r in keep_discord.snapshot() if r[1] == "900001"), 5)
+                time.sleep(0.2)
+                keep_log = os.path.join(keep_support, "discord-presence.log")
+                def keep_log_text():
+                    return open(keep_log).read() if os.path.exists(keep_log) else ""
+                check("closing an inactive synthetic connection does not schedule a retry",
+                      active_synths() == {"900002"}
+                      and "connection closed" not in keep_log_text(),
+                      f"active={active_synths()} log={keep_log_text()}")
+                keep_discord.close_client("900002")
+                wait_for(lambda: all(r[3] for r in keep_discord.snapshot() if r[1] == "900002"), 5)
+                close_started = time.monotonic()
+                retried = wait_for(lambda: "connection closed" in keep_log_text(), 3)
+                check("closing an active synthetic connection schedules a retry",
+                      retried is not None and active_synths() == set(),
+                      f"active={active_synths()} log={keep_log_text()}")
+                reopened = wait_for(lambda: active_synths() == {"900002"}, 8)
+                reopen_elapsed = time.monotonic() - close_started
+                check("an active synthetic connection reopens after the retry delay",
+                      reopened is not None and reopen_elapsed >= 0.2,
+                      f"elapsed={reopen_elapsed:.1f}s active={active_synths()}")
+                k2.terminate()
+                k2.wait(timeout=5)
+                wait_for(lambda: active_synths() == {"900001"}, 5)
+                check("a dead last-focused game falls back to the remaining game",
+                      active_synths() == {"900001"}, f"active={active_synths()}")
+        finally:
+            for proc in keep_sleepers:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+            if keep_daemon is not None:
+                try:
+                    keep_daemon.terminate()
+                    keep_daemon.wait(timeout=3)
+                except Exception:
+                    keep_daemon.kill()
+            if keep_discord is not None:
+                keep_discord.close()
+            shutil.rmtree(keep_root, ignore_errors=True)
+
+        # SET_ACTIVITY updates are throttled and coalesced to the latest desired state.
+        slow_root = tempfile.mkdtemp(prefix="dpc-slow-", dir="/tmp")
+        slow_daemon = None
+        slow_discord = None
+        slow_sleepers = []
+        try:
+            slow_support = os.path.join(slow_root, "support")
+            slow_tmp = os.path.join(slow_root, "tmp")
+            os.makedirs(slow_support)
+            os.makedirs(slow_tmp)
+            with open(os.path.join(slow_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                    "2222": {"id": "900002", "name": "Game Two"},
+                }}, f)
+            slow_focus = os.path.join(slow_root, "frontmost")
+            one = "/tmp/launchers/1111/Game One.app"
+            two = "/tmp/launchers/2222/Game Two.app"
+            with open(slow_focus, "w") as f:
+                f.write(one + "\n")
+            slow_discord = FakeDiscord(os.path.join(slow_tmp, "discord-ipc-0"))
+            slow_env = dict(env)
+            slow_env["TMPDIR"] = slow_tmp
+            slow_env["BRIDGEPLAY_DISCORD_FRONTMOST_FILE"] = slow_focus
+            slow_env["BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS"] = "1000"
+            slow_daemon = subprocess.Popen([HELPER, "--support-dir", slow_support, "--daemon"],
+                                           env=slow_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            slow_sock = os.path.join(slow_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(slow_sock), 5):
+                bad("throttle daemon socket appears", f"missing {slow_sock}")
+            else:
+                t1 = subprocess.Popen(["sleep", "60"])
+                slow_sleepers.append(t1)
+                register(slow_support, t1.pid, "1111", "Game One")
+                wait_for(lambda: next((r for r in slow_discord.snapshot()
+                                       if r[1] == "900001" and r[2]
+                                       and isinstance(r[2][-1], dict)), None), 5)
+                t2 = subprocess.Popen(["sleep", "60"])
+                slow_sleepers.append(t2)
+                register(slow_support, t2.pid, "2222", "Game Two")
+                with open(slow_focus, "w") as f:
+                    f.write(two + "\n")
+                wait_for(lambda: next((r for r in slow_discord.snapshot()
+                                       if r[1] == "900002" and r[2]
+                                       and isinstance(r[2][-1], dict)), None), 5)
+                wait_for(lambda: next((r for r in slow_discord.snapshot()
+                                       if r[1] == "900001" and r[2] and r[2][-1] is None), None), 5)
+                time.sleep(1.2)
+                def activity_counts():
+                    return {r[1]: len(r[2]) for r in slow_discord.snapshot()
+                            if r[1] in ("900001", "900002")}
+                before = activity_counts()
+                with open(slow_focus, "w") as f:
+                    f.write(one + "\n")
+                sent_switch = wait_for(lambda: (lambda now: now if now.get("900001", 0) > before.get("900001", 0)
+                                                and now.get("900002", 0) > before.get("900002", 0) else None)(activity_counts()), 5)
+                after_switch = activity_counts()
+                check("a settled activity switch is sent promptly", sent_switch is not None,
+                      f"before={before} after={after_switch}")
+                with open(slow_focus, "w") as f:
+                    f.write(two + "\n")
+                time.sleep(0.5)
+                check("an activity update inside the interval waits",
+                      activity_counts() == after_switch,
+                      f"counts={activity_counts()} after={after_switch}")
+                with open(slow_focus, "w") as f:
+                    f.write(one + "\n")
+                time.sleep(1.2)
+                check("rapid changes back to the sent state send nothing",
+                      activity_counts() == after_switch,
+                      f"counts={activity_counts()} after={after_switch}")
+                with open(slow_focus, "w") as f:
+                    f.write(two + "\n")
+                final = wait_for(lambda: (lambda now: now if now.get("900001", 0) > after_switch.get("900001", 0)
+                                          and now.get("900002", 0) > after_switch.get("900002", 0) else None)(activity_counts()), 5)
+                active2 = any(r[1] == "900002" and r[2] and isinstance(r[2][-1], dict)
+                              for r in slow_discord.snapshot())
+                check("a pending update lands once the interval passes",
+                      final is not None and active2,
+                      f"final={activity_counts()} after={after_switch} conns={slow_discord.snapshot()}")
+        finally:
+            for proc in slow_sleepers:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+            if slow_daemon is not None:
+                try:
+                    slow_daemon.terminate()
+                    slow_daemon.wait(timeout=3)
+                except Exception:
+                    slow_daemon.kill()
+            if slow_discord is not None:
+                slow_discord.close()
+            shutil.rmtree(slow_root, ignore_errors=True)
+
+        # A game's own clear is forwarded with its nonce, then synthetic presence resumes.
+        clear_root = tempfile.mkdtemp(prefix="dpc-clear-", dir="/tmp")
+        clear_daemon = None
+        clear_discord = None
+        clear_sleeper = None
+        clear_client = None
+        try:
+            clear_support = os.path.join(clear_root, "support")
+            clear_tmp = os.path.join(clear_root, "tmp")
+            os.makedirs(clear_support)
+            os.makedirs(clear_tmp)
+            with open(os.path.join(clear_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                }}, f)
+            clear_discord = FakeDiscord(os.path.join(clear_tmp, "discord-ipc-0"))
+            clear_env = dict(env)
+            clear_env["TMPDIR"] = clear_tmp
+            clear_daemon = subprocess.Popen([HELPER, "--support-dir", clear_support, "--daemon"],
+                                            env=clear_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            clear_sock = os.path.join(clear_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(clear_sock), 5):
+                bad("clear test daemon socket appears", f"missing {clear_sock}")
+            else:
+                clear_sleeper = subprocess.Popen(["sleep", "60"])
+                clear_port, clear_token = register(clear_support, clear_sleeper.pid, "1111", "Game One")
+                synth = wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                               if r[1] == "900001" and r[2]), None), 5)
+                synth_id = synth[0] if synth else None
+                clear_client = socket.create_connection(("127.0.0.1", clear_port), timeout=3)
+                clear_client.sendall(clear_token.encode() + b"\x00"
+                                     + frame(0, {"v": 1, "client_id": "900001"}))
+                read_frame(clear_client)
+                clear_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": {"details": "one"}},
+                                               "nonce": "a1"}))
+                read_frame(clear_client)
+                wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                       if r[0] == synth_id and r[2] and r[2][-1] is None), None), 5)
+                clear_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": None},
+                                               "nonce": "clear1"}))
+                clear_reply = read_frame(clear_client)
+                check("a game's own activity clear is answered",
+                      clear_reply is not None and isinstance(clear_reply[1], dict)
+                      and clear_reply[1].get("nonce") == "clear1",
+                      f"reply={clear_reply}")
+                resumed = wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                                if r[0] == synth_id and r[2]
+                                                and isinstance(r[2][-1], dict)), None), 5)
+                time.sleep(0.2)
+                still_active = next((r for r in clear_discord.snapshot() if r[0] == synth_id), None)
+                check("synthetic presence starts after the game's clear reply",
+                      resumed is not None and still_active is not None
+                      and isinstance(still_active[2][-1], dict),
+                      f"conns={clear_discord.snapshot()}")
+                clear_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": {"details": "two"}},
+                                               "nonce": "a2"}))
+                read_frame(clear_client)
+                wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                       if r[0] == synth_id and r[2] and r[2][-1] is None), None), 5)
+                clear_discord.reject_clears = True
+                clear_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": None},
+                                               "nonce": "clear2"}))
+                error_reply = read_frame(clear_client)
+                error_closed = wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                                      if r[0] != synth_id and r[1] == "900001"
+                                                      and r[3]), None), 5)
+                resumed_error = wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                                       if r[0] == synth_id and r[2]
+                                                       and isinstance(r[2][-1], dict)), None), 5)
+                check("a rejected game clear is forwarded and closes the relay",
+                      error_reply is not None and isinstance(error_reply[1], dict)
+                      and error_reply[1].get("evt") == "ERROR"
+                      and error_reply[1].get("nonce") == "clear2"
+                      and error_closed is not None and resumed_error is not None,
+                      f"reply={error_reply} conns={clear_discord.snapshot()}")
+                clear_discord.reject_clears = False
+                clear_client.close()
+                before_ids = {r[0] for r in clear_discord.snapshot()}
+                clear_client = socket.create_connection(("127.0.0.1", clear_port), timeout=3)
+                clear_client.sendall(clear_token.encode() + b"\x00"
+                                     + frame(0, {"v": 1, "client_id": "900001"}))
+                read_frame(clear_client)
+                clear_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": {"details": "three"}},
+                                               "nonce": "a3"}))
+                read_frame(clear_client)
+                wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                       if r[0] == synth_id and r[2] and r[2][-1] is None), None), 5)
+                clear_discord.drop_clears = True
+                clear_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": None},
+                                               "nonce": "clear3"}))
+                drop_closed = wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                                     if r[0] not in before_ids and r[3]), None), 6)
+                resumed_drop = wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                                      if r[0] == synth_id and r[2]
+                                                      and isinstance(r[2][-1], dict)), None), 5)
+                check("a dropped game clear reply times out and closes the relay",
+                      drop_closed is not None and resumed_drop is not None,
+                      f"conns={clear_discord.snapshot()}")
+                clear_discord.drop_clears = False
+                clear_client.close()
+                clear_client = socket.create_connection(("127.0.0.1", clear_port), timeout=3)
+                clear_client.sendall(clear_token.encode() + b"\x00"
+                                     + frame(0, {"v": 1, "client_id": "900001"}))
+                read_frame(clear_client)
+                clear_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": {"details": "four"}},
+                                               "nonce": "a4"}))
+                read_frame(clear_client)
+                wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                       if r[0] == synth_id and r[2] and r[2][-1] is None), None), 5)
+                clear_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": None}}))
+                no_nonce_reply = read_frame(clear_client)
+                resumed_no_nonce = wait_for(lambda: next((r for r in clear_discord.snapshot()
+                                                          if r[0] == synth_id and r[2]
+                                                          and isinstance(r[2][-1], dict)), None), 5)
+                time.sleep(0.9)
+                no_nonce_open = next((r for r in clear_discord.snapshot()
+                                      if r[1] == "900001" and not r[3]
+                                      and any(a and isinstance(a, dict)
+                                              and a.get("details") == "four"
+                                              for a in r[2])), None)
+                check("a game clear without a nonce is matched and answered",
+                      no_nonce_reply is not None and isinstance(no_nonce_reply[1], dict)
+                      and no_nonce_reply[1].get("cmd") == "SET_ACTIVITY"
+                      and resumed_no_nonce is not None and no_nonce_open is not None,
+                      f"reply={no_nonce_reply} conns={clear_discord.snapshot()}")
+        finally:
+            if clear_client is not None:
+                clear_client.close()
+            if clear_sleeper is not None:
+                try:
+                    clear_sleeper.terminate()
+                    clear_sleeper.wait(timeout=3)
+                except Exception:
+                    pass
+            if clear_daemon is not None:
+                try:
+                    clear_daemon.terminate()
+                    clear_daemon.wait(timeout=3)
+                except Exception:
+                    clear_daemon.kill()
+            if clear_discord is not None:
+                clear_discord.close()
+            shutil.rmtree(clear_root, ignore_errors=True)
+
+        # Reused synthetic updates require a successful reply; clear failures drop the connection.
+        for failure in ("reject", "drop-clear"):
+            fail_root = tempfile.mkdtemp(prefix="dpc-fail-", dir="/tmp")
+            fail_daemon = None
+            fail_discord = None
+            fail_sleepers = []
+            try:
+                fail_support = os.path.join(fail_root, "support")
+                fail_tmp = os.path.join(fail_root, "tmp")
+                os.makedirs(fail_support)
+                os.makedirs(fail_tmp)
+                with open(os.path.join(fail_support, "discord-games.json"), "w") as f:
+                    json.dump({"updated": int(time.time()), "steam": {
+                        "1111": {"id": "900001", "name": "Game One"},
+                        "2222": {"id": "900002", "name": "Game Two"},
+                    }}, f)
+                fail_fake = FakeDiscord(os.path.join(fail_tmp, "discord-ipc-0"))
+                fail_discord = fail_fake
+                fail_env = dict(env)
+                fail_env["TMPDIR"] = fail_tmp
+                fail_daemon = subprocess.Popen([HELPER, "--support-dir", fail_support, "--daemon"],
+                                               env=fail_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                fail_sock = os.path.join(fail_support, "discord-presence.sock")
+                if not wait_for(lambda: os.path.exists(fail_sock), 5):
+                    bad(f"{failure} daemon socket appears", f"missing {fail_sock}")
+                else:
+                    f1 = subprocess.Popen(["sleep", "60"])
+                    fail_sleepers.append(f1)
+                    register(fail_support, f1.pid, "1111", "Game One")
+                    wait_for(lambda: next((r for r in fail_fake.snapshot()
+                                           if r[1] == "900001" and r[2]
+                                           and isinstance(r[2][-1], dict)), None), 5)
+                    if failure == "reject":
+                        f2 = subprocess.Popen(["sleep", "60"])
+                        fail_sleepers.append(f2)
+                        register(fail_support, f2.pid, "2222", "Game Two")
+                        wait_for(lambda: next((r for r in fail_fake.snapshot()
+                                               if r[1] == "900001" and r[2] and r[2][-1] is None), None), 5)
+                        fail_fake.reject_activities = True
+                        unregister(fail_support, f2.pid)
+                        f2.terminate()
+                        f2.wait(timeout=5)
+                        fail_log = os.path.join(fail_support, "discord-presence.log")
+                        failed = wait_for(lambda: os.path.exists(fail_log)
+                                          and "activity failed" in open(fail_log).read(), 5)
+                        conn = next((r for r in fail_fake.snapshot() if r[1] == "900001"), None)
+                        check("a rejected reused activity is not committed and retries",
+                              failed is not None and conn is not None and conn[3],
+                              f"conns={fail_fake.snapshot()}")
+                    else:
+                        fail_fake.drop_clears = True
+                        f2 = subprocess.Popen(["sleep", "60"])
+                        fail_sleepers.append(f2)
+                        register(fail_support, f2.pid, "2222", "Game Two")
+                        fail_log = os.path.join(fail_support, "discord-presence.log")
+                        cleared = wait_for(lambda: os.path.exists(fail_log)
+                                           and "synthetic presence cleared" in open(fail_log).read(), 5)
+                        conn = next((r for r in fail_fake.snapshot() if r[1] == "900001"), None)
+                        check("a failed synthetic clear drops the connection",
+                              cleared is not None and conn is not None and conn[3],
+                              f"conns={fail_fake.snapshot()}")
+            finally:
+                for proc in fail_sleepers:
+                    try:
+                        proc.terminate()
+                        proc.wait(timeout=3)
+                    except Exception:
+                        pass
+                if fail_daemon is not None:
+                    try:
+                        fail_daemon.terminate()
+                        fail_daemon.wait(timeout=3)
+                    except Exception:
+                        fail_daemon.kill()
+                if fail_discord is not None:
+                    fail_discord.close()
+                shutil.rmtree(fail_root, ignore_errors=True)
+
+        # The default 4 s interval is in force when no override is set.
+        default_root = tempfile.mkdtemp(prefix="dpc-default-", dir="/tmp")
+        default_daemon = None
+        default_discord = None
+        default_sleepers = []
+        try:
+            default_support = os.path.join(default_root, "support")
+            default_tmp = os.path.join(default_root, "tmp")
+            os.makedirs(default_support)
+            os.makedirs(default_tmp)
+            with open(os.path.join(default_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                    "2222": {"id": "900002", "name": "Game Two"},
+                }}, f)
+            default_fake = FakeDiscord(os.path.join(default_tmp, "discord-ipc-0"))
+            default_discord = default_fake
+            default_env = dict(env)
+            default_env.pop("BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS", None)
+            default_env["TMPDIR"] = default_tmp
+            default_daemon = subprocess.Popen([HELPER, "--support-dir", default_support, "--daemon"],
+                                              env=default_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            default_sock = os.path.join(default_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(default_sock), 5):
+                bad("default-interval daemon socket appears", f"missing {default_sock}")
+            else:
+                def1 = subprocess.Popen(["sleep", "60"])
+                default_sleepers.append(def1)
+                register(default_support, def1.pid, "1111", "Game One")
+                first = wait_for(lambda: next((r for r in default_fake.snapshot()
+                                               if r[1] == "900001" and r[2]
+                                               and isinstance(r[2][-1], dict)), None), 5)
+                started = time.monotonic()
+                def2 = subprocess.Popen(["sleep", "60"])
+                default_sleepers.append(def2)
+                register(default_support, def2.pid, "2222", "Game Two")
+                wait_for(lambda: next((r for r in default_fake.snapshot()
+                                       if r[1] == "900002" and r[2]), None), 5)
+                time.sleep(1.0)
+                early = next((r for r in default_fake.snapshot() if r[1] == "900001"), None)
+                cleared = wait_for(lambda: next((r for r in default_fake.snapshot()
+                                                 if r[1] == "900001" and r[2]
+                                                 and r[2][-1] is None), None), 6)
+                elapsed = time.monotonic() - started
+                check("the default activity interval is 4 seconds",
+                      first is not None and early is not None and early[2]
+                      and isinstance(early[2][-1], dict) and cleared is not None
+                      and 3.5 <= elapsed < 6.0,
+                      f"elapsed={elapsed:.1f}s conns={default_fake.snapshot()}")
+        finally:
+            for proc in default_sleepers:
+                try:
+                    proc.terminate()
+                    proc.wait(timeout=3)
+                except Exception:
+                    pass
+            if default_daemon is not None:
+                try:
+                    default_daemon.terminate()
+                    default_daemon.wait(timeout=3)
+                except Exception:
+                    default_daemon.kill()
+            if default_discord is not None:
+                default_discord.close()
+            shutil.rmtree(default_root, ignore_errors=True)
 
         # Synthetic activity acknowledgment: nonce matching, pings, rejection and timeout.
         for mode in ("decoy", "ping", "error", "silent"):
@@ -435,7 +1333,7 @@ def main():
                 shutil.rmtree(case_root, ignore_errors=True)
 
         # Daemon request parsing: CRLF, EOF, oversized lines, and peer close.
-        def request_with_peer(handler, args=None):
+        def request_with_peer(handler, args=None, request_timeout=None):
             peer_root = tempfile.mkdtemp(prefix="dpc-peer-", dir="/tmp")
             peer_support = os.path.join(peer_root, "support")
             os.makedirs(peer_support)
@@ -456,8 +1354,11 @@ def main():
             started = time.monotonic()
             cmd = [HELPER, "--support-dir", peer_support] + (args or [
                 "register", "--pid", "1", "--appid", "1111"])
+            call_env = dict(env)
+            if request_timeout is not None:
+                call_env["BRIDGEPLAY_DISCORD_REQUEST_TIMEOUT_MS"] = str(request_timeout)
             try:
-                out = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=8, env=call_env)
                 elapsed = time.monotonic() - started
             except subprocess.TimeoutExpired:
                 out = None
@@ -499,7 +1400,7 @@ def main():
             c.sendall(b"x" * 70000)
             time.sleep(12)
 
-        out, elapsed = request_with_peer(huge_peer)
+        out, elapsed = request_with_peer(huge_peer, request_timeout=5000)
         check("a daemon reply over the line limit fails quickly",
               out is not None and out.returncode != 0 and elapsed < 2,
               f"out={out} elapsed={elapsed:.1f}s")
@@ -530,13 +1431,14 @@ def main():
             stall_support = os.path.join(stall_root, "support")
             os.makedirs(stall_support)
             stall_path = os.path.join(stall_support, "discord-presence.sock")
-            stall_srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
-            stall_srv.bind(stall_path)
-            stall_srv.listen(1)
+            server = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            stall_srv = server
+            server.bind(stall_path)
+            server.listen(1)
             stop_trickle = threading.Event()
             def trickle():
                 try:
-                    c, _ = stall_srv.accept()
+                    c, _ = server.accept()
                     while not stop_trickle.is_set():
                         try:
                             c.sendall(b'{"port":0')
@@ -551,7 +1453,7 @@ def main():
             try:
                 out = subprocess.run(
                     [HELPER, "--support-dir", stall_support, "register", "--pid", "1", "--appid", "1111"],
-                    capture_output=True, text=True, timeout=8)
+                    capture_output=True, text=True, timeout=8, env=env)
                 elapsed = time.monotonic() - started
                 check("a stalled daemon request is bounded",
                       out.returncode != 0 and elapsed < 7,
@@ -618,12 +1520,12 @@ def main():
                 p = subprocess.Popen(["sleep", "60"])
                 sleepers.append(p)
                 register(support, p.pid, appid, name)
-                time.sleep(0.3)
             def active():
                 return {r[1] for r in d0.snapshot()
-                        if r[0] >= start_id and r[2] and not r[3] and r[1].startswith("9000")}
+                        if r[0] >= start_id and r[2] and isinstance(r[2][-1], dict)
+                        and not r[3] and r[1].startswith("9000")}
             wait_for(lambda: expected in active(), 5)
-            time.sleep(0.4)
+            time.sleep(0.2)
             got = active()
             check(label, got == {expected}, f"active={got}, want={expected}")
 

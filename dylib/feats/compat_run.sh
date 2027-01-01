@@ -398,8 +398,8 @@ hwgl_shim_release() {
 # Discord Rich Presence: register the launch with the per-user discord-presence daemon, then
 # run the Windows named-pipe bridge in the game's prefix. BRIDGEPLAY_DISCORD_PRESENCE=0 in the
 # launch options or DISCORD_PRESENCE=0 in a conf turns it off. One daemon serves every running
-# game, keeps one synthetic activity (the most recently started or focused game's) and yields
-# when a game speaks RPC.
+# game, keeps one synthetic activity (the focused game's, else the last focused or most
+# recently started) and yields when the selected game speaks RPC.
 discord_presence_pid=""
 discord_presence_bridge_pid=""
 # shellcheck disable=SC2329 # the exit traps and termination trap invoke this

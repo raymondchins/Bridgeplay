@@ -15,7 +15,27 @@ let detectableURL: String = ProcessInfo.processInfo.environment["BRIDGEPLAY_DISC
     ?? "https://discord.com/api/v9/applications/detectable"
 let mapTTL: TimeInterval = 7 * 24 * 3600
 let idleExitDelay: TimeInterval = 120
-let synthRetryDelay: TimeInterval = 5
+let synthRetryDelay: TimeInterval = {
+    if let raw = ProcessInfo.processInfo.environment["BRIDGEPLAY_DISCORD_RETRY_MS"],
+       let ms = Double(raw) { return ms / 1000 }
+    return 5
+}()
+let synthReplyTimeout: TimeInterval = {
+    if let raw = ProcessInfo.processInfo.environment["BRIDGEPLAY_DISCORD_REPLY_TIMEOUT_MS"],
+       let ms = Double(raw) { return ms / 1000 }
+    return 2
+}()
+let requestTimeoutMillis: UInt64 = {
+    if let raw = ProcessInfo.processInfo.environment["BRIDGEPLAY_DISCORD_REQUEST_TIMEOUT_MS"],
+       let ms = UInt64(raw) { return ms }
+    return 5000
+}()
+let frontmostFile: String? = ProcessInfo.processInfo.environment["BRIDGEPLAY_DISCORD_FRONTMOST_FILE"]
+let activityUpdateInterval: UInt64 = {
+    if let raw = ProcessInfo.processInfo.environment["BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS"],
+       let value = UInt64(raw) { return value }
+    return 4000
+}()
 
 func nowStamp() -> String {
     let formatter = DateFormatter()
@@ -276,11 +296,25 @@ final class RelayConnection {
     let tcpFD: Int32
     let discordFD: Int32
     var activityActive = false
+    private let gateLock = NSLock()
+    private var allowedValue = true
 
     init(gamePid: Int32, tcpFD: Int32, discordFD: Int32) {
         self.gamePid = gamePid
         self.tcpFD = tcpFD
         self.discordFD = discordFD
+    }
+
+    var allowed: Bool {
+        gateLock.lock()
+        defer { gateLock.unlock() }
+        return allowedValue
+    }
+
+    func setAllowed(_ allowed: Bool) {
+        gateLock.lock()
+        allowedValue = allowed
+        gateLock.unlock()
     }
 
     // Wakes the relay thread; it owns closing both descriptors once it has left the game's
@@ -291,30 +325,40 @@ final class RelayConnection {
     }
 }
 
-final class FrameTap {
-    var onSetActivity: ((Bool) -> Void)?
+struct DiscordFrame {
+    let opcode: UInt32
+    let payload: Data
+    let raw: Data
+}
+
+final class FrameParser {
     private var buffer = Data()
 
-    func feed(_ data: Data) {
+    func feed(_ data: Data) -> [DiscordFrame]? {
         buffer.append(data)
+        var frames: [DiscordFrame] = []
         while buffer.count >= 8 {
             let opcode = littleUInt32(buffer, 0)
             let length = Int(littleUInt32(buffer, 4))
             if length < 0 || length > 16 * 1024 * 1024 {
                 buffer.removeAll()
-                return
+                return nil
             }
-            if buffer.count < 8 + length { return }
+            if buffer.count < 8 + length { break }
+            let raw = buffer.subdata(in: 0..<(8 + length))
             let payload = buffer.subdata(in: 8..<(8 + length))
             buffer.removeSubrange(0..<(8 + length))
-            guard opcode == 1,
-                  let object = try? JSONSerialization.jsonObject(with: payload) as? [String: Any],
-                  let cmd = object["cmd"] as? String, cmd == "SET_ACTIVITY"
-            else { continue }
-            let args = object["args"] as? [String: Any]
-            onSetActivity?(args?["activity"] is [String: Any])
+            frames.append(DiscordFrame(opcode: opcode, payload: payload, raw: raw))
         }
+        return frames
     }
+}
+
+func frameObject(_ frame: DiscordFrame) -> [String: Any]? {
+    guard frame.opcode == 1,
+          let object = try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any]
+    else { return nil }
+    return object
 }
 
 final class Game {
@@ -347,16 +391,75 @@ final class Game {
 }
 
 final class SynthConnection {
-    let gamePid: Int32
     let appID: String
     let generation: Int
     let fd: Int32
+    let path: String
+    var activeGamePid: Int32?
+    var startedAt: Int?
+    var lastUpdateAt: UInt64 = monotonicMillis()
+    private let condition = NSCondition()
+    private var pendingNonce: String?
+    private var pendingDone = false
+    private var pendingError = false
+    private var nonceCounter = 0
 
-    init(gamePid: Int32, appID: String, generation: Int, fd: Int32) {
-        self.gamePid = gamePid
+    init(appID: String, generation: Int, fd: Int32, path: String, gamePid: Int32, startedAt: Int) {
         self.appID = appID
         self.generation = generation
         self.fd = fd
+        self.path = path
+        self.activeGamePid = gamePid
+        self.startedAt = startedAt
+    }
+
+    func beginPending() -> String {
+        condition.lock()
+        defer { condition.unlock() }
+        nonceCounter += 1
+        let nonce = "bridgeplay-\(generation)-\(nonceCounter)"
+        pendingNonce = nonce
+        pendingDone = false
+        pendingError = false
+        return nonce
+    }
+
+    func completePending(nonce: String, error: Bool) {
+        condition.lock()
+        if pendingNonce == nonce && !pendingDone {
+            pendingDone = true
+            pendingError = error
+            condition.broadcast()
+        }
+        condition.unlock()
+    }
+
+    func failPending() {
+        condition.lock()
+        if pendingNonce != nil && !pendingDone {
+            pendingDone = true
+            pendingError = true
+            condition.broadcast()
+        }
+        condition.unlock()
+    }
+
+    func waitPending() -> Bool {
+        let deadline = Date().addingTimeInterval(synthReplyTimeout)
+        condition.lock()
+        defer { condition.unlock() }
+        while !pendingDone {
+            if !condition.wait(until: deadline) {
+                pendingDone = true
+                pendingError = true
+                break
+            }
+        }
+        let ok = !pendingError
+        pendingNonce = nil
+        pendingDone = false
+        pendingError = false
+        return ok
     }
 }
 
@@ -372,7 +475,8 @@ final class Daemon: @unchecked Sendable {
     var mapUpdated = 0
     var refreshScheduled = false
     var focusedAppID: String?
-    var synth: SynthConnection?
+    var preferredGamePid: Int32?
+    var synths: [String: SynthConnection] = [:]
     var synthGeneration = 0
     var synthRetryKey: String?
     var synthRetryAt: Date?
@@ -624,6 +728,7 @@ final class Daemon: @unchecked Sendable {
         queue.sync {
             if let game = self.games[gamePid] {
                 game.connections[ObjectIdentifier(connection)] = connection
+                connection.setAllowed(game.pid == self.selectedGameLocked()?.pid)
                 attached = true
             }
         }
@@ -635,9 +740,8 @@ final class Daemon: @unchecked Sendable {
         log("relay pid=\(gamePid) index=\(index) -> \(discord.path)")
         clearSocketTimeouts(discordFD)
 
-        let tap = FrameTap()
-        tap.onSetActivity = { [weak self, weak connection] active in
-            guard let self, let connection else { return }
+        let noteActivity = { [weak self] (active: Bool) in
+            guard let self else { return }
             self.queue.async {
                 if connection.activityActive != active {
                     connection.activityActive = active
@@ -646,29 +750,174 @@ final class Daemon: @unchecked Sendable {
                 self.evaluateLocked()
             }
         }
+        let incoming = FrameParser()
+        let outgoing = FrameParser()
+        var gameFrame: Data?
+        var gameActive = false
+        var gameFrameNonce: String?
+        var sentFrame: Data?
+        var sentActive = false
+        var lastActivityAt: UInt64 = 0
+        var awaitingHideNonce: String?
+        var awaitingHideSince: UInt64 = 0
+        var hideClearCounter = 0
+        var awaitingClearPending = false
+        var awaitingClearNonce: String?
+        var awaitingClearSince: UInt64 = 0
+        var reportedActive = false
+
+        func completeGameClear() {
+            awaitingClearPending = false
+            awaitingClearNonce = nil
+            if reportedActive {
+                reportedActive = false
+                noteActivity(false)
+            }
+        }
+
+        func applyGate() -> Bool {
+            if awaitingHideNonce != nil {
+                let now = monotonicMillis()
+                if now > awaitingHideSince + UInt64(synthReplyTimeout * 1000) {
+                    awaitingHideNonce = nil
+                    if connection.allowed {
+                        sentFrame = nil
+                        sentActive = false
+                    }
+                } else {
+                    return true
+                }
+            }
+            if connection.allowed {
+                guard let gameFrame else { return true }
+                if sentFrame == gameFrame { return true }
+                let now = monotonicMillis()
+                if lastActivityAt != 0 && now < lastActivityAt + activityUpdateInterval { return true }
+                if !writeAll(discordFD, gameFrame) { return false }
+                let wasActive = sentActive
+                let hadSent = lastActivityAt != 0
+                sentFrame = gameFrame
+                sentActive = gameActive
+                lastActivityAt = now
+                if gameActive {
+                    awaitingClearPending = false
+                    awaitingClearNonce = nil
+                    if !wasActive && hadSent {
+                        queue.async { [weak self] in self?.log("rpc pid=\(gamePid) activity restored") }
+                    }
+                } else {
+                    awaitingClearPending = true
+                    awaitingClearNonce = gameFrameNonce
+                    awaitingClearSince = now
+                }
+                return true
+            }
+            if !sentActive { return true }
+            let now = monotonicMillis()
+            if lastActivityAt != 0 && now < lastActivityAt + activityUpdateInterval { return true }
+            hideClearCounter += 1
+            let nonce = "bridgeplay-clear-\(hideClearCounter)"
+            guard let clearFrame = ipcFrame(opcode: 1, json: [
+                "cmd": "SET_ACTIVITY",
+                "args": ["pid": getpid(), "activity": NSNull()],
+                "nonce": nonce,
+            ]), writeAll(discordFD, clearFrame) else { return false }
+            awaitingHideNonce = nonce
+            awaitingHideSince = now
+            lastActivityAt = now
+            return true
+        }
+
         var buffer = [UInt8](repeating: 0, count: 4096)
         let events = Int16(POLLIN)
         let wake = Int16(POLLIN) | Int16(POLLHUP) | Int16(POLLERR) | Int16(POLLNVAL)
-        while true {
+        relayLoop: while true {
             var fds = [pollfd(fd: tcpFD, events: events, revents: 0),
                        pollfd(fd: discordFD, events: events, revents: 0)]
-            let ready = poll(&fds, nfds_t(fds.count), -1)
+            let ready = poll(&fds, nfds_t(fds.count), 100)
             if ready < 0 {
                 if errno == EINTR { continue }
                 break
             }
+            if !applyGate() { break }
+            if awaitingClearPending,
+               monotonicMillis() > awaitingClearSince + UInt64(synthReplyTimeout * 1000) {
+                break relayLoop
+            }
+            if ready == 0 { continue }
             if (fds[0].revents & wake) != 0 {
                 let n = recv(tcpFD, &buffer, buffer.count, 0)
                 if n <= 0 { break }
-                let chunk = Data(buffer[0..<n])
-                tap.feed(chunk)
-                if !writeAll(discordFD, chunk) { break }
+                guard let frames = incoming.feed(Data(buffer[0..<n])) else { break }
+                for frame in frames {
+                    if let object = frameObject(frame),
+                       (object["cmd"] as? String) == "SET_ACTIVITY" {
+                        let args = object["args"] as? [String: Any]
+                        let active = args?["activity"] is [String: Any]
+                        gameFrame = frame.raw
+                        gameActive = active
+                        gameFrameNonce = object["nonce"] as? String
+                        if active {
+                            awaitingClearPending = false
+                            awaitingClearNonce = nil
+                            reportedActive = true
+                            noteActivity(true)
+                        }
+                    } else if !writeAll(discordFD, frame.raw) {
+                        break relayLoop
+                    }
+                }
             }
             if (fds[1].revents & wake) != 0 {
                 let n = recv(discordFD, &buffer, buffer.count, 0)
                 if n <= 0 { break }
-                if !writeAll(tcpFD, Data(buffer[0..<n])) { break }
+                guard let frames = outgoing.feed(Data(buffer[0..<n])) else { break }
+                for frame in frames {
+                    var gameClearDone = false
+                    var gameClearFailed = false
+                    if let object = frameObject(frame) {
+                        let nonce = object["nonce"] as? String
+                        let isError = (object["evt"] as? String) == "ERROR"
+                        if let hideNonce = awaitingHideNonce, nonce == hideNonce {
+                            awaitingHideNonce = nil
+                            if isError {
+                                queue.async { [weak self] in self?.log("rpc pid=\(gamePid) activity clear failed") }
+                            } else {
+                                sentFrame = nil
+                                sentActive = false
+                                queue.async { [weak self] in self?.log("rpc pid=\(gamePid) activity hidden") }
+                            }
+                            continue
+                        }
+                        if awaitingClearPending {
+                            let matches: Bool
+                            if let expected = awaitingClearNonce {
+                                matches = nonce == expected
+                            } else {
+                                matches = nonce == nil
+                                    && (object["cmd"] as? String) == "SET_ACTIVITY"
+                            }
+                            if matches {
+                                if isError {
+                                    gameClearFailed = true
+                                } else {
+                                    gameClearDone = true
+                                }
+                            }
+                        }
+                    }
+                    if !writeAll(tcpFD, frame.raw) { break relayLoop }
+                    if gameClearDone {
+                        completeGameClear()
+                    }
+                    if gameClearFailed { break relayLoop }
+                }
             }
+            if !applyGate() { break }
+        }
+        if reportedActive {
+            reportedActive = false
+            noteActivity(false)
         }
         // Drop the table entry before closing, so no queue block can shutdown a reused fd.
         queue.sync {
@@ -722,7 +971,13 @@ final class Daemon: @unchecked Sendable {
             self.evaluateLocked()
             if self.games.isEmpty, Date().timeIntervalSince(self.idleSince) > idleExitDelay {
                 self.log("daemon idle exit")
-                self.cancelSynthLocked(reason: "idle")
+                if self.synths.values.contains(where: { $0.activeGamePid != nil }) {
+                    self.log("synthetic presence cleared (idle)")
+                }
+                for connection in self.synths.values {
+                    shutdown(connection.fd, SHUT_RDWR)
+                }
+                self.synths.removeAll()
                 if self.socketFD >= 0 {
                     shutdown(self.socketFD, SHUT_RDWR)
                     close(self.socketFD)
@@ -737,27 +992,51 @@ final class Daemon: @unchecked Sendable {
         if let override = frontmostOverride {
             return gameAppID(bundleIdentifier: override.bundleIdentifier, bundlePath: override.bundlePath)
         }
+        if let frontmostFile {
+            guard let text = try? String(contentsOfFile: frontmostFile, encoding: .utf8) else { return nil }
+            return gameAppID(bundleIdentifier: nil, bundlePath: text)
+        }
         guard let app = NSWorkspace.shared.frontmostApplication else { return nil }
         return gameAppID(bundleIdentifier: app.bundleIdentifier, bundlePath: app.bundleURL?.path)
     }
 
-    private func evaluateLocked() {
-        let current: Game?
+    private func selectedGameLocked() -> Game? {
         if let focused = focusedAppID, let game = games.values.first(where: { $0.appid == focused }) {
-            current = game
-        } else {
-            current = games.values.max(by: { $0.order < $1.order })
+            return game
+        }
+        if let pid = preferredGamePid, let game = games[pid] {
+            return game
+        }
+        return games.values.max(by: { $0.order < $1.order })
+    }
+
+    private func evaluateLocked() {
+        if let focused = focusedAppID, let game = games.values.first(where: { $0.appid == focused }) {
+            preferredGamePid = game.pid
+        }
+        if let pid = preferredGamePid, games[pid] == nil {
+            preferredGamePid = nil
+        }
+        let current = selectedGameLocked()
+        let selectedPid = current?.pid
+        for game in games.values {
+            for connection in game.connections.values {
+                connection.setAllowed(game.pid == selectedPid)
+            }
         }
         var desired: (pid: Int32, appID: String, startedAt: Int)?
         if let game = current, !game.rpcLive, let appID = game.discordAppID {
             desired = (game.pid, appID, game.startedAt)
         }
-        let key = desired.map { "\($0.pid):\($0.appID)" }
-        if let synth {
-            if let desired, synth.gamePid == desired.pid, synth.appID == desired.appID { return }
-            cancelSynthLocked(reason: "selection changed")
+        for appID in Array(synths.keys) {
+            guard let connection = synths[appID] else { continue }
+            let wanted: (pid: Int32, startedAt: Int)? = desired?.appID == appID
+                ? (desired!.pid, desired!.startedAt) : nil
+            reconcileSynthLocked(connection, wanted: wanted)
         }
-        guard let desired, let key else { return }
+        guard let desired else { return }
+        if synths[desired.appID] != nil { return }
+        let key = "\(desired.pid):\(desired.appID)"
         if let retryKey = synthRetryKey, retryKey == key, let retryAt = synthRetryAt, Date() < retryAt {
             return
         }
@@ -770,7 +1049,7 @@ final class Daemon: @unchecked Sendable {
             return
         }
         let fd = target.fd
-        let handshakeDeadline = monotonicMillis() + 2000
+        let handshakeDeadline = monotonicMillis() + UInt64(synthReplyTimeout * 1000)
         let handshake = ipcFrame(opcode: 0, json: ["v": 1, "client_id": appID])
         guard let handshake,
               writeAll(fd, handshake, deadline: handshakeDeadline),
@@ -793,7 +1072,7 @@ final class Daemon: @unchecked Sendable {
             "args": ["pid": getpid(), "activity": activity],
             "nonce": "bridgeplay-1",
         ]
-        let activityDeadline = monotonicMillis() + 2000
+        let activityDeadline = monotonicMillis() + UInt64(synthReplyTimeout * 1000)
         guard let frame = ipcFrame(opcode: 1, json: command),
               writeAll(fd, frame, deadline: activityDeadline) else {
             close(fd)
@@ -828,7 +1107,9 @@ final class Daemon: @unchecked Sendable {
         clearSocketTimeouts(fd)
         synthGeneration += 1
         let generation = synthGeneration
-        synth = SynthConnection(gamePid: gamePid, appID: appID, generation: generation, fd: fd)
+        let connection = SynthConnection(appID: appID, generation: generation, fd: fd,
+                                         path: target.path, gamePid: gamePid, startedAt: startedAt)
+        synths[appID] = connection
         synthRetryKey = nil
         synthRetryAt = nil
         log("synthetic presence game=\(gamePid) appid=\(appID) -> \(target.path)")
@@ -839,8 +1120,16 @@ final class Daemon: @unchecked Sendable {
                     if let pong = ipcFrame(opcode: 4, json: [:]) {
                         _ = writeAll(fd, pong)
                     }
+                    continue
+                }
+                if frame.opcode == 1,
+                   let object = try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any],
+                   let nonce = object["nonce"] as? String {
+                    connection.completePending(nonce: nonce,
+                                               error: (object["evt"] as? String) == "ERROR")
                 }
             }
+            connection.failPending()
             if let self {
                 self.queue.sync {
                     self.synthClosedLocked(generation: generation)
@@ -851,10 +1140,11 @@ final class Daemon: @unchecked Sendable {
     }
 
     private func synthClosedLocked(generation: Int) {
-        guard let current = synth, current.generation == generation else { return }
-        let key = "\(current.gamePid):\(current.appID)"
-        synth = nil
-        scheduleSynthRetry(key: key, reason: "connection closed")
+        guard let entry = synths.first(where: { $0.value.generation == generation }) else { return }
+        synths.removeValue(forKey: entry.key)
+        if let pid = entry.value.activeGamePid {
+            scheduleSynthRetry(key: "\(pid):\(entry.key)", reason: "connection closed")
+        }
     }
 
     private func scheduleSynthRetry(key: String, reason: String) {
@@ -863,21 +1153,67 @@ final class Daemon: @unchecked Sendable {
         synthRetryAt = Date().addingTimeInterval(synthRetryDelay)
     }
 
-    private func cancelSynthLocked(reason: String) {
-        guard let current = synth else { return }
-        let clear = ipcFrame(opcode: 1, json: [
-            "cmd": "SET_ACTIVITY",
-            "args": ["pid": getpid(), "activity": NSNull()],
-            "nonce": "bridgeplay-2",
-        ])
-        if let clear {
-            _ = writeAll(current.fd, clear)
+    private func syntheticUpdateFailedLocked(_ connection: SynthConnection, wanted: (pid: Int32, startedAt: Int)?) {
+        connection.failPending()
+        shutdown(connection.fd, SHUT_RDWR)
+        synths.removeValue(forKey: connection.appID)
+        if let wanted {
+            scheduleSynthRetry(key: "\(wanted.pid):\(connection.appID)", reason: "activity failed")
+        } else {
+            connection.activeGamePid = nil
+            connection.startedAt = nil
+            log("synthetic presence cleared (selection changed)")
         }
-        shutdown(current.fd, SHUT_RDWR)
-        synth = nil
-        synthRetryKey = nil
-        synthRetryAt = nil
-        log("synthetic presence cleared (\(reason))")
+    }
+
+    private func reconcileSynthLocked(_ connection: SynthConnection, wanted: (pid: Int32, startedAt: Int)?) {
+        let active = connection.activeGamePid != nil
+        if let wanted {
+            if connection.activeGamePid == wanted.pid && connection.startedAt == wanted.startedAt { return }
+        } else if !active {
+            return
+        }
+        let now = monotonicMillis()
+        if now < connection.lastUpdateAt + activityUpdateInterval { return }
+        if let wanted {
+            let nonce = connection.beginPending()
+            let command: [String: Any] = [
+                "cmd": "SET_ACTIVITY",
+                "args": ["pid": getpid(), "activity": ["timestamps": ["start": wanted.startedAt]]],
+                "nonce": nonce,
+            ]
+            guard let frame = ipcFrame(opcode: 1, json: command),
+                  writeAll(connection.fd, frame, deadline: now + 200) else {
+                syntheticUpdateFailedLocked(connection, wanted: wanted)
+                return
+            }
+            guard connection.waitPending() else {
+                syntheticUpdateFailedLocked(connection, wanted: wanted)
+                return
+            }
+            connection.activeGamePid = wanted.pid
+            connection.startedAt = wanted.startedAt
+            connection.lastUpdateAt = now
+            synthRetryKey = nil
+            synthRetryAt = nil
+            log("synthetic presence game=\(wanted.pid) appid=\(connection.appID) -> \(connection.path)")
+        } else {
+            let nonce = connection.beginPending()
+            let clear = ipcFrame(opcode: 1, json: [
+                "cmd": "SET_ACTIVITY",
+                "args": ["pid": getpid(), "activity": NSNull()],
+                "nonce": nonce,
+            ])
+            guard let clear, writeAll(connection.fd, clear, deadline: now + 200),
+                  connection.waitPending() else {
+                syntheticUpdateFailedLocked(connection, wanted: nil)
+                return
+            }
+            connection.activeGamePid = nil
+            connection.startedAt = nil
+            connection.lastUpdateAt = now
+            log("synthetic presence cleared (selection changed)")
+        }
     }
 
     // MARK: - Discord game map
@@ -999,7 +1335,7 @@ func stringArgument(_ args: [String], _ name: String) -> String? {
 
 func requestDaemon(_ supportDir: String, request: [String: Any]) -> [String: Any]? {
     let socketPath = supportDir + "/discord-presence.sock"
-    let deadline = monotonicMillis() + 5000
+    let deadline = monotonicMillis() + requestTimeoutMillis
     var fd: Int32 = -1
     for _ in 0..<75 {
         fd = unixConnect(socketPath)
