@@ -754,7 +754,7 @@ final class Daemon: @unchecked Sendable {
         let outgoing = FrameParser()
         var gameFrame: Data?
         var gameActive = false
-        var gameFrameNonce: String?
+        var gameArgs: [String: Any]?
         var sentFrame: Data?
         var sentActive = false
         var lastActivityAt: UInt64 = 0
@@ -762,15 +762,20 @@ final class Daemon: @unchecked Sendable {
         var awaitingHideSince: UInt64 = 0
         var hideClearCounter = 0
         let helperClearPrefix = "bridgeplay-clear-\(UUID().uuidString)-"
+        let helperRestorePrefix = "bridgeplay-restore-\(UUID().uuidString)-"
+        var restoreCounter = 0
         var awaitingClearPending = false
-        var awaitingClearNonce: String?
         var awaitingClearSince: UInt64 = 0
         var reportedActive = false
+        var nonceLessPending: [(seq: Int, active: Bool)] = []
+        var clearSeqByNonce: [String: Int] = [:]
+        var gameSeq = 0
+        var latestGameSeq = 0
         let maxPendingGameFrames = 8
-        var pendingGameFrames: [(raw: Data, active: Bool, nonce: String?)] = []
+        var pendingGameFrames: [(raw: Data, active: Bool, nonce: String?, seq: Int)] = []
         var pendingGameIndex = 0
 
-        func sendGameFrame(_ raw: Data, active: Bool, nonce: String?) -> Bool {
+        func sendGameFrame(_ raw: Data, active: Bool, nonce: String?, seq: Int) -> Bool {
             if !writeAll(discordFD, raw) { return false }
             let now = monotonicMillis()
             sentFrame = raw
@@ -778,18 +783,23 @@ final class Daemon: @unchecked Sendable {
             lastActivityAt = now
             if active {
                 awaitingClearPending = false
-                awaitingClearNonce = nil
+                if nonce == nil { nonceLessPending.append((seq: seq, active: true)) }
             } else {
-                awaitingClearPending = true
-                awaitingClearNonce = nonce
-                awaitingClearSince = now
+                if let nonce {
+                    clearSeqByNonce[nonce] = seq
+                } else {
+                    nonceLessPending.append((seq: seq, active: false))
+                }
+                if seq == latestGameSeq {
+                    awaitingClearPending = true
+                    awaitingClearSince = now
+                }
             }
             return true
         }
 
         func completeGameClear() {
             awaitingClearPending = false
-            awaitingClearNonce = nil
             if reportedActive {
                 reportedActive = false
                 noteActivity(false)
@@ -811,35 +821,40 @@ final class Daemon: @unchecked Sendable {
                 }
             }
             if connection.allowed {
-                while pendingGameIndex < pendingGameFrames.count {
+                if pendingGameIndex < pendingGameFrames.count {
+                    let now = monotonicMillis()
+                    if lastActivityAt != 0 && now < lastActivityAt + activityUpdateInterval { return true }
                     let next = pendingGameFrames[pendingGameIndex]
                     pendingGameIndex += 1
-                    if !sendGameFrame(next.raw, active: next.active, nonce: next.nonce) { return false }
+                    if !sendGameFrame(next.raw, active: next.active, nonce: next.nonce, seq: next.seq) {
+                        return false
+                    }
+                    if pendingGameIndex == pendingGameFrames.count {
+                        pendingGameFrames.removeAll(keepingCapacity: true)
+                        pendingGameIndex = 0
+                    }
+                    return true
                 }
-                if pendingGameIndex > 0 {
-                    pendingGameFrames.removeAll(keepingCapacity: true)
-                    pendingGameIndex = 0
-                }
-                guard let gameFrame else { return true }
+                guard let gameFrame, gameActive, let args = gameArgs else { return true }
                 if sentFrame == gameFrame { return true }
                 let now = monotonicMillis()
                 if lastActivityAt != 0 && now < lastActivityAt + activityUpdateInterval { return true }
-                if !writeAll(discordFD, gameFrame) { return false }
+                restoreCounter += 1
+                let nonce = "\(helperRestorePrefix)\(restoreCounter)"
+                guard let restoreFrame = ipcFrame(opcode: 1, json: [
+                    "cmd": "SET_ACTIVITY",
+                    "args": args,
+                    "nonce": nonce,
+                ]) else { return true }
+                if !writeAll(discordFD, restoreFrame) { return false }
                 let wasActive = sentActive
                 let hadSent = lastActivityAt != 0
                 sentFrame = gameFrame
-                sentActive = gameActive
+                sentActive = true
                 lastActivityAt = now
-                if gameActive {
-                    awaitingClearPending = false
-                    awaitingClearNonce = nil
-                    if !wasActive && hadSent {
-                        queue.async { [weak self] in self?.log("rpc pid=\(gamePid) activity restored") }
-                    }
-                } else {
-                    awaitingClearPending = true
-                    awaitingClearNonce = gameFrameNonce
-                    awaitingClearSince = now
+                awaitingClearPending = false
+                if !wasActive && hadSent {
+                    queue.async { [weak self] in self?.log("rpc pid=\(gamePid) activity restored") }
                 }
                 return true
             }
@@ -886,21 +901,18 @@ final class Daemon: @unchecked Sendable {
                         let args = object["args"] as? [String: Any]
                         let active = args?["activity"] is [String: Any]
                         let nonce = object["nonce"] as? String
+                        gameSeq += 1
+                        latestGameSeq = gameSeq
                         gameFrame = frame.raw
                         gameActive = active
-                        gameFrameNonce = nonce
+                        if let args { gameArgs = args }
+                        awaitingClearPending = false
                         if active {
-                            awaitingClearPending = false
-                            awaitingClearNonce = nil
                             reportedActive = true
                             noteActivity(true)
                         }
-                        if connection.allowed && awaitingHideNonce == nil && pendingGameFrames.isEmpty {
-                            if !sendGameFrame(frame.raw, active: active, nonce: nonce) { break relayLoop }
-                        } else {
-                            if pendingGameFrames.count >= maxPendingGameFrames { break relayLoop }
-                            pendingGameFrames.append((raw: frame.raw, active: active, nonce: nonce))
-                        }
+                        if pendingGameFrames.count - pendingGameIndex >= maxPendingGameFrames { break relayLoop }
+                        pendingGameFrames.append((raw: frame.raw, active: active, nonce: nonce, seq: gameSeq))
                     } else if !writeAll(discordFD, frame.raw) {
                         break relayLoop
                     }
@@ -927,16 +939,21 @@ final class Daemon: @unchecked Sendable {
                             }
                             continue
                         }
-                        if let nonce, nonce.hasPrefix(helperClearPrefix) { continue }
-                        if awaitingClearPending {
-                            let matches: Bool
-                            if let expected = awaitingClearNonce {
-                                matches = nonce == expected
-                            } else {
-                                matches = nonce == nil
-                                    && (object["cmd"] as? String) == "SET_ACTIVITY"
+                        if let nonce, nonce.hasPrefix(helperClearPrefix)
+                            || nonce.hasPrefix(helperRestorePrefix) { continue }
+                        if let nonce, let clearSeq = clearSeqByNonce.removeValue(forKey: nonce) {
+                            if clearSeq == latestGameSeq {
+                                if isError {
+                                    gameClearFailed = true
+                                } else {
+                                    gameClearDone = true
+                                }
                             }
-                            if matches {
+                        } else if nonce == nil,
+                                  (object["cmd"] as? String) == "SET_ACTIVITY",
+                                  !nonceLessPending.isEmpty {
+                            let entry = nonceLessPending.removeFirst()
+                            if !entry.active && entry.seq == latestGameSeq {
                                 if isError {
                                     gameClearFailed = true
                                 } else {

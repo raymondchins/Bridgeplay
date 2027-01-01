@@ -69,6 +69,11 @@ class FakeDiscord:
         self.reject_clears = False
         self.drop_clears = False
         self.delay_clear_reply: Optional[float] = None
+        self.clear_reply_gate: Optional[threading.Event] = None
+        self.clear_reply_gate_nonce: Optional[str] = None
+        self.clear_reply_gate_after: Optional[int] = None
+        self.nonce_less_clear_count = 0
+        self.delay_nonce_less_clear: Optional[float] = None
         self.lock = threading.Lock()
         self.conns = []
         self._clear_nonces = []
@@ -116,29 +121,54 @@ class FakeDiscord:
                     with self.lock:
                         rec["activities"].append(act)
                     if act is None:
-                        with self.lock:
-                            self._clear_nonces.append(obj.get("nonce"))
+                        nonce = obj.get("nonce")
+                        gate = None
+                        if nonce is None:
+                            with self.lock:
+                                self._clear_nonces.append(nonce)
+                                self.nonce_less_clear_count += 1
+                                count = self.nonce_less_clear_count
+                            if self.clear_reply_gate is not None and (
+                                    self.clear_reply_gate_after is None
+                                    or count == self.clear_reply_gate_after):
+                                gate = self.clear_reply_gate
+                        else:
+                            with self.lock:
+                                self._clear_nonces.append(nonce)
+                            if (self.clear_reply_gate is not None
+                                    and nonce == self.clear_reply_gate_nonce):
+                                gate = self.clear_reply_gate
                         if self.drop_clears:
                             pass
-                        elif self.reject_clears:
-                            c.sendall(frame(1, {"cmd": "SET_ACTIVITY",
-                                                "data": {"code": 4000, "message": "rejected"},
-                                                "evt": "ERROR", "nonce": obj.get("nonce")}))
                         else:
-                            reply = frame(1, {"cmd": "SET_ACTIVITY", "data": None,
-                                              "evt": None, "nonce": obj.get("nonce")})
+                            if self.reject_clears:
+                                data = {"code": 4000, "message": "rejected"}
+                                evt = "ERROR"
+                            else:
+                                data = None
+                                evt = None
+                            reply = frame(1, {"cmd": "SET_ACTIVITY", "data": data,
+                                              "evt": evt, "nonce": nonce})
                             delay = self.delay_clear_reply
+                            if delay is None and nonce is None:
+                                delay = self.delay_nonce_less_clear
+                            def answer(_data=reply):
+                                if gate is not None:
+                                    gate.wait(timeout=5)
+                                try:
+                                    c.sendall(_data)
+                                    with self.lock:
+                                        self._delayed_clears += 1
+                                except OSError:
+                                    pass
                             if delay is not None:
                                 delay_seconds = float(delay)
                                 def send_late(_data=reply):
                                     time.sleep(delay_seconds)
-                                    try:
-                                        c.sendall(_data)
-                                        with self.lock:
-                                            self._delayed_clears += 1
-                                    except OSError:
-                                        pass
+                                    answer(_data)
                                 threading.Thread(target=send_late, daemon=True).start()
+                            elif gate is not None:
+                                threading.Thread(target=answer, daemon=True).start()
                             else:
                                 c.sendall(reply)
                     else:
@@ -811,6 +841,10 @@ def main():
                                                 and isinstance(rec[2][-1], dict)
                                                 and rec[2][-1].get("details") == "bg" else None)(relay_record()), 5)
                 first_restore = wait_for(lambda: hide_log_text().count("activity restored") > restore_before, 5)
+                hide_client.settimeout(4)
+                hide_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                              "args": {"pid": 1, "activity": {"details": "probe1"}},
+                                              "nonce": "hp1"}))
                 try:
                     hide_reply = read_frame(hide_client)
                 except OSError:
@@ -818,7 +852,7 @@ def main():
                 check("returning focus re-sends the same hidden activity",
                       restored_bg is not None and first_restore is not None
                       and hide_reply is not None and isinstance(hide_reply[1], dict)
-                      and hide_reply[1].get("nonce") == "h1",
+                      and hide_reply[1].get("nonce") == "hp1",
                       f"reply={hide_reply} conns={hide_fake.snapshot()}")
                 restore_count = hide_log_text().count("activity restored")
                 relay_before = relay_record()
@@ -836,8 +870,11 @@ def main():
                 resent = wait_for(lambda: (lambda rec: rec if rec and rec[2]
                                            and len(rec[2]) >= count_before + 2
                                            and isinstance(rec[2][-1], dict)
-                                           and rec[2][-1].get("details") == "bg" else None)(relay_record()), 5)
+                                           and rec[2][-1].get("details") == "probe1" else None)(relay_record()), 5)
                 restored_log = wait_for(lambda: hide_log_text().count("activity restored") > restore_count, 5)
+                hide_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                              "args": {"pid": 1, "activity": {"details": "probe2"}},
+                                              "nonce": "hp2"}))
                 try:
                     resend_reply = read_frame(hide_client)
                 except OSError:
@@ -846,7 +883,7 @@ def main():
                       dropped_hide is not None and resent is not None
                       and restored_log is not None
                       and resend_reply is not None and isinstance(resend_reply[1], dict)
-                      and resend_reply[1].get("nonce") == "h1",
+                      and resend_reply[1].get("nonce") == "hp2",
                       f"reply={resend_reply} conns={hide_fake.snapshot()} log={hide_log_text()}")
                 hide_fake.drop_clears = False
                 hide_fake.delay_clear_reply = 2.5
@@ -960,6 +997,10 @@ def main():
                 hto_restored = wait_for(lambda: (lambda rec: rec if rec and rec[2]
                                                  and isinstance(rec[2][-1], dict)
                                                  and rec[2][-1].get("details") == "bg" else None)(hto_relay()), 5)
+                hto_client.settimeout(6)
+                hto_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                             "args": {"pid": 1, "activity": {"details": "fresh"}},
+                                             "nonce": "t2"}))
                 try:
                     hto_reply = read_frame(hto_client)
                 except OSError:
@@ -968,7 +1009,7 @@ def main():
                       cleared_attempt is not None and hto_timeout is not None
                       and hto_restored is not None
                       and hto_reply is not None and isinstance(hto_reply[1], dict)
-                      and hto_reply[1].get("nonce") == "t1",
+                      and hto_reply[1].get("nonce") == "t2",
                       f"reply={hto_reply} conns={hto_fake.snapshot()}")
         finally:
             if hto_client is not None:
@@ -988,6 +1029,415 @@ def main():
             if hto_discord is not None:
                 hto_discord.close()
             shutil.rmtree(hto_root, ignore_errors=True)
+
+        # Selected game activity requests are paced by the interval and all get replies.
+        pace_root = tempfile.mkdtemp(prefix="dpc-pace-", dir="/tmp")
+        pace_daemon = None
+        pace_discord = None
+        pace_sleeper = None
+        pace_client = None
+        try:
+            pace_support = os.path.join(pace_root, "support")
+            pace_tmp = os.path.join(pace_root, "tmp")
+            os.makedirs(pace_support)
+            os.makedirs(pace_tmp)
+            with open(os.path.join(pace_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                }}, f)
+            pace_fake = FakeDiscord(os.path.join(pace_tmp, "discord-ipc-0"))
+            pace_discord = pace_fake
+            pace_env = dict(env)
+            pace_env["TMPDIR"] = pace_tmp
+            pace_env["BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS"] = "600"
+            pace_daemon = subprocess.Popen([HELPER, "--support-dir", pace_support, "--daemon"],
+                                           env=pace_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            pace_sock = os.path.join(pace_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(pace_sock), 5):
+                bad("pacing daemon socket appears", f"missing {pace_sock}")
+            else:
+                pace_sleeper = subprocess.Popen(["sleep", "60"])
+                pace_port, pace_token = register(pace_support, pace_sleeper.pid, "1111", "Game One")
+                wait_for(lambda: next((r for r in pace_fake.snapshot()
+                                       if r[1] == "900001" and r[2]), None), 5)
+                pace_client = socket.create_connection(("127.0.0.1", pace_port), timeout=3)
+                pace_client.sendall(pace_token.encode() + b"\x00"
+                                    + frame(0, {"v": 1, "client_id": "555"}))
+                read_frame(pace_client)
+                pace_client.sendall(
+                    frame(1, {"cmd": "SET_ACTIVITY",
+                              "args": {"pid": 1, "activity": {"details": "p1"}},
+                              "nonce": "p1"})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": {"details": "p2"}},
+                                "nonce": "p2"}))
+                first_seen = wait_for(lambda: next((r for r in pace_fake.snapshot()
+                                                    if r[1] == "555" and len(r[2]) >= 1), None), 4)
+                first_time = time.monotonic()
+                second_seen = wait_for(lambda: next((r for r in pace_fake.snapshot()
+                                                     if r[1] == "555" and len(r[2]) >= 2), None), 4)
+                second_time = time.monotonic()
+                pace_client.settimeout(3)
+                try:
+                    pace_replies = [read_frame(pace_client), read_frame(pace_client)]
+                except OSError:
+                    pace_replies = [None, None]
+                pace_nonces = [r[1].get("nonce") for r in pace_replies
+                               if r and isinstance(r[1], dict)]
+                check("selected game requests are paced by the interval and answered",
+                      first_seen is not None and second_seen is not None
+                      and second_time - first_time >= 0.45
+                      and pace_nonces == ["p1", "p2"],
+                      f"spacing={second_time - first_time:.2f}s replies={pace_replies} "
+                      f"conns={pace_fake.snapshot()}")
+        finally:
+            if pace_client is not None:
+                pace_client.close()
+            if pace_sleeper is not None:
+                try:
+                    pace_sleeper.terminate()
+                    pace_sleeper.wait(timeout=3)
+                except Exception:
+                    pass
+            if pace_daemon is not None:
+                try:
+                    pace_daemon.terminate()
+                    pace_daemon.wait(timeout=3)
+                except Exception:
+                    pace_daemon.kill()
+            if pace_discord is not None:
+                pace_discord.close()
+            shutil.rmtree(pace_root, ignore_errors=True)
+
+        # Clear then active queued across an interval keeps the relay open.
+        cpipe_root = tempfile.mkdtemp(prefix="dpc-clearpace-", dir="/tmp")
+        cpipe_daemon = None
+        cpipe_discord = None
+        cpipe_sleeper = None
+        cpipe_client = None
+        cpipe_gate = None
+        try:
+            cpipe_support = os.path.join(cpipe_root, "support")
+            cpipe_tmp = os.path.join(cpipe_root, "tmp")
+            os.makedirs(cpipe_support)
+            os.makedirs(cpipe_tmp)
+            with open(os.path.join(cpipe_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                }}, f)
+            cpipe_fake = FakeDiscord(os.path.join(cpipe_tmp, "discord-ipc-0"))
+            cpipe_discord = cpipe_fake
+            cpipe_env = dict(env)
+            cpipe_env["TMPDIR"] = cpipe_tmp
+            cpipe_env["BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS"] = "600"
+            cpipe_env["BRIDGEPLAY_DISCORD_REPLY_TIMEOUT_MS"] = "350"
+            cpipe_daemon = subprocess.Popen([HELPER, "--support-dir", cpipe_support, "--daemon"],
+                                            env=cpipe_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            cpipe_sock = os.path.join(cpipe_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(cpipe_sock), 5):
+                bad("clear-pace daemon socket appears", f"missing {cpipe_sock}")
+            else:
+                cpipe_sleeper = subprocess.Popen(["sleep", "60"])
+                cpipe_port, cpipe_token = register(cpipe_support, cpipe_sleeper.pid, "1111", "Game One")
+                wait_for(lambda: next((r for r in cpipe_fake.snapshot()
+                                       if r[1] == "900001" and r[2]), None), 5)
+                cpipe_client = socket.create_connection(("127.0.0.1", cpipe_port), timeout=3)
+                cpipe_client.sendall(cpipe_token.encode() + b"\x00"
+                                     + frame(0, {"v": 1, "client_id": "555"}))
+                read_frame(cpipe_client)
+                cpipe_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": {"details": "start"}},
+                                               "nonce": "s1"}))
+                read_frame(cpipe_client)
+                def cpipe_relay():
+                    return next((r for r in cpipe_fake.snapshot() if r[1] == "555" and not r[3]), None)
+                wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                  and rec[2][-1] == {"details": "start"} else None)(cpipe_relay()), 5)
+                cpipe_log = os.path.join(cpipe_support, "discord-presence.log")
+                def cpipe_log_text():
+                    return open(cpipe_log).read() if os.path.exists(cpipe_log) else ""
+                def cpipe_synth_live():
+                    return any(r[1] == "900001" and not r[3] and r[2]
+                               and isinstance(r[2][-1], dict)
+                               and "timestamps" in r[2][-1]
+                               for r in cpipe_fake.snapshot())
+                def cpipe_read_two():
+                    out = []
+                    for _ in range(2):
+                        try:
+                            out.append(read_frame(cpipe_client))
+                        except OSError:
+                            out.append(None)
+                    return out
+                cpipe_client.settimeout(4)
+                off_before_nc = cpipe_log_text().count("activity=off")
+                cpipe_client.sendall(
+                    frame(1, {"cmd": "SET_ACTIVITY",
+                              "args": {"pid": 1, "activity": None},
+                              "nonce": "clearpace"})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": {"details": "next"}},
+                                "nonce": "n1"}))
+                nc_replies = cpipe_read_two()
+                unregister(cpipe_support, 999999, env=cpipe_env)
+                nc_relay = cpipe_relay()
+                nc_tail = nc_relay[2] if nc_relay else []
+                off_after_nc = cpipe_log_text().count("activity=off")
+                check("nonced clear then active across the interval keeps the relay open",
+                      len(nc_replies) == 2
+                      and nc_replies[0] and isinstance(nc_replies[0][1], dict)
+                      and nc_replies[0][1].get("evt") is None
+                      and nc_replies[0][1].get("nonce") == "clearpace"
+                      and nc_replies[1] and isinstance(nc_replies[1][1], dict)
+                      and nc_replies[1][1].get("evt") is None
+                      and nc_replies[1][1].get("nonce") == "n1"
+                      and nc_relay is not None and not nc_relay[3]
+                      and any(a and isinstance(a, dict) and a.get("details") == "next"
+                              for a in nc_tail)
+                      and off_after_nc == off_before_nc
+                      and not cpipe_synth_live(),
+                      f"replies={nc_replies} relay={nc_relay} off={off_after_nc}/{off_before_nc} "
+                      f"synth={cpipe_synth_live()}")
+                cpipe_client.sendall(
+                    frame(1, {"cmd": "SET_ACTIVITY",
+                              "args": {"pid": 1, "activity": None}})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": {"details": "last"}},
+                                "nonce": "n2"}))
+                cpipe_replies = cpipe_read_two()
+                unregister(cpipe_support, 999999, env=cpipe_env)
+                cpipe_relay_rec = cpipe_relay()
+                cpipe_tail = cpipe_relay_rec[2] if cpipe_relay_rec else []
+                check("nonce-less clear then active across the interval keeps the relay open",
+                      len(cpipe_replies) == 2
+                      and cpipe_replies[0] and isinstance(cpipe_replies[0][1], dict)
+                      and cpipe_replies[0][1].get("evt") is None
+                      and cpipe_replies[0][1].get("nonce") is None
+                      and cpipe_replies[1] and isinstance(cpipe_replies[1][1], dict)
+                      and cpipe_replies[1][1].get("evt") is None
+                      and cpipe_replies[1][1].get("nonce") == "n2"
+                      and cpipe_relay_rec is not None and not cpipe_relay_rec[3]
+                      and any(a and isinstance(a, dict) and a.get("details") == "last"
+                              for a in cpipe_tail)
+                      and not cpipe_synth_live(),
+                      f"replies={cpipe_replies} relay={cpipe_relay_rec} "
+                      f"synth={cpipe_synth_live()}")
+                cpipe_fake.nonce_less_clear_count = 0
+                cpipe_gate = threading.Event()
+                cpipe_fake.clear_reply_gate = cpipe_gate
+                cpipe_fake.clear_reply_gate_nonce = None
+                cpipe_fake.clear_reply_gate_after = None
+                cpipe_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": None}}))
+                clear_seen = wait_for(lambda: cpipe_fake.nonce_less_clear_count == 1, 4)
+                cpipe_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": {"details": "lateA"}},
+                                               "nonce": "n3"}))
+                cpipe_client.settimeout(4)
+                try:
+                    active_reply = read_frame(cpipe_client)
+                except OSError:
+                    active_reply = None
+                cpipe_gate.set()
+                cpipe_gate = None
+                cpipe_fake.clear_reply_gate = None
+                try:
+                    clear_reply = read_frame(cpipe_client)
+                except OSError:
+                    clear_reply = None
+                unregister(cpipe_support, 999999, env=cpipe_env)
+                cpipe_relay3 = cpipe_relay()
+                check("an active request arriving during a pending clear keeps the relay open",
+                      clear_seen is not None
+                      and active_reply is not None and isinstance(active_reply[1], dict)
+                      and active_reply[1].get("evt") is None
+                      and active_reply[1].get("nonce") == "n3"
+                      and clear_reply is not None and isinstance(clear_reply[1], dict)
+                      and clear_reply[1].get("evt") is None
+                      and clear_reply[1].get("nonce") is None
+                      and cpipe_relay3 is not None and not cpipe_relay3[3],
+                      f"active={active_reply} clear={clear_reply} relay={cpipe_relay3}")
+        finally:
+            if cpipe_gate is not None:
+                cpipe_gate.set()
+            if cpipe_client is not None:
+                cpipe_client.close()
+            if cpipe_sleeper is not None:
+                try:
+                    cpipe_sleeper.terminate()
+                    cpipe_sleeper.wait(timeout=3)
+                except Exception:
+                    pass
+            if cpipe_daemon is not None:
+                try:
+                    cpipe_daemon.terminate()
+                    cpipe_daemon.wait(timeout=3)
+                except Exception:
+                    cpipe_daemon.kill()
+            if cpipe_discord is not None:
+                cpipe_discord.close()
+            shutil.rmtree(cpipe_root, ignore_errors=True)
+
+        # Clear -> active -> clear bursts complete only on the trailing clear.
+        burst_root = tempfile.mkdtemp(prefix="dpc-burst-", dir="/tmp")
+        burst_daemon = None
+        burst_discord = None
+        burst_sleeper = None
+        burst_client = None
+        burst_gate = None
+        try:
+            burst_support = os.path.join(burst_root, "support")
+            burst_tmp = os.path.join(burst_root, "tmp")
+            os.makedirs(burst_support)
+            os.makedirs(burst_tmp)
+            with open(os.path.join(burst_support, "discord-games.json"), "w") as f:
+                json.dump({"updated": int(time.time()), "steam": {
+                    "1111": {"id": "900001", "name": "Game One"},
+                }}, f)
+            burst_fake = FakeDiscord(os.path.join(burst_tmp, "discord-ipc-0"))
+            burst_discord = burst_fake
+            burst_env = dict(env)
+            burst_env["TMPDIR"] = burst_tmp
+            burst_env["BRIDGEPLAY_DISCORD_UPDATE_INTERVAL_MS"] = "300"
+            burst_env["BRIDGEPLAY_DISCORD_REPLY_TIMEOUT_MS"] = "1000"
+            burst_daemon = subprocess.Popen([HELPER, "--support-dir", burst_support, "--daemon"],
+                                            env=burst_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            burst_sock = os.path.join(burst_support, "discord-presence.sock")
+            if not wait_for(lambda: os.path.exists(burst_sock), 5):
+                bad("burst daemon socket appears", f"missing {burst_sock}")
+            else:
+                burst_sleeper = subprocess.Popen(["sleep", "60"])
+                burst_port, burst_token = register(burst_support, burst_sleeper.pid, "1111", "Game One")
+                wait_for(lambda: next((r for r in burst_fake.snapshot()
+                                       if r[1] == "900001" and r[2]), None), 5)
+                burst_client = socket.create_connection(("127.0.0.1", burst_port), timeout=3)
+                burst_client.sendall(burst_token.encode() + b"\x00"
+                                     + frame(0, {"v": 1, "client_id": "555"}))
+                read_frame(burst_client)
+                burst_log = os.path.join(burst_support, "discord-presence.log")
+                def burst_log_text():
+                    return open(burst_log).read() if os.path.exists(burst_log) else ""
+                def burst_synth_live():
+                    return any(r[1] == "900001" and not r[3] and r[2]
+                               and isinstance(r[2][-1], dict)
+                               and "timestamps" in r[2][-1]
+                               for r in burst_fake.snapshot())
+                def burst_relay():
+                    return next((r for r in burst_fake.snapshot() if r[1] == "555" and not r[3]), None)
+                def burst_read_reply():
+                    try:
+                        return read_frame(burst_client)
+                    except OSError:
+                        return None
+                burst_client.settimeout(4)
+                burst_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": {"details": "start"}},
+                                               "nonce": "s1"}))
+                burst_read_reply()
+                wait_for(lambda: (lambda rec: rec if rec and rec[2]
+                                  and rec[2][-1] == {"details": "start"} else None)(burst_relay()), 5)
+                burst_gate = threading.Event()
+                burst_fake.clear_reply_gate = burst_gate
+                burst_fake.clear_reply_gate_nonce = "bc2"
+                off_before = burst_log_text().count("activity=off")
+                burst_client.sendall(
+                    frame(1, {"cmd": "SET_ACTIVITY",
+                              "args": {"pid": 1, "activity": None},
+                              "nonce": "bc1"})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": {"details": "midA"}},
+                                "nonce": "ba1"})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": None},
+                                "nonce": "bc2"}))
+                nonced_trailing_sent = wait_for(lambda: "bc2" in burst_fake.clear_nonces(), 4)
+                nonced_first = [burst_read_reply(), burst_read_reply()]
+                unregister(burst_support, 999999, env=burst_env)
+                nonced_nonces = [r[1].get("nonce") for r in nonced_first
+                                 if r and isinstance(r[1], dict)]
+                check("a nonced clear burst waits for the trailing clear",
+                      nonced_trailing_sent is not None
+                      and nonced_nonces == ["bc1", "ba1"]
+                      and burst_log_text().count("activity=off") == off_before
+                      and not burst_synth_live(),
+                      f"replies={nonced_first} off={burst_log_text().count('activity=off')}/{off_before} "
+                      f"synth={burst_synth_live()}")
+                burst_gate.set()
+                burst_gate = None
+                burst_fake.clear_reply_gate = None
+                nonced_last = burst_read_reply()
+                unregister(burst_support, 999999, env=burst_env)
+                resumed = wait_for(lambda: burst_synth_live(), 3)
+                check("the trailing nonced clear resumes synthetic presence",
+                      nonced_last is not None and isinstance(nonced_last[1], dict)
+                      and nonced_last[1].get("nonce") == "bc2"
+                      and resumed is not None,
+                      f"last={nonced_last} synth={resumed}")
+                burst_client.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                               "args": {"pid": 1, "activity": {"details": "prep"}},
+                                               "nonce": "prep"}))
+                burst_read_reply()
+                unregister(burst_support, 999999, env=burst_env)
+                burst_fake.nonce_less_clear_count = 0
+                burst_gate = threading.Event()
+                burst_fake.clear_reply_gate = burst_gate
+                burst_fake.clear_reply_gate_nonce = None
+                burst_fake.clear_reply_gate_after = 2
+                off_before2 = burst_log_text().count("activity=off")
+                burst_client.sendall(
+                    frame(1, {"cmd": "SET_ACTIVITY",
+                              "args": {"pid": 1, "activity": None}})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": {"details": "midB"}},
+                                "nonce": "na1"})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": None}}))
+                nonceless_trailing_sent = wait_for(
+                    lambda: burst_fake.nonce_less_clear_count == 2, 4)
+                nonceless_first = [burst_read_reply(), burst_read_reply()]
+                unregister(burst_support, 999999, env=burst_env)
+                check("a nonce-less clear burst waits for the trailing clear",
+                      nonceless_trailing_sent is not None
+                      and nonceless_first[0] and isinstance(nonceless_first[0][1], dict)
+                      and nonceless_first[0][1].get("nonce") is None
+                      and nonceless_first[1] and isinstance(nonceless_first[1][1], dict)
+                      and nonceless_first[1][1].get("nonce") == "na1"
+                      and burst_log_text().count("activity=off") == off_before2
+                      and not burst_synth_live(),
+                      f"replies={nonceless_first} off={burst_log_text().count('activity=off')}/{off_before2} "
+                      f"synth={burst_synth_live()}")
+                burst_gate.set()
+                burst_gate = None
+                burst_fake.clear_reply_gate = None
+                burst_fake.clear_reply_gate_after = None
+                nonceless_last = burst_read_reply()
+                unregister(burst_support, 999999, env=burst_env)
+                resumed2 = wait_for(lambda: burst_synth_live(), 3)
+                check("the trailing nonce-less clear resumes synthetic presence",
+                      nonceless_last is not None and isinstance(nonceless_last[1], dict)
+                      and nonceless_last[1].get("nonce") is None
+                      and resumed2 is not None,
+                      f"last={nonceless_last} synth={resumed2}")
+        finally:
+            if burst_gate is not None:
+                burst_gate.set()
+            if burst_client is not None:
+                burst_client.close()
+            if burst_sleeper is not None:
+                try:
+                    burst_sleeper.terminate()
+                    burst_sleeper.wait(timeout=3)
+                except Exception:
+                    pass
+            if burst_daemon is not None:
+                try:
+                    burst_daemon.terminate()
+                    burst_daemon.wait(timeout=3)
+                except Exception:
+                    burst_daemon.kill()
+            if burst_discord is not None:
+                burst_discord.close()
+            shutil.rmtree(burst_root, ignore_errors=True)
 
         # Focus leaving for a non-game app keeps the last focused Bridgeplay game.
         keep_root = tempfile.mkdtemp(prefix="dpc-keep-", dir="/tmp")
@@ -1009,7 +1459,8 @@ def main():
             two = "/tmp/launchers/2222/Game Two.app"
             with open(focus_file, "w") as f:
                 f.write(one + "\n")
-            keep_discord = FakeDiscord(os.path.join(keep_tmp, "discord-ipc-0"))
+            keep_fake = FakeDiscord(os.path.join(keep_tmp, "discord-ipc-0"))
+            keep_discord = keep_fake
             keep_env = dict(env)
             keep_env["TMPDIR"] = keep_tmp
             keep_env["BRIDGEPLAY_DISCORD_FRONTMOST_FILE"] = focus_file
@@ -1026,7 +1477,7 @@ def main():
                 keep_sleepers.append(k2)
                 register(keep_support, k2.pid, "2222", "Game Two")
                 def active_synths():
-                    return {r[1] for r in keep_discord.snapshot()
+                    return {r[1] for r in keep_fake.snapshot()
                             if not r[3] and r[2] and isinstance(r[2][-1], dict)
                             and r[1].startswith("9000")}
                 wait_for(lambda: active_synths() == {"900001"}, 5)
@@ -1057,7 +1508,7 @@ def main():
                 check("a missing focus file keeps the last focused game",
                       active_synths() == {"900002"}, f"active={active_synths()}")
                 keep_discord.close_client("900001")
-                wait_for(lambda: all(r[3] for r in keep_discord.snapshot() if r[1] == "900001"), 5)
+                wait_for(lambda: all(r[3] for r in keep_fake.snapshot() if r[1] == "900001"), 5)
                 time.sleep(0.2)
                 keep_log = os.path.join(keep_support, "discord-presence.log")
                 def keep_log_text():
@@ -1067,7 +1518,7 @@ def main():
                       and "connection closed" not in keep_log_text(),
                       f"active={active_synths()} log={keep_log_text()}")
                 keep_discord.close_client("900002")
-                wait_for(lambda: all(r[3] for r in keep_discord.snapshot() if r[1] == "900002"), 5)
+                wait_for(lambda: all(r[3] for r in keep_fake.snapshot() if r[1] == "900002"), 5)
                 close_started = time.monotonic()
                 retried = wait_for(lambda: "connection closed" in keep_log_text(), 3)
                 check("closing an active synthetic connection schedules a retry",
@@ -1120,7 +1571,8 @@ def main():
             two = "/tmp/launchers/2222/Game Two.app"
             with open(slow_focus, "w") as f:
                 f.write(one + "\n")
-            slow_discord = FakeDiscord(os.path.join(slow_tmp, "discord-ipc-0"))
+            slow_fake = FakeDiscord(os.path.join(slow_tmp, "discord-ipc-0"))
+            slow_discord = slow_fake
             slow_env = dict(env)
             slow_env["TMPDIR"] = slow_tmp
             slow_env["BRIDGEPLAY_DISCORD_FRONTMOST_FILE"] = slow_focus
@@ -1134,7 +1586,7 @@ def main():
                 t1 = subprocess.Popen(["sleep", "60"])
                 slow_sleepers.append(t1)
                 register(slow_support, t1.pid, "1111", "Game One")
-                wait_for(lambda: next((r for r in slow_discord.snapshot()
+                wait_for(lambda: next((r for r in slow_fake.snapshot()
                                        if r[1] == "900001" and r[2]
                                        and isinstance(r[2][-1], dict)), None), 5)
                 t2 = subprocess.Popen(["sleep", "60"])
@@ -1142,14 +1594,14 @@ def main():
                 register(slow_support, t2.pid, "2222", "Game Two")
                 with open(slow_focus, "w") as f:
                     f.write(two + "\n")
-                wait_for(lambda: next((r for r in slow_discord.snapshot()
+                wait_for(lambda: next((r for r in slow_fake.snapshot()
                                        if r[1] == "900002" and r[2]
                                        and isinstance(r[2][-1], dict)), None), 5)
-                wait_for(lambda: next((r for r in slow_discord.snapshot()
+                wait_for(lambda: next((r for r in slow_fake.snapshot()
                                        if r[1] == "900001" and r[2] and r[2][-1] is None), None), 5)
                 time.sleep(1.2)
                 def activity_counts():
-                    return {r[1]: len(r[2]) for r in slow_discord.snapshot()
+                    return {r[1]: len(r[2]) for r in slow_fake.snapshot()
                             if r[1] in ("900001", "900002")}
                 before = activity_counts()
                 with open(slow_focus, "w") as f:
@@ -1176,10 +1628,10 @@ def main():
                 final = wait_for(lambda: (lambda now: now if now.get("900001", 0) > after_switch.get("900001", 0)
                                           and now.get("900002", 0) > after_switch.get("900002", 0) else None)(activity_counts()), 5)
                 active2 = any(r[1] == "900002" and r[2] and isinstance(r[2][-1], dict)
-                              for r in slow_discord.snapshot())
+                              for r in slow_fake.snapshot())
                 check("a pending update lands once the interval passes",
                       final is not None and active2,
-                      f"final={activity_counts()} after={after_switch} conns={slow_discord.snapshot()}")
+                      f"final={activity_counts()} after={after_switch} conns={slow_fake.snapshot()}")
         finally:
             for proc in slow_sleepers:
                 try:
@@ -1203,6 +1655,7 @@ def main():
         clear_fake: Optional[FakeDiscord] = None
         clear_sleeper = None
         clear_client = None
+        clear_gate = None
         try:
             clear_support = os.path.join(clear_root, "support")
             clear_tmp = os.path.join(clear_root, "tmp")
@@ -1336,7 +1789,133 @@ def main():
                       and no_nonce_reply[1].get("cmd") == "SET_ACTIVITY"
                       and resumed_no_nonce is not None and no_nonce_open is not None,
                       f"reply={no_nonce_reply} conns={clear_conns()}")
+                clear_log = os.path.join(clear_support, "discord-presence.log")
+                def clear_log_text():
+                    return open(clear_log).read() if os.path.exists(clear_log) else ""
+                def synthetic_live():
+                    return any(r[1] == "900001" and not r[3] and r[2]
+                               and isinstance(r[2][-1], dict)
+                               and "timestamps" in r[2][-1]
+                               for r in clear_conns())
+                clear_fake.reject_clears = True
+                clear_gate = threading.Event()
+                clear_fake.clear_reply_gate = clear_gate
+                off_before = clear_log_text().count("activity=off")
+                clear_client.sendall(
+                    frame(1, {"cmd": "SET_ACTIVITY",
+                              "args": {"pid": 1, "activity": {"details": "pipe"}}})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": None}}))
+                try:
+                    active_reply = read_frame(clear_client)
+                except OSError:
+                    active_reply = None
+                unregister(clear_support, 999999, env=clear_env)
+                off_after_active = clear_log_text().count("activity=off")
+                synthetic_active = synthetic_live()
+                check("a nonce-less active reply does not complete a pending clear",
+                      active_reply is not None and isinstance(active_reply[1], dict)
+                      and active_reply[1].get("evt") is None
+                      and off_after_active == off_before and not synthetic_active,
+                      f"reply={active_reply} off={off_after_active} before={off_before} "
+                      f"active={synthetic_active} conns={clear_conns()}")
+                clear_gate.set()
+                clear_gate = None
+                clear_fake.clear_reply_gate = None
+                try:
+                    clear_error = read_frame(clear_client)
+                except OSError:
+                    clear_error = None
+                pipe_closed = wait_for(lambda: next((r for r in clear_conns()
+                                                     if r[0] not in before_ids and r[3]
+                                                     and any(a and isinstance(a, dict)
+                                                             and a.get("details") == "pipe"
+                                                             for a in r[2])), None), 5)
+                resumed_pipe = wait_for(lambda: next((r for r in clear_conns()
+                                                      if r[1] == "900001" and not r[3] and r[2]
+                                                      and isinstance(r[2][-1], dict)), None), 5)
+                check("a rejected nonce-less clear closes the relay after its active",
+                      clear_error is not None and isinstance(clear_error[1], dict)
+                      and clear_error[1].get("evt") == "ERROR"
+                      and pipe_closed is not None and resumed_pipe is not None,
+                      f"reply={clear_error} conns={clear_conns()}")
+                clear_fake.reject_clears = False
+                clear_client.close()
+                clear_client = socket.create_connection(("127.0.0.1", clear_port), timeout=3)
+                clear_client.sendall(clear_token.encode() + b"\x00"
+                                     + frame(0, {"v": 1, "client_id": "900001"}))
+                read_frame(clear_client)
+                clear_fake.delay_nonce_less_clear = 0.5
+                off_before_stale = clear_log_text().count("activity=off")
+                clear_client.sendall(
+                    frame(1, {"cmd": "SET_ACTIVITY",
+                              "args": {"pid": 1, "activity": None}})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": {"details": "keep"}},
+                                "nonce": "keep1"}))
+                stale_replies = []
+                for _ in range(2):
+                    try:
+                        stale_replies.append(read_frame(clear_client))
+                    except OSError:
+                        stale_replies.append(None)
+                unregister(clear_support, 999999, env=clear_env)
+                off_after_stale = clear_log_text().count("activity=off")
+                stale_relay = next((r for r in clear_conns()
+                                    if r[1] == "900001"
+                                    and any(a and isinstance(a, dict)
+                                            and a.get("details") == "keep"
+                                            for a in r[2])), None)
+                stale_relay_closed = stale_relay is None or stale_relay[3]
+                stale_synth_active = synthetic_live()
+                check("a stale clear reply does not clear a newer active request",
+                      len(stale_replies) == 2
+                      and stale_replies[0] and isinstance(stale_replies[0][1], dict)
+                      and stale_replies[0][1].get("nonce") == "keep1"
+                      and stale_replies[1] and isinstance(stale_replies[1][1], dict)
+                      and stale_replies[1][1].get("nonce") is None
+                      and off_after_stale == off_before_stale
+                      and not stale_relay_closed and not stale_synth_active,
+                      f"replies={stale_replies} off={off_after_stale} before={off_before_stale} "
+                      f"closed={stale_relay_closed} synth={stale_synth_active} conns={clear_conns()}")
+                clear_fake.delay_nonce_less_clear = None
+                clear_fake.delay_clear_reply = 0.3
+                off_before_nc = clear_log_text().count("activity=off")
+                clear_client.sendall(
+                    frame(1, {"cmd": "SET_ACTIVITY",
+                              "args": {"pid": 1, "activity": None},
+                              "nonce": "clearstale"})
+                    + frame(1, {"cmd": "SET_ACTIVITY",
+                                "args": {"pid": 1, "activity": {"details": "keep2"}},
+                                "nonce": "keep2"}))
+                nc_replies = []
+                for _ in range(2):
+                    try:
+                        nc_replies.append(read_frame(clear_client))
+                    except OSError:
+                        nc_replies.append(None)
+                unregister(clear_support, 999999, env=clear_env)
+                off_after_nc = clear_log_text().count("activity=off")
+                nc_relay = next((r for r in clear_conns()
+                                 if r[1] == "900001"
+                                 and any(a and isinstance(a, dict)
+                                         and a.get("details") == "keep2"
+                                         for a in r[2])), None)
+                check("a stale nonced clear does not clear a newer active request",
+                      len(nc_replies) == 2
+                      and nc_replies[0] and isinstance(nc_replies[0][1], dict)
+                      and nc_replies[0][1].get("nonce") == "keep2"
+                      and nc_replies[1] and isinstance(nc_replies[1][1], dict)
+                      and nc_replies[1][1].get("nonce") == "clearstale"
+                      and off_after_nc == off_before_nc
+                      and nc_relay is not None and not nc_relay[3]
+                      and not synthetic_live(),
+                      f"replies={nc_replies} off={off_after_nc} before={off_before_nc} "
+                      f"relay={nc_relay} synth={synthetic_live()} conns={clear_conns()}")
+                clear_fake.delay_clear_reply = None
         finally:
+            if clear_gate is not None:
+                clear_gate.set()
             if clear_client is not None:
                 clear_client.close()
             if clear_sleeper is not None:
