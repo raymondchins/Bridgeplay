@@ -9,6 +9,8 @@ struct PayloadState: Sendable {
     var overlayShimPresent: Bool
     var iconmakerPresent: Bool
     var appinfoPresent: Bool
+    var discordPresencePresent: Bool
+    var discordBridgePresent: Bool
     var signatureDatabase: String?
     var legacyCompatPresent: Int
     var legacyCompatExpected: Int
@@ -23,6 +25,8 @@ struct PayloadState: Sendable {
         if !overlayShimPresent { names.append("overlay-shim.dylib") }
         if !iconmakerPresent { names.append("iconmaker") }
         if !appinfoPresent { names.append("appinfo") }
+        if !discordPresencePresent { names.append("discord-presence") }
+        if !discordBridgePresent { names.append("discord-bridge.exe") }
         return names
     }
 
@@ -32,7 +36,7 @@ struct PayloadState: Sendable {
 
     var isEmpty: Bool {
         present == 0 && !overlayShimPresent && !iconmakerPresent && !appinfoPresent
-            && signatureDatabase == nil
+            && !discordPresencePresent && !discordBridgePresent && signatureDatabase == nil
     }
 
     func missing(origin: PayloadOrigin) -> [PayloadEntry] {
@@ -79,6 +83,8 @@ enum PayloadInspector {
             overlayShimPresent: fm.fileExists(atPath: SupportPaths.overlayShim.path(percentEncoded: false)),
             iconmakerPresent: fm.fileExists(atPath: SupportPaths.iconmaker.path(percentEncoded: false)),
             appinfoPresent: fm.fileExists(atPath: SupportPaths.appinfo.path(percentEncoded: false)),
+            discordPresencePresent: fm.fileExists(atPath: SupportPaths.discordPresence.path(percentEncoded: false)),
+            discordBridgePresent: fm.fileExists(atPath: SupportPaths.discordBridge.path(percentEncoded: false)),
             signatureDatabase: newestSignatureDatabase(),
             legacyCompatPresent: legacyPresent,
             legacyCompatExpected: legacyNames.count,

@@ -99,6 +99,8 @@ struct PayloadStateTests {
     private func state(
         missing: [PayloadEntry] = [],
         overlay: Bool = true,
+        discordPresence: Bool = true,
+        discordBridge: Bool = true,
         signatures: String? = "1788400362.json",
         problem: String? = nil
     ) -> PayloadState {
@@ -109,6 +111,8 @@ struct PayloadStateTests {
             overlayShimPresent: overlay,
             iconmakerPresent: true,
             appinfoPresent: true,
+            discordPresencePresent: discordPresence,
+            discordBridgePresent: discordBridge,
             signatureDatabase: signatures,
             legacyCompatPresent: 6,
             legacyCompatExpected: 6,
@@ -127,6 +131,8 @@ struct PayloadStateTests {
 
         #expect(!state(missing: [entry]).isComplete)
         #expect(!state(overlay: false).isComplete)
+        #expect(!state(discordPresence: false).isComplete)
+        #expect(!state(discordBridge: false).isComplete)
         #expect(!state(signatures: nil).isComplete)
         #expect(!state(problem: "the manifest will not parse").isComplete)
     }
@@ -140,6 +146,8 @@ struct PayloadStateTests {
             overlayShimPresent: true,
             iconmakerPresent: true,
             appinfoPresent: true,
+            discordPresencePresent: true,
+            discordBridgePresent: true,
             signatureDatabase: "1788400362.json",
             legacyCompatPresent: 6,
             legacyCompatExpected: 6,
@@ -158,8 +166,12 @@ struct PayloadStateTests {
         #expect(!state(missing: [valve, patched]).isComplete)
         #expect(!state(missing: [built]).isSteamComplete)
         #expect(!state(overlay: false).isSteamComplete)
+        #expect(!state(discordPresence: false).isSteamComplete)
+        #expect(!state(discordBridge: false).isSteamComplete)
         #expect(!state(signatures: nil).isSteamComplete)
         #expect(!state(problem: "the manifest will not parse").isSteamComplete)
+        #expect(state(discordPresence: false, discordBridge: false).missingSteamFiles
+            == ["discord-presence", "discord-bridge.exe"])
         #expect(state(missing: [built, valve], overlay: false).missingSteamFiles
             == ["x86_64-unix/lsteamclient.so", "overlay-shim.dylib"])
     }

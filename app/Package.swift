@@ -24,6 +24,7 @@ let package = Package(
             name: "BridgeplayApp",
             dependencies: [.product(name: "Sparkle", package: "Sparkle"), "BridgeplayUI", "BridgeplayInstallerCore"],
             path: "Sources/BridgeplayApp",
+            exclude: ["Resources/discord-bridge.exe"],
             resources: (hasPayload ? [.copy("Resources/payload")] : []) + [
                 .process("Resources/Localization"),
                 .copy("Resources/payload.manifest"),

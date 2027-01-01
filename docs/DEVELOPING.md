@@ -33,8 +33,9 @@ print the whole shell environment, secrets included, when they fail to launch.
 
 1. Quit Steam.
 2. `make deploy` (after `make fonts`, or a full build) copies `notproton.dylib` into
-   `Steam.app/Contents/MacOS/` and installs the signature database, fonts, `iconmaker` and
-   `appinfo` into `~/Library/Application Support/bridgeplay/`. It sets the app's build record
+   `Steam.app/Contents/MacOS/` and installs the signature database, fonts, `iconmaker`,
+   `appinfo`, `discord-presence` and `discord-bridge.exe` into
+   `~/Library/Application Support/bridgeplay/`. It sets the app's build record
    aside so the next app install sees an update, and warns when a built `Bridgeplay.app`
    carries a different dylib (launching it would undo the deploy).
 3. For app changes, run the built `build/Bridgeplay.app` and press Install on its Status page.
@@ -55,6 +56,7 @@ Logs:
 |---|---|
 | Steam side (dylib) | `~/Library/Application Support/bridgeplay/bridgeplay.log` |
 | One game's launch and Wine output | `bridgeplay-run.log`, `bridgeplay-wine.log`; Prefixes page › a game › Open Log |
+| Discord presence helper | `~/Library/Application Support/bridgeplay/discord-presence.log` |
 | The app | Setup › Reveal Log in Finder |
 
 Crash-loop breaker (`dylib/feats/breaker.c`, `make breakercheck`). Each Steam start is counted

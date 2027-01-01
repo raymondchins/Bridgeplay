@@ -161,6 +161,7 @@ sha256 72093f31699c267b80c2bacc740fff87d7b47121ce85d24df045329312e1eba6.
 version-int2e-shim.dll is Bridgeplay's own code, built from int2e-shim/.
 SHA-256: 8c3512cde92b70ece6609ad41ccf127f2700d551504c7a3e0acf3d5253a3b9be
 d3d12-stub.dll is Bridgeplay's own code, built from d3d12-stub/.
+discord-bridge.exe is Bridgeplay's own code, built from discord-bridge/.
 dxgi-dxvk-macos-1.10.3.dll is x64/dxgi.dll from DXVK-macOS 1.10.3
 (dxvk-macOS-async-v1.10.3-20230507.tar.gz from
 https://github.com/Gcenx/DXVK-macOS/releases/tag/v1.10.3-20230507, sha256

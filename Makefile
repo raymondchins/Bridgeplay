@@ -98,9 +98,9 @@ DEPS := $(OBJS:.o=.d)
         anchorcheck callscheck sigdb-fixtures webpatch-fixtures peicon-fixtures panel-behavior app-tests \
         tests-list overlay-shim overlay-shim-install overlay-shim-tests \
         overlay-shim-bench iconmaker icon \
-        appinfo helpers-install ntdll-resolve detourcheck bridge runcheck compatcheck \
+        appinfo discord-presence helpers-install ntdll-resolve detourcheck bridge runcheck compatcheck \
         compatsvc-check prefixstate-check breakercheck clientgatecheck pauselistcheck inputmonitorcheck shortcutcheck scriptcheck envcheck buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck \
-        gamefixescheck hwglcachecheck modloadercheck launchercheck padcheck mappingscheck launch-shell activatecheck stamp-check versioncheck ledgercheck stablecheck betacheck cicheck g1check compat-reported-check compat-export-check steamcanarycheck FORCE
+        gamefixescheck hwglcachecheck modloadercheck launchercheck padcheck mappingscheck launch-shell activatecheck stamp-check versioncheck ledgercheck stablecheck betacheck cicheck g1check compat-reported-check compat-export-check steamcanarycheck discordcheck discordpresencecheck FORCE
 
 APP_PAYLOAD := app/Sources/BridgeplayApp/Resources/payload
 
@@ -127,6 +127,10 @@ runcheck:
 		$(call SKIP,runcheck,shellcheck); exit 0; fi; \
 	shellcheck dylib/feats/compat_run.sh && sh -n dylib/feats/compat_run.sh && \
 	echo "==> runcheck: the run script lints and parses clean"
+
+discordcheck:
+	@if [ ! -f dylib/tests/discordcheck.sh ]; then $(call SKIP,discordcheck,dylib/tests/discordcheck.sh); exit 0; fi; \
+	sh dylib/tests/discordcheck.sh dylib/feats/compat_run.sh
 
 ledgercheck:
 	@if [ ! -f scripts/tests/ledgercheck.sh ]; then $(call SKIP,ledgercheck,scripts/tests/ledgercheck.sh); exit 0; fi; \
@@ -795,10 +799,26 @@ $(APPINFO): helpers/appinfo.swift
 	swiftc -O -target $(ARCH)-apple-macos$(MIN_VER) -o $@ $<
 	@echo "==> Built $@"
 
-helpers-install: $(ICONMAKER) $(APPINFO)
+DISCORD_PRESENCE := $(OUT_DIR)/discord-presence
+DISCORD_BRIDGE := app/Sources/BridgeplayApp/Resources/discord-bridge.exe
+
+discord-presence: $(DISCORD_PRESENCE)
+
+$(DISCORD_PRESENCE): helpers/discord_presence.swift
+	@mkdir -p $(OUT_DIR)
+	swiftc -O -target $(ARCH)-apple-macos$(MIN_VER) -framework AppKit -o $@ $<
+	@echo "==> Built $@"
+
+discordpresencecheck: $(DISCORD_PRESENCE)
+	@if [ ! -f dylib/tests/discordpresence.py ]; then $(call SKIP,discordpresencecheck,dylib/tests/discordpresence.py); exit 0; fi; \
+	python3 dylib/tests/discordpresence.py $(DISCORD_PRESENCE)
+
+helpers-install: $(ICONMAKER) $(APPINFO) $(DISCORD_PRESENCE)
 	$(call install_atomically,$(ICONMAKER),$(SUPPORT_DIR)/iconmaker)
 	$(call install_atomically,$(APPINFO),$(SUPPORT_DIR)/appinfo)
-	@echo "==> Installed: $(SUPPORT_DIR)/{iconmaker,appinfo}"
+	$(call install_atomically,$(DISCORD_PRESENCE),$(SUPPORT_DIR)/discord-presence)
+	$(call install_atomically,$(DISCORD_BRIDGE),$(SUPPORT_DIR)/discord-bridge.exe)
+	@echo "==> Installed: $(SUPPORT_DIR)/{iconmaker,appinfo,discord-presence,discord-bridge.exe}"
 
 dobby:
 	@mkdir -p $(DOBBY_DIR)
@@ -896,7 +916,7 @@ bridge:
 fonts:
 	fonts/build.sh
 
-app-payload: $(TARGET) $(OVERLAY_SHIM) $(ICONMAKER) $(APPINFO)
+app-payload: $(TARGET) $(OVERLAY_SHIM) $(ICONMAKER) $(APPINFO) $(DISCORD_PRESENCE)
 	@# A signature file deleted from the repo must not ship from the last payload.
 	@test -n "$(APP_PAYLOAD)" && rm -rf "$(APP_PAYLOAD)/signatures"
 	@mkdir -p "$(APP_PAYLOAD)/signatures/macos.arm64"
@@ -907,6 +927,8 @@ app-payload: $(TARGET) $(OVERLAY_SHIM) $(ICONMAKER) $(APPINFO)
 	cp -f $(OVERLAY_SHIM) "$(APP_PAYLOAD)/overlay-shim.dylib"
 	cp -f $(ICONMAKER) "$(APP_PAYLOAD)/iconmaker"
 	cp -f $(APPINFO) "$(APP_PAYLOAD)/appinfo"
+	cp -f $(DISCORD_PRESENCE) "$(APP_PAYLOAD)/discord-presence"
+	cp -f $(DISCORD_BRIDGE) "$(APP_PAYLOAD)/discord-bridge.exe"
 	cp -f dylib/feats/compat_run.sh "$(APP_PAYLOAD)/run"
 	cp -f signatures/macos.arm64/*.json "$(APP_PAYLOAD)/signatures/macos.arm64/"
 	@rm -rf "$(APP_PAYLOAD)/gamefixes" && mkdir -p "$(APP_PAYLOAD)/gamefixes"
@@ -954,6 +976,7 @@ PAYLOAD_SIGN_IDS := \
 	overlay-shim.dylib:com.bridgeplay.overlay-shim \
 	iconmaker:com.bridgeplay.iconmaker \
 	appinfo:com.bridgeplay.appinfo \
+	discord-presence:com.bridgeplay.discord-presence \
 	bridge/x86_64-unix-lsteamclient.so:com.bridgeplay.lsteamclient \
 	bridge/aarch64-unix-lsteamclient.so:com.bridgeplay.lsteamclient
 
@@ -1165,7 +1188,7 @@ CI_CHECKS := mincheck l10ncheck arm64-build-check \
 	sigcheck callscheck np-test-batch-check webpatch-fixtures peicon-fixtures panel-behavior spawn-env \
 	activatecheck breakercheck clientgatecheck pauselistcheck inputmonitorcheck compat-reported-import-check compat-export-check compat-regressions-check compatcheck compatsvc-check quicksettings-check displayratecheck prefixstate-check shortcutcheck launch-shell envcheck \
 	buildcheck settingscheck routecheck bridgecheck envpasscheck prefixnotecheck powernotecheck toolkitnotecheck exitcheck anticheatcheck alertcheck launchprogresscheck warmcheck gamedrivecheck fontlinkcheck launchercheck fallbackcheck \
-	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck check-memory np-native-tests native-shim-tests hwglcheck \
+	seedcheck gamefixescheck hwglcachecheck modloadercheck versioncheck ledgercheck stablecheck betacheck cicheck padcheck mappingscheck sdlaxescheck detourcheck compat-reported-check np-inventory-check steam-launch-options-check benchcheck benchabcheck steamcanarycheck check-memory np-native-tests native-shim-tests hwglcheck discordcheck discordpresencecheck \
 	app-tests native-installercheck
 
 # app.yml runs the checks that need the built app in its build job and the rest in a

@@ -73,6 +73,8 @@ enum SupportPaths {
     static var overlayShim: URL { support.appending(path: "overlay-shim.dylib") }
     static var iconmaker: URL { support.appending(path: "iconmaker") }
     static var appinfo: URL { support.appending(path: "appinfo") }
+    static var discordPresence: URL { support.appending(path: "discord-presence") }
+    static var discordBridge: URL { support.appending(path: "discord-bridge.exe") }
 
     static var packageDownloads: URL { caches.appending(path: "valve-packages") }
     // Valve's pinned Steam bundle, fetched at setup and kept out of Caches so Restore Steam
