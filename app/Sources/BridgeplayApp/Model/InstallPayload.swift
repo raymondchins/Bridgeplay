@@ -5,11 +5,16 @@ import Foundation
 enum InstallPayload {
     static let step = String(localized: "Find Bridgeplay's components")
 
+    // sha256 of app/Sources/BridgeplayApp/Resources/discord-bridge.exe, built by discord-bridge/build.sh.
+    static let discordBridgePin = "2cea0f76049cf3f98ae8fa69780747dcdc46f1ebfdcf9a42663b7cbbed2e0214"
+
     struct Located: Sendable {
         let dylib: URL
         let overlayShim: URL
         let iconmaker: URL
         let appinfo: URL
+        let discordPresence: URL
+        let discordBridge: URL
         let run: URL
         let builtAt: Int64
 
@@ -47,6 +52,8 @@ enum InstallPayload {
         let shim = root.appending(path: "overlay-shim.dylib")
         let iconmaker = root.appending(path: "iconmaker")
         let appinfo = root.appending(path: "appinfo")
+        let discordPresence = root.appending(path: "discord-presence")
+        let discordBridge = root.appending(path: "discord-bridge.exe")
         let run = root.appending(path: "run")
         let stamp = try? String(contentsOf: root.appending(path: "build-time"), encoding: .utf8)
         let builtAt = stamp.flatMap { Int64($0.trimmingCharacters(in: .whitespacesAndNewlines)) }
@@ -63,6 +70,12 @@ enum InstallPayload {
         }
         if !files.fileExists(atPath: appinfo.path(percentEncoded: false)) {
             missing.append("appinfo")
+        }
+        if !files.fileExists(atPath: discordPresence.path(percentEncoded: false)) {
+            missing.append("discord-presence")
+        }
+        if !files.fileExists(atPath: discordBridge.path(percentEncoded: false)) {
+            missing.append("discord-bridge.exe")
         }
         if !files.fileExists(atPath: run.path(percentEncoded: false)) { missing.append("run") }
         if (builtAt ?? 0) <= 0 { missing.append("build-time") }
@@ -90,7 +103,8 @@ enum InstallPayload {
 
         return Located(
             dylib: dylib, overlayShim: shim, iconmaker: iconmaker,
-            appinfo: appinfo, run: run, builtAt: builtAt, signatures: signatures,
+            appinfo: appinfo, discordPresence: discordPresence, discordBridge: discordBridge,
+            run: run, builtAt: builtAt, signatures: signatures,
             fontsRoot: fontsRoot, fonts: fonts,
             gamefixes: gamefixes
         )

@@ -32,7 +32,7 @@ main `Steam Helper` (no `--type=` argument) it only installs the spawn hook.
   - Checks that run it: `runcheck`, `envcheck`, `envpasscheck`, `settingscheck`, `routecheck`,
     `buildcheck`, `bridgecheck`, `seedcheck`, `gamedrivecheck`, `fontlinkcheck`, `prefixnotecheck`,
     `powernotecheck`, `toolkitnotecheck`, `exitcheck`, `launchprogresscheck`, `warmcheck`, `launchercheck`, `gamefixescheck`,
-    `modloadercheck`, `anticheatcheck`, `alertcheck`, `padcheck`, `shortcutcheck`.
+    `modloadercheck`, `anticheatcheck`, `alertcheck`, `padcheck`, `shortcutcheck`, `discordcheck`.
   - Alerts: `show_alert`, `notify_user` and `alert_text` take English with `{1}`…`{9}` for
     their arguments. Each string is a key in the app's `Localizable.xcstrings` with a comment
     starting "Run script", translated in it, ru and zh-Hans; `alert_strings.py` builds the

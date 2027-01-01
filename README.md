@@ -32,6 +32,7 @@
 | **DLSS, answered by MetalFX** | Games on D3DMetal see an NVIDIA card by default, so DLSS shows up. Apple's toolkit runs it on MetalFX. |
 | **Frame generation (experimental)** | Up to 3× displayed frames, with a little added latency. Off by default; turn it on per game. |
 | **Any controller** | DualSense, Xbox, GameSir and more, with no mapping screen. |
+| **Discord Rich Presence** | Games with their own Discord RPC show their full status; other games on Discord's list show as `Playing <game>`. `BRIDGEPLAY_DISCORD_PRESENCE=0` turns it off. |
 | **Full Retina, one switch away** | Off by default because it's slower. Turn on High Resolution to draw at your display's real resolution. |
 | **Guided install** | A Setup Assistant walks you through Rosetta, Steam and permissions. |
 

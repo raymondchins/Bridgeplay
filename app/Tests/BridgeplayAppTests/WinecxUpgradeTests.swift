@@ -49,7 +49,8 @@ struct WinecxUpgradeTests {
 
     private static func snapshot(installs: [CrossOverInstall], running: Bool = false) -> StatusSnapshot {
         let payload = PayloadState(expected: 0, present: 0, missing: [], overlayShimPresent: true,
-                                   iconmakerPresent: true, appinfoPresent: true, signatureDatabase: "fixture",
+                                   iconmakerPresent: true, appinfoPresent: true, discordPresencePresent: true,
+                                   discordBridgePresent: true, signatureDatabase: "fixture",
                                    legacyCompatPresent: 0, legacyCompatExpected: 0, manifestProblem: nil)
         var health = SteamHealth()
         health.mode = .active

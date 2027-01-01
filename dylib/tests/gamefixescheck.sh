@@ -147,7 +147,7 @@ launch() {
 			compose_dll_overrides
 			eval "$bridge_line"
 			for v in backend WINEDLLOVERRIDES WINEMSYNC msync_from NOTPROTON_RETINA NOTPROTON_FRAMEGEN \
-				NOTPROTON_FRAMEGEN_QUALITY NOTPROTON_FRAMEGEN_UI NOTPROTON_FRAMEGEN_FALLBACK NOTPROTON_FRAMEGEN_ENGINE NOTPROTON_PERF_OVERLAY NOTPROTON_FPS_LIMIT NOTPROTON_FPS_LIMIT_OFF NOTPROTON_SCALING_FILTER NOTPROTON_SUSTAINED CX_GRAPHICS_BACKEND \
+				NOTPROTON_FRAMEGEN_QUALITY NOTPROTON_FRAMEGEN_UI NOTPROTON_FRAMEGEN_FALLBACK NOTPROTON_FRAMEGEN_ENGINE NOTPROTON_PERF_OVERLAY NOTPROTON_FPS_LIMIT NOTPROTON_FPS_LIMIT_OFF NOTPROTON_SCALING_FILTER NOTPROTON_SUSTAINED NOTPROTON_DISCORD_PRESENCE CX_GRAPHICS_BACKEND \
 				DXVK_HUD VKD3D_CONFIG WINEDEBUG MTL_HUD_ENABLED D3DM_VENDOR_ID D3DM_DEVICE_ID D3DM_DEVICE_DESCRIPTION NOTPROTON_NGX_SIGNER NOTPROTON_DRIVER_VERSION CX_ACTIVE_GRAPHICS_BACKEND NOTPROTON_VSYNC NOTPROTON_GAME_MODE NOTPROTON_HIDE_WINE_EXPORTS NOTPROTON_ROCKSTAR_DXGI CX_FWD_COMPAT_GL_CTX gamefix_args gamefix_anticheat ANTICHEAT gamefix_engine ENGINE PATH DYLD_INSERT_LIBRARIES; do
 				eval "printf \"%s=%s\\n\" \$v \"\${$v-<unset>}\""
 			done
@@ -242,6 +242,26 @@ is "a rejected FRAMEGEN leaves frame generation unset" "<unset>" "$(got NOTPROTO
 has "PERF_OVERLAY must be a level" "rejected PERF_OVERLAY: not 0, fps, summary or detailed" "$case_dir/log"
 is "a rejected PERF_OVERLAY leaves the overlay unset" "<unset>" "$(got NOTPROTON_PERF_OVERLAY)"
 has "applied values are logged" "applied DXVK_HUD=fps from the default conf" "$case_dir/log"
+fi
+
+if part "parser: DISCORD_PRESENCE"; then
+new_case
+full_engine
+default_conf 'DISCORD_PRESENCE=0'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "DISCORD_PRESENCE is applied" "0" "$(got NOTPROTON_DISCORD_PRESENCE)"
+has "DISCORD_PRESENCE is logged" "DISCORD_PRESENCE=0 from the default conf" "$case_dir/log"
+new_case
+full_engine
+default_conf 'BRIDGEPLAY_DISCORD_PRESENCE=1'
+launch waitforexitandrun "$case_dir/game/game.exe"
+is "the BRIDGEPLAY_ spelling is applied" "1" "$(got NOTPROTON_DISCORD_PRESENCE)"
+new_case
+full_engine
+default_conf 'DISCORD_PRESENCE=off'
+launch waitforexitandrun "$case_dir/game/game.exe"
+has "DISCORD_PRESENCE must be 0 or 1" "rejected DISCORD_PRESENCE: not 0 or 1" "$case_dir/log"
+is "a rejected DISCORD_PRESENCE is unset" "<unset>" "$(got NOTPROTON_DISCORD_PRESENCE)"
 fi
 
 if part "parser: ANTICHEAT"; then

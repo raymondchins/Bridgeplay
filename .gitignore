@@ -10,6 +10,7 @@ out/
 
 vendor/dobby/
 vendor/sparkle/
+discord-bridge/discord-bridge.exe
 
 scratch/
 .scratch/

@@ -53,7 +53,7 @@ stamped label instead (see "Betas" in RELEASING.md).
 | dobby | 4s | skipped |
 | all (dylib) | 1s | 0s |
 | overlay-shim | 1s | 0s |
-| helpers (iconmaker, appinfo) | 3s | 0s |
+| helpers (iconmaker, appinfo, discord-presence) | 3s | 0s |
 | bridge | 14m00s | 13s |
 | app-payload | 0s | 0s |
 | app | 42s | 13s |

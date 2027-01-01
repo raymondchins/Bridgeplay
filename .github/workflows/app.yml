@@ -87,7 +87,7 @@ jobs:
         run: make overlay-shim
 
       - name: Build helpers
-        run: make iconmaker appinfo
+        run: make iconmaker appinfo discord-presence
 
       # The five files app-payload stages from the Wine build (BRIDGE_FILES). A hit skips
       # the cross compilers, the Wine trees and the bridge build.

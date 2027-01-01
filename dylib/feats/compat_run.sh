@@ -395,6 +395,95 @@ hwgl_shim_release() {
   [ -z "${hwgl_mark:-}" ] || rm -f "$hwgl_mark" 2>/dev/null || true
 }
 
+# Discord Rich Presence: register the launch with the per-user discord-presence daemon, then
+# run the Windows named-pipe bridge in the game's prefix. BRIDGEPLAY_DISCORD_PRESENCE=0 in the
+# launch options or DISCORD_PRESENCE=0 in a conf turns it off. One daemon serves every running
+# game, keeps one synthetic activity (the focused game's, else the last focused or most
+# recently started) and yields when the selected game speaks RPC.
+discord_presence_pid=""
+discord_presence_bridge_pid=""
+# shellcheck disable=SC2329 # the exit traps and termination trap invoke this
+discord_presence_stop() {
+  if [ -n "${discord_presence_pid:-}" ]; then
+    "$np_support/discord-presence" --support-dir "$np_support" unregister --pid "$discord_presence_pid" >> "$log" 2>&1 || true
+    discord_presence_pid=""
+  fi
+  if [ -n "${discord_presence_bridge_pid:-}" ]; then
+    kill "$discord_presence_bridge_pid" 2>/dev/null || true
+    discord_presence_bridge_pid=""
+  fi
+}
+
+discord_ipc_has_socket() {
+  for np_sock in "$1"/discord-ipc-*; do
+    if [ -S "$np_sock" ]; then return 0; fi
+  done
+  return 1
+}
+
+discord_ipc_socket() {
+  np_discord_seen=0
+  for np_discord_tmp in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-}" "${TMP:-}" "${TEMP:-}"; do
+    [ -n "$np_discord_tmp" ] || continue
+    np_discord_seen=1
+    discord_ipc_has_socket "${np_discord_tmp%/}" && return 0
+  done
+  if [ "$np_discord_seen" = 0 ] && command -v getconf >/dev/null 2>&1; then
+    np_discord_tmp=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null) || np_discord_tmp=""
+    if [ -n "$np_discord_tmp" ] && discord_ipc_has_socket "${np_discord_tmp%/}"; then
+      return 0
+    fi
+  fi
+  discord_ipc_has_socket /tmp
+}
+
+stage_discord_presence() {
+  [ "${verb:-}" = waitforexitandrun ] || return 0
+  [ "${np_terminated:-0}" = 0 ] || return 0
+  case "${NOTPROTON_DISCORD_PRESENCE:-1}" in
+    0|[Oo][Ff][Ff]|[Ff][Aa][Ll][Ss][Ee]|[Nn][Oo])
+      echo "discord: off by BRIDGEPLAY_DISCORD_PRESENCE" >> "$log" 2>&1 || true
+      return 0 ;;
+  esac
+  np_discord_helper="$np_support/discord-presence"
+  np_discord_bridge="$np_support/discord-bridge.exe"
+  if [ ! -x "$np_discord_helper" ]; then
+    echo "discord: helper missing, presence off" >> "$log" 2>&1 || true
+    return 0
+  fi
+  if [ ! -f "$np_discord_bridge" ]; then
+    echo "discord: bridge missing, presence off" >> "$log" 2>&1 || true
+    return 0
+  fi
+  if ! discord_ipc_socket; then
+    echo "discord: no Discord IPC socket, presence off" >> "$log" 2>&1 || true
+    return 0
+  fi
+  ( "$np_discord_helper" --support-dir "$np_support" --daemon < /dev/null >> "$log" 2>&1 5>&- 6>&- 7>&- 8>&- 9>&- & ) || true
+  np_discord_registration=$("$np_discord_helper" --support-dir "$np_support" register --pid "$$" --appid "$app_id" --name "${game_name:-}" 2>> "$log") || np_discord_registration=""
+  np_discord_port=${np_discord_registration%% *}
+  np_discord_token=${np_discord_registration#* }
+  case "$np_discord_port" in
+    ''|*[!0-9]*)
+      echo "discord: register failed, presence off" >> "$log" 2>&1 || true
+      return 0 ;;
+  esac
+  case "$np_discord_token" in
+    ''|*[!0-9a-fA-F]*)
+      echo "discord: register failed, presence off" >> "$log" 2>&1 || true
+      return 0 ;;
+  esac
+  if [ "${#np_discord_token}" -ne 32 ]; then
+    echo "discord: register failed, presence off" >> "$log" 2>&1 || true
+    return 0
+  fi
+  discord_presence_pid="$$"
+  echo "=== discord: relay port $np_discord_port ===" >> "$log" 2>&1 || true
+  BRIDGEPLAY_DISCORD_TOKEN="$np_discord_token" "$WINELOADER" "$np_discord_bridge" "$np_discord_port" >> "$log" 2>&1 &
+  discord_presence_bridge_pid=$!
+  return 0
+}
+
 # Set before an exit that has its own outcome code.
 np_outcome=""
 mark startup
@@ -402,6 +491,7 @@ mark startup
 report_early_exit() {
   status=$?
   hwgl_shim_release
+  discord_presence_stop
   # A signal (Steam's Stop) reaches this with status 0, as does only the anti-cheat
   # prompt's exit, which sets its outcome. One the seed's traps caught carries its status.
   if [ "$status" != 0 ] && [ "${np_signalled:-0}" != 1 ]; then
@@ -615,7 +705,7 @@ gamefix_reason() {
   case "$1" in
     BACKEND)
       case "$2" in dxmt|dxvk|wined3d|d3dmetal) ;; *) echo "not dxmt, dxvk, wined3d or d3dmetal" ;; esac ;;
-    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|HWGL_SHIM|FPS_LIMIT_OFF|SUSTAINED|INT2E_SHIM)
+    MSYNC|RETINA|NVAPI|DLSS_FG|STDOUT_NULL|VSYNC|GAME_MODE|HIDE_WINE_EXPORTS|FRAMEGEN_UI|FRAMEGEN_FALLBACK|STEAMDECK|ROCKSTAR_SHIM|HWGL_SHIM|FPS_LIMIT_OFF|SUSTAINED|INT2E_SHIM|DISCORD_PRESENCE)
       case "$2" in 0|1) ;; *) echo "not 0 or 1" ;; esac ;;
     FRAMEGEN)
       # 1 is the 2x of the first release.
@@ -700,7 +790,7 @@ gamefix_read() {
     fi
     # The keys that set a BRIDGEPLAY_ variable also take its full name: BRIDGEPLAY_RETINA=1 is RETINA=1.
     case "$key" in
-      BRIDGEPLAY_STDOUT_NULL|BRIDGEPLAY_VSYNC|BRIDGEPLAY_GAME_MODE|BRIDGEPLAY_HIDE_WINE_EXPORTS|BRIDGEPLAY_NVAPI|BRIDGEPLAY_RETINA|BRIDGEPLAY_FRAMEGEN|BRIDGEPLAY_FRAMEGEN_?*|BRIDGEPLAY_PERF_OVERLAY|BRIDGEPLAY_FPS_LIMIT|BRIDGEPLAY_FPS_LIMIT_OFF|BRIDGEPLAY_SCALING_FILTER|BRIDGEPLAY_SUSTAINED|BRIDGEPLAY_EXE|BRIDGEPLAY_EXE_FROM)
+      BRIDGEPLAY_STDOUT_NULL|BRIDGEPLAY_VSYNC|BRIDGEPLAY_GAME_MODE|BRIDGEPLAY_HIDE_WINE_EXPORTS|BRIDGEPLAY_NVAPI|BRIDGEPLAY_RETINA|BRIDGEPLAY_FRAMEGEN|BRIDGEPLAY_FRAMEGEN_?*|BRIDGEPLAY_PERF_OVERLAY|BRIDGEPLAY_FPS_LIMIT|BRIDGEPLAY_FPS_LIMIT_OFF|BRIDGEPLAY_SCALING_FILTER|BRIDGEPLAY_SUSTAINED|BRIDGEPLAY_EXE|BRIDGEPLAY_EXE_FROM|BRIDGEPLAY_DISCORD_PRESENCE)
         key=${key#BRIDGEPLAY_} ;;
     esac
     value=${line#*=}
@@ -771,6 +861,7 @@ load_gamefixes() {
       # Steam reads SteamDeck in mixed case, which a conf key cannot spell.
       STEAMDECK) gamefix_apply_env SteamDeck "$value" "$from" ;;
       MOD_LOADERS) gamefix_apply_env NOTPROTON_MOD_LOADERS "$value" "$from" ;;
+      DISCORD_PRESENCE) gamefix_apply_env NOTPROTON_DISCORD_PRESENCE "$value" "$from" ;;
       FRAMEGEN|FRAMEGEN_QUALITY|FRAMEGEN_UI|FRAMEGEN_FALLBACK|FRAMEGEN_ENGINE|PERF_OVERLAY|FPS_LIMIT|FPS_LIMIT_OFF|SCALING_FILTER|SUSTAINED)
         gamefix_apply_env "NOTPROTON_$key" "$value" "$from" ;;
       *) gamefix_apply_env "$key" "$value" "$from" ;;
@@ -6594,6 +6685,7 @@ terminate() {
   np_signalled=1
   echo "=== termination signal received, killing wine prefix ===" >> "$log" 2>&1 || true
   kill_wine_prefix
+  discord_presence_stop
   [ -n "$open_pid" ] && kill "$open_pid" 2>/dev/null || true
 }
 trap terminate TERM INT HUP
@@ -6676,6 +6768,7 @@ for shortcut in "$HOME"/Applications/*.app; do
   break
 done
 [ "$np_terminated" = 0 ] || exit 0
+stage_discord_presence || true
 mark "game start"
 np_started=$np_ms
 launch_step start
@@ -6714,7 +6807,7 @@ else
     __CF_USER_TEXT_ENCODING="$__CF_USER_TEXT_ENCODING" "$@" >> "$log" 2>&1 5>&- 6>&- &
 fi
 open_pid=$!
-trap hwgl_shim_release EXIT
+trap 'hwgl_shim_release; discord_presence_stop' EXIT
 # Stop can arrive between spawning the launcher and saving its PID.
 [ "$np_terminated" = 0 ] || kill "$open_pid" 2>/dev/null || true
 /usr/bin/caffeinate -d -i -w "$open_pid" >> "$log" 2>&1 5>&- 6>&- &
@@ -6729,6 +6822,7 @@ np_ended=$np_ms
 np_ran=$(((np_ended - np_started) / 1000))
 echo "=== game exited status=$status, killing wine prefix ===" >> "$log" 2>&1 || true
 kill_wine_prefix
+discord_presence_stop
 wine_log="$loader_root/bridgeplay-wine.log"
 [ -z "$STEAM_COMPAT_DATA_PATH" ] \
   || record_session "$wine_log" "$np_ran" "$np_terminated" "$status"

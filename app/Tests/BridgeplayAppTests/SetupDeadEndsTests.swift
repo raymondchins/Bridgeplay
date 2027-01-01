@@ -12,7 +12,8 @@ struct SetupDeadEndsTests {
 
     private func snapshot(steam: SteamDeployment, runners: [RunnerBuild] = [], engines: Set<String> = []) -> StatusSnapshot {
         let payload = PayloadState(expected: 0, present: 0, missing: [], overlayShimPresent: true,
-                                   iconmakerPresent: true, appinfoPresent: true, signatureDatabase: "fixture",
+                                   iconmakerPresent: true, appinfoPresent: true, discordPresencePresent: true,
+                                   discordBridgePresent: true, signatureDatabase: "fixture",
                                    legacyCompatPresent: 0, legacyCompatExpected: 0, manifestProblem: nil)
         return StatusSnapshot(steam: steam, steamRunning: false, updateBlocked: false, crossOver: [], runner: .none,
                               payload: payload, installedRunners: runners, currentFreeEngines: engines)

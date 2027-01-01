@@ -314,7 +314,8 @@ first Developer ID release, coming from `Bridgeplay Release`, does that once as 
 |---|---|---|
 | `notproton.dylib` | `com.bridgeplay.notproton` | inside Steam; the app re-signs Steam's copy with the local identity below |
 | `overlay-shim.dylib` | `com.bridgeplay.overlay-shim` | inserted into the game's Wine loader |
-| `iconmaker`, `appinfo` | `com.bridgeplay.iconmaker`, `com.bridgeplay.appinfo` | command-line tools the run script calls |
+| `iconmaker`, `appinfo`, `discord-presence` | `com.bridgeplay.iconmaker`, `com.bridgeplay.appinfo`, `com.bridgeplay.discord-presence` | command-line tools the run script calls |
+| `discord-bridge.exe` | none (Windows PE) | Windows named-pipe bridge the run script starts in the game prefix |
 | `bridge/*-unix-lsteamclient.so` | `com.bridgeplay.lsteamclient` | loaded by Wine |
 
 None of them is launched by launchd or LaunchServices, so none is its own responsible

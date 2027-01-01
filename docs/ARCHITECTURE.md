@@ -20,9 +20,10 @@ each folder is, which process it ends up in, and where new code belongs.
 | `rockstar-shim/` | Windows `version.dll` for the Rockstar Games Launcher and GTA (`ROCKSTAR_SHIM=1`, see its README) | Prebuilt in the app's Resources |
 | `int2e-shim/` | Windows `version.dll` forwarding VMProtect / direct `int 0x2e` syscalls to Wine (`INT2E_SHIM=1`, see its README) | Prebuilt in the app's Resources |
 | `d3d12-stub/` | Windows `d3d12.dll` in the game under DXMT on a D3DMetal engine (creates no device, so games fall back to D3D11) | Prebuilt in the app's Resources |
+| `discord-bridge/` | Windows `discord-bridge.exe` in the game's prefix: bridges the game's Discord IPC named pipes to the Mac helper | Prebuilt in the app payload with the helpers |
 | `overlay-shim/` | Mac dylib in the game process (HDR, Metal 4, frame generation, the performance overlay, frame rate limit, scaling filter and in-game quick settings) | `DYLD_INSERT_LIBRARIES` from the run script, or loaded by lsteamclient |
 | `native-launch/` (`np-native`), `native-shim/` (`libnp_gamepad.dylib`) | Native Mac games | A Steam launch option re-execs the game with the shim inserted |
-| `helpers/` | Small CLIs the dylib and run script call (`iconmaker`, `appinfo`) | Application Support |
+| `helpers/` | Small CLIs the dylib and run script call (`iconmaker`, `appinfo`, `discord-presence`) | Application Support |
 | `gamefixes/` | Per-game defaults read by the run script | Bundled in the app payload and the installer |
 | `pause-list/` | The signed list of Steam builds on which Bridgeplay stays off | Signed by `.github/workflows/pause-list.yml` onto the `pause-list` release; the dylib fetches it at Steam start |
 | `installer/` | `Bridgeplay-Installer.zip`: GPTK, DXMT, DXVK and default configs, plus the older `Install.command` | Zipped by `scripts/package-installer.sh` |
@@ -48,6 +49,7 @@ each folder is, which process it ends up in, and where new code belongs.
 | A fix inside Wine | The matching `*-patch/` folder: a patch plus a README with the build recipe and sha256 pins, then the rebuilt binary in the app's Resources |
 | Something inside the game process on the Mac side | `overlay-shim/` |
 | Native Mac games | `native-launch/`, `native-shim/` |
+| Discord Rich Presence | `discord-bridge/`, `helpers/discord_presence.swift`, `dylib/feats/compat_run.sh` |
 
 ## Naming
 

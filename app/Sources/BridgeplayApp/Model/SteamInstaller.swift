@@ -110,6 +110,8 @@ enum SteamInstaller {
         overlayShim: URL = SupportPaths.overlayShim,
         iconmaker: URL = SupportPaths.iconmaker,
         appinfo: URL = SupportPaths.appinfo,
+        discordPresence: URL = SupportPaths.discordPresence,
+        discordBridge: URL = SupportPaths.discordBridge,
         deployedVersion: URL = SupportPaths.deployedVersion,
         backups: URL = SupportPaths.backups,
         compatTools: URL = SupportPaths.Steam.compatTools,
@@ -165,6 +167,7 @@ enum SteamInstaller {
         let files = DeploymentContent.files(
             payload: payload, bridgePayload: bridgeLocated, app: app, bridge: bridge,
             signatures: signatures, fonts: fonts, overlayShim: overlayShim, iconmaker: iconmaker, appinfo: appinfo,
+            discordPresence: discordPresence, discordBridge: discordBridge,
             compatTools: compatTools, tools: tools, runners: runners,
             gamefixes: support.appending(path: "gamefixes-default"))
         let content = try DeploymentContent.inspect(files: files, bundled: build, installed: previousBuild,

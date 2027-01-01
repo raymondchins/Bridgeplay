@@ -60,6 +60,10 @@ struct SteamInstallerTests {
 
         let appinfo = root.appending(path: "appinfo")
         try FileManager.default.copyItem(at: dylib, to: appinfo)
+        let discordPresence = root.appending(path: "discord-presence")
+        try FileManager.default.copyItem(at: dylib, to: discordPresence)
+        let discordBridge = root.appending(path: "discord-bridge.exe")
+        try FileManager.default.copyItem(at: dylib, to: discordBridge)
         try Data("#!/bin/sh\nexit 0\n".utf8).write(to: root.appending(path: "run"))
         try Data("100\n".utf8).write(to: root.appending(path: "build-time"))
 
@@ -84,6 +88,8 @@ struct SteamInstallerTests {
         var overlayShim: URL { support.appending(path: "overlay-shim.dylib") }
         var iconmaker: URL { support.appending(path: "iconmaker") }
         var appinfo: URL { support.appending(path: "appinfo") }
+        var discordPresence: URL { support.appending(path: "discord-presence") }
+        var discordBridge: URL { support.appending(path: "discord-bridge.exe") }
         var deployedVersion: URL { support.appending(path: "dylib.version") }
         var backups: URL { support.appending(path: "backups") }
         var bridge: URL { support.appending(path: "bridge") }
@@ -185,6 +191,8 @@ struct SteamInstallerTests {
             overlayShim: fixture.overlayShim,
             iconmaker: fixture.iconmaker,
             appinfo: fixture.appinfo,
+            discordPresence: fixture.discordPresence,
+            discordBridge: fixture.discordBridge,
             deployedVersion: fixture.deployedVersion,
             backups: fixture.backups,
             compatTools: fixture.work.appending(path: "compatibilitytools.d"),
@@ -245,6 +253,9 @@ struct SteamInstallerTests {
         #expect(files.fileExists(atPath: fixture.overlayShim.path(percentEncoded: false)))
         #expect(files.fileExists(atPath: fixture.iconmaker.path(percentEncoded: false)))
         #expect(files.fileExists(atPath: fixture.appinfo.path(percentEncoded: false)))
+        #expect(files.fileExists(atPath: fixture.discordPresence.path(percentEncoded: false)))
+        #expect(files.isExecutableFile(atPath: fixture.discordPresence.path(percentEncoded: false)))
+        #expect(files.fileExists(atPath: fixture.discordBridge.path(percentEncoded: false)))
         #expect(
             try String(contentsOf: fixture.deployedVersion, encoding: .utf8)
                 .trimmingCharacters(in: .whitespacesAndNewlines) == "9.9.9-test"
@@ -1721,6 +1732,25 @@ struct SteamInstallerTests {
         #expect(try Data(contentsOf: fixture.deployedDylib) == before)
     }
 
+    @Test("Changed Discord helpers are updated and missing ones are repaired")
+    func repairsDiscordHelpers() async throws {
+        let work = try scratchDirectory("install-discord-helpers")
+        defer { try? FileManager.default.removeItem(at: work) }
+        let fixture = try await self.fixture(into: work)
+        _ = try install(fixture)
+        let presence = try Data(contentsOf: fixture.payload.discordPresence)
+        let bridge = try Data(contentsOf: fixture.payload.discordBridge)
+        try Data("changed".utf8).write(to: fixture.discordPresence)
+        try FileManager.default.removeItem(at: fixture.discordBridge)
+
+        let result = try install(fixture, stopped: true)
+
+        #expect(result.stoppedClient)
+        #expect(try Data(contentsOf: fixture.discordPresence) == presence)
+        #expect(try Data(contentsOf: fixture.discordBridge) == bridge)
+        #expect(FileManager.default.isExecutableFile(atPath: fixture.discordPresence.path(percentEncoded: false)))
+    }
+
     @Test("Repairing missing pinned components stops Steam even when bundled files already match")
     func pinnedRepairStopsSteam() async throws {
         let work = try scratchDirectory("install-pinned")
@@ -1753,7 +1783,9 @@ struct SteamInstallerTests {
         let files = DeploymentContent.files(payload: fixture.payload, bridgePayload: bridge, app: fixture.app,
                                             bridge: fixture.bridge, signatures: fixture.signatures,
                                             fonts: fixture.fonts, overlayShim: fixture.overlayShim, iconmaker: fixture.iconmaker,
-                                            appinfo: fixture.appinfo, compatTools: work.appending(path: "compatibilitytools.d"),
+                                            appinfo: fixture.appinfo, discordPresence: fixture.discordPresence,
+                                            discordBridge: fixture.discordBridge,
+                                            compatTools: work.appending(path: "compatibilitytools.d"),
                                             tools: tools, runners: runners)
         #expect(try files.allSatisfy { try $0.matches() })
     }

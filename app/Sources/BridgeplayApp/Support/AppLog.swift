@@ -65,6 +65,8 @@ enum AppLog {
                 + "overlayShim=\(payload.overlayShimPresent) "
                 + "iconmaker=\(payload.iconmakerPresent) "
                 + "appinfo=\(payload.appinfoPresent) "
+                + "discordPresence=\(payload.discordPresencePresent) "
+                + "discordBridge=\(payload.discordBridgePresent) "
                 + "signatures=\(payload.signatureDatabase ?? "none") "
                 + "legacycompat=\(payload.legacyCompatPresent)/\(payload.legacyCompatExpected)"
         )
