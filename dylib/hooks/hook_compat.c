@@ -1,7 +1,6 @@
 // Compat tool hooks
 #include "hooks.h"
 #include "../feats/compat.h"
-#include "../feats/nativeplatform.h"
 #include "../feats/compatsvc.h"
 #include "../feats/usershortcuts.h"
 #include "../util/ptr.h"
@@ -34,7 +33,6 @@ static void *hook_CCompatManager_Init(void *self, void *arg1) {
     return ret;
 }
 
-static void *orig_FindToolForTargetApp = NULL;
 static void *orig_CCompatManager_BIsEnabled = NULL;
 typedef bool (*fn_CCompatManager_BIsEnabled)(void *self, uint32_t appid);
 
@@ -49,15 +47,10 @@ static bool hook_CCompatManager_BIsEnabled(void *self, uint32_t appid) {
     np_compat_force_enable(self);
     np_compat_register_crossover(self);
     np_compat_note_app(self, appid);
-    // Steam can keep its enabled flag cached after "No Compatibility Tool".
-    if (orig_FindToolForTargetApp && appid) {
-        if (np_compat_resolves_no_tool(self, appid)) return false;
-        if (np_nativeplatform_prefers_windows(appid) && !np_compat_app_mapping(self, appid))
-            return true;
-    }
     return orig(self, appid);
 }
 
+static void *orig_FindToolForTargetApp = NULL;
 typedef void *(*fn_FindToolForTargetApp)(void *self, uint32_t appid);
 
 // Steam may miss a Windows-only app even when it has a global default.
@@ -78,7 +71,6 @@ static void *hook_FindToolForTargetApp(void *self, uint32_t appid) {
     if (np_compat_is_none(mapping))
         return NULL;
 
-    if (mapping && np_nativeplatform_prefers_windows(appid)) return NULL;
     if (!np_compat_would_force(self, appid))
         return NULL;
 
@@ -115,8 +107,7 @@ static uint64_t hook_WindowsOnlyLookup(const void *map, const uint32_t *appid,
     void *mgr = np_compat_manager();
     if (!np_compat_is_windows_only_table(mgr, map))
         return found;
-    return np_nativeplatform_prefers_windows(*appid) ||
-           np_usershortcuts_runs_exe(np_compat_user(mgr), *appid);
+    return np_usershortcuts_runs_exe(np_compat_user(mgr), *appid);
 }
 
 static void *orig_InternalSpecifyCompatTool = NULL;
@@ -278,12 +269,6 @@ static int hook_TerminateProcessByPid(int pid) {
     return ret;
 }
 
-#define PLATFORM_JOIN_LABEL "CCompatManager::GetValidPlatforms.macos_depot"
-
-static void instrument_platform_join(void *address, void *ctx_) {
-    np_compat_platform_join(((np_arm64_ctx_t *)ctx_)->general.x);
-}
-
 static np_patch_entry_t g_hooks[] = {
     {
         .label    = "CCompatManager::Init",
@@ -330,27 +315,12 @@ static np_patch_entry_t g_hooks[] = {
         .mode     = NP_PATCH_PREHOOK,
     },
     {
-        .label    = PLATFORM_JOIN_LABEL,
-        .entry    = (void *)instrument_platform_join,
-        .mode     = NP_PATCH_PREHOOK,
-        .optional = 1,
-    },
-    {
         .label    = "CAppManager::TerminateProcessByPid",
         .signature = "CAppManager::TerminateProcessByPid",
         .entry    = (void *)hook_TerminateProcessByPid,
         .trampoline = &orig_TerminateProcessByPid,
     },
 };
-
-// The signature chooses the site. Also require the expected depot call,
-// register layout and branch destinations before enabling the prehook.
-void np_hooks_compat_bind_platform_join(uintptr_t fn, uintptr_t limit, uintptr_t resolved) {
-    int valid = resolved && np_compat_probe_platform_join(fn, limit) == resolved;
-    for (size_t i = 0; i < sizeof(g_hooks) / sizeof(g_hooks[0]); i++)
-        if (strcmp(g_hooks[i].label, PLATFORM_JOIN_LABEL) == 0)
-            g_hooks[i].signature = valid ? PLATFORM_JOIN_LABEL : NULL;
-}
 
 int np_hooks_compat_count(void) {
     return (int)(sizeof(g_hooks) / sizeof(g_hooks[0]));

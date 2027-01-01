@@ -549,7 +549,7 @@ static void check_unbound(const np_ui_shape_t *S, const uint8_t *buf, size_t len
 }
 
 static const char g_test_lists[] =
-    "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([1,4,6,7,8]),windows:new Set([2,4,6,7]),mac64:new Set([6]),mac32:new Set([7,8])};\n";
+    "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([1,4]),windows:new Set([2,4])};\n";
 
 static char *library_transform(const char *src, size_t len, size_t *out_len) {
     int saved = np_log_level;

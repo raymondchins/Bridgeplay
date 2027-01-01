@@ -74,14 +74,8 @@ function check(file, name, t) {
   t(apple(app(1)) && !wonly(app(1)), 'a Mac game is under Apple only');
   t(!apple(app(2)) && wonly(app(2)), 'a Windows game is under Windows only');
   t(apple(app(4)) && !wonly(app(4)), 'a game with both builds is under Apple only');
-  t(apple(app(6, { old: true })) && !wonly(app(6, { old: true })),
-    'a verified 64-bit Mac launcher corrects a stale Steam OS flag');
   t(!apple(app(4, { old: true })) && !wonly(app(4, { old: true })),
-    'an OS warning alone does not prove the Mac build is 32-bit');
-  for (const old of [true, false]) {
-    t(!apple(app(7, { old })) && wonly(app(7, { old })), 'a Windows game with only a 32-bit Mac build uses Windows');
-    t(!apple(app(8, { old })) && !wonly(app(8, { old })), 'a Mac-only 32-bit game has no Windows fallback');
-  }
+    'an incompatible Mac build still counts as a Mac version for the Windows filter');
   t(!apple(app(1, { old: true })) && !wonly(app(1, { old: true })),
     'a 32-bit Mac game with no Windows build is under neither');
   t(apple(app(3)) && !apple(app(3, { available: false })) && !wonly(app(3)),
@@ -159,8 +153,6 @@ function check(file, name, t) {
         'installed stays an intersection with the combined platforms');
     }
     t(!test([appleOpt], true, app(3, { available: false })), 'neither platform admits an unavailable unknown game');
-    t(test([], true, app(7, { old: true })) && !test([appleOpt], false, app(7)) && test([appleOpt], true, app(7)),
-      'the combined filters preserve games with a 32-bit-only Mac build');
     const incompatible = app(4, { old: true });
     t(!test([], true, incompatible) && !test([appleOpt], true, incompatible) && test([], false, incompatible),
       'a game with an incompatible Mac build stays visible with the platform filters off');
@@ -188,7 +180,7 @@ function check(file, name, t) {
 
   english();
   const summary = grab(src, /if\(([\w$]+)==="notprotonWindows"\)return (.*?);if\(\1==/, 'summary');
-  t(new Function(`return ${summary[2]}`)() === 'Windows games without a 64-bit Mac version',
+  t(new Function(`return ${summary[2]}`)() === 'Runs on Windows, no macOS version',
     'the filter summary names the Windows filter');
 
   const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
@@ -218,7 +210,7 @@ function check(file, name, t) {
       same(lit.node.p.children.p.children, [[0, 0], [9, 0], [0, 9], [9, 9]].map(([x, y]) =>
         ({ type: 'rect', p: { x, y, width: 7, height: 7, fill: 'inherit' } }))) &&
       lit.node.p.nDelayShowMS === 240 &&
-      lit.node.p.toolTipContent === 'Show Windows games with no Mac version or only a 32-bit Mac version',
+      lit.node.p.toolTipContent === 'Show only games that run on Windows and do not have a macOS version',
       "the Windows button looks and times like Steam's Apple button");
     t(press({ disabled: true }).calls.length === 0, 'a disabled Windows button does nothing');
     t(!press({ onLinux: true }).node && !press({ visible: false }).node,
@@ -248,7 +240,7 @@ function check(file, name, t) {
     lit.node.p.children[1].type === 'Windows' && lit.node.p.nDelayShowMS === 240 &&
     lit.node.p.children[0].type === 'style' &&
     lit.node.p.children[0].p.children === '.box .SVGIcon_WindowsLogo{width:13px;height:13px}.box .SVGIcon_WindowsLogo rect{fill:inherit}' &&
-    lit.node.p.toolTipContent === 'Show Windows games with no Mac version or only a 32-bit Mac version',
+    lit.node.p.toolTipContent === 'Show only games that run on Windows and do not have a macOS version',
     "the Windows button looks and times like Steam's Apple button");
   t(press({ disabled: true }).calls.length === 0, 'a disabled Windows button does nothing');
   t(!press({ onLinux: true }).node && !press({ icon: false }).node && !press({ visible: false }).node,

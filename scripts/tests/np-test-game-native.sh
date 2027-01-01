@@ -38,14 +38,6 @@ printf '#!/bin/sh\necho mac=\necho windows=200\n' > "$sup/bridgeplay/appinfo"
 out="$(run 100)" && rc=0 || rc=$?
 case "$rc:$out" in 64:*"can't confirm Game 100 (100) is Windows-only"*) ;; *) echo "FAIL unknown: $rc $out"; fail=1 ;; esac
 
-printf '#!/bin/sh\necho mac=100\necho windows=100\necho mac64=100\necho mac32=100\n' > "$sup/bridgeplay/appinfo"
-out="$(run 100)" && rc=0 || rc=$?
-case "$rc:$out" in 64:*"has a native Mac version"*) ;; *) echo "FAIL conflicting bits: $rc $out"; fail=1 ;; esac
-
-printf '#!/bin/sh\necho mac=100\necho windows=200\necho mac32=100\n' > "$sup/bridgeplay/appinfo"
-out="$(run 100)" && rc=0 || rc=$?
-case "$rc:$out" in 64:*"can't confirm Game 100"*) ;; *) echo "FAIL Mac only: $rc $out"; fail=1 ;; esac
-
 fixdir="$sup/bridgeplay/gamefixes"
 mkdir -p "$fixdir" "$sup/Steam/steamapps/common/G100"
 touch "$sup/Steam/steamapps/common/G100/game.exe"
@@ -176,8 +168,6 @@ fi
 
 rm -f "$work/opened"
 cp "$work/original" "$fixdir/100.conf"
-# The stub launch below must also accept a confirmed i386-only Mac port.
-printf '#!/bin/sh\necho mac=100\necho windows=100\necho mac32=100\n' > "$sup/bridgeplay/appinfo"
 out="$(run 100 --backend dxmt --stop)" && rc=0 || rc=$?
 if [ "$rc" != 65 ] || ! kill -0 "$TEST_PID" 2>/dev/null ||
   ! printf '%s\n' "$out" | grep -q '"verdict": "running"' ||
@@ -293,5 +283,5 @@ if [ "$rc" != 64 ] || ! cmp -s "$work/original" "$fixdir/.100.test/orig.conf" ||
   echo "FAIL recovery after failed restore: $rc $out"; fail=1
 fi
 
-[ "$fail" = 0 ] && echo "np-test-game: 22 passed (platform checks, backup, stop, restore)"
+[ "$fail" = 0 ] && echo "np-test-game: 20 passed (platform checks, backup, stop, restore)"
 exit "$fail"

@@ -44,12 +44,13 @@ struct GameFacts: Equatable, Sendable {
     }
 }
 
-// Keep the physical Mac list. Only confirmed i386-only ports can use a
-// Windows tool in place of a Mac build on supported versions of macOS.
+// Steam's platform lists from appinfo.vdf, read with the appinfo helper as
+// scripts/np-test-game.sh reads them. A game with a native Mac version stays native: a tool
+// mapped to it makes Steam swap the Windows depot in over the Mac install. So Run With is only
+// for a game Steam lists for Windows and not for macOS, and for non-Steam shortcuts.
 struct SteamPlatforms: Equatable, Sendable {
     var mac: Set<String> = []
     var windows: Set<String> = []
-    var mac32Only: Set<String> = []
 
     static var appinfo: URL { SupportPaths.Steam.userData.appending(path: "appcache/appinfo.vdf") }
 
@@ -60,8 +61,7 @@ struct SteamPlatforms: Equatable, Sendable {
             lists[line[..<equals]] = Set(line[line.index(after: equals)...].split(separator: ",").map(String.init))
         }
         guard let mac = lists["mac"], let windows = lists["windows"] else { return nil }
-        let legacy = (lists["mac32"] ?? []).subtracting(lists["mac64"] ?? [])
-        return SteamPlatforms(mac: mac, windows: windows, mac32Only: legacy.intersection(mac))
+        return SteamPlatforms(mac: mac, windows: windows)
     }
 
     // nil when the helper or Steam's app info can't be read.
@@ -75,13 +75,11 @@ struct SteamPlatforms: Equatable, Sendable {
     // A non-Steam shortcut: its appid has the top bit set, and Steam has no app info for it.
     static func isShortcut(_ appID: String) -> Bool { UInt32(appID).map { $0 & 0x8000_0000 != 0 } ?? false }
 
-    func supportsWindowsTool(_ appID: String) -> Bool {
-        windows.contains(appID) && (!mac.contains(appID) || mac32Only.contains(appID))
-    }
+    func windowsOnly(_ appID: String) -> Bool { windows.contains(appID) && !mac.contains(appID) }
 
     // Whether a tool may be set for the game; without the lists, only for a shortcut.
     static func allowsTool(_ appID: String, in platforms: SteamPlatforms?) -> Bool {
-        isShortcut(appID) || platforms?.supportsWindowsTool(appID) == true
+        isShortcut(appID) || platforms?.windowsOnly(appID) == true
     }
 }
 
@@ -264,7 +262,7 @@ enum EngineSwitch {
 
     // Once Steam is closed: writes the queued choices, checks the written ones against what
     // Steam left in config.vdf, and keeps the queue until they are settled. A tool is written
-    // only while the game still qualifies for a Windows tool. Whether it wrote.
+    // for a Steam game only while Steam lists it for Windows and not macOS. Whether it wrote.
     @discardableResult
     static func applyQueue(
         config: URL = SteamDefaultTool.config, queue: URL = queueFile,
@@ -298,8 +296,8 @@ enum EngineSwitch {
                     if listed == nil { listed = .some(platforms()) }
                     // Steam's app info can't be read: try again on the next check.
                     guard let known = listed ?? nil else { continue }
-                    guard known.supportsWindowsTool(appID) else {
-                        AppLog.note("game tools: \(appID) does not qualify for a Windows tool, \(choice.tool ?? "") not written")
+                    guard known.windowsOnly(appID) else {
+                        AppLog.note("game tools: \(appID) is not Windows-only in Steam's app info, \(choice.tool ?? "") not written")
                         pending[appID] = nil
                         continue
                     }

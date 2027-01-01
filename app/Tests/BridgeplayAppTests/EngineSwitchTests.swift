@@ -195,28 +195,7 @@ struct EngineSwitchTests {
         #expect(EngineSwitch.currentTool(appID: "374320", config: cleared, pending: [:]) == "bridgeplay-proton-winecx-11.17")
     }
 
-    @Test("Run With and pending tools agree on confirmed 32-bit Mac ports")
-    func legacyMacTools() throws {
-        let lists = try #require(SteamPlatforms.parse(
-            "mac=620,1,2,3\nwindows=620,2,3\nmac64=2\nmac32=620,1,2\n"))
-        #expect(SteamPlatforms.allowsTool("620", in: lists))
-        for app in ["1", "2", "3"] { #expect(!SteamPlatforms.allowsTool(app, in: lists)) }
-
-        let dir = try makeDirectory()
-        defer { try? FileManager.default.removeItem(at: dir) }
-        let config = dir.appending(path: "config.vdf")
-        let queue = dir.appending(path: "pending.json")
-        try Self.config.write(to: config, atomically: true, encoding: .utf8)
-        let tool = "bridgeplay-proton-winecx-11.23"
-        #expect(try EngineSwitch.choose(tool, for: "620", config: config, queue: queue,
-                                        winecxReady: { _ in true }, steamRunning: { true }, platforms: { lists }) == .queued)
-        #expect(try EngineSwitch.applyQueue(config: config, queue: queue, winecxReady: { _ in true },
-                                             steamRunning: { false }, platforms: { lists }))
-        let written = try String(contentsOf: config, encoding: .utf8)
-        #expect(SteamDefaultTool.current(in: written, key: "620")?.name == tool)
-    }
-
-    @Test("A compatible or unverified Mac game stays native")
+    @Test("A tool is only ever offered or written for a game Steam lists as Windows-only, or a shortcut")
     func nativeMacGamesStayNative() throws {
         let lists = try #require(SteamPlatforms.parse("mac=620,1\nwindows=374320,500,620\n"))
         #expect(lists == SteamPlatforms(mac: ["620", "1"], windows: ["374320", "500", "620"]))

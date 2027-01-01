@@ -333,14 +333,14 @@ static int out_expand(np_out_t *o, const char *replace, const np_cap_t *caps) {
     "Image Files (*.tga,*.png,*.exe)", "图像文件 (*.tga,*.png,*.exe)", "File immagine (*.tga,*.png,*.exe)", "Файлы изображений (*.tga,*.png,*.exe)")
 
 #define NP_LIBRARY_WINDOWS_HINT NP_WEB_TEXT( \
-    "Show Windows games with no Mac version or only a 32-bit Mac version", \
-    "仅显示没有 Mac 版或只有 32 位 Mac 版的 Windows 游戏", \
-    "Mostra i giochi Windows senza una versione per Mac o con la sola versione Mac a 32 bit", "Показывать игры для Windows без версии для Mac или только с 32-битной версией для Mac")
+    "Show only games that run on Windows and do not have a macOS version", \
+    "仅显示可在 Windows 上运行且没有 macOS 版本的游戏", \
+    "Mostra solo i giochi che funzionano su Windows e non hanno una versione macOS", "Показывать только игры, которые работают в Windows и не имеют версии для macOS")
 
 #define NP_LIBRARY_WINDOWS_SUMMARY NP_WEB_TEXT( \
-    "Windows games without a 64-bit Mac version", \
-    "无 64 位 Mac 版的 Windows 游戏", \
-    "Giochi Windows senza versione Mac a 64 bit", "Игры для Windows без 64-битной версии для Mac")
+    "Runs on Windows, no macOS version", \
+    "可在 Windows 上运行，无 macOS 版本", \
+    "Funziona su Windows, nessuna versione macOS", "Работает в Windows, версии для macOS нет")
 
 // Rebuild row in the CrossOver panel.
 // The row is redrawn on every poll, so the bar keeps its phase from when the rebuild started
@@ -1195,14 +1195,11 @@ static int binds_ready(const char *replace) {
 }
 
 #define NP_PLATFORM_LISTS "window.__NOTPROTON_NATIVE_PLATFORM__"
-// A Steam OS warning alone is ambiguous. A confirmed 32-bit-only Mac
-// build belongs under Windows when a Windows build exists.
+// Windows-only asks whether a Mac build exists. Apple also checks if it can run.
 #define NP_HAS_MAC_BUILD(APP) NP_PLATFORM_LISTS ".mac.has(" APP ".appid)"
-#define NP_MAC_32_ONLY(APP) "(" NP_PLATFORM_LISTS ".mac32.has(" APP ".appid)&&!" NP_PLATFORM_LISTS ".mac64.has(" APP ".appid))"
-#define NP_WINDOWS_DEFAULT(APP) "(!" NP_HAS_MAC_BUILD(APP) "||" NP_MAC_32_ONLY(APP) ")"
 #define NP_MAC_CHECK_CALL(PR, APP) \
-    PR "&&" NP_HAS_MAC_BUILD(APP) "?!" NP_MAC_32_ONLY(APP) "&&(" NP_PLATFORM_LISTS ".mac64.has(" APP ".appid)||!" APP \
-    ".most_available_per_client_data?.is_invalid_os_type):" PR "&&" \
+    PR "&&" NP_PLATFORM_LISTS ".mac.has(" APP ".appid)?!" APP \
+    ".most_available_per_client_data?.is_invalid_os_type:" PR "&&" \
     NP_WINDOWS(APP) "?!1:" PR "?" \
     APP ".is_available_on_current_platform&&!" APP ".most_available_per_client_data?.is_invalid_os_type:"
 #define NP_MAC_CHECK(OS, APP) NP_MAC_CHECK_CALL("(0," OS ".Pr)()", APP)
@@ -1215,10 +1212,10 @@ static int binds_ready(const char *replace) {
 #define NP_WINDOWS(APP) \
     "(" NP_PLATFORM_LISTS ".windows.has(" APP ".appid)||" NP_RUNS_EXE "(" APP "))"
 #define NP_WINDOWS_ONLY_CASE_CALL(PR, APP) \
-    "case\"notprotonWindows\":return " PR "&&" NP_WINDOWS(APP) "&&" NP_WINDOWS_DEFAULT(APP) ";"
+    "case\"notprotonWindows\":return " PR "&&" NP_WINDOWS(APP) "&&!" NP_HAS_MAC_BUILD(APP) ";"
 #define NP_WINDOWS_ONLY_CASE(OS, APP) \
-    "case\"notprotonWindows\":return(0," OS ".Pr)()&&" NP_WINDOWS(APP) "&&" \
-    NP_WINDOWS_DEFAULT(APP) ";"
+    "case\"notprotonWindows\":return(0," OS ".Pr)()&&" NP_WINDOWS(APP) "&&!" \
+    NP_HAS_MAC_BUILD(APP) ";"
 
 static const np_gate_t g_fixes[] = {
     { "(\"#AddNonSteam_Filter_Exe_MacOS\"),rFilePatterns:[\"*.app\"]",
@@ -1254,9 +1251,9 @@ static const np_gate_t g_fixes[] = {
       "{strFileTypeName:" NP_IMAGE_FILES_LABEL ","
       "rFilePatterns:[`*.tga`,`*.png`,`*.exe`]}", 1, 0 },
     // Pr means macOS, td means Windows.
-    // Steam Play marks games as available, so use the helper's platform lists.
+    // Steam Play makes every game count as available, so the Apple filter goes by oslist.
     // Games missing from appinfo.vdf, and other platforms, keep Steam's check.
-    // For unknown architectures preserve the per-client OS flag.
+    // Bridgeplay forces is_invalid_os_type to false, so 32-bit Mac games are found through the per-client copy.
     { "case " NP_C1 "." NP_C2 ":return!!(0," NP_C3 ".td)()||" NP_C4
       ".is_available_on_current_platform&&!" NP_C4 ".is_invalid_os_type;",
       NP_WINDOWS_ONLY_CASE(NP_C3, NP_C4) "case " NP_C1 "." NP_C2 ":return " NP_MAC_CHECK(NP_C3, NP_C4)

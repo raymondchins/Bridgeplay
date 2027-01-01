@@ -98,24 +98,18 @@ struct AppInfoToolTests {
     }
 
     private static func platformEntry(
-        _ appID: UInt32, _ oslist: String?, common: Bool = true, table: [String]? = nil,
-        depot: String? = nil, launch: String? = nil, branch: String = "public", foreign: String? = nil,
-        depotID: String = "123", gid: String = "789", depotBits: String? = nil, launchBits: String? = nil,
-        extended: String? = nil
+        _ appID: UInt32, _ oslist: String?, common: Bool = true, table: [String]? = nil
     ) -> [UInt8] {
         var kv = Cache()
         func key(_ name: String) {
             if let table { kv.u32(UInt32(table.firstIndex(of: name)!)) }
             else { kv.cstring(name) }
         }
-        func section(_ name: String) { kv.bytes.append(0); key(name) }
-        func string(_ name: String, _ value: String) { kv.bytes.append(1); key(name); kv.cstring(value) }
         kv.bytes.append(0x00)
         key("appinfo")
         if common {
             kv.bytes.append(0x00)
             key("common")
-            if let extended { string("osextended", extended) }
             kv.bytes.append(0x01)
             key("name")
             kv.cstring("App \(appID)")
@@ -125,30 +119,6 @@ struct AppInfoToolTests {
                 kv.cstring(oslist)
             }
             kv.bytes.append(0x08)
-        }
-        if let depot {
-            section("depots")
-            section(depotID)
-            if let foreign { string(foreign, "456") }
-            section("config")
-            string("oslist", depot)
-            if let depotBits { string("osarch", depotBits) }
-            kv.bytes.append(8)
-            section("manifests")
-            section(branch)
-            string("gid", gid)
-            kv.bytes += [8, 8, 8, 8]
-        }
-        if let launch {
-            section("config")
-            string("installdir", "Game \(appID)")
-            section("launch")
-            section("1")
-            string("executable", "Game.app")
-            section("config")
-            string("oslist", launch)
-            if let launchBits { string("osarch", launchBits) }
-            kv.bytes += [8, 8, 8, 8]
         }
         kv.bytes.append(contentsOf: [0x08, 0x08])
         return entry(appID: appID, keyData: kv.bytes)
@@ -330,141 +300,6 @@ struct AppInfoToolTests {
 
         #expect(result.status == 0)
         #expect(result.stdout == "mac=10,50\nwindows=10,20,30\n")
-    }
-
-    @Test("A public Mac build can be missing from common/oslist")
-    func discoversUnlistedMacBuilds() throws {
-        var file = Cache()
-        file.u32(0x0756_4428)
-        file.u32(1)
-        file.bytes += Self.platformEntry(304430, "windows", depot: "macos", launch: "macos")
-        file.bytes += Self.platformEntry(447530, "windows,linux", depot: "macos", launch: "macos")
-        file.bytes += Self.platformEntry(70, nil, depot: "linux,macos", launch: "macos")
-        file.bytes += Self.platformEntry(71, "windows", launch: "macos")
-        file.bytes += Self.platformEntry(72, "windows", depot: "macos", launch: "windows")
-        file.bytes += Self.platformEntry(73, "windows", depot: "macos", launch: "macos", branch: "beta")
-        file.bytes += Self.platformEntry(74, "windows", depot: "macos", launch: "macos", foreign: "dlcappid")
-        file.bytes += Self.platformEntry(75, "windows", depot: "macos", launch: "macos", foreign: "depotfromapp")
-        file.bytes += Self.platformEntry(76, "windows", depot: "notmacos", launch: "macos")
-        file.u32(0)
-        let result = try read(Data(file.bytes), "--platforms")
-        #expect(result.status == 0)
-        #expect(result.stdout == "mac=304430,447530,70\nwindows=304430,447530,70,71,72,73,74,75,76\n")
-    }
-
-    @Test("The Windows default needs positive 32-bit evidence and no 64-bit alternative")
-    func classifiesMacArchitecture() throws {
-        var file = Cache()
-        file.u32(0x0756_4428)
-        file.u32(1)
-        file.bytes += Self.platformEntry(10, "windows,macos", depot: "macos", launch: "macos", launchBits: "32")
-        file.bytes += Self.platformEntry(20, "windows", depot: "macos", launch: "macos", depotBits: "32")
-        file.bytes += Self.platformEntry(30, "windows", depot: "macos", launch: "macos", depotBits: "32",
-                                         extended: "macos64,macosnotarized")
-        file.bytes += Self.platformEntry(40, "windows", depot: "macos", launch: "macos", depotBits: "32",
-                                         launchBits: "64")
-        file.bytes += Self.platformEntry(50, "windows,macos", depot: "macos", launch: "macos")
-        file.bytes += Self.platformEntry(60, "macos", launch: "macos", launchBits: "32")
-        file.bytes += Self.platformEntry(70, nil, depot: "macos", launch: "macos", launchBits: "32")
-        file.u32(0)
-        let result = try read(Data(file.bytes), "--platforms")
-        #expect(result.status == 0)
-        #expect(result.stdout == "mac=10,20,30,40,50,60,70\nwindows=10,20,30,40,50\nmac64=30,40\nmac32=10,20,60,70\n")
-    }
-
-    @Test("Known Mac launcher architectures expire with the verified public manifest", arguments: [true, false])
-    func verifiedMacDepots(current: Bool) throws {
-        var file = Cache()
-        file.u32(0x0756_4428)
-        file.u32(1)
-        file.bytes += Self.platformEntry(304430, "windows", depot: "macos", launch: "macos",
-                                         depotID: "304433", gid: current ? "2327740499464381760" : "1")
-        file.bytes += Self.platformEntry(447530, "windows,linux", depot: "macos", launch: "macos",
-                                         depotID: "447533", gid: current ? "2504264547604944456" : "2")
-        file.u32(0)
-        let result = try read(Data(file.bytes), "--platforms")
-        #expect(result.status == 0)
-        #expect(result.stdout == "mac=304430,447530\nwindows=304430,447530\n" +
-            (current ? "mac64=304430\nmac32=447530\n" : ""))
-    }
-
-    @Test("Only an installed Mac launcher's main executable can confirm 64-bit support")
-    func checksInstalledMacLaunchers() throws {
-        let tool = try InstallPayload.locate().appinfo
-        let root = URL.temporaryDirectory.appending(path: "np-games-\(UUID().uuidString)")
-        let files = FileManager.default
-        let apps = root.appending(path: #"External "Mac" Library\Games/steamapps"#)
-        let cache = root.appending(path: "appcache/appinfo.vdf")
-        try files.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-        defer { try? files.removeItem(at: root) }
-        try files.createDirectory(at: root.appending(path: "steamapps"), withIntermediateDirectories: true)
-        let escaped = apps.deletingLastPathComponent().path
-            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
-        let libraries = #""path"  "\#(escaped)""#
-        try Data(libraries.utf8).write(to: root.appending(path: "steamapps/libraryfolders.vdf"))
-        var file = Cache()
-        file.u32(0x0756_4428)
-        file.u32(1)
-        for id: UInt32 in [10, 20, 30] {
-            file.bytes += Self.platformEntry(id, "windows", depot: "macos", launch: "macos")
-            let contents = apps.appending(path: "common/Game \(id)/Game.app/Contents")
-            let bin = contents.appending(path: "MacOS")
-            try files.createDirectory(at: bin, withIntermediateDirectories: true)
-            let plist = try PropertyListSerialization.data(
-                fromPropertyList: ["CFBundleExecutable": "Game"], format: .xml, options: 0)
-            try plist.write(to: contents.appending(path: "Info.plist"))
-            // Use a real 64-bit Mach-O without launching it. App 20 has only a helper.
-            try files.copyItem(at: tool, to: bin.appending(path: id == 20 ? "Helper" : "Game"))
-            if id != 30 { try Data().write(to: apps.appending(path: "appmanifest_\(id).acf")) }
-        }
-        file.u32(0)
-        try Data(file.bytes).write(to: cache)
-        let result = try Shell.run(tool.path, [cache.path, "--platforms"])
-        #expect(result.status == 0)
-        #expect(result.stdout == "mac=10,20,30\nwindows=10,20,30\nmac64=10\n")
-    }
-
-    @Test("An installed i386 launcher cannot classify a newer public build")
-    func checksMountedMacDepot() throws {
-        let tool = try InstallPayload.locate().appinfo
-        let root = URL.temporaryDirectory.appending(path: "np-legacy-\(UUID().uuidString)")
-        let files = FileManager.default
-        defer { try? files.removeItem(at: root) }
-        let cache = root.appending(path: "appcache/appinfo.vdf")
-        let apps = root.appending(path: "steamapps")
-        let id: UInt32 = 53123456
-        let bundle = apps.appending(path: "common/Game \(id)/Game.app/Contents")
-        let bin = bundle.appending(path: "MacOS")
-        try files.createDirectory(at: bin, withIntermediateDirectories: true)
-        try files.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
-        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable": "Game"],
-                                                        format: .xml, options: 0)
-        try plist.write(to: bundle.appending(path: "Info.plist"))
-        // A Mach-O header only. No executable code.
-        let header: [UInt32] = [0xfeedface, 7, 3, 2, 0, 0, 0, 0]
-        try header.withUnsafeBytes { try Data($0).write(to: bin.appending(path: "Game")) }
-        let acf = apps.appending(path: "appmanifest_\(id).acf")
-        try Data(#""InstalledDepots" { "123" { "manifest" "789" } }"#.utf8).write(to: acf)
-        func read(_ gid: String) throws -> String {
-            var file = Cache()
-            file.u32(0x0756_4428)
-            file.u32(1)
-            file.bytes += Self.platformEntry(id, "windows", depot: "macos", launch: "macos", gid: gid)
-            file.u32(0)
-            try Data(file.bytes).write(to: cache)
-            let result = try Shell.run(tool.path, [cache.path, "--platforms"],
-                                       environment: ["HOME": root.path, "CFFIXED_USER_HOME": root.path])
-            #expect(result.status == 0)
-            return result.stdout
-        }
-        try files.createDirectory(at: root.appending(path: "Library/Caches"), withIntermediateDirectories: true)
-        let lists = "mac=\(id)\nwindows=\(id)\n"
-        #expect(try read("790") == lists)
-        #expect(try read("789") == lists + "mac32=\(id)\n")
-        #expect(try read("790") == lists)
-        try files.removeItem(at: bundle)
-        #expect(try read("789") == lists + "mac32=\(id)\n")
-        #expect(try read("790") == lists)
     }
 
     @Test("--platforms on a cache that stops early prints nothing and fails", arguments: [false, true])

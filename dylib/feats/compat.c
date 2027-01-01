@@ -1,7 +1,5 @@
 // Compatibility tool support
 #include "compat.h"
-#include "compatsvc.h"
-#include "nativeplatform.h"
 #include "../util/log.h"
 #include "../util/file.h"
 #include "../util/a64.h"
@@ -942,129 +940,6 @@ uint32_t np_compat_valid_platforms(void *compat_mgr, uint32_t appid) {
     return g_get_valid_platforms(compat_mgr, appid);
 }
 
-typedef uint32_t (*fn_HasOSDepot)(void *depots, void *app, const char *os);
-typedef void     (*fn_AddOS)(void *app, const char *os);
-
-static struct {
-    fn_HasOSDepot has_depot;
-    fn_AddOS      add_os;
-    uint32_t      mgr_reg, app_reg, appid_reg, bits_reg, depots_ptr_off, depots_off;
-} g_join;
-
-// Port of NotProtonNot/NotProton 1189af586d. Reuse the Linux depot check
-// in GetValidPlatforms when Steam omits macOS from a game's platform list.
-uintptr_t np_compat_probe_platform_join(uintptr_t get_valid_platforms, uintptr_t limit) {
-    memset(&g_join, 0, sizeof g_join);
-    if (!get_valid_platforms || limit <= get_valid_platforms) return 0;
-    const uintptr_t fn = get_valid_platforms;
-    const uint32_t *w = (const uint32_t *)fn;
-
-    size_t words = (limit - fn) / sizeof(*w);
-    int max_words = words < 0x100 ? (int)words : 0x100;
-    int end = 0;
-    while (end < max_words && w[end] != 0xD65F03C0u) end++;
-    if (end == max_words) {
-        NP_WARN("np_compat_probe_platform_join: no RET in 0x%lx", (unsigned long)fn);
-        return 0;
-    }
-
-    uint32_t appid_reg = 32;
-    for (int i = 0; i < 12 && i < end && appid_reg == 32; i++) {
-        uint32_t rd, rm;
-        if (a64_mov(w[i], &rd, &rm) && rm == 1) appid_reg = rd;
-    }
-
-    int found = 0;
-    uintptr_t join = 0;
-    __typeof__(g_join) pick = {0};
-    for (int i = 8; i < end; i++) {
-        uint32_t rd = w[i] & 0x1Fu, rn = (w[i] >> 5) & 0x1Fu;
-        if ((w[i] & 0xFFFFFC00u) != 0x321D0000u || rn != rd) continue;
-        // Leave room for the entire 16-byte trampoline, including a possible final RET.
-        if (end - i < 4) continue;
-        const uintptr_t at = fn + 4u * (uint32_t)(i + 1);
-
-        uintptr_t add_os;
-        uint32_t add_arg, app_reg;
-        if (!a64_bl(fn + 4u * (uint32_t)(i - 1), w[i - 1], &add_os) ||
-            !a64_mov(w[i - 2], &add_arg, &app_reg) || add_arg != 0)
-            continue;
-
-        uintptr_t has_depot = 0;
-        int depot_bl = 0;
-        uint32_t mgr_reg = 32, ptr_off = 0, off = 0;
-        for (int j = i - 3; j > 6 && j > i - 24 && !has_depot; j--) {
-            uintptr_t target;
-            if (!a64_bl(fn + 4u * (uint32_t)j, w[j], &target)) continue;
-            uint32_t base = 32, index = 32, app_arg = 32;
-            mgr_reg = 32; ptr_off = 0; off = 0;
-            for (int k = j - 1; k >= j - 6 && k >= 0; k--) {
-                uint32_t a, b, c;
-                uintptr_t t;
-                if (a64_bl(fn + 4u * (uint32_t)k, w[k], &t)) break;
-                if (a64_mov(w[k], &a, &b) && a == 1) app_arg = b;
-                else if (a64_add_reg(w[k], &a, &b, &c) && a == 0) { base = b; index = c; }
-                else if (a64_movz32(w[k], &a, &b) && a == index) off = b;
-                else if (a64_ldr_uimm(w[k], 1, &b, &a, &c) && a == base) { mgr_reg = b; ptr_off = c; }
-            }
-            if (app_arg == app_reg && mgr_reg != 32 && ptr_off && off) {
-                has_depot = target;
-                depot_bl = j;
-            }
-        }
-        if (!has_depot) continue;
-
-        uint32_t rt;
-        uintptr_t to;
-        if (!a64_cbz(fn + 4u * (uint32_t)(depot_bl + 1), w[depot_bl + 1], &rt, &to) ||
-            (w[depot_bl + 1] & 0x01000000u) || rt != 0 || to != at)
-            continue;
-        int skips = 0;
-        for (int k = 0; k < depot_bl && !skips; k++) {
-            uint32_t r, bit;
-            skips = a64_tbz(w[k], &r, &bit) && bit == 3 && a64_tbz_target(fn + 4u * (uint32_t)k, w[k]) == at;
-        }
-        if (!skips || !a64_callee_saved(mgr_reg) || !a64_callee_saved(app_reg) ||
-            !a64_callee_saved(rd))
-            continue;
-
-        found++;
-        join = at;
-        pick.has_depot      = (fn_HasOSDepot)has_depot;
-        pick.add_os         = (fn_AddOS)add_os;
-        pick.mgr_reg        = mgr_reg;
-        pick.app_reg        = app_reg;
-        pick.appid_reg      = a64_callee_saved(appid_reg) ? appid_reg : 32;
-        pick.bits_reg       = rd;
-        pick.depots_ptr_off = ptr_off;
-        pick.depots_off     = off;
-    }
-    if (found != 1) {
-        NP_WARN("np_compat_probe_platform_join: %d linux depot block(s) in 0x%lx, leaving macos alone",
-                found, (unsigned long)fn);
-        return 0;
-    }
-    g_join = pick;
-    NP_LOG("np_compat_probe_platform_join: macos depot check at 0x%lx", (unsigned long)join);
-    return join;
-}
-
-void np_compat_platform_join(uint64_t *x) {
-    if (!g_join.has_depot || !x) return;
-    uint32_t bits = (uint32_t)x[g_join.bits_reg];
-    if (bits & COMPAT_PLATFORM_MACOS) return;
-    uint64_t mgr = x[g_join.mgr_reg];
-    void *app = (void *)(uintptr_t)x[g_join.app_reg];
-    if (!np_plausible_ptr(mgr) || !np_plausible_ptr((uintptr_t)app)) return;
-    uint64_t depots = *(const uint64_t *)(uintptr_t)(mgr + g_join.depots_ptr_off);
-    if (!np_plausible_ptr(depots)) return;
-    if (!g_join.has_depot((void *)(uintptr_t)(depots + g_join.depots_off), app, "macos")) return;
-    g_join.add_os(app, "macos");
-    x[g_join.bits_reg] = bits | COMPAT_PLATFORM_MACOS;
-    NP_LOG("np_compat_platform_join: app %u ships a macos depot without listing macos, "
-           "adding it", g_join.appid_reg < 29 ? (uint32_t)x[g_join.appid_reg] : 0u);
-}
-
 typedef void *(*fn_FindToolForTargetApp)(void *compat_mgr, uint32_t appid);
 static fn_FindToolForTargetApp g_find_tool_for_app;
 
@@ -1076,10 +951,6 @@ void *np_compat_tool_for_app(void *compat_mgr, uint32_t appid) {
     if (!g_find_tool_for_app || !compat_mgr)
         return NULL;
     return g_find_tool_for_app(compat_mgr, appid);
-}
-
-bool np_compat_resolves_no_tool(void *compat_mgr, uint32_t appid) {
-    return g_find_tool_for_app && compat_mgr && appid && !g_find_tool_for_app(compat_mgr, appid);
 }
 
 // The config argument is a tool-specific string the dropdown has no way to set, and
@@ -1100,8 +971,7 @@ bool np_compat_would_force(void *compat_mgr, uint32_t appid) {
     if (!compat_mgr || !appid)
         return false;
     uint32_t platforms = np_compat_valid_platforms(compat_mgr, appid);
-    return (platforms & COMPAT_PLATFORM_WINDOWS) &&
-           (!(platforms & COMPAT_PLATFORM_MACOS) || np_nativeplatform_prefers_windows(appid));
+    return (platforms & COMPAT_PLATFORM_WINDOWS) && !(platforms & COMPAT_PLATFORM_MACOS);
 }
 
 typedef void (*fn_CheckPlatform)(void *compat_mgr, uint32_t appid);
@@ -1183,30 +1053,8 @@ void np_compat_note_app(void *compat_mgr, uint32_t appid) {
     pthread_mutex_unlock(&g_platform_lock);
 }
 
-static _Atomic bool g_scanned_installs;
-enum { INSTALL_RETRIES = 3 };
-typedef struct { uint32_t appid, retries; } pending_install_t;
-static pending_install_t g_installs[NP_COMPAT_PLATFORM_APPS_MAX];
-static size_t g_install_head, g_install_count, g_install_generation;
-
-bool np_compat_take_install_scan(void) {
-    if (np_nativeplatform_take_change()) atomic_store(&g_scanned_installs, false);
-    if (atomic_load(&g_platform_mode) == PLATFORM_UNDECIDED) return false;
-    const uint8_t *mgr = atomic_load(&g_platform_mgr);
-    return mgr && mgr[np_compat_enabled_off()] && !atomic_exchange(&g_scanned_installs, true);
-}
-
 void np_compat_note_apps(const uint32_t *appids, size_t count) {
     void *mgr = atomic_load(&g_platform_mgr);
-    if (!appids || !mgr) return;
-    if (count > NP_COMPAT_PLATFORM_APPS_MAX) count = NP_COMPAT_PLATFORM_APPS_MAX;
-    pthread_mutex_lock(&g_platform_lock);
-    g_install_generation++;
-    g_install_head = 0;
-    for (size_t i = 0; i < count; i++)
-        g_installs[i] = (pending_install_t){ appids[i], 0 };
-    g_install_count = count;
-    pthread_mutex_unlock(&g_platform_lock);
     for (size_t i = 0; i < count; i++)
         np_compat_note_app(mgr, appids[i]);
 }
@@ -1273,58 +1121,6 @@ const char *np_compat_app_mapping(void *compat_mgr, uint32_t appid) {
     if (!g_find_mapping || !compat_mgr || !appid)
         return NULL;
     return mapping_name(g_find_mapping(compat_mgr, appid));
-}
-
-// A Windows override in compat.vdf can outlive the tool that selected it.
-// Steam keeps using that depot even after it discovers the Mac build. Have
-// Steam reconcile installed games on its job thread, respecting user choices.
-int np_compat_recheck_native_installs(void) {
-    void *mgr = atomic_load(&g_platform_mgr);
-    if (!mgr || !platform_fns_ready() || !g_find_mapping || !g_chosen_tool) return 0;
-    pending_install_t batch[NP_COMPAT_PLATFORM_CHECK_BATCH];
-    size_t count = 0;
-    pthread_mutex_lock(&g_platform_lock);
-    size_t generation = g_install_generation;
-    while (g_install_count && count < NP_COMPAT_PLATFORM_CHECK_BATCH) {
-        batch[count++] = g_installs[g_install_head];
-        g_install_head = (g_install_head + 1) % NP_COMPAT_PLATFORM_APPS_MAX;
-        g_install_count--;
-    }
-    pthread_mutex_unlock(&g_platform_lock);
-
-    int checked = 0;
-    const uint32_t both = COMPAT_PLATFORM_WINDOWS | COMPAT_PLATFORM_MACOS;
-    for (size_t i = 0; i < count; i++) {
-        uint32_t appid = batch[i].appid;
-        if (!appid) continue;
-        uint32_t platforms = np_compat_valid_platforms(mgr, appid);
-        // Steam can fill appinfo after logon. Retry on later jobs behind
-        // unread games, without adding old entries back after a rescan.
-        if (!platforms && batch[i].retries < INSTALL_RETRIES) {
-            pthread_mutex_lock(&g_platform_lock);
-            if (generation == g_install_generation && g_install_count < NP_COMPAT_PLATFORM_APPS_MAX) {
-                size_t tail = (g_install_head + g_install_count++) % NP_COMPAT_PLATFORM_APPS_MAX;
-                g_installs[tail] = (pending_install_t){ appid, batch[i].retries + 1 };
-            }
-            pthread_mutex_unlock(&g_platform_lock);
-            continue;
-        }
-        if ((platforms & both) != both) continue;
-        const char *mapping = np_compat_app_mapping(mgr, appid);
-        if (mapping && !np_compat_is_none(mapping)) continue;
-        if (np_nativeplatform_prefers_windows(appid) && !mapping) {
-            // Keep an existing Windows override. Re-evaluate the default for
-            // games already installed before their Mac architecture was known.
-            if (np_compat_tool_for_app(mgr, appid)) g_check_platform(mgr, appid);
-            continue;
-        }
-        if (!np_compat_resolves_no_tool(mgr, appid)) continue;
-        g_set_platform_override(mgr, appid, "", "");
-        g_check_platform(mgr, appid);
-        checked++;
-    }
-    if (checked) NP_LOG("compat: rechecked %d native Mac install(s)", checked);
-    return checked;
 }
 
 static fn_FindMapping g_get_wildcard;

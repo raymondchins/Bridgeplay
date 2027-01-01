@@ -23,7 +23,6 @@ typedef struct {
     void            *entry;
     void           **trampoline;
     np_patch_mode_t  mode;
-    int              optional;
 } np_patch_entry_t;
 
 // Has dyld bind calls to `_replacee` from every other image to `_replacement`.
@@ -39,7 +38,6 @@ typedef struct {
 int               np_hooks_compat_count(void);
 np_patch_entry_t *np_hooks_compat_defs(void);
 
-void np_hooks_compat_bind_platform_join(uintptr_t fn, uintptr_t limit, uintptr_t resolved);
 void np_hooks_compat_publish_originals(void);
 // Points the compat manager's switch getter (vtable slot 0) at one that turns the layer on
 // first. Returns 1 when it did. See np_compat_vtable_slot0.
