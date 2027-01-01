@@ -18,6 +18,12 @@ static void *checked_dlsym(void *handle, const char *name);
 #include "../feats/usershortcuts.c"
 #include "../hooks/hook_compat.c"
 
+static int changed_platforms;
+int np_nativeplatform_take_change(void) {
+    int value = changed_platforms;
+    changed_platforms = 0;
+    return value;
+}
 static uint32_t legacy_appid;
 int np_nativeplatform_prefers_windows(uint32_t appid) {
     return appid && appid == legacy_appid;
@@ -577,12 +583,17 @@ static void platform_join_cases(void) {
     for (int i = 0; i < np_hooks_compat_count(); i++)
         if (strcmp(np_hooks_compat_defs()[i].label, PLATFORM_JOIN_LABEL) == 0)
             entry = &np_hooks_compat_defs()[i];
-    np_hooks_compat_bind_platform_join(fn, limit);
-    check(entry && entry->optional && entry->mode == NP_PATCH_PREHOOK && entry->address == join,
-          "a matching client binds the optional Mac depot prehook");
-    np_hooks_compat_bind_platform_join(fn, 0);
-    check(entry && !entry->address, "a failed probe clears the previous address");
-    np_hooks_compat_bind_platform_join(fn, limit);
+    np_hooks_compat_bind_platform_join(fn, limit, join);
+    check(entry && entry->optional && entry->mode == NP_PATCH_PREHOOK && !entry->address &&
+          entry->signature && !strcmp(entry->signature, PLATFORM_JOIN_LABEL),
+          "only the resolved signature supplies the optional Mac depot site");
+    np_hooks_compat_bind_platform_join(fn, limit, 0);
+    check(entry && !entry->signature && !entry->address, "a missing signature cannot use the probe alone");
+    np_hooks_compat_bind_platform_join(fn, limit, join + 4);
+    check(entry && !entry->signature, "a layout mismatch leaves the hook off");
+    np_hooks_compat_bind_platform_join(fn, 0, join);
+    check(entry && !entry->signature, "a failed probe clears the previous signature");
+    np_hooks_compat_bind_platform_join(fn, limit, join);
 
     static _Alignas(8) uint8_t mgr[0x400], depots[0x4000], app[64];
     *(uint64_t *)(mgr + 0x300) = (uint64_t)(uintptr_t)depots;
@@ -1444,7 +1455,9 @@ static uint8_t platform_mgr[0x1000];
 static int checks_run, overrides_dropped, logon_launches, check_after_drop;
 static uint32_t last_checked;
 
+static int late_info;
 static uint32_t stub_app_platforms(void *mgr, uint32_t appid) {
+    if (appid == 601 && !late_info) return 0;
     (void)mgr;
     if (appid >= 1000) return 0;
     return appid >= 500 ? COMPAT_PLATFORM_WINDOWS | COMPAT_PLATFORM_MACOS : COMPAT_PLATFORM_WINDOWS;
@@ -1555,6 +1568,19 @@ static void platform_cases(void) {
     np_compat_note_apps(mixed, 4);
     check(!np_compat_recheck_native_installs() && overrides_dropped == 1,
           "a missing tool resolver cannot clear an override");
+    np_compat_set_find_tool_fn((uintptr_t)stub_resolve);
+    changed_platforms = 1;
+    check(np_compat_take_install_scan() && !np_compat_take_install_scan(),
+          "new architecture evidence schedules one rescan");
+    uint32_t late[] = { 601, 2000 };
+    np_compat_note_apps(late, 2);
+    check(!np_compat_recheck_native_installs() && g_install_count == 2,
+          "apps without metadata survive the first job");
+    late_info = 1;
+    check(np_compat_recheck_native_installs() == 1 && last_checked == 601 && g_install_count == 1,
+          "the next job rechecks a native install when metadata arrives");
+    for (int n = 1; n < INSTALL_RETRIES; n++) np_compat_recheck_native_installs();
+    check(!g_install_count, "unknown apps stop retrying");
     np_compat_set_app_mapping_fn(0);
     np_compat_set_chosen_tool_fn(0);
 

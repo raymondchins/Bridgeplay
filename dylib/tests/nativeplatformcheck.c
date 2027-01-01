@@ -67,6 +67,18 @@ int main(void) {
         puts("WRONG: 32-bit Windows fallback eligibility");
         g_wrong = 1;
     }
+    helper("exit 1");
+    np_nativeplatform_prepare();
+    if (!np_nativeplatform_prefers_windows(7) || np_nativeplatform_take_change()) g_wrong = 1;
+    helper("printf 'mac=7,10\\nwindows=7,10\\nmac64=7\\nmac32=10\\n'");
+    np_nativeplatform_prepare();
+    if (np_nativeplatform_prefers_windows(7) || !np_nativeplatform_prefers_windows(10) ||
+        !np_nativeplatform_take_change() || np_nativeplatform_take_change()) {
+        puts("WRONG: refreshed platform list did not replace the startup decision");
+        g_wrong = 1;
+    }
+    np_nativeplatform_prepare();
+    if (np_nativeplatform_take_change()) g_wrong = 1;
     expect("no helper", NULL, NULL);
     expect("a helper that fails", "printf 'mac=1\\nwindows=2\\n'; exit 1", NULL);
     expect("script in a list", "printf 'mac=1,2]);alert(1);//\\nwindows=\\n'", NULL);

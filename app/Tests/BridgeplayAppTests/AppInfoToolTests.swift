@@ -393,12 +393,14 @@ struct AppInfoToolTests {
         let tool = try InstallPayload.locate().appinfo
         let root = URL.temporaryDirectory.appending(path: "np-games-\(UUID().uuidString)")
         let files = FileManager.default
-        let apps = root.appending(path: "External Library/steamapps")
+        let apps = root.appending(path: #"External "Mac" Library\Games/steamapps"#)
         let cache = root.appending(path: "appcache/appinfo.vdf")
         try files.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
         defer { try? files.removeItem(at: root) }
         try files.createDirectory(at: root.appending(path: "steamapps"), withIntermediateDirectories: true)
-        let libraries = #""path"  "\#(apps.deletingLastPathComponent().path)""#
+        let escaped = apps.deletingLastPathComponent().path
+            .replacingOccurrences(of: "\\", with: "\\\\").replacingOccurrences(of: "\"", with: "\\\"")
+        let libraries = #""path"  "\#(escaped)""#
         try Data(libraries.utf8).write(to: root.appending(path: "steamapps/libraryfolders.vdf"))
         var file = Cache()
         file.u32(0x0756_4428)
@@ -420,6 +422,49 @@ struct AppInfoToolTests {
         let result = try Shell.run(tool.path, [cache.path, "--platforms"])
         #expect(result.status == 0)
         #expect(result.stdout == "mac=10,20,30\nwindows=10,20,30\nmac64=10\n")
+    }
+
+    @Test("An installed i386 launcher cannot classify a newer public build")
+    func checksMountedMacDepot() throws {
+        let tool = try InstallPayload.locate().appinfo
+        let root = URL.temporaryDirectory.appending(path: "np-legacy-\(UUID().uuidString)")
+        let files = FileManager.default
+        defer { try? files.removeItem(at: root) }
+        let cache = root.appending(path: "appcache/appinfo.vdf")
+        let apps = root.appending(path: "steamapps")
+        let id: UInt32 = 53123456
+        let bundle = apps.appending(path: "common/Game \(id)/Game.app/Contents")
+        let bin = bundle.appending(path: "MacOS")
+        try files.createDirectory(at: bin, withIntermediateDirectories: true)
+        try files.createDirectory(at: cache.deletingLastPathComponent(), withIntermediateDirectories: true)
+        let plist = try PropertyListSerialization.data(fromPropertyList: ["CFBundleExecutable": "Game"],
+                                                        format: .xml, options: 0)
+        try plist.write(to: bundle.appending(path: "Info.plist"))
+        // A Mach-O header only. No executable code.
+        let header: [UInt32] = [0xfeedface, 7, 3, 2, 0, 0, 0, 0]
+        try header.withUnsafeBytes { try Data($0).write(to: bin.appending(path: "Game")) }
+        let acf = apps.appending(path: "appmanifest_\(id).acf")
+        try Data(#""InstalledDepots" { "123" { "manifest" "789" } }"#.utf8).write(to: acf)
+        func read(_ gid: String) throws -> String {
+            var file = Cache()
+            file.u32(0x0756_4428)
+            file.u32(1)
+            file.bytes += Self.platformEntry(id, "windows", depot: "macos", launch: "macos", gid: gid)
+            file.u32(0)
+            try Data(file.bytes).write(to: cache)
+            let result = try Shell.run(tool.path, [cache.path, "--platforms"],
+                                       environment: ["HOME": root.path, "CFFIXED_USER_HOME": root.path])
+            #expect(result.status == 0)
+            return result.stdout
+        }
+        try files.createDirectory(at: root.appending(path: "Library/Caches"), withIntermediateDirectories: true)
+        let lists = "mac=\(id)\nwindows=\(id)\n"
+        #expect(try read("790") == lists)
+        #expect(try read("789") == lists + "mac32=\(id)\n")
+        #expect(try read("790") == lists)
+        try files.removeItem(at: bundle)
+        #expect(try read("789") == lists + "mac32=\(id)\n")
+        #expect(try read("790") == lists)
     }
 
     @Test("--platforms on a cache that stops early prints nothing and fails", arguments: [false, true])

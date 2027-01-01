@@ -166,7 +166,8 @@ int np_hooks_install_all(const struct mach_header_64 *mh, intptr_t slide,
     uintptr_t start, limit = 0;
     if (platforms && (np_function_bounds(mh, slide, platforms, &start, &limit) != 0 || start != platforms))
         limit = 0;
-    np_hooks_compat_bind_platform_join(platforms, limit);
+    np_hooks_compat_bind_platform_join(platforms, limit,
+        np_lookup_address(resolved, "CCompatManager::GetValidPlatforms.macos_depot"));
     np_compat_set_find_tool_fn(np_lookup_address(resolved, "CCompatManager::FindToolForTargetApp"));
     np_compat_set_mapping_fn(np_lookup_address(resolved, "CCompatManager::SetCompatToolMapping"));
     np_compat_set_app_mapping_fn(np_lookup_address(resolved, "CCompatManager::FindMapping"));

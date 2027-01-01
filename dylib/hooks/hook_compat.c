@@ -343,11 +343,13 @@ static np_patch_entry_t g_hooks[] = {
     },
 };
 
-void np_hooks_compat_bind_platform_join(uintptr_t fn, uintptr_t limit) {
-    uintptr_t join = np_compat_probe_platform_join(fn, limit);
+// The signature chooses the site. Also require the expected depot call,
+// register layout and branch destinations before enabling the prehook.
+void np_hooks_compat_bind_platform_join(uintptr_t fn, uintptr_t limit, uintptr_t resolved) {
+    int valid = resolved && np_compat_probe_platform_join(fn, limit) == resolved;
     for (size_t i = 0; i < sizeof(g_hooks) / sizeof(g_hooks[0]); i++)
         if (strcmp(g_hooks[i].label, PLATFORM_JOIN_LABEL) == 0)
-            g_hooks[i].address = join;
+            g_hooks[i].signature = valid ? PLATFORM_JOIN_LABEL : NULL;
 }
 
 int np_hooks_compat_count(void) {

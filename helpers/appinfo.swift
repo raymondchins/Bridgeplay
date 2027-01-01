@@ -340,6 +340,27 @@ func publicMacDepots(_ app: [String: Value]) -> [MacDepot] {
     }
 }
 
+// Steam quotes library paths and escapes both quotes and backslashes.
+func libraryPath(_ line: Substring) -> String? {
+    var rest = line[...]
+    func token() -> String? {
+        rest = rest.drop(while: { $0.isWhitespace })
+        guard rest.popFirst() == "\"" else { return nil }
+        var value = ""
+        while let c = rest.popFirst() {
+            if c == "\"" { return value }
+            if c == "\\", rest.first == "\\" || rest.first == "\"" {
+                value.append(rest.removeFirst())
+            } else {
+                value.append(c)
+            }
+        }
+        return nil
+    }
+    guard token()?.lowercased() == "path", let path = token(), path.hasPrefix("/") else { return nil }
+    return path
+}
+
 // Read the manifest names once per library. Only inspect an installed game's
 // declared Mac launcher, never a helper, framework or arbitrary executable.
 func installedGames(_ cache: URL) -> [UInt32: URL] {
@@ -348,9 +369,8 @@ func installedGames(_ cache: URL) -> [UInt32: URL] {
     var folders = [primary]
     if let text = try? String(contentsOf: primary.appendingPathComponent("libraryfolders.vdf"), encoding: .utf8) {
         for line in text.split(whereSeparator: \.isNewline) {
-            let fields = line.split(separator: "\"", omittingEmptySubsequences: false)
-            guard fields.count == 5, fields[1] == "path", fields[3].hasPrefix("/") else { continue }
-            let folder = URL(fileURLWithPath: String(fields[3])).appendingPathComponent("steamapps")
+            guard let path = libraryPath(line) else { continue }
+            let folder = URL(fileURLWithPath: path).appendingPathComponent("steamapps")
             if folder.path != primary.path { folders.append(folder) }
         }
     }
@@ -407,19 +427,23 @@ func classifyMac(_ id: UInt32, app: [String: Value], common: [String: Value],
     }
     if (!launchers.isEmpty && launchers.allSatisfy({ osArch($0) == 32 }))
         || (!depots.isEmpty && depots.allSatisfy({ $0.bits == 32 })) { return .legacy }
-    guard depots.count == 1, launchers.count == 1 else { return installed }
+    guard depots.count == 1, launchers.count == 1 else { return .unknown }
     let depot = depots[0]
     let key = "\(id):\(depot.id):\(depot.gid)"
-    if let verified = verifiedMacBuilds[key] { return verified }
+    if verifiedMacBuilds[key] == .modern { return .modern }
+    if verifiedMacBuilds[key] == .legacy || legacyBuilds.contains(key) { return .legacy }
     // Steam removes the Mac launcher after switching to Windows. Retain a
     // confirmed i386 result only for the exact public manifest we inspected.
     if installed == .legacy, let folder {
         let acf = folder.deletingLastPathComponent().appendingPathComponent("appmanifest_\(id).acf")
-        let mounted = #""\#(depot.id)"\s*\{\s*"manifest"\s*"\#(depot.gid)""#
+        let mounted = #""InstalledDepots"\s*\{(?:[^{}]|\{[^{}]*\})*"\#(depot.id)"\s*\{\s*"manifest"\s*"\#(depot.gid)""#
         if let text = try? String(contentsOf: acf, encoding: .utf8),
-           text.range(of: mounted, options: .regularExpression) != nil { legacyBuilds.insert(key) }
+           text.range(of: mounted, options: [.regularExpression, .caseInsensitive]) != nil {
+            legacyBuilds.insert(key)
+            return .legacy
+        }
     }
-    return legacyBuilds.contains(key) ? .legacy : installed
+    return .unknown
 }
 
 func printPlatforms(_ path: URL) throws {

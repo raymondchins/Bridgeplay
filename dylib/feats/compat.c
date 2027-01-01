@@ -1184,10 +1184,13 @@ void np_compat_note_app(void *compat_mgr, uint32_t appid) {
 }
 
 static _Atomic bool g_scanned_installs;
-static uint32_t g_installs[NP_COMPAT_PLATFORM_APPS_MAX];
-static size_t g_install_count;
+enum { INSTALL_RETRIES = 3 };
+typedef struct { uint32_t appid, retries; } pending_install_t;
+static pending_install_t g_installs[NP_COMPAT_PLATFORM_APPS_MAX];
+static size_t g_install_head, g_install_count, g_install_generation;
 
 bool np_compat_take_install_scan(void) {
+    if (np_nativeplatform_take_change()) atomic_store(&g_scanned_installs, false);
     if (atomic_load(&g_platform_mode) == PLATFORM_UNDECIDED) return false;
     const uint8_t *mgr = atomic_load(&g_platform_mgr);
     return mgr && mgr[np_compat_enabled_off()] && !atomic_exchange(&g_scanned_installs, true);
@@ -1198,7 +1201,10 @@ void np_compat_note_apps(const uint32_t *appids, size_t count) {
     if (!appids || !mgr) return;
     if (count > NP_COMPAT_PLATFORM_APPS_MAX) count = NP_COMPAT_PLATFORM_APPS_MAX;
     pthread_mutex_lock(&g_platform_lock);
-    memcpy(g_installs, appids, count * sizeof(*appids));
+    g_install_generation++;
+    g_install_head = 0;
+    for (size_t i = 0; i < count; i++)
+        g_installs[i] = (pending_install_t){ appids[i], 0 };
     g_install_count = count;
     pthread_mutex_unlock(&g_platform_lock);
     for (size_t i = 0; i < count; i++)
@@ -1275,18 +1281,35 @@ const char *np_compat_app_mapping(void *compat_mgr, uint32_t appid) {
 int np_compat_recheck_native_installs(void) {
     void *mgr = atomic_load(&g_platform_mgr);
     if (!mgr || !platform_fns_ready() || !g_find_mapping || !g_chosen_tool) return 0;
-    uint32_t batch[NP_COMPAT_PLATFORM_CHECK_BATCH];
+    pending_install_t batch[NP_COMPAT_PLATFORM_CHECK_BATCH];
     size_t count = 0;
     pthread_mutex_lock(&g_platform_lock);
-    while (g_install_count && count < NP_COMPAT_PLATFORM_CHECK_BATCH)
-        batch[count++] = g_installs[--g_install_count];
+    size_t generation = g_install_generation;
+    while (g_install_count && count < NP_COMPAT_PLATFORM_CHECK_BATCH) {
+        batch[count++] = g_installs[g_install_head];
+        g_install_head = (g_install_head + 1) % NP_COMPAT_PLATFORM_APPS_MAX;
+        g_install_count--;
+    }
     pthread_mutex_unlock(&g_platform_lock);
 
     int checked = 0;
     const uint32_t both = COMPAT_PLATFORM_WINDOWS | COMPAT_PLATFORM_MACOS;
     for (size_t i = 0; i < count; i++) {
-        uint32_t appid = batch[i];
-        if (!appid || (np_compat_valid_platforms(mgr, appid) & both) != both) continue;
+        uint32_t appid = batch[i].appid;
+        if (!appid) continue;
+        uint32_t platforms = np_compat_valid_platforms(mgr, appid);
+        // Steam can fill appinfo after logon. Retry on later jobs behind
+        // unread games, without adding old entries back after a rescan.
+        if (!platforms && batch[i].retries < INSTALL_RETRIES) {
+            pthread_mutex_lock(&g_platform_lock);
+            if (generation == g_install_generation && g_install_count < NP_COMPAT_PLATFORM_APPS_MAX) {
+                size_t tail = (g_install_head + g_install_count++) % NP_COMPAT_PLATFORM_APPS_MAX;
+                g_installs[tail] = (pending_install_t){ appid, batch[i].retries + 1 };
+            }
+            pthread_mutex_unlock(&g_platform_lock);
+            continue;
+        }
+        if ((platforms & both) != both) continue;
         const char *mapping = np_compat_app_mapping(mgr, appid);
         if (mapping && !np_compat_is_none(mapping)) continue;
         if (np_nativeplatform_prefers_windows(appid) && !mapping) {

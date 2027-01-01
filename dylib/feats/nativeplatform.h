@@ -4,9 +4,11 @@
 
 #include <stdint.h>
 
-// Called once on the client loader thread. Queries are read-only after publication.
+// Load on the client loader thread, then refresh off the Steam job thread.
 void np_nativeplatform_prepare(void);
+void np_nativeplatform_watch(void);
 int np_nativeplatform_ready(void);
+int np_nativeplatform_take_change(void);
 int np_nativeplatform_prefers_windows(uint32_t appid);
 char *np_nativeplatform_javascript(void);
 

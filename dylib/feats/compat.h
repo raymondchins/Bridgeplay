@@ -185,7 +185,7 @@ void np_compat_set_platform_fns(uintptr_t check_platform, uintptr_t set_override
 // Windows-only app once per session.
 void np_compat_note_app(void *compat_mgr, uint32_t appid);
 
-// One job scans installed games after Steam has a manager and has logged on.
+// Scan on logon and when the confirmed 32-bit Windows fallback set changes.
 bool np_compat_take_install_scan(void);
 void np_compat_note_apps(const uint32_t *appids, size_t count);
 int np_compat_recheck_native_installs(void);

@@ -48,15 +48,24 @@ MANIFEST="$STEAMAPPS/appmanifest_${APPID}.acf"
 
 acf() { sed -n "s/^[[:space:]]*\"$1\"[[:space:]]*\"\(.*\)\"[[:space:]]*$/\1/p" "$MANIFEST" | head -1; }
 NAME="$(acf name)"
-# A game with a native Mac version stays native: running it through Bridgeplay makes Steam
-# swap the Windows depot in over the Mac install.
+# Protect native and unknown Mac builds. Only a confirmed 32-bit-only
+# port with a Windows build can follow the Windows default.
 PLATFORMS="$("$NP/appinfo" "$SUP/Steam/appcache/appinfo.vdf" --platforms 2>/dev/null)" || PLATFORMS=""
 MAC_APPS="$(printf '%s\n' "$PLATFORMS" | sed -n 's/^mac=//p')"
 WIN_APPS="$(printf '%s\n' "$PLATFORMS" | sed -n 's/^windows=//p')"
+MAC32="$(printf '%s\n' "$PLATFORMS" | sed -n 's/^mac32=//p')"
+MAC64="$(printf '%s\n' "$PLATFORMS" | sed -n 's/^mac64=//p')"
 case ",$MAC_APPS," in
-  *",$APPID,"*) echo "$NAME ($APPID) has a native Mac version; it is never run through Bridgeplay" >&2; exit 64 ;;
+  *",$APPID,"*)
+    native=1
+    case ",$MAC32," in *",$APPID,"*) native=0 ;; esac
+    case ",$MAC64," in *",$APPID,"*) native=1 ;; esac
+    if [ "$native" = 1 ]; then
+      echo "$NAME ($APPID) has a native Mac version; it is never run through Bridgeplay" >&2
+      exit 64
+    fi ;;
 esac
-# Only a game Steam lists as Windows (and not Mac) runs; an unknown game could be native.
+# Without a Windows entry we cannot safely select a tool.
 case ",$WIN_APPS," in
   *",$APPID,"*) ;;
   *) echo "can't confirm $NAME ($APPID) is Windows-only from Steam's platform list; not launching" >&2; exit 64 ;;

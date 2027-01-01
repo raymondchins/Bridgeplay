@@ -97,7 +97,7 @@ final class EngineSwitcher {
         await refresh()
     }
 
-    // Steam lists the game for Windows only, or it is a non-Steam shortcut (SteamPlatforms).
+    // Use the same platform policy as queued choices.
     func allowsTool(_ appID: String) -> Bool {
         SteamPlatforms.allowsTool(appID, in: platforms)
     }

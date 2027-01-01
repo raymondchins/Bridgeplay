@@ -190,7 +190,10 @@ static void *install_thread(void *unused) {
     if (g_sigdb_loaded)
         np_free_profile(&g_sigdb);
     np_breaker_arm_healthy();
-    if (g_client_ready) np_nativeplatform_prepare();
+    if (g_client_ready) {
+        np_nativeplatform_prepare();
+        np_nativeplatform_watch();
+    }
     return NULL;
 }
 
