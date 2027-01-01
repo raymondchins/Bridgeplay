@@ -539,6 +539,10 @@ static const uint32_t valid_platforms_october[] = {
 #define VP_ADD_BL   41
 #define VP_JOIN     43
 
+int np_nativeplatform_has_mac(uint32_t appid) {
+    return appid == 3784030;
+}
+
 static uint32_t depot_answer;
 static void *depot_table, *depot_app, *added_app;
 static char depot_os[16], added_os[16];
@@ -593,6 +597,11 @@ static void platform_join_cases(void) {
     x[22] = (uint64_t)(uintptr_t)mgr;
 
     depot_answer = 1;
+    x[20] = 359320; // A residual Mac depot with only Windows launch options.
+    np_compat_platform_join(x);
+    check(x[19] == COMPAT_PLATFORM_WINDOWS, "a depot alone cannot override the Library");
+    x[19] = COMPAT_PLATFORM_WINDOWS;
+    x[20] = 3784030;
     np_compat_platform_join(x);
     check(depot_table == depots + 0x3968 && depot_app == app && strcmp(depot_os, "macos") == 0,
           "the depot check gets the client's depot table, the app and macos");
@@ -638,11 +647,18 @@ static void platform_join_cases(void) {
     check(depot_app == NULL, "a refused probe leaves the join inert");
 
     static const struct { int at; uint32_t word; const char *why; } refusals[] = {
+        { 5,               0xd503201f, "a missing saved app ID is refused" },
+        { 5,               0xaa0103f3, "the app ID cannot alias the platform bits" },
+        { 5,               0xaa0103f5, "the app ID cannot alias the app pointer" },
+        { 5,               0xaa0103f6, "the app ID cannot alias the manager" },
         { VP_JOIN + 2,     0xd65f03c0, "the trampoline cannot extend past the function" },
         { VP_ADD_BL + 1,   0x321d03de, "platform bits outside the saved context are refused" },
         { VP_ADD_BL + 1,   0x321d02b5, "the app pointer cannot hold platform bits" },
         { VP_ADD_BL + 1,   0x321d02d6, "the manager cannot hold platform bits" },
         { VP_DEPOT_BL + 1, 0x34000180, "a depot check that does not fall through to the join is refused" },
+        { 21,              0xd503201f, "a w0 test without a saved platform result is refused" },
+        { 21,              0xaa0103f3, "saving a register other than x0 is refused" },
+        { 21,              0xaa0003f7, "saving x0 outside the platform register is refused" },
         { 22,              0x372002a0, "a skip on another platform bit is refused" },
         { 22,              0x361802a0, "a reversed Linux test is refused" },
         { 22,              0x371802a9, "a skip on an unrelated register is refused" },
@@ -654,6 +670,11 @@ static void platform_join_cases(void) {
         check(np_compat_probe_platform_join(fn, limit) == 0, refusals[r].why);
         valid_platforms[at] = kept;
     }
+
+    saved = valid_platforms[22];
+    valid_platforms[22] = 0x371802b3;
+    check(np_compat_probe_platform_join(fn, limit) == join, "the Linux test can read the saved platform register");
+    valid_platforms[22] = saved;
 
     valid_platforms[VP_DEPOT_BL - 1] = 0xaa0903e1;
     valid_platforms[VP_ADD_BL - 1]   = 0xaa0903e0;

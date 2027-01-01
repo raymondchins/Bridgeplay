@@ -9,6 +9,7 @@
 #include "../hooks/hooks.h"
 #include "../feats/breaker.h"
 #include "../feats/compat.h"
+#include "../feats/nativeplatform.h"
 #include "../feats/input_access.h"
 #include "../feats/input_monitor.h"
 
@@ -261,6 +262,7 @@ static void install_steamclient(const struct mach_header_64 *mh, intptr_t slide)
         return;
     }
 
+    np_nativeplatform_start();
     np_hooks_launch_install(mh, slide);
 
     int total = 0;

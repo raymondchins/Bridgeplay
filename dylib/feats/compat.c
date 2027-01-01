@@ -1,5 +1,6 @@
 // Compatibility tool support
 #include "compat.h"
+#include "nativeplatform.h"
 #include "../util/log.h"
 #include "../util/file.h"
 #include "../util/a64.h"
@@ -1017,13 +1018,18 @@ uintptr_t np_compat_probe_platform_join(uintptr_t get_valid_platforms, uintptr_t
             continue;
         int skips = 0;
         for (int k = 0; k < depot_bl && !skips; k++) {
-            uint32_t r, bit;
-            // Skip the depot lookup only when the Linux bit is already set.
-            skips = a64_tbz(w[k], &r, &bit) && (w[k] & 0x01000000u) && bit == 3 &&
-                    (r == 0 || r == rd) && a64_tbz_target(fn + 4u * (uint32_t)k, w[k]) == at;
+            uint32_t r, bit, dst, src;
+            if (!a64_tbz(w[k], &r, &bit) || !(w[k] & 0x01000000u) || bit != 3 ||
+                a64_tbz_target(fn + 4u * (uint32_t)k, w[k]) != at)
+                continue;
+            // A Linux test on w0 must follow the copy into the register updated at the join.
+            skips = r == rd || (r == 0 && k > 0 && a64_mov(w[k - 1], &dst, &src) &&
+                                dst == rd && src == 0);
         }
         if (!skips || !a64_callee_saved(mgr_reg) || !a64_callee_saved(app_reg) ||
-            !a64_callee_saved(rd) || mgr_reg == app_reg || mgr_reg == rd || app_reg == rd)
+            !a64_callee_saved(rd) || !a64_callee_saved(appid_reg) ||
+            mgr_reg == app_reg || mgr_reg == rd || app_reg == rd ||
+            appid_reg == mgr_reg || appid_reg == app_reg || appid_reg == rd)
             continue;
 
         found++;
@@ -1031,7 +1037,7 @@ uintptr_t np_compat_probe_platform_join(uintptr_t get_valid_platforms, uintptr_t
         pick.has_depot      = (fn_HasOSDepot)has_depot;
         pick.mgr_reg        = mgr_reg;
         pick.app_reg        = app_reg;
-        pick.appid_reg      = a64_callee_saved(appid_reg) ? appid_reg : 32;
+        pick.appid_reg      = appid_reg;
         pick.bits_reg       = rd;
         pick.depots_ptr_off = ptr_off;
         pick.depots_off     = off;
@@ -1050,6 +1056,9 @@ void np_compat_platform_join(uint64_t *x) {
     if (!g_join.has_depot || !x) return;
     uint32_t bits = (uint32_t)x[g_join.bits_reg];
     if (bits & COMPAT_PLATFORM_MACOS) return;
+    // Steam also finds abandoned Mac depots without a launch option.
+    uint32_t appid = (uint32_t)x[g_join.appid_reg];
+    if (!np_nativeplatform_has_mac(appid)) return;
     uint64_t mgr = x[g_join.mgr_reg];
     void *app = (void *)(uintptr_t)x[g_join.app_reg];
     if (!np_plausible_ptr(mgr) || !np_plausible_ptr((uintptr_t)app)) return;
@@ -1059,8 +1068,7 @@ void np_compat_platform_join(uint64_t *x) {
     // Only correct this query. Adding macOS to the app itself persists in
     // Steam's cache and changes its 32-bit warning and Library filter.
     x[g_join.bits_reg] = bits | COMPAT_PLATFORM_MACOS;
-    NP_DBG("np_compat_platform_join: using a Mac depot for app %u without changing oslist",
-           g_join.appid_reg < 29 ? (uint32_t)x[g_join.appid_reg] : 0u);
+    NP_DBG("np_compat_platform_join: using a Mac depot for app %u without changing oslist", appid);
 }
 
 typedef void *(*fn_FindToolForTargetApp)(void *compat_mgr, uint32_t appid);
