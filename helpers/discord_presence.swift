@@ -761,10 +761,31 @@ final class Daemon: @unchecked Sendable {
         var awaitingHideNonce: String?
         var awaitingHideSince: UInt64 = 0
         var hideClearCounter = 0
+        let helperClearPrefix = "bridgeplay-clear-\(UUID().uuidString)-"
         var awaitingClearPending = false
         var awaitingClearNonce: String?
         var awaitingClearSince: UInt64 = 0
         var reportedActive = false
+        let maxPendingGameFrames = 8
+        var pendingGameFrames: [(raw: Data, active: Bool, nonce: String?)] = []
+        var pendingGameIndex = 0
+
+        func sendGameFrame(_ raw: Data, active: Bool, nonce: String?) -> Bool {
+            if !writeAll(discordFD, raw) { return false }
+            let now = monotonicMillis()
+            sentFrame = raw
+            sentActive = active
+            lastActivityAt = now
+            if active {
+                awaitingClearPending = false
+                awaitingClearNonce = nil
+            } else {
+                awaitingClearPending = true
+                awaitingClearNonce = nonce
+                awaitingClearSince = now
+            }
+            return true
+        }
 
         func completeGameClear() {
             awaitingClearPending = false
@@ -780,8 +801,9 @@ final class Daemon: @unchecked Sendable {
                 let now = monotonicMillis()
                 if now > awaitingHideSince + UInt64(synthReplyTimeout * 1000) {
                     awaitingHideNonce = nil
+                    sentFrame = nil
+                    queue.async { [weak self] in self?.log("rpc pid=\(gamePid) activity clear timeout") }
                     if connection.allowed {
-                        sentFrame = nil
                         sentActive = false
                     }
                 } else {
@@ -789,6 +811,15 @@ final class Daemon: @unchecked Sendable {
                 }
             }
             if connection.allowed {
+                while pendingGameIndex < pendingGameFrames.count {
+                    let next = pendingGameFrames[pendingGameIndex]
+                    pendingGameIndex += 1
+                    if !sendGameFrame(next.raw, active: next.active, nonce: next.nonce) { return false }
+                }
+                if pendingGameIndex > 0 {
+                    pendingGameFrames.removeAll(keepingCapacity: true)
+                    pendingGameIndex = 0
+                }
                 guard let gameFrame else { return true }
                 if sentFrame == gameFrame { return true }
                 let now = monotonicMillis()
@@ -816,7 +847,7 @@ final class Daemon: @unchecked Sendable {
             let now = monotonicMillis()
             if lastActivityAt != 0 && now < lastActivityAt + activityUpdateInterval { return true }
             hideClearCounter += 1
-            let nonce = "bridgeplay-clear-\(hideClearCounter)"
+            let nonce = "\(helperClearPrefix)\(hideClearCounter)"
             guard let clearFrame = ipcFrame(opcode: 1, json: [
                 "cmd": "SET_ACTIVITY",
                 "args": ["pid": getpid(), "activity": NSNull()],
@@ -854,14 +885,21 @@ final class Daemon: @unchecked Sendable {
                        (object["cmd"] as? String) == "SET_ACTIVITY" {
                         let args = object["args"] as? [String: Any]
                         let active = args?["activity"] is [String: Any]
+                        let nonce = object["nonce"] as? String
                         gameFrame = frame.raw
                         gameActive = active
-                        gameFrameNonce = object["nonce"] as? String
+                        gameFrameNonce = nonce
                         if active {
                             awaitingClearPending = false
                             awaitingClearNonce = nil
                             reportedActive = true
                             noteActivity(true)
+                        }
+                        if connection.allowed && awaitingHideNonce == nil && pendingGameFrames.isEmpty {
+                            if !sendGameFrame(frame.raw, active: active, nonce: nonce) { break relayLoop }
+                        } else {
+                            if pendingGameFrames.count >= maxPendingGameFrames { break relayLoop }
+                            pendingGameFrames.append((raw: frame.raw, active: active, nonce: nonce))
                         }
                     } else if !writeAll(discordFD, frame.raw) {
                         break relayLoop
@@ -889,6 +927,7 @@ final class Daemon: @unchecked Sendable {
                             }
                             continue
                         }
+                        if let nonce, nonce.hasPrefix(helperClearPrefix) { continue }
                         if awaitingClearPending {
                             let matches: Bool
                             if let expected = awaitingClearNonce {
