@@ -94,13 +94,13 @@ for (const form of Object.keys(FORMS)) {
         ['image-files-label', 'Image Files (*.tga,*.png,*.exe)', '图像文件 (*.tga,*.png,*.exe)',
           'File immagine (*.tga,*.png,*.exe)',
           'Файлы изображений (*.tga,*.png,*.exe)'],
-        ['library-windows-hint', 'Show only games that run on Windows and do not have a macOS version',
-          '仅显示可在 Windows 上运行且没有 macOS 版本的游戏',
-          'Mostra solo i giochi che funzionano su Windows e non hanno una versione macOS',
-          'Показывать только игры, которые работают в Windows и не имеют версии для macOS'],
-        ['library-windows-summary', 'Runs on Windows, no macOS version', '可在 Windows 上运行，无 macOS 版本',
-          'Funziona su Windows, nessuna versione macOS',
-          'Работает в Windows, версии для macOS нет'],
+        ['library-windows-hint', 'Show Windows games with no Mac version or only a 32-bit Mac version',
+          '仅显示没有 Mac 版或只有 32 位 Mac 版的 Windows 游戏',
+          'Mostra i giochi Windows senza una versione per Mac o con la sola versione Mac a 32 bit',
+          'Показывать игры для Windows без версии для Mac или только с 32-битной версией для Mac'],
+        ['library-windows-summary', 'Windows games without a 64-bit Mac version', '无 64 位 Mac 版的 Windows 游戏',
+          'Giochi Windows senza versione Mac a 64 bit',
+          'Игры для Windows без 64-битной версии для Mac'],
       ]) {
         const src = execFileSync(emit, [mode], { encoding: 'utf8' });
         assert.equal(new Function('globalThis', `return ${src}`)(globals), t(...labels));

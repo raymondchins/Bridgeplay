@@ -1,6 +1,6 @@
 // The appinfo.vdf path selects the newer of the legacy file and its sibling
 // shard set. Pass the appinfo directory directly to read only the shards.
-// With --platforms instead of an appid it prints mac= and windows= appid lists.
+// --platforms prints mac= and windows=, plus optional mac64= and mac32= evidence.
 //
 // common/icon is a 32x32 thumbnail. common/clienticon is the real multi-res
 // icon, and the two hashes differ for most apps, so the icon cannot be
@@ -283,24 +283,186 @@ func findApp(_ path: URL, _ appID: UInt32) throws -> [String: Value]? {
     return found
 }
 
-// Steam treats an app without an oslist as Windows only.
-// oslist can still say macos for a 32-bit build that no longer runs.
-func printPlatforms(_ path: URL) throws {
-    var mac: [UInt32] = []
-    var windows: [UInt32] = []
-    try forEachApp(path, restart: { mac = []; windows = [] }) { id, keys in
-        guard case .section(let common)? = try keys()["common"] else { return true }
-        guard case .string(let oslist)? = common["oslist"] else {
-            windows.append(id)
-            return true
+// Some publishers omit macos from common/oslist. A launch option alone can
+// outlive a port, and a shared runtime or DLC can carry its own Mac depot.
+func targets(_ entry: [String: Value], _ system: Substring) -> Bool {
+    guard case .section(let config)? = entry["config"],
+          case .string(let list)? = config["oslist"] else { return false }
+    return list.split(separator: ",").contains(system)
+}
+
+// Steam's invalid-OS flag can also mean a missing publisher flag. Require
+// evidence for 32-bit-only builds before changing an automatic download.
+enum MacArchitecture: String { case legacy, modern, unknown }
+
+func osArch(_ entry: [String: Value]) -> Int? {
+    guard case .section(let config)? = entry["config"] else { return nil }
+    switch config["osarch"] {
+    case .string(let bits): return Int(bits)
+    case .number(let bits): return Int(bits)
+    default: return nil
+    }
+}
+
+func launchersFor(_ system: Substring, in app: [String: Value]) -> [[String: Value]] {
+    guard case .section(let config)? = app["config"],
+          case .section(let launch)? = config["launch"] else { return [] }
+    return launch.values.compactMap { value in
+        guard case .section(let option) = value, targets(option, system),
+              case .string(let exe)? = option["executable"], !exe.isEmpty else { return nil }
+        return option
+    }
+}
+
+struct MacDepot {
+    let id: UInt32
+    let gid: String
+    let bits: Int?
+}
+
+func publicMacDepots(_ app: [String: Value]) -> [MacDepot] {
+    guard case .section(let depots)? = app["depots"] else { return [] }
+    return depots.compactMap { id, value in
+        guard let depotID = UInt32(id), depotID != 0, case .section(let depot) = value,
+              depot["dlcappid"] == nil, depot["depotfromapp"] == nil, targets(depot, "macos"),
+              case .section(let manifests)? = depot["manifests"],
+              let manifest = manifests["public"] else { return nil }
+        let gid: Value?
+        if case .section(let info) = manifest { gid = info["gid"] } else { gid = manifest }
+        let number: UInt64?
+        switch gid {
+        case .string(let text): number = UInt64(text)
+        case .number(let value): number = UInt64(bitPattern: value)
+        default: return nil
         }
-        let systems = oslist.split(separator: ",")
-        if systems.contains("macos") { mac.append(id) }
-        if systems.contains("windows") { windows.append(id) }
+        guard let number, number > 0 else { return nil }
+        return MacDepot(id: depotID, gid: String(number), bits: osArch(depot))
+    }
+}
+
+// Read the manifest names once per library. Only inspect an installed game's
+// declared Mac launcher, never a helper, framework or arbitrary executable.
+func installedGames(_ cache: URL) -> [UInt32: URL] {
+    let steam = cache.deletingLastPathComponent().deletingLastPathComponent()
+    let primary = steam.appendingPathComponent("steamapps")
+    var folders = [primary]
+    if let text = try? String(contentsOf: primary.appendingPathComponent("libraryfolders.vdf"), encoding: .utf8) {
+        for line in text.split(whereSeparator: \.isNewline) {
+            let fields = line.split(separator: "\"", omittingEmptySubsequences: false)
+            guard fields.count == 5, fields[1] == "path", fields[3].hasPrefix("/") else { continue }
+            let folder = URL(fileURLWithPath: String(fields[3])).appendingPathComponent("steamapps")
+            if folder.path != primary.path { folders.append(folder) }
+        }
+    }
+    var installed: [UInt32: URL] = [:]
+    for folder in folders {
+        guard let files = try? FileManager.default.contentsOfDirectory(atPath: folder.path) else { continue }
+        for name in files where name.hasPrefix("appmanifest_") && name.hasSuffix(".acf") {
+            if let id = UInt32(name.dropFirst("appmanifest_".count).dropLast(4)) {
+                installed[id] = folder.appendingPathComponent("common")
+            }
+        }
+    }
+    return installed
+}
+
+// Only the declared launchers count. A 64-bit library next to an i386
+// main executable does not make the game a 64-bit app.
+func installedArchitecture(_ app: [String: Value], launchers: [[String: Value]], in common: URL) -> MacArchitecture {
+    guard case .section(let config)? = app["config"],
+          case .string(let dir)? = config["installdir"], !dir.isEmpty,
+          dir != ".", dir != "..", !dir.contains("/") else { return .unknown }
+    let game = common.appendingPathComponent(dir)
+    var legacy = 0
+    for option in launchers {
+        guard case .string(let exe)? = option["executable"],
+              exe.hasSuffix(".app"), !exe.hasPrefix("/"), !exe.split(separator: "/").contains(".."),
+              let bundle = Bundle(url: game.appendingPathComponent(exe)),
+              let archs = bundle.executableArchitectures else { continue }
+        if archs.contains(where: { $0.int32Value == CPU_TYPE_X86_64 || $0.int32Value == CPU_TYPE_ARM64 }) {
+            return .modern
+        }
+        if !archs.isEmpty && archs.allSatisfy({ $0.int32Value == CPU_TYPE_I386 }) { legacy += 1 }
+    }
+    return legacy > 0 && legacy == launchers.count ? .legacy : .unknown
+}
+
+// These public depot revisions were checked with lipo on the main executables.
+// A different manifest, a second depot or a new launcher invalidates the match.
+let verifiedMacBuilds: [String: MacArchitecture] = [
+    "304430:304433:2327740499464381760": .modern, // INSIDE, x86_64
+    "447530:447533:2504264547604944456": .legacy, // VA-11 Hall-A, i386
+]
+
+func classifyMac(_ id: UInt32, app: [String: Value], common: [String: Value],
+                 launchers: [[String: Value]], depots: [MacDepot], folder: URL?,
+                 legacyBuilds: inout Set<String>) -> MacArchitecture {
+    let installed = folder.map { installedArchitecture(app, launchers: launchers, in: $0) } ?? .unknown
+    let flags: [Substring]
+    if case .string(let list)? = common["osextended"] { flags = list.split(separator: ",") }
+    else { flags = [] }
+    if installed == .modern || flags.contains("macos64") || flags.contains("macosapplesilicon")
+        || launchers.contains(where: { osArch($0) == 64 }) || depots.contains(where: { $0.bits == 64 }) {
+        return .modern
+    }
+    if (!launchers.isEmpty && launchers.allSatisfy({ osArch($0) == 32 }))
+        || (!depots.isEmpty && depots.allSatisfy({ $0.bits == 32 })) { return .legacy }
+    guard depots.count == 1, launchers.count == 1 else { return installed }
+    let depot = depots[0]
+    let key = "\(id):\(depot.id):\(depot.gid)"
+    if let verified = verifiedMacBuilds[key] { return verified }
+    // Steam removes the Mac launcher after switching to Windows. Retain a
+    // confirmed i386 result only for the exact public manifest we inspected.
+    if installed == .legacy, let folder {
+        let acf = folder.deletingLastPathComponent().appendingPathComponent("appmanifest_\(id).acf")
+        let mounted = #""\#(depot.id)"\s*\{\s*"manifest"\s*"\#(depot.gid)""#
+        if let text = try? String(contentsOf: acf, encoding: .utf8),
+           text.range(of: mounted, options: .regularExpression) != nil { legacyBuilds.insert(key) }
+    }
+    return legacyBuilds.contains(key) ? .legacy : installed
+}
+
+func printPlatforms(_ path: URL) throws {
+    let installed = installedGames(path)
+    let cache = URL.cachesDirectory.appendingPathComponent("com.bridgeplay.Bridgeplay.mac32-manifests.json")
+    let previous = (try? JSONDecoder().decode(Set<String>.self, from: Data(contentsOf: cache))) ?? []
+    var legacyBuilds = previous
+    var mac64: [UInt32] = [], mac32: [UInt32] = []
+    var mac: [UInt32] = [], windows: [UInt32] = []
+    try forEachApp(path, restart: {
+        mac = []; windows = []; mac64 = []; mac32 = []; legacyBuilds = previous
+    }) { id, keys in
+        let app = try keys()
+        guard case .section(let common)? = app["common"] else { return true }
+        let systems: [Substring]?
+        if case .string(let list)? = common["oslist"] { systems = list.split(separator: ",") }
+        else { systems = nil }
+        var hasWindows = systems?.contains("windows") ?? true
+        let launchers = launchersFor("macos", in: app)
+        let depots = publicMacDepots(app)
+        if systems?.contains("macos") == true || (!launchers.isEmpty && !depots.isEmpty) {
+            mac.append(id)
+            switch classifyMac(id, app: app, common: common, launchers: launchers, depots: depots,
+                               folder: installed[id], legacyBuilds: &legacyBuilds) {
+            case .modern: mac64.append(id)
+            case .legacy:
+                mac32.append(id)
+                // Steam defaults a missing oslist to Windows. Do not route a
+                // known 32-bit Mac game there without a Windows launch entry.
+                if systems == nil { hasWindows = !launchersFor("windows", in: app).isEmpty }
+            case .unknown: break
+            }
+        }
+        if hasWindows { windows.append(id) }
         return true
+    }
+    if legacyBuilds != previous, let json = try? JSONEncoder().encode(legacyBuilds) {
+        try? json.write(to: cache, options: .atomic)
     }
     print("mac=" + mac.map(String.init).joined(separator: ","))
     print("windows=" + windows.map(String.init).joined(separator: ","))
+    if !mac64.isEmpty { print("mac64=" + mac64.map(String.init).joined(separator: ",")) }
+    if !mac32.isEmpty { print("mac32=" + mac32.map(String.init).joined(separator: ",")) }
 }
 
 do {

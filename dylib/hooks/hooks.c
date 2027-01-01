@@ -5,6 +5,7 @@
 #include "../feats/webui.h"
 #include "../feats/compat.h"
 #include "../feats/prefixstate.h"
+#include "../feats/nativeplatform.h"
 #include "../feats/usershortcuts.h"
 #include "../util/file.h"
 #include "../util/log.h"
@@ -110,6 +111,9 @@ static int install_groups(const np_hook_group_t *groups, size_t n_groups,
         np_patch_entry_t *entries = group->entries();
         int n = group->count();
         for (int i = 0; i < n; i++) {
+            // A missing optional address leaves the client's original behavior intact.
+            if (entries[i].optional && !entries[i].address && !entries[i].signature)
+                continue;
             total++;
             landed += np_apply_entry(resolved, group->group, &entries[i]);
         }
@@ -136,10 +140,11 @@ int np_hooks_install_steamui(const struct mach_header_64 *mh, intptr_t slide,
     return landed;
 }
 
-// After a catch-up, installed games are checked too: Steam asks about only some of them on
-// its own, and the rest would show Install until someone opened their page.
+// Steam asks about only some installed games during login. Native installs
+// can retain an old Windows override even when the normal logon job ran.
 static int compat_platform_job(void) {
-    if (np_compat_platform_catch_up()) {
+    np_compat_platform_catch_up();
+    if (np_nativeplatform_ready() && np_compat_take_install_scan()) {
         static uint32_t installed[NP_COMPAT_PLATFORM_APPS_MAX];
         const char *home = np_home_dir();
         char steam[PATH_MAX];
@@ -149,13 +154,19 @@ static int compat_platform_job(void) {
             np_compat_note_apps(installed, n);
         }
     }
-    return np_compat_check_noted_apps();
+    int checked = np_compat_check_noted_apps();
+    return checked + np_compat_recheck_native_installs();
 }
 
 int np_hooks_install_all(const struct mach_header_64 *mh, intptr_t slide,
                          np_resolve_result_t *resolved, int *total_out) {
     np_compat_set_register_fn(np_lookup_address(resolved, "CCompatManager::YldRegisterTool"));
-    np_compat_set_valid_platforms_fn(np_lookup_address(resolved, "CCompatManager::GetValidPlatforms"));
+    uintptr_t platforms = np_lookup_address(resolved, "CCompatManager::GetValidPlatforms");
+    np_compat_set_valid_platforms_fn(platforms);
+    uintptr_t start, limit = 0;
+    if (platforms && (np_function_bounds(mh, slide, platforms, &start, &limit) != 0 || start != platforms))
+        limit = 0;
+    np_hooks_compat_bind_platform_join(platforms, limit);
     np_compat_set_find_tool_fn(np_lookup_address(resolved, "CCompatManager::FindToolForTargetApp"));
     np_compat_set_mapping_fn(np_lookup_address(resolved, "CCompatManager::SetCompatToolMapping"));
     np_compat_set_app_mapping_fn(np_lookup_address(resolved, "CCompatManager::FindMapping"));

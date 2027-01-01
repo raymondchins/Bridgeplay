@@ -98,22 +98,22 @@ void np_compat_force_enable(void *compat_mgr);
 // which reads as "cannot say" rather than as every platform at once.
 void     np_compat_set_valid_platforms_fn(uintptr_t get_valid_platforms);
 uint32_t np_compat_valid_platforms(void *compat_mgr, uint32_t appid);
+uintptr_t np_compat_probe_platform_join(uintptr_t get_valid_platforms, uintptr_t limit);
+void      np_compat_platform_join(uint64_t *x);
 
 // The tool an app will run under: user mapping if present, CrossOver default
 // otherwise. Goes through the same function the launch path uses.
 void  np_compat_set_find_tool_fn(uintptr_t find_tool_for_target_app);
 void *np_compat_tool_for_app(void *compat_mgr, uint32_t appid);
+bool  np_compat_resolves_no_tool(void *compat_mgr, uint32_t appid);
 
 // The tool from the client's own mapping alone, without the CrossOver default.
 // The properties page needs the two apart to show absence vs. choice.
 void  np_compat_set_chosen_tool_fn(uintptr_t find_tool_for_target_app);
 void *np_compat_chosen_tool(void *compat_mgr, uint32_t appid);
 
-// Whether an app gets the CrossOver default: windows-only with no macOS.
-//
-// Deliberately blind to whether a macOS build can actually run. A 32-bit macOS
-// build cannot run on a current system, but moving it onto a tool means fetching
-// the windows build in full -- a choice to be offered, not taken.
+// Use the default tool for Windows games with no Mac build or only a
+// confirmed 32-bit Mac build. The per-app choice still takes precedence.
 bool np_compat_would_force(void *compat_mgr, uint32_t appid);
 
 // The wildcard (global default) mapping as it applies to one app, or NULL. Asked
@@ -185,8 +185,10 @@ void np_compat_set_platform_fns(uintptr_t check_platform, uintptr_t set_override
 // Windows-only app once per session.
 void np_compat_note_app(void *compat_mgr, uint32_t appid);
 
-// The same for apps Steam has not asked about yet, such as installed ones.
+// One job scans installed games after Steam has a manager and has logged on.
+bool np_compat_take_install_scan(void);
 void np_compat_note_apps(const uint32_t *appids, size_t count);
+int np_compat_recheck_native_installs(void);
 
 // From a client job: launches the logon compat job when the client skipped it. Returns 1
 // the one time it does.

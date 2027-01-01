@@ -10,6 +10,7 @@
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -148,24 +149,92 @@ static const char *take_list(const char **at, const char *key, size_t *len) {
     return list;
 }
 
+typedef struct {
+    const char *mac, *windows, *mac64, *mac32;
+    size_t mac_len, windows_len, mac64_len, mac32_len;
+} platform_lists_t;
+
+static int parse_lists(const char *out, platform_lists_t *lists) {
+    const char *at = out;
+    lists->mac = take_list(&at, "mac=", &lists->mac_len);
+    lists->windows = take_list(&at, "windows=", &lists->windows_len);
+    if (!lists->mac || !lists->windows) return 0;
+    lists->mac64 = strncmp(at, "mac64=", 6) ? "" : take_list(&at, "mac64=", &lists->mac64_len);
+    lists->mac32 = strncmp(at, "mac32=", 6) ? "" : take_list(&at, "mac32=", &lists->mac32_len);
+    return lists->mac64 && lists->mac32 && !*at;
+}
+
+// The client and the Library UI run in different processes. Read the same
+// helper format on the loader thread. Never launch a helper inside a hook.
+static _Atomic int g_ready;
+static uint32_t *g_legacy;
+static size_t g_count;
+
+static int contains_id(const char *list, size_t len, const char *id, size_t digits) {
+    for (const char *p = list, *end = list + len; p < end;) {
+        const char *next = memchr(p, ',', (size_t)(end - p));
+        if (!next) next = end;
+        if ((size_t)(next - p) == digits && !memcmp(p, id, digits)) return 1;
+        if (next == end) break;
+        p = next + 1;
+    }
+    return 0;
+}
+
+static int compare_id(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return (x > y) - (x < y);
+}
+
+void np_nativeplatform_prepare(void) {
+    char *out = run_helper();
+    platform_lists_t lists = {0};
+    if (out && parse_lists(out, &lists) && lists.mac32_len) {
+        size_t count = 1;
+        for (size_t i = 0; i < lists.mac32_len; i++) count += lists.mac32[i] == ',';
+        g_legacy = calloc(count, sizeof(*g_legacy));
+        const char *p = lists.mac32;
+        while (g_legacy && *p != '\n') {
+            char *next;
+            unsigned long id = strtoul(p, &next, 10);
+            size_t n = (size_t)(next - p);
+            if (id && id <= UINT32_MAX && contains_id(lists.windows, lists.windows_len, p, n) &&
+                contains_id(lists.mac, lists.mac_len, p, n) && !contains_id(lists.mac64, lists.mac64_len, p, n))
+                g_legacy[g_count++] = (uint32_t)id;
+            p = *next == ',' ? next + 1 : next;
+        }
+        if (g_count) qsort(g_legacy, g_count, sizeof(*g_legacy), compare_id);
+    }
+    free(out);
+    atomic_store(&g_ready, 1);
+}
+
+int np_nativeplatform_ready(void) {
+    return atomic_load(&g_ready);
+}
+
+int np_nativeplatform_prefers_windows(uint32_t appid) {
+    return np_nativeplatform_ready() && g_count &&
+           bsearch(&appid, g_legacy, g_count, sizeof(*g_legacy), compare_id) != NULL;
+}
+
 char *np_nativeplatform_javascript(void) {
     char *out = run_helper();
     if (!out) return NULL;
-    const char *at = out;
-    size_t mac_len = 0, windows_len = 0;
-    const char *mac = take_list(&at, "mac=", &mac_len);
-    const char *windows = mac ? take_list(&at, "windows=", &windows_len) : NULL;
-    if (!windows || *at) {
+    platform_lists_t lists = {0};
+    if (!parse_lists(out, &lists)) {
         NP_WARN("nativeplatform: appinfo helper printed something unexpected");
         free(out);
         return NULL;
     }
-    size_t cap = mac_len + windows_len + 128;
+    size_t cap = lists.mac_len + lists.windows_len + lists.mac64_len + lists.mac32_len + 192;
     char *js = malloc(cap);
     if (js)
         snprintf(js, cap,
-                 "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([%.*s]),windows:new Set([%.*s])};\n",
-                 (int)mac_len, mac, (int)windows_len, windows);
+                 "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([%.*s]),windows:new Set([%.*s]),"
+                 "mac64:new Set([%.*s]),mac32:new Set([%.*s])};\n",
+                 (int)lists.mac_len, lists.mac, (int)lists.windows_len, lists.windows,
+                 (int)lists.mac64_len, lists.mac64, (int)lists.mac32_len, lists.mac32);
     free(out);
     return js;
 }

@@ -50,9 +50,23 @@ int main(void) {
     mkdir(dir, 0755);
 
     expect("two lists", "[ \"$2\" = --platforms ] || exit 2\nprintf 'mac=20,30\\nwindows=10\\n'",
-           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([20,30]),windows:new Set([10])};\n");
+           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([20,30]),windows:new Set([10]),mac64:new Set([]),mac32:new Set([])};\n");
+    expect("installed Mac launcher", "printf 'mac=20,30\\nwindows=10\\nmac64=30\\n'",
+           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([20,30]),windows:new Set([10]),mac64:new Set([30]),mac32:new Set([])};\n");
+    expect("invalid architecture list", "printf 'mac=20\\nwindows=10\\nmac64=20x\\n'", NULL);
     expect("empty lists", "printf 'mac=\\nwindows=\\n'",
-           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([]),windows:new Set([])};\n");
+           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([]),windows:new Set([]),mac64:new Set([]),mac32:new Set([])};\n");
+    expect("legacy list alone", "printf 'mac=10,20\\nwindows=10\\nmac32=10,20\\n'",
+           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([10,20]),windows:new Set([10]),mac64:new Set([]),mac32:new Set([10,20])};\n");
+    expect("bad legacy list", "printf 'mac=10\\nwindows=10\\nmac32=10,\\n'", NULL);
+    helper("printf 'mac=1,7,10,29,100\\nwindows=7,10,29,100\\nmac64=29\\nmac32=100,29,1,7\\n'");
+    np_nativeplatform_prepare();
+    if (!np_nativeplatform_ready() || !np_nativeplatform_prefers_windows(7) ||
+        !np_nativeplatform_prefers_windows(100) || np_nativeplatform_prefers_windows(1) ||
+        np_nativeplatform_prefers_windows(29) || np_nativeplatform_prefers_windows(10)) {
+        puts("WRONG: 32-bit Windows fallback eligibility");
+        g_wrong = 1;
+    }
     expect("no helper", NULL, NULL);
     expect("a helper that fails", "printf 'mac=1\\nwindows=2\\n'; exit 1", NULL);
     expect("script in a list", "printf 'mac=1,2]);alert(1);//\\nwindows=\\n'", NULL);

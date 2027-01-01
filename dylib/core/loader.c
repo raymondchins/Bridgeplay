@@ -9,6 +9,7 @@
 #include "../hooks/hooks.h"
 #include "../feats/breaker.h"
 #include "../feats/compat.h"
+#include "../feats/nativeplatform.h"
 #include "../feats/input_access.h"
 #include "../feats/input_monitor.h"
 
@@ -189,6 +190,7 @@ static void *install_thread(void *unused) {
     if (g_sigdb_loaded)
         np_free_profile(&g_sigdb);
     np_breaker_arm_healthy();
+    if (g_client_ready) np_nativeplatform_prepare();
     return NULL;
 }
 
