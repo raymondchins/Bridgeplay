@@ -85,11 +85,29 @@ func clearSocketTimeouts(_ fd: Int32) {
     setsockopt(fd, SOL_SOCKET, SO_SNDTIMEO, &tv, size)
 }
 
-func writeAll(_ fd: Int32, _ data: Data) -> Bool {
+func monotonicMillis() -> UInt64 {
+    var ts = timespec()
+    clock_gettime(CLOCK_MONOTONIC, &ts)
+    return UInt64(ts.tv_sec) * 1000 + UInt64(ts.tv_nsec) / 1_000_000
+}
+
+func setSocketTimeoutBefore(_ fd: Int32, option: Int32, deadline: UInt64) -> Bool {
+    let now = monotonicMillis()
+    guard now < deadline else { return false }
+    let remaining = deadline - now
+    var tv = timeval(tv_sec: Int(remaining / 1000), tv_usec: Int32((remaining % 1000) * 1000))
+    let size = socklen_t(MemoryLayout<timeval>.size)
+    setsockopt(fd, SOL_SOCKET, option, &tv, size)
+    return true
+}
+
+func writeAll(_ fd: Int32, _ data: Data, deadline: UInt64? = nil) -> Bool {
     data.withUnsafeBytes { raw in
         guard let base = raw.baseAddress else { return true }
         var offset = 0
         while offset < raw.count {
+            if let deadline,
+               !setSocketTimeoutBefore(fd, option: SO_SNDTIMEO, deadline: deadline) { return false }
             let n = write(fd, base + offset, raw.count - offset)
             if n > 0 {
                 offset += n
@@ -103,12 +121,14 @@ func writeAll(_ fd: Int32, _ data: Data) -> Bool {
     }
 }
 
-func readExact(_ fd: Int32, _ count: Int) -> Data? {
+func readExact(_ fd: Int32, _ count: Int, deadline: UInt64? = nil) -> Data? {
     if count == 0 { return Data() }
     var data = Data(count: count)
     let ok = data.withUnsafeMutableBytes { raw in
         var offset = 0
         while offset < count {
+            if let deadline,
+               !setSocketTimeoutBefore(fd, option: SO_RCVTIMEO, deadline: deadline) { return false }
             let n = read(fd, raw.baseAddress! + offset, count - offset)
             if n > 0 {
                 offset += n
@@ -123,13 +143,16 @@ func readExact(_ fd: Int32, _ count: Int) -> Data? {
     return ok ? data : nil
 }
 
-func readLine(_ fd: Int32) -> String? {
+func readLine(_ fd: Int32, deadline: UInt64? = nil) -> String? {
     var bytes: [UInt8] = []
     var byte: UInt8 = 0
     while true {
+        if let deadline,
+           !setSocketTimeoutBefore(fd, option: SO_RCVTIMEO, deadline: deadline) { return nil }
         let n = read(fd, &byte, 1)
         if n <= 0 {
             if n < 0 && errno == EINTR { continue }
+            if deadline != nil { return nil }
             return bytes.isEmpty ? nil : String(bytes: bytes, encoding: .utf8)
         }
         if byte == 10 { break }
@@ -160,12 +183,12 @@ func ipcFrame(opcode: UInt32, json: Any) -> Data? {
     return out
 }
 
-func readFrame(_ fd: Int32) -> (opcode: UInt32, payload: Data)? {
-    guard let header = readExact(fd, 8) else { return nil }
+func readFrame(_ fd: Int32, deadline: UInt64? = nil) -> (opcode: UInt32, payload: Data)? {
+    guard let header = readExact(fd, 8, deadline: deadline) else { return nil }
     let opcode = littleUInt32(header, 0)
     let length = Int(littleUInt32(header, 4))
     guard length >= 0 && length <= 16 * 1024 * 1024 else { return nil }
-    guard let payload = readExact(fd, length) else { return nil }
+    guard let payload = readExact(fd, length, deadline: deadline) else { return nil }
     return (opcode, payload)
 }
 
@@ -747,9 +770,11 @@ final class Daemon: @unchecked Sendable {
             return
         }
         let fd = target.fd
-        setSocketTimeouts(fd, seconds: 2)
+        let handshakeDeadline = monotonicMillis() + 2000
         let handshake = ipcFrame(opcode: 0, json: ["v": 1, "client_id": appID])
-        guard let handshake, writeAll(fd, handshake), let reply = readFrame(fd) else {
+        guard let handshake,
+              writeAll(fd, handshake, deadline: handshakeDeadline),
+              let reply = readFrame(fd, deadline: handshakeDeadline) else {
             close(fd)
             scheduleSynthRetry(key: key, reason: "handshake failed")
             return
@@ -768,12 +793,38 @@ final class Daemon: @unchecked Sendable {
             "args": ["pid": getpid(), "activity": activity],
             "nonce": "bridgeplay-1",
         ]
-        guard let frame = ipcFrame(opcode: 1, json: command), writeAll(fd, frame) else {
+        let activityDeadline = monotonicMillis() + 2000
+        guard let frame = ipcFrame(opcode: 1, json: command),
+              writeAll(fd, frame, deadline: activityDeadline) else {
             close(fd)
             scheduleSynthRetry(key: key, reason: "activity write failed")
             return
         }
-        _ = readFrame(fd)
+        var accepted = false
+        var rejection: String?
+        while let frame = readFrame(fd, deadline: activityDeadline) {
+            if frame.opcode == 3 {
+                if let pong = ipcFrame(opcode: 4, json: [:]) {
+                    _ = writeAll(fd, pong, deadline: activityDeadline)
+                }
+                continue
+            }
+            guard frame.opcode == 1,
+                  let object = try? JSONSerialization.jsonObject(with: frame.payload) as? [String: Any],
+                  (object["nonce"] as? String) == "bridgeplay-1"
+            else { continue }
+            if (object["evt"] as? String) == "ERROR" {
+                rejection = "activity rejected"
+                break
+            }
+            accepted = true
+            break
+        }
+        guard accepted else {
+            close(fd)
+            scheduleSynthRetry(key: key, reason: rejection ?? "activity ack failed")
+            return
+        }
         clearSocketTimeouts(fd)
         synthGeneration += 1
         let generation = synthGeneration
@@ -948,10 +999,12 @@ func stringArgument(_ args: [String], _ name: String) -> String? {
 
 func requestDaemon(_ supportDir: String, request: [String: Any]) -> [String: Any]? {
     let socketPath = supportDir + "/discord-presence.sock"
+    let deadline = monotonicMillis() + 5000
     var fd: Int32 = -1
     for _ in 0..<75 {
         fd = unixConnect(socketPath)
         if fd >= 0 { break }
+        if monotonicMillis() >= deadline { break }
         usleep(20_000)
     }
     guard fd >= 0 else {
@@ -960,10 +1013,14 @@ func requestDaemon(_ supportDir: String, request: [String: Any]) -> [String: Any
     }
     defer { close(fd) }
     guard let data = try? JSONSerialization.data(withJSONObject: request) else { return nil }
-    writeLine(fd, String(decoding: data, as: UTF8.self))
-    guard let line = readLine(fd),
-          let object = try? JSONSerialization.jsonObject(with: Data(line.utf8)) as? [String: Any]
-    else { return nil }
+    let line = String(decoding: data, as: UTF8.self)
+    guard writeAll(fd, Data((line + "\n").utf8), deadline: deadline),
+          let response = readLine(fd, deadline: deadline),
+          let object = try? JSONSerialization.jsonObject(with: Data(response.utf8)) as? [String: Any]
+    else {
+        FileHandle.standardError.write(Data("discord-presence: daemon request failed or timed out\n".utf8))
+        return nil
+    }
     return object
 }
 

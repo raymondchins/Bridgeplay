@@ -60,8 +60,9 @@ def read_frame(sock):
 
 class FakeDiscord:
     """One fake Discord IPC socket (discord-ipc-<index>)."""
-    def __init__(self, path):
+    def __init__(self, path, activity_mode="ok"):
         self.path = path
+        self.activity_mode = activity_mode
         self.lock = threading.Lock()
         self.conns = []
         self.next_id = 1
@@ -79,7 +80,7 @@ class FakeDiscord:
                 c, _ = self.srv.accept()
             except OSError:
                 return
-            rec = {"client_id": None, "activities": [], "closed": False, "sock": c}
+            rec = {"client_id": None, "activities": [], "closed": False, "pongs": 0, "sock": c}
             with self.lock:
                 rec["id"] = self.next_id
                 self.next_id += 1
@@ -99,6 +100,9 @@ class FakeDiscord:
                     ready = {"cmd": "DISPATCH", "evt": "READY",
                              "data": {"v": 1, "config": {}, "user": {"id": "1"}}}
                     c.sendall(frame(1, ready))
+                elif op == 4:
+                    with self.lock:
+                        rec["pongs"] += 1
                 elif op == 1 and isinstance(obj, dict) and obj.get("cmd") == "SET_ACTIVITY":
                     act = (obj.get("args") or {}).get("activity")
                     with self.lock:
@@ -109,8 +113,22 @@ class FakeDiscord:
                     else:
                         data = dict(act)
                         data["name"] = "Fake Game"
-                        c.sendall(frame(1, {"cmd": "SET_ACTIVITY", "data": data,
-                                            "evt": None, "nonce": obj.get("nonce")}))
+                        ack = {"cmd": "SET_ACTIVITY", "data": data,
+                               "evt": None, "nonce": obj.get("nonce")}
+                        if self.activity_mode == "error":
+                            c.sendall(frame(1, {"cmd": "SET_ACTIVITY",
+                                                "data": {"code": 4000, "message": "rejected"},
+                                                "evt": "ERROR", "nonce": obj.get("nonce")}))
+                        elif self.activity_mode == "silent":
+                            pass
+                        elif self.activity_mode == "decoy":
+                            c.sendall(frame(1, {"cmd": "DISPATCH", "evt": "ERROR", "data": {},
+                                                "nonce": "other"}))
+                            c.sendall(frame(3, {}))
+                        elif self.activity_mode == "ping":
+                            threading.Thread(target=self._ping, args=(rec,), daemon=True).start()
+                        else:
+                            c.sendall(frame(1, ack))
         except OSError:
             pass
         finally:
@@ -121,10 +139,23 @@ class FakeDiscord:
             except OSError:
                 pass
 
+    def _ping(self, rec):
+        c = rec["sock"]
+        while not rec["closed"]:
+            try:
+                c.sendall(frame(3, {}))
+            except OSError:
+                return
+            time.sleep(0.2)
+
     def snapshot(self):
         with self.lock:
             return [(r["id"], r["client_id"], list(r["activities"]), r["closed"])
                     for r in self.conns]
+
+    def pong_count(self):
+        with self.lock:
+            return sum(r["pongs"] for r in self.conns)
 
     def close(self):
         self.running = False
@@ -319,6 +350,220 @@ def main():
         check("unregister closes the relay listener",
               wait_for(lambda: port_refused(port3), 3) is not None,
               f"port {port3} still accepts")
+
+        # Synthetic activity acknowledgment: nonce matching, pings, rejection and timeout.
+        for mode in ("decoy", "ping", "error", "silent"):
+            case_root = tempfile.mkdtemp(prefix=f"dpc-{mode}-", dir="/tmp")
+            case_daemon = None
+            case_discord = None
+            case_sleeper = None
+            try:
+                case_support = os.path.join(case_root, "support")
+                case_tmp = os.path.join(case_root, "tmp")
+                os.makedirs(case_support)
+                os.makedirs(case_tmp)
+                with open(os.path.join(case_support, "discord-games.json"), "w") as f:
+                    json.dump({"updated": int(time.time()), "steam": {
+                        "3333": {"id": "900003", "name": "Game Three"},
+                    }}, f)
+                fake = FakeDiscord(os.path.join(case_tmp, "discord-ipc-0"), mode)
+                case_discord = fake
+                case_env = dict(env)
+                case_env["TMPDIR"] = case_tmp
+                case_daemon = subprocess.Popen([HELPER, "--support-dir", case_support, "--daemon"],
+                                               env=case_env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                case_sleeper = subprocess.Popen(["sleep", "60"])
+                sleepers.append(case_sleeper)
+                case_sock = os.path.join(case_support, "discord-presence.sock")
+                if not wait_for(lambda: os.path.exists(case_sock), 5):
+                    bad(f"{mode} daemon socket appears", f"missing {case_sock}")
+                else:
+                    register(case_support, case_sleeper.pid, "3333", "Game Three")
+                    case_log = os.path.join(case_support, "discord-presence.log")
+                    def active_conns():
+                        return [r for r in fake.snapshot()
+                                if r[1] == "900003" and r[2]]
+                    def closed_conns():
+                        return [r for r in fake.snapshot()
+                                if r[1] == "900003" and r[3]]
+                    def log_text():
+                        return open(case_log).read() if os.path.exists(case_log) else ""
+                    if mode == "decoy":
+                        closed = wait_for(lambda: closed_conns(), 5)
+                        pong = wait_for(lambda: fake.pong_count() >= 1, 2)
+                        failed = wait_for(lambda: "activity ack failed" in log_text(), 2)
+                        check("non-matching frames and pings do not commit the activity",
+                              closed is not None and pong is not None and failed is not None
+                              and "synthetic presence game=" not in log_text(),
+                              f"closed={closed is not None} pong={pong is not None} log={log_text()!r}")
+                    elif mode == "ping":
+                        closed = wait_for(lambda: closed_conns(), 5)
+                        pongs = wait_for(lambda: fake.pong_count() >= 2, 2)
+                        failed = wait_for(lambda: "activity ack failed" in log_text(), 2)
+                        check("periodic pings cannot extend the activity deadline",
+                              closed is not None and pongs is not None and failed is not None
+                              and "synthetic presence game=" not in log_text(),
+                              f"closed={closed is not None} pongs={fake.pong_count()} log={log_text()!r}")
+                    elif mode == "error":
+                        closed = wait_for(lambda: closed_conns(), 4)
+                        rejected = wait_for(lambda: "activity rejected" in log_text(), 2)
+                        retried = wait_for(lambda: len(active_conns()) >= 2, 7)
+                        check("a rejected synthetic activity closes and retries",
+                              closed is not None and rejected is not None and retried is not None,
+                              f"closed={closed is not None} rejected={rejected is not None} conns={fake.snapshot()}")
+                    else:
+                        closed = wait_for(lambda: closed_conns(), 5)
+                        failed = wait_for(lambda: "activity ack failed" in log_text(), 2)
+                        check("a silent synthetic activity ack closes and retries",
+                              closed is not None and failed is not None,
+                              f"closed={closed is not None} conns={fake.snapshot()}")
+            finally:
+                if case_sleeper is not None:
+                    try:
+                        case_sleeper.terminate()
+                        case_sleeper.wait(timeout=3)
+                    except Exception:
+                        pass
+                if case_daemon is not None:
+                    try:
+                        case_daemon.terminate()
+                        case_daemon.wait(timeout=3)
+                    except Exception:
+                        case_daemon.kill()
+                if case_discord is not None:
+                    case_discord.close()
+                shutil.rmtree(case_root, ignore_errors=True)
+
+        # Daemon request parsing: CRLF, EOF, oversized lines, and peer close.
+        def request_with_peer(handler, args=None):
+            peer_root = tempfile.mkdtemp(prefix="dpc-peer-", dir="/tmp")
+            peer_support = os.path.join(peer_root, "support")
+            os.makedirs(peer_support)
+            peer_path = os.path.join(peer_support, "discord-presence.sock")
+            srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            srv.bind(peer_path)
+            srv.listen(1)
+            def serve():
+                try:
+                    c, _ = srv.accept()
+                    try:
+                        handler(c)
+                    finally:
+                        c.close()
+                except OSError:
+                    pass
+            threading.Thread(target=serve, daemon=True).start()
+            started = time.monotonic()
+            cmd = [HELPER, "--support-dir", peer_support] + (args or [
+                "register", "--pid", "1", "--appid", "1111"])
+            try:
+                out = subprocess.run(cmd, capture_output=True, text=True, timeout=8)
+                elapsed = time.monotonic() - started
+            except subprocess.TimeoutExpired:
+                out = None
+                elapsed = time.monotonic() - started
+            finally:
+                srv.close()
+                shutil.rmtree(peer_root, ignore_errors=True)
+            return out, elapsed
+
+        def read_line(c):
+            data = b""
+            while b"\n" not in data:
+                chunk = c.recv(4096)
+                if not chunk:
+                    break
+                data += chunk
+
+        def crlf_peer(c):
+            read_line(c)
+            c.sendall(b'{"po\rrt":1234,"token":"0123456789abcdef0123456789abcdef"}\r\n')
+
+        out, _ = request_with_peer(crlf_peer)
+        check("CR bytes are stripped from a daemon reply",
+              out is not None and out.returncode == 0
+              and out.stdout.strip() == "1234 0123456789abcdef0123456789abcdef",
+              f"out={out}")
+
+        def eof_peer(c):
+            read_line(c)
+            c.sendall(b'{"port":1234,"token":"0123456789abcdef0123456789abcdef"}')
+
+        out, _ = request_with_peer(eof_peer)
+        check("a daemon EOF before the response line fails the request",
+              out is not None and out.returncode != 0 and "failed or timed out" in out.stderr,
+              f"out={out}")
+
+        def huge_peer(c):
+            read_line(c)
+            c.sendall(b"x" * 70000)
+            time.sleep(12)
+
+        out, elapsed = request_with_peer(huge_peer)
+        check("a daemon reply over the line limit fails quickly",
+              out is not None and out.returncode != 0 and elapsed < 2,
+              f"out={out} elapsed={elapsed:.1f}s")
+
+        def closing_peer(c):
+            pass
+
+        out, _ = request_with_peer(closing_peer)
+        check("a daemon that closes the connection fails the request",
+              out is not None and out.returncode != 0 and "failed or timed out" in out.stderr,
+              f"out={out}")
+
+        def unreading_peer(c):
+            time.sleep(12)
+
+        out, elapsed = request_with_peer(
+            unreading_peer,
+            ["register", "--pid", "1", "--appid", "1111", "--name", "x" * 300000])
+        check("a blocked daemon request write hits the deadline",
+              out is not None and out.returncode != 0 and elapsed < 7
+              and "failed or timed out" in out.stderr,
+              f"out={out} elapsed={elapsed:.1f}s")
+
+        # A daemon that accepts a request but never finishes its response cannot hang the CLI.
+        stall_root = tempfile.mkdtemp(prefix="dpc-stall-", dir="/tmp")
+        stall_srv = None
+        try:
+            stall_support = os.path.join(stall_root, "support")
+            os.makedirs(stall_support)
+            stall_path = os.path.join(stall_support, "discord-presence.sock")
+            stall_srv = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            stall_srv.bind(stall_path)
+            stall_srv.listen(1)
+            stop_trickle = threading.Event()
+            def trickle():
+                try:
+                    c, _ = stall_srv.accept()
+                    while not stop_trickle.is_set():
+                        try:
+                            c.sendall(b'{"port":0')
+                        except OSError:
+                            break
+                        time.sleep(0.2)
+                    c.close()
+                except OSError:
+                    pass
+            threading.Thread(target=trickle, daemon=True).start()
+            started = time.monotonic()
+            try:
+                out = subprocess.run(
+                    [HELPER, "--support-dir", stall_support, "register", "--pid", "1", "--appid", "1111"],
+                    capture_output=True, text=True, timeout=8)
+                elapsed = time.monotonic() - started
+                check("a stalled daemon request is bounded",
+                      out.returncode != 0 and elapsed < 7,
+                      f"rc={out.returncode} elapsed={elapsed:.1f}s stderr={out.stderr!r}")
+            except subprocess.TimeoutExpired:
+                bad("a stalled daemon request is bounded", "helper blocked longer than 8s")
+            finally:
+                stop_trickle.set()
+        finally:
+            if stall_srv is not None:
+                stall_srv.close()
+            shutil.rmtree(stall_root, ignore_errors=True)
 
         # A failed map fetch leaves the daemon up and the relay usable.
         map_root = tempfile.mkdtemp(prefix="dpc-map-", dir="/tmp")
