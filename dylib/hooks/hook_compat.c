@@ -269,6 +269,12 @@ static int hook_TerminateProcessByPid(int pid) {
     return ret;
 }
 
+#define PLATFORM_JOIN_LABEL "CCompatManager::GetValidPlatforms.macos_depot"
+
+static void instrument_platform_join(void *address, void *ctx_) {
+    np_compat_platform_join(((np_arm64_ctx_t *)ctx_)->general.x);
+}
+
 static np_patch_entry_t g_hooks[] = {
     {
         .label    = "CCompatManager::Init",
@@ -315,12 +321,27 @@ static np_patch_entry_t g_hooks[] = {
         .mode     = NP_PATCH_PREHOOK,
     },
     {
+        .label    = PLATFORM_JOIN_LABEL,
+        .entry    = (void *)instrument_platform_join,
+        .mode     = NP_PATCH_PREHOOK,
+        .optional = 1,
+    },
+    {
         .label    = "CAppManager::TerminateProcessByPid",
         .signature = "CAppManager::TerminateProcessByPid",
         .entry    = (void *)hook_TerminateProcessByPid,
         .trampoline = &orig_TerminateProcessByPid,
     },
 };
+
+// The signature chooses the site. Also require the expected depot call,
+// register layout and branch destinations before enabling the prehook.
+void np_hooks_compat_bind_platform_join(uintptr_t fn, uintptr_t limit, uintptr_t resolved) {
+    int valid = resolved && np_compat_probe_platform_join(fn, limit) == resolved;
+    for (size_t i = 0; i < sizeof(g_hooks) / sizeof(g_hooks[0]); i++)
+        if (strcmp(g_hooks[i].label, PLATFORM_JOIN_LABEL) == 0)
+            g_hooks[i].signature = valid ? PLATFORM_JOIN_LABEL : NULL;
+}
 
 int np_hooks_compat_count(void) {
     return (int)(sizeof(g_hooks) / sizeof(g_hooks[0]));

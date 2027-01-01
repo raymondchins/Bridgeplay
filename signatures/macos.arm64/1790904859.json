@@ -98,6 +98,21 @@
       "func_addr_this_build": "0x6a3850"
     },
     {
+      "name": "CCompatManager::GetValidPlatforms.macos_depot",
+      "anchor": {
+        "kind": "insn_pair_in_fn",
+        "value": "AppID %u does not advertise linux as a supported platform, but a linux specific depot is present.\n",
+        "pair": {
+          "first": "0x321D0000",
+          "first_mask": "0xFFFFFC00",
+          "second": "0x94000000",
+          "second_mask": "0xFC000000",
+          "tie_mask": "0x0",
+          "land": "second"
+        }
+      }
+    },
+    {
       "name": "CWebUIJobDispatcher::RegisterHandler",
       "aob_hex": "FF C3 00 D1 F4 4F 01 A9 FD 7B 02 A9 FD 83 00 91 F4 03 01 AA F3 03 00 AA 28 00 40 F9 08 01 40 F9",
       "anchor": {

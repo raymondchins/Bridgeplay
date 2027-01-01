@@ -98,6 +98,8 @@ void np_compat_force_enable(void *compat_mgr);
 // which reads as "cannot say" rather than as every platform at once.
 void     np_compat_set_valid_platforms_fn(uintptr_t get_valid_platforms);
 uint32_t np_compat_valid_platforms(void *compat_mgr, uint32_t appid);
+uintptr_t np_compat_probe_platform_join(uintptr_t get_valid_platforms, uintptr_t limit);
+void      np_compat_platform_join(uint64_t *x);
 
 // The tool an app will run under: user mapping if present, CrossOver default
 // otherwise. Goes through the same function the launch path uses.
