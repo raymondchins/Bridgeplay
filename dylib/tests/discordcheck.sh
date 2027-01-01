@@ -1,5 +1,6 @@
 #!/bin/sh
 # shellcheck disable=SC2016 # the fake helper and fake loader are quoted sh programs
+# shellcheck disable=SC2329 # socket stubs are called by the functions under test
 set -e
 SRC="${1:-$(dirname "$0")/../feats/compat_run.sh}"
 [ -f "$SRC" ] || { echo "==> discordcheck: $SRC not present, skipped"; exit 0; }
@@ -139,9 +140,14 @@ lacks "opt-out starts no bridge" "$case_dir/wine.log" "discord-bridge"
 
 # Without a Discord socket nothing is started.
 new_case nosocket
+discord_ipc_has_socket() {
+	printf '%s\n' "$1" >> "$case_dir/checked"
+	return 1
+}
 stage_discord_presence
 has "logs no Discord socket" "$log" "discord: no Discord IPC socket"
 is "no socket registers nothing" "" "$discord_presence_pid"
+eval "$funcs"
 
 # A missing helper or bridge is skipped without touching the launch.
 new_case nohelper
@@ -217,6 +223,89 @@ if [ -n "$bridge_pid" ] && kill -0 "$bridge_pid" 2>/dev/null; then
 else
 	bad "stop kills the bridge" "bridge process did not start"
 fi
+
+# Socket lookup searches the same environment directories as the helper, then /tmp.
+new_case dirs
+unset XDG_RUNTIME_DIR TMP TEMP
+discord_ipc_has_socket() {
+	printf '%s\n' "$1" >> "$case_dir/checked"
+	[ "$1" = "$dir" ]
+}
+for name in XDG_RUNTIME_DIR TMP TEMP; do
+	case "$name" in
+		XDG_RUNTIME_DIR) dir="$case_dir/xdg" ;;
+		TMP) dir="$case_dir/tmpenv" ;;
+		TEMP) dir="$case_dir/temp" ;;
+	esac
+	: > "$case_dir/checked"
+	eval "$name=\$dir; export $name"
+	if discord_ipc_socket && [ "$(tail -1 "$case_dir/checked")" = "$dir" ]; then
+		ok "socket lookup checks $name"
+	else
+		bad "socket lookup checks $name" "checked $(paste -sd, "$case_dir/checked" 2>/dev/null)"
+	fi
+	unset "$name"
+done
+eval "$funcs"
+
+new_case tmpfallback
+unset XDG_RUNTIME_DIR TMP TEMP
+discord_ipc_has_socket() {
+	printf '%s\n' "$1" >> "$case_dir/checked"
+	return 1
+}
+discord_ipc_socket || true
+if grep -qx /tmp "$case_dir/checked"; then
+	ok "socket lookup falls through to /tmp when environment dirs have none"
+else
+	bad "socket lookup falls through to /tmp when environment dirs have none" "checked $(paste -sd, "$case_dir/checked" 2>/dev/null)"
+fi
+
+eval "$funcs"
+
+# With no environment directories, getconf's directory is trimmed and then /tmp is tried.
+new_case getconf
+unset XDG_RUNTIME_DIR TMPDIR TMP TEMP
+mkdir -p "$case_dir/bin" "$case_dir/tempdir"
+cat > "$case_dir/bin/getconf" <<'EOF'
+#!/bin/sh
+printf 'called\n' >> "$FAKE_GETCONF_LOG"
+printf '%s/\n' "$FAKE_GETCONF_DIR"
+EOF
+chmod +x "$case_dir/bin/getconf"
+export FAKE_GETCONF_LOG="$case_dir/getconf.calls" FAKE_GETCONF_DIR="$case_dir/tempdir"
+saved_path=$PATH
+PATH="$case_dir/bin:$PATH"
+discord_ipc_has_socket() {
+	printf '%s\n' "$1" >> "$case_dir/checked"
+	return 1
+}
+discord_ipc_socket || true
+is "a getconf-only lookup checks the trimmed getconf dir then /tmp" "$case_dir/tempdir
+/tmp" "$(cat "$case_dir/checked" 2>/dev/null)"
+
+# A set environment directory skips getconf entirely.
+new_case envgetconf
+unset XDG_RUNTIME_DIR TMP TEMP
+mkdir -p "$case_dir/bin" "$case_dir/tempdir"
+cat > "$case_dir/bin/getconf" <<'EOF'
+#!/bin/sh
+printf 'called\n' >> "$FAKE_GETCONF_LOG"
+printf '%s/\n' "$FAKE_GETCONF_DIR"
+EOF
+chmod +x "$case_dir/bin/getconf"
+export FAKE_GETCONF_LOG="$case_dir/getconf.calls" FAKE_GETCONF_DIR="$case_dir/tempdir"
+PATH="$case_dir/bin:$PATH"
+discord_ipc_has_socket() {
+	printf '%s\n' "$1" >> "$case_dir/checked"
+	return 1
+}
+discord_ipc_socket || true
+is "a set environment dir skips getconf" "" "$(cat "$case_dir/getconf.calls" 2>/dev/null)"
+is "and then checks /tmp" "$TMPDIR
+/tmp" "$(cat "$case_dir/checked" 2>/dev/null)"
+PATH=$saved_path
+eval "$funcs"
 
 # The run script wires the functions into launch and cleanup.
 for fn in report_early_exit terminate; do

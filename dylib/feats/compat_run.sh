@@ -422,13 +422,17 @@ discord_ipc_has_socket() {
 }
 
 discord_ipc_socket() {
-  np_discord_tmp="${TMPDIR:-}"
-  if [ -z "$np_discord_tmp" ] && command -v getconf >/dev/null 2>&1; then
+  np_discord_seen=0
+  for np_discord_tmp in "${XDG_RUNTIME_DIR:-}" "${TMPDIR:-}" "${TMP:-}" "${TEMP:-}"; do
+    [ -n "$np_discord_tmp" ] || continue
+    np_discord_seen=1
+    discord_ipc_has_socket "${np_discord_tmp%/}" && return 0
+  done
+  if [ "$np_discord_seen" = 0 ] && command -v getconf >/dev/null 2>&1; then
     np_discord_tmp=$(getconf DARWIN_USER_TEMP_DIR 2>/dev/null) || np_discord_tmp=""
-  fi
-  if [ -n "$np_discord_tmp" ]; then
-    discord_ipc_has_socket "$np_discord_tmp"
-    return $?
+    if [ -n "$np_discord_tmp" ] && discord_ipc_has_socket "${np_discord_tmp%/}"; then
+      return 0
+    fi
   fi
   discord_ipc_has_socket /tmp
 }

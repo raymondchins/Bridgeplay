@@ -10,7 +10,7 @@ extract() { sed -n "/^$1() {\$/,/^}\$/p" "$SRC"; }
 functions=""
 for name in kernel_anticheat_name exit_anticheat exit_meaning exit_signal wine_crash_pattern exit_crash_lines \
 	exit_summary exit_outcome np_now_ms np_seconds mark first_window_ms first_frame_ms launch_times \
-	write_last_launch hwgl_shim_release report_early_exit abandon_seed steam_facts; do
+	write_last_launch hwgl_shim_release discord_presence_stop report_early_exit abandon_seed steam_facts; do
 	body=$(extract "$name")
 	[ -n "$body" ] || { echo "FAIL: $name not found in $SRC"; exit 1; }
 	functions="$functions
@@ -343,7 +343,7 @@ echo "== order =="
 at() { grep -n -- "$1" "$SRC" | head -1 | cut -d: -f1; }
 summary_at=$(at '^exit_summary "$status"')
 record_at=$(at '^write_last_launch "${outcome')
-handoff_at=$(at '^trap hwgl_shim_release EXIT$')
+handoff_at=$(at "^trap 'hwgl_shim_release; discord_presence_stop' EXIT$")
 start_at=$(at '^open_pid=\$!$')
 if [ -n "$summary_at" ] && [ -n "$record_at" ] && [ "$summary_at" -lt "$record_at" ]; then
 	ok "the record is written after the exit summary"
