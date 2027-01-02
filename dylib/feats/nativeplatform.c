@@ -13,6 +13,7 @@
 #include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -183,6 +184,7 @@ static void notification_name(char name[96]) {
 static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
 static uint32_t *g_mac;
 static size_t g_count;
+static _Atomic int g_ready;
 
 static int compare_id(const void *a, const void *b) {
     uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
@@ -212,6 +214,7 @@ static int refresh_mac(int timeout_ms) {
     uint32_t *old = g_mac;
     g_mac = ids;
     g_count = count;
+    atomic_store(&g_ready, 1);
     pthread_mutex_unlock(&g_lock);
     free(old);
     return 1;
@@ -229,11 +232,14 @@ void np_nativeplatform_start(void) {
                 refresh_mac(HELPER_TIMEOUT_MS);
             }) != NOTIFY_STATUS_OK)
             NP_WARN("nativeplatform: Library refresh notifications unavailable");
-        // Bound the read inside the install gate. Retry off the startup path.
-        if (!refresh_mac(1500))
-            dispatch_async(queue, ^{ refresh_mac(HELPER_TIMEOUT_MS); });
+        // A failed first read leaves automatic tool selection pending until a Library reload.
+        refresh_mac(1500);
     });
     dispatch_release(queue);
+}
+
+int np_nativeplatform_ready(void) {
+    return atomic_load(&g_ready);
 }
 
 int np_nativeplatform_has_mac(uint32_t appid) {

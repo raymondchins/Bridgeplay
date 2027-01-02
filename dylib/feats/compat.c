@@ -1099,7 +1099,7 @@ void *np_compat_chosen_tool(void *compat_mgr, uint32_t appid) {
 }
 
 bool np_compat_would_force(void *compat_mgr, uint32_t appid) {
-    if (!compat_mgr || !appid)
+    if (!compat_mgr || !appid || !np_nativeplatform_ready())
         return false;
     uint32_t platforms = np_compat_valid_platforms(compat_mgr, appid);
     return (platforms & COMPAT_PLATFORM_WINDOWS) && !(platforms & COMPAT_PLATFORM_MACOS);
@@ -1173,10 +1173,11 @@ static int platform_fns_ready(void) {
 void np_compat_note_app(void *compat_mgr, uint32_t appid) {
     if (!platform_fns_ready() || !compat_mgr || !appid) return;
     if (atomic_load(&g_platform_mode) == PLATFORM_NORMAL) return;
+    atomic_store(&g_platform_mgr, compat_mgr);
+    if (!np_nativeplatform_ready()) return;
     // An app whose appinfo is not loaded yet reports no platform, and is read again
     // the next time Steam asks about it.
     uint32_t platforms = np_compat_valid_platforms(compat_mgr, appid);
-    atomic_store(&g_platform_mgr, compat_mgr);
     pthread_mutex_lock(&g_platform_lock);
     if (platforms && platform_seen_add(appid) && (platforms & COMPAT_PLATFORM_WINDOWS) &&
         !(platforms & COMPAT_PLATFORM_MACOS) && g_platform_queued < NP_COMPAT_PLATFORM_APPS_MAX)
@@ -1192,7 +1193,7 @@ void np_compat_note_apps(const uint32_t *appids, size_t count) {
 
 int np_compat_platform_catch_up(void) {
     void *mgr = atomic_load(&g_platform_mgr);
-    if (!mgr || atomic_load(&g_platform_mode) != PLATFORM_UNDECIDED) return 0;
+    if (!mgr || atomic_load(&g_platform_mode) != PLATFORM_UNDECIDED || !np_nativeplatform_ready()) return 0;
     const uint8_t *base = (const uint8_t *)mgr;
     // The page's first jobs run after logon. A client that logged on with the layer still
     // off never launched its logon compat job, so its queued changes are never posted.
@@ -1261,7 +1262,7 @@ void np_compat_set_wildcard_fn(uintptr_t get_wildcard_mapping) {
 }
 
 const char *np_compat_wildcard_mapping(void *compat_mgr, uint32_t appid) {
-    if (!g_get_wildcard || !compat_mgr || !appid)
+    if (!g_get_wildcard || !compat_mgr || !appid || !np_nativeplatform_ready())
         return NULL;
     return mapping_name(g_get_wildcard(compat_mgr, appid));
 }

@@ -539,6 +539,9 @@ static const uint32_t valid_platforms_october[] = {
 #define VP_ADD_BL   41
 #define VP_JOIN     43
 
+static int list_ready = 1;
+int np_nativeplatform_ready(void) { return list_ready; }
+
 int np_nativeplatform_has_mac(uint32_t appid) {
     return appid == 3784030;
 }
@@ -1143,6 +1146,23 @@ static void resolution_cases(void *mgr) {
     np_compat_set_app_mapping_fn((uintptr_t)stub_find_mapping);
     stub_platforms_value = COMPAT_PLATFORM_WINDOWS;
     global_tool = entries;
+    list_ready = 0;
+    check(!np_compat_would_force(mgr, 7) && !hook_FindToolForTargetApp(mgr, 7) && !global_queries,
+          "no automatic fallback before the first platform list");
+    app_tool = manager;
+    check(!hook_FindToolForTargetApp(mgr, 7), "an implicit Steam default also waits for platforms");
+    np_compat_set_wildcard_fn((uintptr_t)stub_find_mapping);
+    stub_mapping_entry[0] = "notproton";
+    check(!np_compat_wildcard_mapping(mgr, 7), "no wildcard default while platforms are unknown");
+    check(hook_FindToolForTargetApp(mgr, 7) == app_tool, "an explicit per-game choice still works");
+    stub_mapping_entry[0] = NP_COMPAT_TOOL_NONE;
+    check(!hook_FindToolForTargetApp(mgr, 7), "None still wins before the first list");
+    check(hook_FindToolForTargetApp(mgr, 0) == global_tool, "the global setting remains accessible");
+    stub_mapping_entry[0] = NULL;
+    np_compat_set_wildcard_fn(0);
+    app_tool = NULL;
+    global_queries = 0;
+    list_ready = 1;
     check(hook_FindToolForTargetApp(mgr, 7) == entries && global_queries == 1,
           "an unmapped Windows game honors an explicit global 11.23 choice");
     global_queries = 0;
@@ -1533,13 +1553,18 @@ static void platform_cases(void) {
     reset_platform_state();
     platform_mgr[0x810] = 1;
     check(np_compat_platform_catch_up() == 0, "no catch-up before any manager is seen");
+    list_ready = 0;
+    np_compat_note_app(platform_mgr, 1);
+    check(!g_platform_seen_count && !g_platform_queued && !np_compat_platform_catch_up(),
+          "an unread list defers the platform check without marking apps seen");
+    list_ready = 1;
+    check(np_compat_platform_catch_up() == 1 && logon_launches == 1,
+          "the saved manager starts the skipped logon job once the list is ready");
     np_compat_note_app(platform_mgr, 1);
     np_compat_note_app(platform_mgr, 1);
     np_compat_note_app(platform_mgr, 600);
     np_compat_note_app(platform_mgr, 2000);
     check(g_platform_queued == 1, "only a Windows-only app is queued, and once");
-    check(np_compat_platform_catch_up() == 1 && logon_launches == 1,
-          "a client that skipped its logon compat job has it launched");
     check(np_compat_platform_catch_up() == 0 && logon_launches == 1, "the job is launched once");
     uint32_t installed[] = { 2, 3, 1, 600 };
     np_compat_note_apps(installed, 4);

@@ -2,6 +2,7 @@
 #include "hooks.h"
 #include "../feats/compat.h"
 #include "../feats/compatsvc.h"
+#include "../feats/nativeplatform.h"
 #include "../feats/usershortcuts.h"
 #include "../util/ptr.h"
 #include "../util/log.h"
@@ -60,6 +61,11 @@ static void *hook_FindToolForTargetApp(void *self, uint32_t appid) {
         NP_ERR("hook_FindToolForTargetApp: no original, resolving no tool for appID %u",
                appid);
         return NULL;
+    }
+    // Steam itself can resolve a wildcard before our fallback runs.
+    if (appid && !np_nativeplatform_ready()) {
+        const char *choice = np_compat_app_mapping(self, appid);
+        return choice && !np_compat_is_none(choice) ? orig(self, appid) : NULL;
     }
     void *tool = orig(self, appid);
 
