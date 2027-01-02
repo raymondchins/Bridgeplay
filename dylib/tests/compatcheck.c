@@ -511,6 +511,206 @@ static void oslist_cases(void) {
           "the oslist pair is read by offset rather than by load order");
 }
 
+static uint32_t valid_platforms[] = {
+    0xd10103ff, 0xa90157f6, 0xa9024ff4, 0xa9037bfd, 0x9100c3fd, 0xaa0103f4, 0xaa0003f6, 0xf0008fa8,
+    0x9132a108, 0xf9400113, 0x5282b915, 0x8b150260, 0x97fbe86a, 0x8b150260, 0xaa1403e1, 0x52800022,
+    0x97fbda6b, 0xb4000640, 0xaa0003f5, 0x97fbe2d6, 0x340005e0, 0xaa0003f3, 0x371802a0, 0xf94182c8,
+    0x52872d09, 0xf0007822, 0x9107d042, 0x8b090100, 0xaa1503e1, 0x97fc4a20, 0x340001a0, 0xf90003f4,
+    0xb0007900, 0x91006400, 0x94316751, 0xb0007900, 0x9101f000, 0x9431674e, 0xf0007821, 0x9107d021,
+    0xaa1503e0, 0x97fbe37e, 0x321d0273, 0x94316778, 0x34000300, 0x372802f3, 0xf94182c8, 0x52872d09,
+    0xf0007822, 0x9107e842, 0x8b090100, 0xaa1503e1, 0x97fc4a09, 0x340001e0, 0xf90003f4, 0xb0007900,
+    0x91035800, 0x9431673a, 0xb0007900, 0x9104f400, 0x94316737, 0xf0007821, 0x9107e821, 0xaa1503e0,
+    0x97fbe367, 0x321b0273, 0x14000002, 0x12800013, 0xaa1303e0, 0xa9437bfd, 0xa9424ff4, 0xa94157f6,
+    0x910103ff, 0xd65f03c0,
+};
+static const uint32_t valid_platforms_october[] = {
+    0xd10103ff, 0xa90157f6, 0xa9024ff4, 0xa9037bfd, 0x9100c3fd, 0xaa0103f4, 0xaa0003f6, 0xf0008e88,
+    0x9110e108, 0xf9400113, 0x5282a315, 0x8b150260, 0x97fbed46, 0x8b150260, 0xaa1403e1, 0x52800022,
+    0x97fbdf5e, 0xb4000640, 0xaa0003f5, 0x97fbe7ac, 0x340005e0, 0xaa0003f3, 0x371802a0, 0xf94182c8,
+    0x52871e09, 0xf0007702, 0x91268c42, 0x8b090100, 0xaa1503e1, 0x97fc4ed7, 0x340001a0, 0xf90003f4,
+    0xb00077e0, 0x9118fc00, 0x9430edd0, 0xb00077e0, 0x911a8800, 0x9430edcd, 0xf0007701, 0x91268c21,
+    0xaa1503e0, 0x97fbe854, 0x321d0273, 0x9430edf7, 0x34000300, 0x372802f3, 0xf94182c8, 0x52871e09,
+    0xf0007702, 0x9126a442, 0x8b090100, 0xaa1503e1, 0x97fc4ec0, 0x340001e0, 0xf90003f4, 0xb00077e0,
+    0x911bf000, 0x9430edb9, 0xb00077e0, 0x911d8c00, 0x9430edb6, 0xf0007701, 0x9126a421, 0xaa1503e0,
+    0x97fbe83d, 0x321b0273, 0x14000002, 0x12800013, 0xaa1303e0, 0xa9437bfd, 0xa9424ff4, 0xa94157f6,
+    0x910103ff, 0xd65f03c0,
+};
+#define VP_DEPOT_BL 29
+#define VP_ADD_BL   41
+#define VP_JOIN     43
+
+static int list_ready = 1;
+int np_nativeplatform_ready(void) { return list_ready; }
+
+int np_nativeplatform_has_mac(uint32_t appid) {
+    return appid == 3784030;
+}
+
+static uint32_t depot_answer;
+static void *depot_table, *depot_app, *added_app;
+static char depot_os[16], added_os[16];
+
+static uint32_t stub_has_depot(void *depots, void *app, const char *os) {
+    depot_table = depots;
+    depot_app = app;
+    snprintf(depot_os, sizeof depot_os, "%s", os);
+    return depot_answer;
+}
+
+static void stub_add_os(void *app, const char *os) {
+    added_app = app;
+    snprintf(added_os, sizeof added_os, "%s", os);
+}
+
+static uint32_t enc_bl(const uint32_t *at, const void *to) {
+    return 0x94000000u | (uint32_t)((((intptr_t)to - (intptr_t)at) >> 2) & 0x03FFFFFF);
+}
+
+static void platform_join_cases(void) {
+    valid_platforms[VP_DEPOT_BL] = enc_bl(&valid_platforms[VP_DEPOT_BL], (const void *)stub_has_depot);
+    valid_platforms[VP_ADD_BL]   = enc_bl(&valid_platforms[VP_ADD_BL], (const void *)stub_add_os);
+    uintptr_t fn = (uintptr_t)valid_platforms, limit = fn + sizeof valid_platforms;
+    check(!np_compat_probe_platform_join(fn, limit - 4), "the probe needs a RET inside the function");
+    check(!np_compat_probe_platform_join(fn, 0), "a missing function bound leaves the hook off");
+    uintptr_t join = np_compat_probe_platform_join(fn, limit);
+    check(join == (uintptr_t)&valid_platforms[VP_JOIN], "the join is the instruction after the linux bit");
+
+    np_patch_entry_t *entry = NULL;
+    for (int i = 0; i < np_hooks_compat_count(); i++)
+        if (strcmp(np_hooks_compat_defs()[i].label, PLATFORM_JOIN_LABEL) == 0)
+            entry = &np_hooks_compat_defs()[i];
+    np_hooks_compat_bind_platform_join(fn, limit, join);
+    check(entry && entry->optional && entry->mode == NP_PATCH_PREHOOK && !entry->address &&
+          entry->signature && !strcmp(entry->signature, PLATFORM_JOIN_LABEL),
+          "only the resolved signature supplies the optional Mac depot site");
+    np_hooks_compat_bind_platform_join(fn, limit, 0);
+    check(entry && !entry->signature && !entry->address, "a missing signature cannot use the probe alone");
+    np_hooks_compat_bind_platform_join(fn, limit, join + 4);
+    check(entry && !entry->signature, "a layout mismatch leaves the hook off");
+    np_hooks_compat_bind_platform_join(fn, 0, join);
+    check(entry && !entry->signature, "a failed probe clears the previous signature");
+    np_hooks_compat_bind_platform_join(fn, limit, join);
+
+    static _Alignas(8) uint8_t mgr[0x400], depots[0x4000], app[64];
+    *(uint64_t *)(mgr + 0x300) = (uint64_t)(uintptr_t)depots;
+    uint64_t x[29] = {0};
+    x[19] = COMPAT_PLATFORM_WINDOWS;
+    x[20] = 3784030;
+    x[21] = (uint64_t)(uintptr_t)app;
+    x[22] = (uint64_t)(uintptr_t)mgr;
+
+    depot_answer = 1;
+    x[20] = 359320; // A residual Mac depot with only Windows launch options.
+    np_compat_platform_join(x);
+    check(x[19] == COMPAT_PLATFORM_WINDOWS, "a depot alone cannot override the Library");
+    x[19] = COMPAT_PLATFORM_WINDOWS;
+    x[20] = 3784030;
+    np_compat_platform_join(x);
+    check(depot_table == depots + 0x3968 && depot_app == app && strcmp(depot_os, "macos") == 0,
+          "the depot check gets the client's depot table, the app and macos");
+    check(!added_app && !added_os[0], "Mac inference must never write back to Steam appinfo");
+    check(x[19] == (COMPAT_PLATFORM_WINDOWS | COMPAT_PLATFORM_MACOS), "the platform bits gain macos");
+
+    // A second query starts from the same unmodified Windows-only appinfo.
+    x[19] = COMPAT_PLATFORM_WINDOWS;
+    depot_app = NULL;
+    np_compat_platform_join(x);
+    check(depot_app == app && !added_app && x[19] == (COMPAT_PLATFORM_WINDOWS | COMPAT_PLATFORM_MACOS),
+          "each call infers the Mac platform without storing it");
+    x[19] = COMPAT_PLATFORM_WINDOWS | 8u; // VA-11 Hall-A also lists Linux.
+    np_compat_platform_join(x);
+    check(!added_app && x[19] == (COMPAT_PLATFORM_WINDOWS | 8u | COMPAT_PLATFORM_MACOS),
+          "adding a Mac depot preserves other platforms");
+
+    x[19] = COMPAT_PLATFORM_WINDOWS;
+    depot_answer = 0;
+    np_compat_platform_join(x);
+    check(added_app == NULL && x[19] == COMPAT_PLATFORM_WINDOWS, "no macos depot leaves the app alone");
+
+    depot_app = NULL;
+    x[19] = COMPAT_PLATFORM_WINDOWS | COMPAT_PLATFORM_MACOS;
+    depot_answer = 1;
+    np_compat_platform_join(x);
+    check(depot_app == NULL, "an app that lists macos is not checked");
+
+    uint32_t saved = valid_platforms[VP_ADD_BL - 1];
+    valid_platforms[VP_ADD_BL - 1] = 0xaa1403e0;
+    check(np_compat_probe_platform_join(fn, limit) == 0,
+          "an oslist call on another register is refused");
+    valid_platforms[VP_ADD_BL - 1] = saved;
+    np_compat_probe_platform_join(fn, limit);
+
+    valid_platforms[VP_DEPOT_BL - 1] = 0xaa1403e1;
+    check(np_compat_probe_platform_join(fn, limit) == 0,
+          "a depot call on another app register is refused");
+    valid_platforms[VP_DEPOT_BL - 1] = 0xaa1503e1;
+    x[19] = COMPAT_PLATFORM_WINDOWS;
+    depot_app = NULL;
+    np_compat_platform_join(x);
+    check(depot_app == NULL, "a refused probe leaves the join inert");
+
+    static const struct { int at; uint32_t word; const char *why; } refusals[] = {
+        { 5,               0xd503201f, "a missing saved app ID is refused" },
+        { 5,               0xaa0103f3, "the app ID cannot alias the platform bits" },
+        { 5,               0xaa0103f5, "the app ID cannot alias the app pointer" },
+        { 5,               0xaa0103f6, "the app ID cannot alias the manager" },
+        { VP_JOIN + 2,     0xd65f03c0, "the trampoline cannot extend past the function" },
+        { VP_ADD_BL + 1,   0x321d03de, "platform bits outside the saved context are refused" },
+        { VP_ADD_BL + 1,   0x321d02b5, "the app pointer cannot hold platform bits" },
+        { VP_ADD_BL + 1,   0x321d02d6, "the manager cannot hold platform bits" },
+        { VP_DEPOT_BL + 1, 0x34000180, "a depot check that does not fall through to the join is refused" },
+        { 21,              0xd503201f, "a w0 test without a saved platform result is refused" },
+        { 21,              0xaa0103f3, "saving a register other than x0 is refused" },
+        { 21,              0xaa0003f7, "saving x0 outside the platform register is refused" },
+        { 22,              0x372002a0, "a skip on another platform bit is refused" },
+        { 22,              0x361802a0, "a reversed Linux test is refused" },
+        { 22,              0x371802a9, "a skip on an unrelated register is refused" },
+    };
+    for (size_t r = 0; r < sizeof refusals / sizeof refusals[0]; r++) {
+        int at = refusals[r].at;
+        uint32_t kept = valid_platforms[at];
+        valid_platforms[at] = refusals[r].word;
+        check(np_compat_probe_platform_join(fn, limit) == 0, refusals[r].why);
+        valid_platforms[at] = kept;
+    }
+
+    saved = valid_platforms[22];
+    valid_platforms[22] = 0x371802b3;
+    check(np_compat_probe_platform_join(fn, limit) == join, "the Linux test can read the saved platform register");
+    valid_platforms[22] = saved;
+
+    valid_platforms[VP_DEPOT_BL - 1] = 0xaa0903e1;
+    valid_platforms[VP_ADD_BL - 1]   = 0xaa0903e0;
+    check(np_compat_probe_platform_join(fn, limit) == 0,
+          "an app held in a register a call clobbers is refused");
+    valid_platforms[VP_DEPOT_BL - 1] = 0xaa1503e1;
+    valid_platforms[VP_ADD_BL - 1]   = 0xaa1503e0;
+    check(np_compat_probe_platform_join(fn, limit) == (uintptr_t)&valid_platforms[VP_JOIN],
+          "the fixture is whole again after the refusals");
+
+    enum { VP_LEN = sizeof valid_platforms / sizeof valid_platforms[0] };
+    static uint32_t pair[2 * VP_LEN];
+    memcpy(pair, valid_platforms, sizeof valid_platforms);
+    memcpy(pair + VP_LEN, valid_platforms, sizeof valid_platforms);
+    pair[VP_LEN + VP_DEPOT_BL] = enc_bl(&pair[VP_LEN + VP_DEPOT_BL], (const void *)stub_has_depot);
+    pair[VP_LEN + VP_ADD_BL]   = enc_bl(&pair[VP_LEN + VP_ADD_BL], (const void *)stub_add_os);
+    uintptr_t second = (uintptr_t)(pair + VP_LEN);
+    check(np_compat_probe_platform_join(second, second + sizeof valid_platforms) ==
+              (uintptr_t)&pair[VP_LEN + VP_JOIN],
+          "the copy after the RET probes clean on its own");
+    pair[VP_ADD_BL + 1] = 0xd503201f;
+    check(np_compat_probe_platform_join((uintptr_t)pair, (uintptr_t)pair + sizeof pair) == 0,
+          "the probe stops at the RET rather than reading into the next function");
+
+    uintptr_t october = (uintptr_t)valid_platforms_october;
+    check(np_compat_probe_platform_join(october, october + sizeof valid_platforms_october) ==
+              (uintptr_t)&valid_platforms_october[VP_JOIN] && g_join.depots_off == 0x38f0 &&
+              g_join.depots_ptr_off == 0x300 && g_join.mgr_reg == 22 && g_join.app_reg == 21 &&
+              g_join.bits_reg == 19,
+          "the october client probes to the same join with its own depot table offset");
+    np_compat_probe_platform_join(fn, limit);
+}
+
 static void enabled_cases(void) {
     g_enabled_off = COMPAT_MANAGER_ENABLED_OFF;
 
@@ -946,6 +1146,23 @@ static void resolution_cases(void *mgr) {
     np_compat_set_app_mapping_fn((uintptr_t)stub_find_mapping);
     stub_platforms_value = COMPAT_PLATFORM_WINDOWS;
     global_tool = entries;
+    list_ready = 0;
+    check(!np_compat_would_force(mgr, 7) && !hook_FindToolForTargetApp(mgr, 7) && !global_queries,
+          "no automatic fallback before the first platform list");
+    app_tool = manager;
+    check(!hook_FindToolForTargetApp(mgr, 7), "an implicit Steam default also waits for platforms");
+    np_compat_set_wildcard_fn((uintptr_t)stub_find_mapping);
+    stub_mapping_entry[0] = "notproton";
+    check(!np_compat_wildcard_mapping(mgr, 7), "no wildcard default while platforms are unknown");
+    check(hook_FindToolForTargetApp(mgr, 7) == app_tool, "an explicit per-game choice still works");
+    stub_mapping_entry[0] = NP_COMPAT_TOOL_NONE;
+    check(!hook_FindToolForTargetApp(mgr, 7), "None still wins before the first list");
+    check(hook_FindToolForTargetApp(mgr, 0) == global_tool, "the global setting remains accessible");
+    stub_mapping_entry[0] = NULL;
+    np_compat_set_wildcard_fn(0);
+    app_tool = NULL;
+    global_queries = 0;
+    list_ready = 1;
     check(hook_FindToolForTargetApp(mgr, 7) == entries && global_queries == 1,
           "an unmapped Windows game honors an explicit global 11.23 choice");
     global_queries = 0;
@@ -1271,6 +1488,7 @@ static void stub_launch_logon(void *mgr) {
 static void reset_platform_state(void) {
     memset(g_platform_seen, 0, sizeof g_platform_seen);
     g_platform_seen_count = g_platform_queued = 0;
+    g_platform_deferred_count = g_platform_deferred_next = 0;
     atomic_store(&g_platform_mgr, NULL);
     atomic_store(&g_platform_mode, PLATFORM_UNDECIDED);
     memset(platform_mgr, 0, sizeof platform_mgr);
@@ -1317,6 +1535,25 @@ static void platform_cases(void) {
     np_compat_note_app(platform_mgr, 2);
     check(g_platform_queued == 1, "nothing is queued once the client is known to be fine");
 
+    // Steam ran its logon job while the first platform read was still missing.
+    reset_platform_state();
+    platform_mgr[0x810] = 1;
+    list_ready = 0;
+    np_compat_note_app(platform_mgr, 1);
+    np_compat_note_app(platform_mgr, 1);
+    np_compat_note_app(platform_mgr, 600);
+    np_compat_note_app(platform_mgr, 2000);
+    platform_mgr[0x811] = 1;
+    check(!np_compat_platform_catch_up() && !np_compat_check_noted_apps() && !overrides_dropped,
+          "unread platforms leave overrides alone");
+    list_ready = 1;
+    np_compat_note_app(platform_mgr, 2);
+    check(!np_compat_platform_catch_up() && !logon_launches, "recovery never repeats the logon job");
+    check(np_compat_check_noted_apps() == 1 && checks_run == 1 && last_checked == 1 &&
+          overrides_dropped == 1 && check_after_drop == 1,
+          "only the deferred Windows-only app is checked, without another query");
+    check(!np_compat_check_noted_apps() && checks_run == 1, "a deferred app is checked once");
+
     // The layer is still off at the first look: the hooks never forced it, so no catch-up.
     reset_platform_state();
     np_compat_note_app(platform_mgr, 1);
@@ -1336,20 +1573,26 @@ static void platform_cases(void) {
     reset_platform_state();
     platform_mgr[0x810] = 1;
     check(np_compat_platform_catch_up() == 0, "no catch-up before any manager is seen");
+    list_ready = 0;
+    np_compat_note_app(platform_mgr, 1);
+    np_compat_note_app(platform_mgr, 4);
+    check(!g_platform_seen_count && !g_platform_queued && !np_compat_platform_catch_up(),
+          "an unread list defers the platform check without marking apps seen");
+    list_ready = 1;
+    check(np_compat_platform_catch_up() == 1 && logon_launches == 1,
+          "the saved manager starts the skipped logon job once the list is ready");
     np_compat_note_app(platform_mgr, 1);
     np_compat_note_app(platform_mgr, 1);
     np_compat_note_app(platform_mgr, 600);
     np_compat_note_app(platform_mgr, 2000);
     check(g_platform_queued == 1, "only a Windows-only app is queued, and once");
-    check(np_compat_platform_catch_up() == 1 && logon_launches == 1,
-          "a client that skipped its logon compat job has it launched");
     check(np_compat_platform_catch_up() == 0 && logon_launches == 1, "the job is launched once");
     uint32_t installed[] = { 2, 3, 1, 600 };
     np_compat_note_apps(installed, 4);
     check(g_platform_queued == 3, "installed Windows-only apps join the queue");
-    check(np_compat_check_noted_apps() == 3 && checks_run == 3 && overrides_dropped == 3,
-          "every queued app has its override dropped and is checked");
-    check(check_after_drop == 3, "each check follows the drop of that app's override");
+    check(np_compat_check_noted_apps() == 4 && checks_run == 4 && overrides_dropped == 4,
+          "deferred and installed Windows-only apps are checked once each");
+    check(check_after_drop == 4, "each check follows the drop of that app's override");
     check(g_platform_queued == 0, "an app the check asks about is not queued again");
     check(np_compat_check_noted_apps() == 0, "an empty queue checks nothing");
 
@@ -1375,6 +1618,7 @@ int main(void) {
     probe_cases();
     head_cases();
     oslist_cases();
+    platform_join_cases();
     enabled_cases();
     switch_getter_cases();
     manager_cases();

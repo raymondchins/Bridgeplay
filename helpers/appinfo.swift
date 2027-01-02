@@ -283,19 +283,49 @@ func findApp(_ path: URL, _ appID: UInt32) throws -> [String: Value]? {
     return found
 }
 
-// Steam treats an app without an oslist as Windows only.
-// oslist can still say macos for a 32-bit build that no longer runs.
+// Some publishers omit macos from common/oslist. A launch option alone can
+// outlive a port, and a shared runtime or DLC can carry its own Mac depot.
+func shipsMacBuild(_ app: [String: Value]) -> Bool {
+    func targetsMac(_ entry: [String: Value]) -> Bool {
+        guard case .section(let config)? = entry["config"],
+              case .string(let list)? = config["oslist"] else { return false }
+        return list.split(separator: ",").contains("macos")
+    }
+
+    guard case .section(let config)? = app["config"],
+          case .section(let launch)? = config["launch"],
+          case .section(let depots)? = app["depots"] else { return false }
+    let hasLauncher = launch.values.contains { value in
+        guard case .section(let option) = value,
+              case .string(let executable)? = option["executable"] else { return false }
+        return !executable.allSatisfy(\.isWhitespace) && targetsMac(option)
+    }
+    return hasLauncher && depots.contains { id, value in
+        guard let depotID = UInt32(id), depotID != 0, case .section(let depot) = value,
+              depot["dlcappid"] == nil, depot["depotfromapp"] == nil, depot["sharedinstall"] == nil,
+              case .section(let manifests)? = depot["manifests"],
+              let manifest = manifests["public"], targetsMac(depot) else { return false }
+        let gid: Value?
+        if case .section(let info) = manifest { gid = info["gid"] } else { gid = manifest }
+        switch gid {
+        case .string(let text): return (UInt64(text) ?? 0) != 0
+        case .number(let number): return number != 0
+        default: return false
+        }
+    }
+}
+
 func printPlatforms(_ path: URL) throws {
     var mac: [UInt32] = []
     var windows: [UInt32] = []
     try forEachApp(path, restart: { mac = []; windows = [] }) { id, keys in
-        guard case .section(let common)? = try keys()["common"] else { return true }
-        guard case .string(let oslist)? = common["oslist"] else {
-            windows.append(id)
-            return true
-        }
+        let app = try keys()
+        guard case .section(let common)? = app["common"] else { return true }
+        let oslist: String
+        if case .string(let list)? = common["oslist"] { oslist = list }
+        else { oslist = "windows" } // Steam's default for a missing oslist.
         let systems = oslist.split(separator: ",")
-        if systems.contains("macos") { mac.append(id) }
+        if systems.contains("macos") || shipsMacBuild(app) { mac.append(id) }
         if systems.contains("windows") { windows.append(id) }
         return true
     }

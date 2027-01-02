@@ -1,5 +1,6 @@
 // Compatibility tool support
 #include "compat.h"
+#include "nativeplatform.h"
 #include "../util/log.h"
 #include "../util/file.h"
 #include "../util/a64.h"
@@ -940,6 +941,136 @@ uint32_t np_compat_valid_platforms(void *compat_mgr, uint32_t appid) {
     return g_get_valid_platforms(compat_mgr, appid);
 }
 
+typedef uint32_t (*fn_HasOSDepot)(void *depots, void *app, const char *os);
+
+static struct {
+    fn_HasOSDepot has_depot;
+    uint32_t      mgr_reg, app_reg, appid_reg, bits_reg, depots_ptr_off, depots_off;
+} g_join;
+
+// Port of NotProtonNot/NotProton 1189af586d. Reuse the Linux depot check
+// in GetValidPlatforms when Steam omits macOS from a game's platform list.
+uintptr_t np_compat_probe_platform_join(uintptr_t get_valid_platforms, uintptr_t limit) {
+    memset(&g_join, 0, sizeof g_join);
+    if (!get_valid_platforms || limit <= get_valid_platforms) return 0;
+    const uintptr_t fn = get_valid_platforms;
+    const uint32_t *w = (const uint32_t *)fn;
+
+    size_t words = (limit - fn) / sizeof(*w);
+    int max_words = words < 0x100 ? (int)words : 0x100;
+    int end = 0;
+    while (end < max_words && w[end] != 0xD65F03C0u) end++;
+    if (end == max_words) {
+        NP_WARN("np_compat_probe_platform_join: no RET in 0x%lx", (unsigned long)fn);
+        return 0;
+    }
+
+    uint32_t appid_reg = 32;
+    for (int i = 0; i < 12 && i < end && appid_reg == 32; i++) {
+        uint32_t rd, rm;
+        if (a64_mov(w[i], &rd, &rm) && rm == 1) appid_reg = rd;
+    }
+
+    int found = 0;
+    uintptr_t join = 0;
+    __typeof__(g_join) pick = {0};
+    for (int i = 8; i < end; i++) {
+        uint32_t rd = w[i] & 0x1Fu, rn = (w[i] >> 5) & 0x1Fu;
+        if ((w[i] & 0xFFFFFC00u) != 0x321D0000u || rn != rd) continue;
+        // Leave room for the entire 16-byte trampoline, including a possible final RET.
+        if (end - i < 4) continue;
+        const uintptr_t at = fn + 4u * (uint32_t)(i + 1);
+
+        uintptr_t unused;
+        uint32_t add_arg, app_reg;
+        if (!a64_bl(fn + 4u * (uint32_t)(i - 1), w[i - 1], &unused) ||
+            !a64_mov(w[i - 2], &add_arg, &app_reg) || add_arg != 0)
+            continue;
+
+        uintptr_t has_depot = 0;
+        int depot_bl = 0;
+        uint32_t mgr_reg = 32, ptr_off = 0, off = 0;
+        for (int j = i - 3; j > 6 && j > i - 24 && !has_depot; j--) {
+            uintptr_t target;
+            if (!a64_bl(fn + 4u * (uint32_t)j, w[j], &target)) continue;
+            uint32_t base = 32, index = 32, app_arg = 32;
+            mgr_reg = 32; ptr_off = 0; off = 0;
+            for (int k = j - 1; k >= j - 6 && k >= 0; k--) {
+                uint32_t a, b, c;
+                uintptr_t t;
+                if (a64_bl(fn + 4u * (uint32_t)k, w[k], &t)) break;
+                if (a64_mov(w[k], &a, &b) && a == 1) app_arg = b;
+                else if (a64_add_reg(w[k], &a, &b, &c) && a == 0) { base = b; index = c; }
+                else if (a64_movz32(w[k], &a, &b) && a == index) off = b;
+                else if (a64_ldr_uimm(w[k], 1, &b, &a, &c) && a == base) { mgr_reg = b; ptr_off = c; }
+            }
+            if (app_arg == app_reg && mgr_reg != 32 && ptr_off && off) {
+                has_depot = target;
+                depot_bl = j;
+            }
+        }
+        if (!has_depot) continue;
+
+        uint32_t rt;
+        uintptr_t to;
+        if (!a64_cbz(fn + 4u * (uint32_t)(depot_bl + 1), w[depot_bl + 1], &rt, &to) ||
+            (w[depot_bl + 1] & 0x01000000u) || rt != 0 || to != at)
+            continue;
+        int skips = 0;
+        for (int k = 0; k < depot_bl && !skips; k++) {
+            uint32_t r, bit, dst, src;
+            if (!a64_tbz(w[k], &r, &bit) || !(w[k] & 0x01000000u) || bit != 3 ||
+                a64_tbz_target(fn + 4u * (uint32_t)k, w[k]) != at)
+                continue;
+            // A Linux test on w0 must follow the copy into the register updated at the join.
+            skips = r == rd || (r == 0 && k > 0 && a64_mov(w[k - 1], &dst, &src) &&
+                                dst == rd && src == 0);
+        }
+        if (!skips || !a64_callee_saved(mgr_reg) || !a64_callee_saved(app_reg) ||
+            !a64_callee_saved(rd) || !a64_callee_saved(appid_reg) ||
+            mgr_reg == app_reg || mgr_reg == rd || app_reg == rd ||
+            appid_reg == mgr_reg || appid_reg == app_reg || appid_reg == rd)
+            continue;
+
+        found++;
+        join = at;
+        pick.has_depot      = (fn_HasOSDepot)has_depot;
+        pick.mgr_reg        = mgr_reg;
+        pick.app_reg        = app_reg;
+        pick.appid_reg      = appid_reg;
+        pick.bits_reg       = rd;
+        pick.depots_ptr_off = ptr_off;
+        pick.depots_off     = off;
+    }
+    if (found != 1) {
+        NP_WARN("np_compat_probe_platform_join: %d linux depot block(s) in 0x%lx, leaving macos alone",
+                found, (unsigned long)fn);
+        return 0;
+    }
+    g_join = pick;
+    NP_LOG("np_compat_probe_platform_join: macos depot check at 0x%lx", (unsigned long)join);
+    return join;
+}
+
+void np_compat_platform_join(uint64_t *x) {
+    if (!g_join.has_depot || !x) return;
+    uint32_t bits = (uint32_t)x[g_join.bits_reg];
+    if (bits & COMPAT_PLATFORM_MACOS) return;
+    // Steam also finds abandoned Mac depots without a launch option.
+    uint32_t appid = (uint32_t)x[g_join.appid_reg];
+    if (!np_nativeplatform_has_mac(appid)) return;
+    uint64_t mgr = x[g_join.mgr_reg];
+    void *app = (void *)(uintptr_t)x[g_join.app_reg];
+    if (!np_plausible_ptr(mgr) || !np_plausible_ptr((uintptr_t)app)) return;
+    uint64_t depots = *(const uint64_t *)(uintptr_t)(mgr + g_join.depots_ptr_off);
+    if (!np_plausible_ptr(depots)) return;
+    if (!g_join.has_depot((void *)(uintptr_t)(depots + g_join.depots_off), app, "macos")) return;
+    // Only correct this query. Adding macOS to the app itself persists in
+    // Steam's cache and changes its 32-bit warning and Library filter.
+    x[g_join.bits_reg] = bits | COMPAT_PLATFORM_MACOS;
+    NP_DBG("np_compat_platform_join: using a Mac depot for app %u without changing oslist", appid);
+}
+
 typedef void *(*fn_FindToolForTargetApp)(void *compat_mgr, uint32_t appid);
 static fn_FindToolForTargetApp g_find_tool_for_app;
 
@@ -968,7 +1099,7 @@ void *np_compat_chosen_tool(void *compat_mgr, uint32_t appid) {
 }
 
 bool np_compat_would_force(void *compat_mgr, uint32_t appid) {
-    if (!compat_mgr || !appid)
+    if (!compat_mgr || !appid || !np_nativeplatform_ready())
         return false;
     uint32_t platforms = np_compat_valid_platforms(compat_mgr, appid);
     return (platforms & COMPAT_PLATFORM_WINDOWS) && !(platforms & COMPAT_PLATFORM_MACOS);
@@ -1012,6 +1143,9 @@ void np_compat_set_platform_fns(uintptr_t check_platform, uintptr_t set_override
 static uint32_t g_platform_seen[NP_COMPAT_PLATFORM_APPS_MAX * 2];
 static uint32_t g_platform_queue[NP_COMPAT_PLATFORM_APPS_MAX];
 static size_t g_platform_seen_count, g_platform_queued;
+// Keep drained IDs for deduplication if a hook saw an unread list before taking the lock.
+static uint32_t g_platform_deferred[NP_COMPAT_PLATFORM_APPS_MAX];
+static size_t g_platform_deferred_count, g_platform_deferred_next;
 // Written by the hook on Steam's threads, read by the drain on the job thread.
 static _Atomic(void *) g_platform_mgr;
 // PLATFORM_UNDECIDED until the first job looks, then PLATFORM_NORMAL or PLATFORM_CATCH_UP.
@@ -1042,10 +1176,19 @@ static int platform_fns_ready(void) {
 void np_compat_note_app(void *compat_mgr, uint32_t appid) {
     if (!platform_fns_ready() || !compat_mgr || !appid) return;
     if (atomic_load(&g_platform_mode) == PLATFORM_NORMAL) return;
+    atomic_store(&g_platform_mgr, compat_mgr);
+    if (!np_nativeplatform_ready()) {
+        pthread_mutex_lock(&g_platform_lock);
+        size_t i = 0;
+        while (i < g_platform_deferred_count && g_platform_deferred[i] != appid) i++;
+        if (i == g_platform_deferred_count && i < NP_COMPAT_PLATFORM_APPS_MAX)
+            g_platform_deferred[g_platform_deferred_count++] = appid;
+        pthread_mutex_unlock(&g_platform_lock);
+        return;
+    }
     // An app whose appinfo is not loaded yet reports no platform, and is read again
     // the next time Steam asks about it.
     uint32_t platforms = np_compat_valid_platforms(compat_mgr, appid);
-    atomic_store(&g_platform_mgr, compat_mgr);
     pthread_mutex_lock(&g_platform_lock);
     if (platforms && platform_seen_add(appid) && (platforms & COMPAT_PLATFORM_WINDOWS) &&
         !(platforms & COMPAT_PLATFORM_MACOS) && g_platform_queued < NP_COMPAT_PLATFORM_APPS_MAX)
@@ -1061,7 +1204,7 @@ void np_compat_note_apps(const uint32_t *appids, size_t count) {
 
 int np_compat_platform_catch_up(void) {
     void *mgr = atomic_load(&g_platform_mgr);
-    if (!mgr || atomic_load(&g_platform_mode) != PLATFORM_UNDECIDED) return 0;
+    if (!mgr || atomic_load(&g_platform_mode) != PLATFORM_UNDECIDED || !np_nativeplatform_ready()) return 0;
     const uint8_t *base = (const uint8_t *)mgr;
     // The page's first jobs run after logon. A client that logged on with the layer still
     // off never launched its logon compat job, so its queued changes are never posted.
@@ -1079,21 +1222,38 @@ int np_compat_platform_catch_up(void) {
 }
 
 int np_compat_check_noted_apps(void) {
-    if (atomic_load(&g_platform_mode) != PLATFORM_CATCH_UP) return 0;
+    int mode = atomic_load(&g_platform_mode);
+    if (mode == PLATFORM_UNDECIDED) return 0;
+    void *mgr = atomic_load(&g_platform_mgr);
+    if (!mgr) return 0;
+
     uint32_t batch[NP_COMPAT_PLATFORM_CHECK_BATCH];
     size_t n = 0;
-    void *mgr;
     pthread_mutex_lock(&g_platform_lock);
-    mgr = atomic_load(&g_platform_mgr);
-    while (n < NP_COMPAT_PLATFORM_CHECK_BATCH && g_platform_queued)
-        batch[n++] = g_platform_queue[--g_platform_queued];
+    while (n < NP_COMPAT_PLATFORM_CHECK_BATCH && g_platform_deferred_next < g_platform_deferred_count)
+        batch[n++] = g_platform_deferred[g_platform_deferred_next++];
     pthread_mutex_unlock(&g_platform_lock);
-    if (!n || !mgr) return 0;
+
+    if (mode == PLATFORM_CATCH_UP) {
+        // Installed games may already be queued. Use the same per-session set.
+        if (n) np_compat_note_apps(batch, n);
+        pthread_mutex_lock(&g_platform_lock);
+        n = 0;
+        while (n < NP_COMPAT_PLATFORM_CHECK_BATCH && g_platform_queued)
+            batch[n++] = g_platform_queue[--g_platform_queued];
+        pthread_mutex_unlock(&g_platform_lock);
+    } else {
+        // Steam already ran its logon job. Only revisit the queries it missed.
+        if (!n || !((uint8_t *)mgr)[np_compat_enabled_off()]) return 0;
+        size_t kept = 0;
+        for (size_t i = 0; i < n; i++)
+            if (np_compat_would_force(mgr, batch[i])) batch[kept++] = batch[i];
+        n = kept;
+    }
+    if (!n) return 0;
 
     // An override Steam already holds is not set again, so the library never hears about
-    // it. Dropping it first makes the check set it anew and tell the library. The check
-    // asks BIsCompatibilityToolEnabled about the same app, which is already seen, so the
-    // hook queues nothing. Each job pops its own batch, so overlapping jobs share no app.
+    // it. Dropping it first makes the check set it anew and tell the library.
     for (size_t i = 0; i < n; i++) {
         g_set_platform_override(mgr, batch[i], "", "");
         g_check_platform(mgr, batch[i]);
@@ -1130,7 +1290,7 @@ void np_compat_set_wildcard_fn(uintptr_t get_wildcard_mapping) {
 }
 
 const char *np_compat_wildcard_mapping(void *compat_mgr, uint32_t appid) {
-    if (!g_get_wildcard || !compat_mgr || !appid)
+    if (!g_get_wildcard || !compat_mgr || !appid || !np_nativeplatform_ready())
         return NULL;
     return mapping_name(g_get_wildcard(compat_mgr, appid));
 }

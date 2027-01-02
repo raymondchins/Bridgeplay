@@ -98,27 +98,44 @@ struct AppInfoToolTests {
     }
 
     private static func platformEntry(
-        _ appID: UInt32, _ oslist: String?, common: Bool = true, table: [String]? = nil
+        _ appID: UInt32, _ oslist: String?, common: Bool = true, table: [String]? = nil,
+        depot: String? = nil, launch: String? = nil, branch: String = "public", foreign: String? = nil,
+        gid: String = "789", executable: String = "Game.app"
     ) -> [UInt8] {
         var kv = Cache()
         func key(_ name: String) {
             if let table { kv.u32(UInt32(table.firstIndex(of: name)!)) }
             else { kv.cstring(name) }
         }
-        kv.bytes.append(0x00)
-        key("appinfo")
+        func section(_ name: String) { kv.bytes.append(0); key(name) }
+        func string(_ name: String, _ value: String) { kv.bytes.append(1); key(name); kv.cstring(value) }
+        section("appinfo")
         if common {
-            kv.bytes.append(0x00)
-            key("common")
-            kv.bytes.append(0x01)
-            key("name")
-            kv.cstring("App \(appID)")
-            if let oslist {
-                kv.bytes.append(0x01)
-                key("oslist")
-                kv.cstring(oslist)
-            }
+            section("common")
+            string("name", "App \(appID)")
+            if let oslist { string("oslist", oslist) }
             kv.bytes.append(0x08)
+        }
+        if let depot {
+            section("depots")
+            section("123")
+            if let foreign { string(foreign, "1") }
+            section("config")
+            string("oslist", depot)
+            kv.bytes.append(0x08)
+            section("manifests")
+            section(branch)
+            string("gid", gid)
+            kv.bytes += [0x08, 0x08, 0x08, 0x08]
+        }
+        if let launch {
+            section("config")
+            section("launch")
+            section("1")
+            string("executable", executable)
+            section("config")
+            string("oslist", launch)
+            kv.bytes += [0x08, 0x08, 0x08, 0x08]
         }
         kv.bytes.append(contentsOf: [0x08, 0x08])
         return entry(appID: appID, keyData: kv.bytes)
@@ -300,6 +317,31 @@ struct AppInfoToolTests {
 
         #expect(result.status == 0)
         #expect(result.stdout == "mac=10,50\nwindows=10,20,30\n")
+    }
+
+    @Test("A public Mac build can be missing from common/oslist")
+    func discoversUnlistedMacBuilds() throws {
+        var file = Cache()
+        file.u32(0x0756_4428)
+        file.u32(1)
+        file.bytes += Self.platformEntry(304430, "windows", depot: "macos", launch: "macos")
+        file.bytes += Self.platformEntry(447530, "windows,linux", depot: "macos", launch: "macos")
+        file.bytes += Self.platformEntry(70, nil, depot: "linux,macos", launch: "macos", gid: "18446744073709551615")
+        file.bytes += Self.platformEntry(71, "windows", launch: "macos")
+        file.bytes += Self.platformEntry(72, "windows", depot: "macos", launch: "windows")
+        file.bytes += Self.platformEntry(73, "windows", depot: "macos", launch: "macos", branch: "beta")
+        file.bytes += Self.platformEntry(74, "windows", depot: "macos", launch: "macos", foreign: "dlcappid")
+        file.bytes += Self.platformEntry(75, "windows", depot: "macos", launch: "macos", foreign: "depotfromapp")
+        file.bytes += Self.platformEntry(76, "windows", depot: "notmacos", launch: "macos")
+        file.bytes += Self.platformEntry(77, "windows", depot: "macos", launch: "macos", gid: "0")
+        file.bytes += Self.platformEntry(78, "windows", depot: "macos", launch: "macos", executable: "")
+        file.bytes += Self.platformEntry(79, "windows", depot: "macos", launch: "macos", gid: "bad")
+        file.bytes += Self.platformEntry(80, "windows", depot: "macos", launch: "macos", foreign: "sharedinstall")
+        file.bytes += Self.platformEntry(81, "windows", depot: "macos", launch: "macos", executable: "  ")
+        file.u32(0)
+        let result = try read(Data(file.bytes), "--platforms")
+        #expect(result.status == 0)
+        #expect(result.stdout == "mac=304430,447530,70\nwindows=304430,447530,70,71,72,73,74,75,76,77,78,79,80,81\n")
     }
 
     @Test("--platforms on a cache that stops early prints nothing and fails", arguments: [false, true])

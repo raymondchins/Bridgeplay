@@ -1,6 +1,5 @@
-#include "../feats/nativeplatform.h"
-#include "../util/file.h"
-#include "../util/log.h"
+// Exercise the same synchronous refresh the notification handler runs.
+#include "../feats/nativeplatform.c"
 
 #include <limits.h>
 #include <stdio.h>
@@ -35,6 +34,15 @@ static void expect(const char *what, const char *script, const char *want) {
     free(got);
 }
 
+static void check_mac(uint32_t appid, int want) {
+    for (int i = 0; i < 200; i++) {
+        if (np_nativeplatform_has_mac(appid) == want) return;
+        usleep(10000);
+    }
+    printf("WRONG: client Mac list for %u expected %d\n", appid, want);
+    g_wrong = 1;
+}
+
 int main(void) {
     char home[] = "/tmp/np-nativeplatform-XXXXXX";
     if (!mkdtemp(home)) { perror("mkdtemp"); return 1; }
@@ -63,6 +71,34 @@ int main(void) {
     expect("a helper that stalls after closing stdout",
            "printf 'mac=1\\nwindows=2\\n'; exec 1>&-; exec /bin/sleep 3", NULL);
     expect("a helper that stalls without output", "exec /bin/sleep 3", NULL);
+
+    char marker[PATH_MAX];
+    snprintf(marker, sizeof(marker), "%s/read", home);
+    helper(": > \"$HOME/read\"; exit 1");
+    np_nativeplatform_start();
+    if (unlink(marker) != 0) { puts("WRONG: startup did not read the list"); g_wrong = 1; }
+    if (np_nativeplatform_ready()) { puts("WRONG: a failed first read is not an empty list"); g_wrong = 1; }
+    expect("first valid list", "printf 'mac=447530,304430,48\\nwindows=359320,304430,447530\\n'",
+           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([447530,304430,48]),windows:new Set([359320,304430,447530])};\n");
+    check_mac(304430, 1);
+    check_mac(447530, 1);
+    check_mac(48, 1);
+    check_mac(30443, 0);
+    check_mac(359320, 0);
+    check_mac(0, 0);
+    helper("exit 1");
+    if (refresh_mac(HELPER_TIMEOUT_MS) || !np_nativeplatform_ready() || !np_nativeplatform_has_mac(447530)) {
+        puts("WRONG: a failed refresh must keep the last good list");
+        g_wrong = 1;
+    }
+    expect("Library reload", "printf 'mac=48000\\nwindows=359320,48000\\n'",
+           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([48000]),windows:new Set([359320,48000])};\n");
+    check_mac(48000, 1);
+    check_mac(304430, 0);
+    expect("empty Mac reload", "printf 'mac=\\nwindows=359320\\n'",
+           "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([]),windows:new Set([359320])};\n");
+    check_mac(48000, 0);
+    if (!np_nativeplatform_ready()) { puts("WRONG: a valid empty list is ready"); g_wrong = 1; }
 
     helper(NULL);
     rmdir(dir);

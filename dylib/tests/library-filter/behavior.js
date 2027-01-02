@@ -74,8 +74,8 @@ function check(file, name, t) {
   t(apple(app(1)) && !wonly(app(1)), 'a Mac game is under Apple only');
   t(!apple(app(2)) && wonly(app(2)), 'a Windows game is under Windows only');
   t(apple(app(4)) && !wonly(app(4)), 'a game with both builds is under Apple only');
-  t(!apple(app(4, { old: true })) && wonly(app(4, { old: true })),
-    'a game whose Mac build is 32-bit is under Windows only');
+  t(!apple(app(4, { old: true })) && !wonly(app(4, { old: true })),
+    'an incompatible Mac build still counts as a Mac version for the Windows filter');
   t(!apple(app(1, { old: true })) && !wonly(app(1, { old: true })),
     'a 32-bit Mac game with no Windows build is under neither');
   t(apple(app(3)) && !apple(app(3, { available: false })) && !wonly(app(3)),
@@ -153,6 +153,9 @@ function check(file, name, t) {
         'installed stays an intersection with the combined platforms');
     }
     t(!test([appleOpt], true, app(3, { available: false })), 'neither platform admits an unavailable unknown game');
+    const incompatible = app(4, { old: true });
+    t(!test([], true, incompatible) && !test([appleOpt], true, incompatible) && test([], false, incompatible),
+      'a game with an incompatible Mac build stays visible with the platform filters off');
     t(test(['installed'], true, { ...app(1), installed: true }, true), 'other union options still admit games');
   }
 

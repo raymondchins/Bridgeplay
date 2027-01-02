@@ -4,12 +4,16 @@
 #include "../util/log.h"
 
 #include <crt_externs.h>
+#include <dispatch/dispatch.h>
 #include <errno.h>
 #include <fcntl.h>
 #include <limits.h>
+#include <notify.h>
 #include <poll.h>
+#include <pthread.h>
 #include <signal.h>
 #include <spawn.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -18,6 +22,10 @@
 #include <unistd.h>
 
 #define OUTPUT_MAX (4u << 20)
+
+#ifndef PLATFORM_NOTIFY_NAME
+#define PLATFORM_NOTIFY_NAME "com.bridgeplay.platforms.%u"
+#endif
 
 // sp.js is held up until this returns.
 #ifndef HELPER_TIMEOUT_MS
@@ -57,7 +65,7 @@ static char *read_output(int fd, pid_t pid, long long deadline) {
     return buf;
 }
 
-static char *run_helper(void) {
+static char *run_helper(int timeout_ms) {
     const char *home = np_home_dir();
     if (!home) return NULL;
     char tool[PATH_MAX], vdf[PATH_MAX];
@@ -93,7 +101,7 @@ static char *run_helper(void) {
     posix_spawnattr_setflags(&attr, POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_CLOEXEC_DEFAULT);
     char *argv[] = { tool, vdf, "--platforms", NULL };
     pid_t pid;
-    long long deadline = now_ms() + HELPER_TIMEOUT_MS;
+    long long deadline = now_ms() + timeout_ms;
     int rc = posix_spawn(&pid, tool, &actions, &attr, argv, *_NSGetEnviron());
     posix_spawnattr_destroy(&attr);
     posix_spawn_file_actions_destroy(&actions);
@@ -148,24 +156,114 @@ static const char *take_list(const char **at, const char *key, size_t *len) {
     return list;
 }
 
-char *np_nativeplatform_javascript(void) {
-    char *out = run_helper();
+typedef struct {
+    const char *mac, *windows;
+    size_t mac_len, windows_len;
+} platform_lists_t;
+
+static char *read_lists(platform_lists_t *lists, int timeout_ms) {
+    char *out = run_helper(timeout_ms);
     if (!out) return NULL;
     const char *at = out;
-    size_t mac_len = 0, windows_len = 0;
-    const char *mac = take_list(&at, "mac=", &mac_len);
-    const char *windows = mac ? take_list(&at, "windows=", &windows_len) : NULL;
-    if (!windows || *at) {
+    lists->mac = take_list(&at, "mac=", &lists->mac_len);
+    lists->windows = lists->mac ? take_list(&at, "windows=", &lists->windows_len) : NULL;
+    if (!lists->windows || *at) {
         NP_WARN("nativeplatform: appinfo helper printed something unexpected");
         free(out);
         return NULL;
     }
-    size_t cap = mac_len + windows_len + 128;
+    return out;
+}
+
+// Steam Helper serves the Library in a separate process. A reload tells the
+// client to re-read its own helper, never to trust IDs from a notification.
+static void notification_name(char name[96]) {
+    snprintf(name, 96, PLATFORM_NOTIFY_NAME, (unsigned)getuid());
+}
+
+static pthread_mutex_t g_lock = PTHREAD_MUTEX_INITIALIZER;
+static uint32_t *g_mac;
+static size_t g_count;
+static _Atomic int g_ready;
+
+static int compare_id(const void *a, const void *b) {
+    uint32_t x = *(const uint32_t *)a, y = *(const uint32_t *)b;
+    return (x > y) - (x < y);
+}
+
+static int refresh_mac(int timeout_ms) {
+    platform_lists_t lists;
+    char *out = read_lists(&lists, timeout_ms);
+    if (!out) return 0;
+
+    size_t count = lists.mac_len ? 1 : 0;
+    for (size_t i = 0; i < lists.mac_len; i++) count += lists.mac[i] == ',';
+    uint32_t *ids = count ? malloc(count * sizeof(*ids)) : NULL;
+    if (count && !ids) { free(out); return 0; }
+    const char *p = lists.mac;
+    for (size_t i = 0; i < count; i++) {
+        char *end;
+        unsigned long id = strtoul(p, &end, 10);
+        if (id > UINT32_MAX) { free(ids); free(out); return 0; }
+        ids[i] = (uint32_t)id;
+        p = end + 1;
+    }
+    free(out);
+    if (count) qsort(ids, count, sizeof(*ids), compare_id);
+    pthread_mutex_lock(&g_lock);
+    uint32_t *old = g_mac;
+    g_mac = ids;
+    g_count = count;
+    atomic_store(&g_ready, 1);
+    pthread_mutex_unlock(&g_lock);
+    free(old);
+    return 1;
+}
+
+// Called once before installing the client hooks. Serialize the first read
+// with reloads so a slower startup read cannot replace a newer list.
+void np_nativeplatform_start(void) {
+    dispatch_queue_t queue = dispatch_queue_create("com.bridgeplay.platforms", DISPATCH_QUEUE_SERIAL);
+    dispatch_sync(queue, ^{
+        char name[96];
+        notification_name(name);
+        int token;
+        if (notify_register_dispatch(name, &token, queue, ^(int unused) {
+                refresh_mac(HELPER_TIMEOUT_MS);
+            }) != NOTIFY_STATUS_OK)
+            NP_WARN("nativeplatform: Library refresh notifications unavailable");
+        // A failed first read leaves automatic tool selection pending until a Library reload.
+        refresh_mac(1500);
+    });
+    dispatch_release(queue);
+}
+
+int np_nativeplatform_ready(void) {
+    return atomic_load(&g_ready);
+}
+
+int np_nativeplatform_has_mac(uint32_t appid) {
+    if (!appid) return 0;
+    pthread_mutex_lock(&g_lock);
+    int found = g_count && bsearch(&appid, g_mac, g_count, sizeof(*g_mac), compare_id);
+    pthread_mutex_unlock(&g_lock);
+    return found;
+}
+
+char *np_nativeplatform_javascript(void) {
+    platform_lists_t lists;
+    char *out = read_lists(&lists, HELPER_TIMEOUT_MS);
+    if (!out) return NULL;
+    size_t cap = lists.mac_len + lists.windows_len + 128;
     char *js = malloc(cap);
-    if (js)
+    if (js) {
         snprintf(js, cap,
                  "window.__NOTPROTON_NATIVE_PLATFORM__={mac:new Set([%.*s]),windows:new Set([%.*s])};\n",
-                 (int)mac_len, mac, (int)windows_len, windows);
+                 (int)lists.mac_len, lists.mac, (int)lists.windows_len, lists.windows);
+        char name[96];
+        notification_name(name);
+        notify_post(name);
+    }
     free(out);
     return js;
 }

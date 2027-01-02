@@ -1195,8 +1195,8 @@ static int binds_ready(const char *replace) {
 }
 
 #define NP_PLATFORM_LISTS "window.__NOTPROTON_NATIVE_PLATFORM__"
-#define NP_MAC_64(APP) \
-    "(" NP_PLATFORM_LISTS ".mac.has(" APP ".appid)&&!" APP ".most_available_per_client_data?.is_invalid_os_type)"
+// Windows-only asks whether a Mac build exists. Apple also checks if it can run.
+#define NP_HAS_MAC_BUILD(APP) NP_PLATFORM_LISTS ".mac.has(" APP ".appid)"
 #define NP_MAC_CHECK_CALL(PR, APP) \
     PR "&&" NP_PLATFORM_LISTS ".mac.has(" APP ".appid)?!" APP \
     ".most_available_per_client_data?.is_invalid_os_type:" PR "&&" \
@@ -1212,10 +1212,10 @@ static int binds_ready(const char *replace) {
 #define NP_WINDOWS(APP) \
     "(" NP_PLATFORM_LISTS ".windows.has(" APP ".appid)||" NP_RUNS_EXE "(" APP "))"
 #define NP_WINDOWS_ONLY_CASE_CALL(PR, APP) \
-    "case\"notprotonWindows\":return " PR "&&" NP_WINDOWS(APP) "&&!" NP_MAC_64(APP) ";"
+    "case\"notprotonWindows\":return " PR "&&" NP_WINDOWS(APP) "&&!" NP_HAS_MAC_BUILD(APP) ";"
 #define NP_WINDOWS_ONLY_CASE(OS, APP) \
     "case\"notprotonWindows\":return(0," OS ".Pr)()&&" NP_WINDOWS(APP) "&&!" \
-    NP_MAC_64(APP) ";"
+    NP_HAS_MAC_BUILD(APP) ";"
 
 static const np_gate_t g_fixes[] = {
     { "(\"#AddNonSteam_Filter_Exe_MacOS\"),rFilePatterns:[\"*.app\"]",
