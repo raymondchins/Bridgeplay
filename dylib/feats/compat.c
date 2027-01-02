@@ -1143,6 +1143,9 @@ void np_compat_set_platform_fns(uintptr_t check_platform, uintptr_t set_override
 static uint32_t g_platform_seen[NP_COMPAT_PLATFORM_APPS_MAX * 2];
 static uint32_t g_platform_queue[NP_COMPAT_PLATFORM_APPS_MAX];
 static size_t g_platform_seen_count, g_platform_queued;
+// Keep drained IDs for deduplication if a hook saw an unread list before taking the lock.
+static uint32_t g_platform_deferred[NP_COMPAT_PLATFORM_APPS_MAX];
+static size_t g_platform_deferred_count, g_platform_deferred_next;
 // Written by the hook on Steam's threads, read by the drain on the job thread.
 static _Atomic(void *) g_platform_mgr;
 // PLATFORM_UNDECIDED until the first job looks, then PLATFORM_NORMAL or PLATFORM_CATCH_UP.
@@ -1174,7 +1177,15 @@ void np_compat_note_app(void *compat_mgr, uint32_t appid) {
     if (!platform_fns_ready() || !compat_mgr || !appid) return;
     if (atomic_load(&g_platform_mode) == PLATFORM_NORMAL) return;
     atomic_store(&g_platform_mgr, compat_mgr);
-    if (!np_nativeplatform_ready()) return;
+    if (!np_nativeplatform_ready()) {
+        pthread_mutex_lock(&g_platform_lock);
+        size_t i = 0;
+        while (i < g_platform_deferred_count && g_platform_deferred[i] != appid) i++;
+        if (i == g_platform_deferred_count && i < NP_COMPAT_PLATFORM_APPS_MAX)
+            g_platform_deferred[g_platform_deferred_count++] = appid;
+        pthread_mutex_unlock(&g_platform_lock);
+        return;
+    }
     // An app whose appinfo is not loaded yet reports no platform, and is read again
     // the next time Steam asks about it.
     uint32_t platforms = np_compat_valid_platforms(compat_mgr, appid);
@@ -1211,21 +1222,38 @@ int np_compat_platform_catch_up(void) {
 }
 
 int np_compat_check_noted_apps(void) {
-    if (atomic_load(&g_platform_mode) != PLATFORM_CATCH_UP) return 0;
+    int mode = atomic_load(&g_platform_mode);
+    if (mode == PLATFORM_UNDECIDED) return 0;
+    void *mgr = atomic_load(&g_platform_mgr);
+    if (!mgr) return 0;
+
     uint32_t batch[NP_COMPAT_PLATFORM_CHECK_BATCH];
     size_t n = 0;
-    void *mgr;
     pthread_mutex_lock(&g_platform_lock);
-    mgr = atomic_load(&g_platform_mgr);
-    while (n < NP_COMPAT_PLATFORM_CHECK_BATCH && g_platform_queued)
-        batch[n++] = g_platform_queue[--g_platform_queued];
+    while (n < NP_COMPAT_PLATFORM_CHECK_BATCH && g_platform_deferred_next < g_platform_deferred_count)
+        batch[n++] = g_platform_deferred[g_platform_deferred_next++];
     pthread_mutex_unlock(&g_platform_lock);
-    if (!n || !mgr) return 0;
+
+    if (mode == PLATFORM_CATCH_UP) {
+        // Installed games may already be queued. Use the same per-session set.
+        if (n) np_compat_note_apps(batch, n);
+        pthread_mutex_lock(&g_platform_lock);
+        n = 0;
+        while (n < NP_COMPAT_PLATFORM_CHECK_BATCH && g_platform_queued)
+            batch[n++] = g_platform_queue[--g_platform_queued];
+        pthread_mutex_unlock(&g_platform_lock);
+    } else {
+        // Steam already ran its logon job. Only revisit the queries it missed.
+        if (!n || !((uint8_t *)mgr)[np_compat_enabled_off()]) return 0;
+        size_t kept = 0;
+        for (size_t i = 0; i < n; i++)
+            if (np_compat_would_force(mgr, batch[i])) batch[kept++] = batch[i];
+        n = kept;
+    }
+    if (!n) return 0;
 
     // An override Steam already holds is not set again, so the library never hears about
-    // it. Dropping it first makes the check set it anew and tell the library. The check
-    // asks BIsCompatibilityToolEnabled about the same app, which is already seen, so the
-    // hook queues nothing. Each job pops its own batch, so overlapping jobs share no app.
+    // it. Dropping it first makes the check set it anew and tell the library.
     for (size_t i = 0; i < n; i++) {
         g_set_platform_override(mgr, batch[i], "", "");
         g_check_platform(mgr, batch[i]);

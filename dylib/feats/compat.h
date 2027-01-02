@@ -194,8 +194,8 @@ void np_compat_note_apps(const uint32_t *appids, size_t count);
 // the one time it does.
 int np_compat_platform_catch_up(void);
 
-// Runs the client's check for up to NP_COMPAT_PLATFORM_CHECK_BATCH queued apps after a
-// catch-up. Call it from a client job, never from inside a hook. Returns how many it checked.
+// Checks up to NP_COMPAT_PLATFORM_CHECK_BATCH apps, including deferred queries even if
+// Steam ran its logon job. Call only from a client job. Returns how many it checked.
 int np_compat_check_noted_apps(void);
 
 // Command line template for the tool's toolmanifest.vdf commandline value.

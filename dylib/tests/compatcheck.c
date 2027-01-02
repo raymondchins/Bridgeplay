@@ -1488,6 +1488,7 @@ static void stub_launch_logon(void *mgr) {
 static void reset_platform_state(void) {
     memset(g_platform_seen, 0, sizeof g_platform_seen);
     g_platform_seen_count = g_platform_queued = 0;
+    g_platform_deferred_count = g_platform_deferred_next = 0;
     atomic_store(&g_platform_mgr, NULL);
     atomic_store(&g_platform_mode, PLATFORM_UNDECIDED);
     memset(platform_mgr, 0, sizeof platform_mgr);
@@ -1534,6 +1535,25 @@ static void platform_cases(void) {
     np_compat_note_app(platform_mgr, 2);
     check(g_platform_queued == 1, "nothing is queued once the client is known to be fine");
 
+    // Steam ran its logon job while the first platform read was still missing.
+    reset_platform_state();
+    platform_mgr[0x810] = 1;
+    list_ready = 0;
+    np_compat_note_app(platform_mgr, 1);
+    np_compat_note_app(platform_mgr, 1);
+    np_compat_note_app(platform_mgr, 600);
+    np_compat_note_app(platform_mgr, 2000);
+    platform_mgr[0x811] = 1;
+    check(!np_compat_platform_catch_up() && !np_compat_check_noted_apps() && !overrides_dropped,
+          "unread platforms leave overrides alone");
+    list_ready = 1;
+    np_compat_note_app(platform_mgr, 2);
+    check(!np_compat_platform_catch_up() && !logon_launches, "recovery never repeats the logon job");
+    check(np_compat_check_noted_apps() == 1 && checks_run == 1 && last_checked == 1 &&
+          overrides_dropped == 1 && check_after_drop == 1,
+          "only the deferred Windows-only app is checked, without another query");
+    check(!np_compat_check_noted_apps() && checks_run == 1, "a deferred app is checked once");
+
     // The layer is still off at the first look: the hooks never forced it, so no catch-up.
     reset_platform_state();
     np_compat_note_app(platform_mgr, 1);
@@ -1555,6 +1575,7 @@ static void platform_cases(void) {
     check(np_compat_platform_catch_up() == 0, "no catch-up before any manager is seen");
     list_ready = 0;
     np_compat_note_app(platform_mgr, 1);
+    np_compat_note_app(platform_mgr, 4);
     check(!g_platform_seen_count && !g_platform_queued && !np_compat_platform_catch_up(),
           "an unread list defers the platform check without marking apps seen");
     list_ready = 1;
@@ -1569,9 +1590,9 @@ static void platform_cases(void) {
     uint32_t installed[] = { 2, 3, 1, 600 };
     np_compat_note_apps(installed, 4);
     check(g_platform_queued == 3, "installed Windows-only apps join the queue");
-    check(np_compat_check_noted_apps() == 3 && checks_run == 3 && overrides_dropped == 3,
-          "every queued app has its override dropped and is checked");
-    check(check_after_drop == 3, "each check follows the drop of that app's override");
+    check(np_compat_check_noted_apps() == 4 && checks_run == 4 && overrides_dropped == 4,
+          "deferred and installed Windows-only apps are checked once each");
+    check(check_after_drop == 4, "each check follows the drop of that app's override");
     check(g_platform_queued == 0, "an app the check asks about is not queued again");
     check(np_compat_check_noted_apps() == 0, "an empty queue checks nothing");
 
